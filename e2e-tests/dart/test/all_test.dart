@@ -203,6 +203,19 @@ void main() {
             ]),
           )));
       expect(recA.a.a.a.a.a.a.a, equals(structs.RecA.defaultInstance));
+      expect(
+          structs.RecA.defaultInstance.hashCode,
+          equals(structs.RecA(
+                  a: structs.RecA.defaultInstance,
+                  b: structs.RecB.defaultInstance)
+              .hashCode));
+      final recSet = <structs.RecA>{
+        structs.RecA.defaultInstance,
+        structs.RecA(
+            a: structs.RecA.defaultInstance, b: structs.RecB.defaultInstance),
+        recA,
+      };
+      expect(recSet.length, equals(2));
     });
 
     test('keyed lists functionality', () {
@@ -348,6 +361,19 @@ void main() {
       set.add(enums.JsonValue.wrapBoolean(true));
       set.add(enums.JsonValue.wrapBoolean(false));
       expect(set.length, equals(6));
+
+      final list = <enums.JsonValue>[enums.JsonValue.null_];
+      final wrappedArr1 = enums.JsonValue.wrapArray(list);
+      final wrappedArr2 = enums.JsonValue.wrapArray([enums.JsonValue.null_]);
+      expect(wrappedArr1, equals(wrappedArr2));
+      expect(wrappedArr1.hashCode, equals(wrappedArr2.hashCode));
+      // Mutating the original list does not affect the frozen wrapped array
+      list.add(enums.JsonValue.wrapBoolean(true));
+      expect((wrappedArr1 as enums.JsonValue_arrayWrapper).value.length,
+          equals(1));
+      expect(
+          enums.JsonValue.serializer.fromJsonCode('[4,[1]]'),
+          equals(enums.JsonValue.serializer.fromJsonCode('[4,[1]]')));
     });
 
     test('enum kind property', () {

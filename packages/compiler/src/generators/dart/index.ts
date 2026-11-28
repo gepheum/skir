@@ -231,16 +231,24 @@ class DartSourceFileGenerator {
 
     // Private constructor
     this.push(`${className}._(\n`);
+    const hardFieldInitializers: string[] = [];
     for (const field of fields) {
       const dartName = structFieldToDartName(field);
       if (field.isRecursive === "hard") {
-        this.push(`this._rec_${dartName},\n`);
+        const dartType = typeSpeller.getDartType(field.type!, "frozen");
+        const defaultExpr = this.getDefaultExpression(field.type!).expression;
+        this.push(`${dartType}? _rec_${dartName},\n`);
+        hardFieldInitializers.push(
+          `this._rec_${dartName} = (_rec_${dartName} == null || _rec_${dartName} == ${defaultExpr}) ? null : _rec_${dartName}`,
+        );
       } else {
         this.push(`this.${dartName},\n`);
       }
     }
     this.push(
-      ");\n\n", //
+      hardFieldInitializers.length > 0
+        ? `) : ${hardFieldInitializers.join(",\n")};\n\n`
+        : ");\n\n",
       "/// Default instance with all fields set to their default values.\n",
       `static final defaultInstance = ${className}._(\n`,
     );
@@ -290,7 +298,11 @@ class DartSourceFileGenerator {
     );
     for (const field of fields) {
       const dartName = structFieldToDartName(field);
-      this.push(`this.${dartName},\n`);
+      if (field.isRecursive === "hard") {
+        this.push(`this._rec_${dartName},\n`);
+      } else {
+        this.push(`this.${dartName},\n`);
+      }
     }
     this.push(
       "];\n\n",
@@ -476,7 +488,8 @@ class DartSourceFileGenerator {
     this.pushEol();
     for (const variant of wrapperVariants) {
       const type = variant.type!;
-      const dartType = typeSpeller.getDartType(type, "frozen");
+      const dartType = typeSpeller.getDartType(type, "initializer");
+      const toFrozenExpr = this.toFrozenExpression("value", type);
       this.push(
         commentify([
           `Create a '${variant.name.text}' variant wrapping around the given value.\n`,
@@ -484,7 +497,7 @@ class DartSourceFileGenerator {
         ]),
         `factory ${className}.${getWrapFactoryName(variant)}(\n`,
         `${dartType} value\n`,
-        `) => ${getWrapperClassName(record, variant)}._(value);\n\n`,
+        `) => ${getWrapperClassName(record, variant)}._(${toFrozenExpr});\n\n`,
       );
       if (type.kind === "record") {
         const record = typeSpeller.recordMap.get(type.key)!;

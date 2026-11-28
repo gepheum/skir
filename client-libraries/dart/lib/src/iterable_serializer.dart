@@ -15,8 +15,8 @@ class _IterableSerializer<E, Collection extends Iterable<E>>
       _IterableSerializer<E, Iterable<E>>(
         item,
         null,
-        (it) => it.toList(growable: false),
-        (it) => it,
+        (it) => internal__frozenCopy(it),
+        (it) => _FrozenListImpl(it),
       );
 
   static _IterableSerializer<E, KeyedIterable<E, K>> keyedIterable<E, K>(
@@ -25,7 +25,7 @@ class _IterableSerializer<E, Collection extends Iterable<E>>
     K Function(E) getKey,
   ) {
     KeyedIterable<E, K> toCollection(Iterable<E> it) =>
-        KeyedIterable.copy(it, getKey);
+        internal__keyedCopy(it, getKeySpec ?? '', getKey);
     return _IterableSerializer<E, KeyedIterable<E, K>>(
       item,
       getKeySpec,
