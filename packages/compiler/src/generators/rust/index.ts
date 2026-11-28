@@ -445,12 +445,10 @@ class RustSourceFileGenerator {
     for (const record of records) {
       const typeName = getTypeName(record);
       if (record.record.recordType === "struct") {
-        this.push("unsafe {\n");
-        this.push(
-          `let a: *mut crate::skir_client::internal::StructAdapter<${typeName}> = ${typeName}::_adapter() as *const _ as *mut _;\n`,
-        );
+        this.push("{\n");
+        this.push(`let a = ${typeName}::_adapter();\n`);
         for (const removedNumber of record.record.removedNumbers) {
-          this.push(`(*a).add_removed_number(${removedNumber});\n`);
+          this.push(`a.add_removed_number(${removedNumber});\n`);
         }
         for (const field of record.record.fields) {
           const fieldName = toRustFieldName(field.name.text);
@@ -468,18 +466,16 @@ class RustSourceFileGenerator {
               ? `|x: &mut ${typeName}, v| x._${field.name.text}_rec = v`
               : `|x: &mut ${typeName}, v| x.${fieldName} = v`;
           this.push(
-            `(*a).add_field("${field.name.text}", ${field.number}, ${serializerExpr}, ${toRustStringLiteral(docToCommentText(field.doc))}, ${getter}, ${setter});\n`,
+            `a.add_field("${field.name.text}", ${field.number}, ${serializerExpr}, ${toRustStringLiteral(docToCommentText(field.doc))}, ${getter}, ${setter});\n`,
           );
         }
-        this.push("(*a).finalize();\n");
+        this.push("a.finalize();\n");
         this.push("}\n");
       } else {
-        this.push("unsafe {\n");
-        this.push(
-          `let a: *mut crate::skir_client::internal::EnumAdapter<${typeName}> = ${typeName}::_adapter() as *const _ as *mut _;\n`,
-        );
+        this.push("{\n");
+        this.push(`let a = ${typeName}::_adapter();\n`);
         for (const removedNumber of record.record.removedNumbers) {
-          this.push(`(*a).add_removed_number(${removedNumber});\n`);
+          this.push(`a.add_removed_number(${removedNumber});\n`);
         }
         let kindOrdinal = 1;
         for (const variant of record.record.fields) {
@@ -499,17 +495,17 @@ class RustSourceFileGenerator {
               getValueFn = `|x| match x { ${typeName}::${variantName}(v) => v, _ => unreachable!() }`;
             }
             this.push(
-              `(*a).add_wrapper_variant("${variant.name.text}", ${variant.number}, ${kindOrdinal}, ${serializerExpr}, ${toRustStringLiteral(docToCommentText(variant.doc))}, ${wrapFn}, ${getValueFn});\n`,
+              `a.add_wrapper_variant("${variant.name.text}", ${variant.number}, ${kindOrdinal}, ${serializerExpr}, ${toRustStringLiteral(docToCommentText(variant.doc))}, ${wrapFn}, ${getValueFn});\n`,
             );
           } else {
             const skirName = variant.name.text;
             this.push(
-              `(*a).add_constant_variant("${skirName}", ${variant.number}, ${kindOrdinal}, ${toRustStringLiteral(docToCommentText(variant.doc))}, ${typeName}::${variantName});\n`,
+              `a.add_constant_variant("${skirName}", ${variant.number}, ${kindOrdinal}, ${toRustStringLiteral(docToCommentText(variant.doc))}, ${typeName}::${variantName});\n`,
             );
           }
           kindOrdinal++;
         }
-        this.push("(*a).finalize();\n");
+        this.push("a.finalize();\n");
         this.push("}\n");
       }
     }

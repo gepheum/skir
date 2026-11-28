@@ -1,12 +1,12 @@
 pub mod internal {
 
     use std::collections::{HashMap, HashSet};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, OnceLock};
 
     use super::super::reflection::{StructDescriptor, StructField, TypeDescriptor};
     use super::super::serializer::{Serializer, TypeAdapter};
     use super::super::serializers::{
-        decode_number, encode_uint32, read_u8, skip_value, write_json_escaped_string,
+        decode_length, encode_uint32, read_u8, skip_value, write_json_escaped_string,
     };
     use super::super::unrecognized::UnrecognizedFields;
     use super::super::unrecognized::{UnrecognizedFieldsData, UnrecognizedFormat};
@@ -31,7 +31,12 @@ pub mod internal {
             keep_unrecognized: bool,
         ) -> Result<(), String>;
         fn encode_entry(&self, frozen: &T, out: &mut Vec<u8>);
-        fn decode_entry(&self, value: &mut T, input: &mut &[u8], keep_unrecognized: bool);
+        fn decode_entry(
+            &self,
+            value: &mut T,
+            input: &mut &[u8],
+            keep_unrecognized: bool,
+        ) -> Result<(), String>;
     }
 
     struct TypedField<T: 'static, V: 'static> {
@@ -85,16 +90,35 @@ pub mod internal {
             self.adapter.adapter().encode((self.getter)(frozen), out);
         }
 
-        fn decode_entry(&self, value: &mut T, input: &mut &[u8], keep_unrecognized: bool) {
-            if let Ok(val) = self.adapter.adapter().decode(input, keep_unrecognized) {
-                (self.setter)(value, val);
-            }
+        fn decode_entry(
+            &self,
+            value: &mut T,
+            input: &mut &[u8],
+            keep_unrecognized: bool,
+        ) -> Result<(), String> {
+            let val = self.adapter.adapter().decode(input, keep_unrecognized)?;
+            (self.setter)(value, val);
+            Ok(())
         }
     }
 
     // =============================================================================
     // StructAdapter
     // =============================================================================
+
+    struct StructAdapterBuilder<T: 'static> {
+        ordered_entries: Vec<Box<dyn FieldEntry<T>>>,
+        removed_numbers: HashSet<i32>,
+        max_number: i32,
+    }
+
+    struct StructAdapterState<T: 'static> {
+        ordered_entries: Vec<Box<dyn FieldEntry<T>>>,
+        /// name → index in ordered_entries (built in finalize after sort)
+        name_to_index: HashMap<String, usize>,
+        /// slot number → index in ordered_entries; None = removed or absent slot
+        slot_to_index: Vec<Option<usize>>,
+    }
 
     /// Implements [`TypeAdapter<T>`] for a Skir struct type.
     ///
@@ -108,13 +132,8 @@ pub mod internal {
     pub struct StructAdapter<T: 'static + Default> {
         get_unrecognized: fn(&T) -> &Option<UnrecognizedFields<T>>,
         set_unrecognized: fn(&mut T, Option<Box<UnrecognizedFieldsData<T>>>),
-        ordered_entries: Vec<Box<dyn FieldEntry<T>>>,
-        /// name → index in ordered_entries (built in finalize after sort)
-        name_to_index: HashMap<String, usize>,
-        /// slot number → index in ordered_entries; None = removed or absent slot
-        slot_to_index: Vec<Option<usize>>,
-        removed_numbers: HashSet<i32>,
-        max_number: i32,
+        builder: Mutex<StructAdapterBuilder<T>>,
+        state: OnceLock<StructAdapterState<T>>,
         /// Pre-allocated descriptor so typeDescriptor() can return a stable Arc
         /// even before finalize is called (needed for recursive field types).
         desc: Arc<StructDescriptor>,
@@ -143,18 +162,24 @@ pub mod internal {
             StructAdapter {
                 get_unrecognized,
                 set_unrecognized,
-                ordered_entries: Vec::new(),
-                name_to_index: HashMap::new(),
-                slot_to_index: Vec::new(),
-                removed_numbers: HashSet::new(),
-                max_number: -1,
+                builder: Mutex::new(StructAdapterBuilder {
+                    ordered_entries: Vec::new(),
+                    removed_numbers: HashSet::new(),
+                    max_number: -1,
+                }),
+                state: OnceLock::new(),
                 desc,
             }
         }
 
+        #[inline]
+        fn state(&self) -> &StructAdapterState<T> {
+            self.state.get().expect("StructAdapter is not finalized")
+        }
+
         /// Registers a struct field. Must be called before [`finalize`](Self::finalize).
         pub fn add_field<V: 'static>(
-            &mut self,
+            &self,
             name: &str,
             number: i32,
             ser: Serializer<V>,
@@ -162,54 +187,63 @@ pub mod internal {
             getter: fn(&T) -> &V,
             setter: fn(&mut T, V),
         ) {
-            let idx = self.ordered_entries.len();
-            self.name_to_index.insert(name.to_string(), idx);
-            self.ordered_entries.push(Box::new(TypedField::<T, V> {
+            let entry = Box::new(TypedField::<T, V> {
                 name: name.to_string(),
                 number,
                 doc: doc.to_string(),
                 adapter: ser,
                 getter,
                 setter,
-            }));
-            if number > self.max_number {
-                self.max_number = number;
+            });
+            let mut b = self.builder.lock().unwrap();
+            b.ordered_entries.push(entry);
+            if number > b.max_number {
+                b.max_number = number;
             }
         }
 
         /// Registers a field number that was removed from the schema.
         /// Must be called before [`finalize`](Self::finalize).
-        pub fn add_removed_number(&mut self, number: i32) {
-            self.removed_numbers.insert(number);
-            if number > self.max_number {
-                self.max_number = number;
+        pub fn add_removed_number(&self, number: i32) {
+            let mut b = self.builder.lock().unwrap();
+            b.removed_numbers.insert(number);
+            if number > b.max_number {
+                b.max_number = number;
             }
         }
 
-        pub fn finalize(&mut self) {
-            // Sort ordered_entries by field number.
-            self.ordered_entries.sort_by_key(|e| e.entry_number());
+        pub fn finalize(&self) {
+            let (mut ordered_entries, removed_numbers, max_number) = {
+                let mut b = self.builder.lock().unwrap();
+                (
+                    std::mem::take(&mut b.ordered_entries),
+                    std::mem::take(&mut b.removed_numbers),
+                    b.max_number,
+                )
+            };
 
-            // Rebuild name_to_index after sort.
-            self.name_to_index.clear();
-            for (idx, e) in self.ordered_entries.iter().enumerate() {
-                self.name_to_index.insert(e.entry_name().to_string(), idx);
+            // Sort ordered_entries by field number.
+            ordered_entries.sort_by_key(|e| e.entry_number());
+
+            // Build name_to_index after sort.
+            let mut name_to_index = HashMap::with_capacity(ordered_entries.len());
+            for (idx, e) in ordered_entries.iter().enumerate() {
+                name_to_index.insert(e.entry_name().to_string(), idx);
             }
 
             // Build slot_to_index: indexed by slot number.
-            let slot_count = if self.max_number >= 0 {
-                (self.max_number + 1) as usize
+            let slot_count = if max_number >= 0 {
+                (max_number + 1) as usize
             } else {
                 0
             };
-            self.slot_to_index = vec![None; slot_count];
-            for (idx, e) in self.ordered_entries.iter().enumerate() {
-                self.slot_to_index[e.entry_number() as usize] = Some(idx);
+            let mut slot_to_index = vec![None; slot_count];
+            for (idx, e) in ordered_entries.iter().enumerate() {
+                slot_to_index[e.entry_number() as usize] = Some(idx);
             }
 
             // Populate StructDescriptor fields and removed numbers.
-            let fields: Vec<StructField> = self
-                .ordered_entries
+            let fields: Vec<StructField> = ordered_entries
                 .iter()
                 .map(|e| {
                     StructField::new(
@@ -221,8 +255,13 @@ pub mod internal {
                 })
                 .collect();
             self.desc.set_fields(fields);
-            self.desc
-                .set_removed_numbers(std::mem::take(&mut self.removed_numbers));
+            self.desc.set_removed_numbers(removed_numbers);
+
+            let _ = self.state.set(StructAdapterState {
+                ordered_entries,
+                name_to_index,
+                slot_to_index,
+            });
         }
 
         /// Returns a reference to the pre-allocated [`StructDescriptor`] for this
@@ -240,7 +279,8 @@ pub mod internal {
             if (self.get_unrecognized)(input).is_some() {
                 return false;
             }
-            self.ordered_entries
+            self.state()
+                .ordered_entries
                 .iter()
                 .all(|e| e.is_entry_default(input))
         }
@@ -257,19 +297,20 @@ pub mod internal {
         /// Trailing default slots are omitted unless the struct carries unrecognized
         /// JSON fields from a newer schema version.
         fn to_dense_json(&self, input: &T, out: &mut String) {
+            let state = self.state();
             let unrecognized = (self.get_unrecognized)(input);
             out.push('[');
 
             if let Some(u) = unrecognized.as_deref() {
                 if u.format == UnrecognizedFormat::DenseJson && !u.values.is_empty() {
                     // Write all recognized slots, then append stored unrecognized elements.
-                    let recognized_count = self.slot_to_index.len();
+                    let recognized_count = state.slot_to_index.len();
                     for i in 0..recognized_count {
                         if i > 0 {
                             out.push(',');
                         }
-                        if let Some(idx) = self.slot_to_index[i] {
-                            self.ordered_entries[idx].entry_to_json(input, None, out);
+                        if let Some(idx) = state.slot_to_index[i] {
+                            state.ordered_entries[idx].entry_to_json(input, None, out);
                         } else {
                             out.push('0');
                         }
@@ -296,9 +337,9 @@ pub mod internal {
                 if i > 0 {
                     out.push(',');
                 }
-                if i < self.slot_to_index.len() {
-                    if let Some(idx) = self.slot_to_index[i] {
-                        self.ordered_entries[idx].entry_to_json(input, None, out);
+                if i < state.slot_to_index.len() {
+                    if let Some(idx) = state.slot_to_index[i] {
+                        state.ordered_entries[idx].entry_to_json(input, None, out);
                     } else {
                         out.push('0');
                     }
@@ -311,10 +352,11 @@ pub mod internal {
 
         /// Writes `input` as a JSON object (readable format), omitting default fields.
         fn to_readable_json(&self, input: &T, eol_indent: &str, out: &mut String) {
+            let state = self.state();
             out.push('{');
             let child_indent = format!("{eol_indent}  ");
             let mut first = true;
-            for e in &self.ordered_entries {
+            for e in &state.ordered_entries {
                 if e.is_entry_default(input) {
                     continue;
                 }
@@ -336,7 +378,7 @@ pub mod internal {
         /// Returns the number of slots needed to encode `input` (= field number of
         /// the last non-default field + 1, or 0 if all fields are default).
         fn get_slot_count(&self, input: &T) -> usize {
-            for e in self.ordered_entries.iter().rev() {
+            for e in self.state().ordered_entries.iter().rev() {
                 if !e.is_entry_default(input) {
                     return (e.entry_number() + 1) as usize;
                 }
@@ -365,9 +407,10 @@ pub mod internal {
             arr: &serde_json::Value,
             keep_unrecognized: bool,
         ) -> Result<T, String> {
+            let state = self.state();
             let items = arr.as_array().unwrap();
             let mut t = T::default();
-            let recognized_count = self.slot_to_index.len();
+            let recognized_count = state.slot_to_index.len();
             let total_items = items.len();
 
             let mut num_slots_to_fill = total_items;
@@ -389,7 +432,7 @@ pub mod internal {
                 num_slots_to_fill = recognized_count;
             }
 
-            for e in &self.ordered_entries {
+            for e in &state.ordered_entries {
                 let n = e.entry_number() as usize;
                 if n >= num_slots_to_fill {
                     break;
@@ -401,24 +444,26 @@ pub mod internal {
         }
 
         fn from_readable_json(&self, obj: &serde_json::Value) -> Result<T, String> {
+            let state = self.state();
             let json_obj = obj.as_object().unwrap();
             let mut t = T::default();
             for (key, val) in json_obj {
-                if let Some(&idx) = self.name_to_index.get(key.as_str()) {
-                    self.ordered_entries[idx].set_entry_from_json(&mut t, val, false)?;
+                if let Some(&idx) = state.name_to_index.get(key.as_str()) {
+                    state.ordered_entries[idx].set_entry_from_json(&mut t, val, false)?;
                 }
             }
             Ok(t)
         }
 
         fn encode_impl(&self, input: &T, out: &mut Vec<u8>) {
+            let state = self.state();
             let unrecognized = (self.get_unrecognized)(input);
             let (total_slot_count, recognized_slot_count, unrecognized_bytes) =
                 if let Some(u) = unrecognized.as_deref() {
                     if u.format == UnrecognizedFormat::Bytes && !u.values.is_empty() {
                         (
                             u.array_len as usize,
-                            self.slot_to_index.len(),
+                            state.slot_to_index.len(),
                             Some(u.values.as_slice()),
                         )
                     } else {
@@ -438,9 +483,9 @@ pub mod internal {
             }
 
             for i in 0..recognized_slot_count {
-                if i < self.slot_to_index.len() {
-                    if let Some(idx) = self.slot_to_index[i] {
-                        self.ordered_entries[idx].encode_entry(input, out);
+                if i < state.slot_to_index.len() {
+                    if let Some(idx) = state.slot_to_index[i] {
+                        state.ordered_entries[idx].encode_entry(input, out);
                     } else {
                         out.push(0); // removed or absent slot
                     }
@@ -455,24 +500,28 @@ pub mod internal {
         }
 
         fn decode_impl(&self, input: &mut &[u8], keep_unrecognized: bool) -> Result<T, String> {
+            let state = self.state();
             let wire = read_u8(input)?;
             if wire == 0 || wire == 246 {
                 return Ok(T::default());
             }
 
-            let mut t = T::default();
-            let encoded_slot_count: usize = if wire == 250 {
-                decode_number(input)? as usize
-            } else {
-                (wire as usize).wrapping_sub(246)
+            let encoded_slot_count: usize = match wire {
+                247..=249 => (wire - 246) as usize,
+                250 => decode_length(input)?,
+                _ => return Err(format!("invalid struct wire tag: {wire}")),
             };
+            if encoded_slot_count > input.len() {
+                return Err("unexpected end of input".to_string());
+            }
 
-            let recognized_count = self.slot_to_index.len();
+            let mut t = T::default();
+            let recognized_count = state.slot_to_index.len();
             let slots_to_fill = encoded_slot_count.min(recognized_count);
 
             for i in 0..slots_to_fill {
-                if let Some(idx) = self.slot_to_index[i] {
-                    self.ordered_entries[idx].decode_entry(&mut t, input, keep_unrecognized);
+                if let Some(idx) = state.slot_to_index[i] {
+                    state.ordered_entries[idx].decode_entry(&mut t, input, keep_unrecognized)?;
                 } else {
                     // Removed field: skip its encoded value.
                     skip_value(input)?;
@@ -555,3 +604,130 @@ pub mod internal {
         Serializer::new_borrowed(adapter)
     }
 } // pub mod internal
+
+#[cfg(test)]
+mod tests {
+    use std::sync::LazyLock;
+
+    use super::super::serializer::{Serializer, TypeAdapter, UnrecognizedValues};
+    use super::super::unrecognized::UnrecognizedFields;
+    use super::internal::{struct_serializer_from_static, StructAdapter};
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Point {
+        x: i32,
+        y: String,
+        _unrecognized: Option<UnrecognizedFields<Point>>,
+    }
+
+    fn point_adapter() -> &'static StructAdapter<Point> {
+        static ADAPTER: LazyLock<StructAdapter<Point>> = LazyLock::new(|| {
+            let a = StructAdapter::new(
+                "test.skir",
+                "Point",
+                "",
+                |p: &Point| &p._unrecognized,
+                |p: &mut Point, u| p._unrecognized = u,
+            );
+            a.add_field(
+                "x",
+                0,
+                Serializer::int32(),
+                "",
+                |p: &Point| &p.x,
+                |p: &mut Point, v| p.x = v,
+            );
+            a.add_removed_number(1);
+            a.add_field(
+                "y",
+                2,
+                Serializer::string(),
+                "",
+                |p: &Point| &p.y,
+                |p: &mut Point, v| p.y = v,
+            );
+            a.finalize();
+            a
+        });
+        &ADAPTER
+    }
+
+    fn point_serializer() -> Serializer<Point> {
+        struct_serializer_from_static(point_adapter())
+    }
+
+    #[test]
+    fn struct_binary_round_trip() {
+        let s = point_serializer();
+        let p = Point {
+            x: 7,
+            y: "hello".to_string(),
+            _unrecognized: None,
+        };
+        let bytes = s.to_bytes(&p);
+        let decoded = s.from_bytes(&bytes, UnrecognizedValues::Drop).unwrap();
+        assert_eq!(decoded, p);
+    }
+
+    #[test]
+    fn struct_decode_accepts_wire_0_and_246_as_default() {
+        let s = point_serializer();
+        assert_eq!(
+            s.from_bytes(b"skir\x00", UnrecognizedValues::Drop).unwrap(),
+            Point::default()
+        );
+        assert_eq!(
+            s.from_bytes(b"skir\xf6", UnrecognizedValues::Drop).unwrap(),
+            Point::default()
+        );
+    }
+
+    #[test]
+    fn struct_decode_rejects_invalid_wire_tags() {
+        let a = point_adapter();
+        for tag in [1_u8, 42, 231, 232, 242, 243, 244, 245, 251, 254, 255] {
+            let buf = [tag, 0, 0, 0];
+            let mut slice: &[u8] = &buf;
+            assert!(
+                a.decode(&mut slice, false).is_err(),
+                "StructAdapter::decode should reject wire tag {tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn struct_decode_rejects_negative_and_huge_slot_counts() {
+        let a = point_adapter();
+        // Wire 250 with negative length (-1 = 235, 255)
+        let mut neg: &[u8] = &[250, 235, 255];
+        assert!(a.decode(&mut neg, false).is_err());
+
+        // Wire 250 with huge length (u32::MAX) on short buffer
+        let mut huge_buf = vec![250, 233];
+        huge_buf.extend_from_slice(&u32::MAX.to_le_bytes());
+        let mut huge: &[u8] = &huge_buf;
+        assert!(a.decode(&mut huge, false).is_err());
+    }
+
+    #[test]
+    fn struct_decode_propagates_field_decode_errors() {
+        let s = point_serializer();
+        // 3 slots (wire 249): slot 0 = 10, slot 1 (removed) = 0, slot 2 (string `y`) = wire 246 (invalid string wire tag!)
+        let bad_field_wire = b"skir\xf9\x0a\x00\xf6";
+        assert!(s
+            .from_bytes(bad_field_wire, UnrecognizedValues::Drop)
+            .is_err());
+
+        // 3 slots (wire 249): slot 0 = 10, slot 1 = 0, slot 2 = wire 243 (string) with length 5 but truncated after 2 bytes
+        let truncated_field = b"skir\xf9\x0a\x00\xf3\x05ab";
+        assert!(s
+            .from_bytes(truncated_field, UnrecognizedValues::Drop)
+            .is_err());
+
+        // 1 slot (wire 247): slot 0 = wire 232 (u16) with only 1 byte following (truncated u16)
+        let truncated_slot0 = b"skir\xf7\xe8\x01";
+        assert!(s
+            .from_bytes(truncated_slot0, UnrecognizedValues::Drop)
+            .is_err());
+    }
+}

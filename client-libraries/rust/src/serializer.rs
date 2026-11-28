@@ -137,10 +137,18 @@ impl<T: 'static> Serializer<T> {
         let keep = policy == UnrecognizedValues::Keep;
         if bytes.starts_with(b"skir") {
             let mut rest = &bytes[4..];
-            self.adapter
+            let val = self
+                .adapter
                 .get()
                 .decode(&mut rest, keep)
-                .map_err(DeserializeError::Schema)
+                .map_err(DeserializeError::Schema)?;
+            if !rest.is_empty() {
+                return Err(DeserializeError::Schema(format!(
+                    "trailing bytes after end of value: {} unconsumed byte(s)",
+                    rest.len()
+                )));
+            }
+            Ok(val)
         } else {
             let s =
                 std::str::from_utf8(bytes).map_err(|e| DeserializeError::Schema(e.to_string()))?;

@@ -27,7 +27,14 @@ export class KeyedArrayContext {
   constructor(skirModules: readonly Module[]) {
     const { enumsUsedAsKeys, recordKeyToKeyMap } = this;
     const processType = (type: ResolvedType | undefined): void => {
-      if (type?.kind !== "array" || !type.key) return;
+      if (!type) return;
+      if (type.kind === "optional") {
+        processType(type.other);
+        return;
+      }
+      if (type.kind !== "array") return;
+      processType(type.item);
+      if (!type.key) return;
       const { keyType } = type.key;
       if (!keyTypeIsSupported(keyType)) return;
       const keySpec = type.key.path.map((part) => part.name.text).join(".");

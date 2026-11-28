@@ -55,6 +55,22 @@ struct Items {
   array_with_other_string_key: [Item|other_string];
 }
 
+struct NestedKeyedItem {
+  opt_id: int32;
+  nested_id: int64;
+  enum OnlyInOptionalKeyedEnum {
+    a;
+    b;
+  }
+  key_enum: OnlyInOptionalKeyedEnum;
+}
+
+struct OptionalAndNestedKeyedArrays {
+  optional_keyed: [NestedKeyedItem|opt_id]?;
+  nested_keyed: [[NestedKeyedItem|nested_id]];
+  optional_nested_enum_keyed: [[NestedKeyedItem|key_enum.kind]?]?;
+}
+
 struct JsonValues {
   json_values: [JsonValue];
 }

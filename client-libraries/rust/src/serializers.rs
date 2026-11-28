@@ -184,7 +184,7 @@ pub(super) fn decode_number_body(wire: u8, input: &mut &[u8]) -> Result<i64, Str
         238 | 239 => read_i64(input),
         240 => read_f32(input).map(|f| f.trunc() as i64),
         241 => read_f64(input).map(|f| f.trunc() as i64),
-        _ => Ok(0),
+        _ => Err(format!("invalid number wire tag: {wire}")),
     }
 }
 
@@ -192,6 +192,12 @@ pub(super) fn decode_number_body(wire: u8, input: &mut &[u8]) -> Result<i64, Str
 pub(super) fn decode_number(input: &mut &[u8]) -> Result<i64, String> {
     let wire = read_u8(input)?;
     decode_number_body(wire, input)
+}
+
+/// Reads and decodes a non-negative length or count prefix.
+pub(super) fn decode_length(input: &mut &[u8]) -> Result<usize, String> {
+    let raw = decode_number(input)?;
+    usize::try_from(raw).map_err(|_| format!("invalid negative or overflowing length: {raw}"))
 }
 
 /// Encodes an `i32` using the skir variable-length wire format.
@@ -282,13 +288,7 @@ impl TypeAdapter<bool> for BoolAdapter {
     }
 
     fn decode(&self, input: &mut &[u8], _keep_unrecognized_values: bool) -> Result<bool, String> {
-        match input.first() {
-            Some(&b) => {
-                *input = &input[1..];
-                Ok(b != 0)
-            }
-            None => Err("unexpected end of input".to_string()),
-        }
+        decode_number(input).map(|n| n != 0)
     }
 
     fn type_descriptor(&self) -> TypeDescriptor {
@@ -923,7 +923,10 @@ impl TypeAdapter<String> for StringAdapter {
         if wire == 0 || wire == 242 {
             return Ok(String::new());
         }
-        let n = decode_number(input)? as usize;
+        if wire != 243 {
+            return Err(format!("invalid string wire tag: {wire}"));
+        }
+        let n = decode_length(input)?;
         if input.len() < n {
             return Err("unexpected end of input".to_string());
         }
@@ -1004,7 +1007,10 @@ impl TypeAdapter<Vec<u8>> for BytesAdapter {
         if wire == 0 || wire == 244 {
             return Ok(Vec::new());
         }
-        let n = decode_number(input)? as usize;
+        if wire != 245 {
+            return Err(format!("invalid bytes wire tag: {wire}"));
+        }
+        let n = decode_length(input)?;
         if input.len() < n {
             return Err("unexpected end of input".to_string());
         }
@@ -1095,11 +1101,14 @@ impl<T: 'static> TypeAdapter<Vec<T>> for ArrayAdapter<T> {
         if wire == 0 || wire == 246 {
             return Ok(vec![]);
         }
-        let n = if wire == 250 {
-            decode_number(input)? as usize
-        } else {
-            (wire - 246) as usize
+        let n = match wire {
+            247..=249 => (wire - 246) as usize,
+            250 => decode_length(input)?,
+            _ => return Err(format!("invalid array wire tag: {wire}")),
         };
+        if n > input.len() {
+            return Err("unexpected end of input".to_string());
+        }
         let mut items = Vec::with_capacity(n);
         for _ in 0..n {
             items.push(
@@ -1205,11 +1214,14 @@ impl<S: KeyedVecSpec + 'static> TypeAdapter<KeyedVec<S>> for KeyedArrayAdapter<S
         if wire == 0 || wire == 246 {
             return Ok(KeyedVec::default());
         }
-        let n = if wire == 250 {
-            decode_number(input)? as usize
-        } else {
-            (wire - 246) as usize
+        let n = match wire {
+            247..=249 => (wire - 246) as usize,
+            250 => decode_length(input)?,
+            _ => return Err(format!("invalid keyed array wire tag: {wire}")),
         };
+        if n > input.len() {
+            return Err("unexpected end of input".to_string());
+        }
         let mut items = Vec::with_capacity(n);
         for _ in 0..n {
             items.push(
@@ -1511,7 +1523,7 @@ pub(super) fn skip_value(input: &mut &[u8]) -> Result<(), String> {
         }
         243 | 245 => {
             // String or bytes with length prefix followed by N bytes.
-            let n = decode_number(input)? as usize;
+            let n = decode_length(input)?;
             if input.len() < n {
                 return Err("unexpected end of input in skip_value".to_string());
             }
@@ -1524,7 +1536,10 @@ pub(super) fn skip_value(input: &mut &[u8]) -> Result<(), String> {
             }
         }
         250 => {
-            let n = decode_number(input)? as usize;
+            let n = decode_length(input)?;
+            if n > input.len() {
+                return Err("unexpected end of input in skip_value".to_string());
+            }
             for _ in 0..n {
                 skip_value(input)?;
             }
@@ -3003,5 +3018,258 @@ mod tests {
                 v
             );
         }
+    }
+
+    // ── Wire validation & malformed binary input tests (Bug #2) ──────────────
+
+    #[test]
+    fn from_bytes_rejects_trailing_bytes() {
+        let s = Serializer::int32();
+        // Valid encoding for 42 followed by an extra trailing byte.
+        let bytes = b"skir\x2a\x00";
+        let err = s.from_bytes(bytes, UnrecognizedValues::Drop).unwrap_err();
+        assert!(
+            err.to_string().contains("trailing bytes"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn from_bytes_rejects_trailing_bytes_after_string() {
+        let s = Serializer::string();
+        // wire 242 = empty string, followed by 1 trailing byte
+        let bytes = b"skir\xf2\x01";
+        assert!(s.from_bytes(bytes, UnrecognizedValues::Drop).is_err());
+    }
+
+    #[test]
+    fn from_bytes_rejects_trailing_bytes_after_array() {
+        let s = Serializer::array(Serializer::int32());
+        // wire 246 = empty array, followed by 1 trailing byte
+        let bytes = b"skir\xf6\x01";
+        assert!(s.from_bytes(bytes, UnrecognizedValues::Drop).is_err());
+    }
+
+    #[test]
+    fn bool_decode_handles_multibyte_numbers_and_rejects_non_number_wires() {
+        let s = Serializer::bool();
+        // wire 232 (u16) = 1 -> true, consumes all 3 bytes (no trailing bytes)
+        assert!(s
+            .from_bytes(b"skir\xe8\x01\x00", UnrecognizedValues::Drop)
+            .unwrap());
+        // wire 232 (u16) = 0 -> false
+        assert!(!s
+            .from_bytes(b"skir\xe8\x00\x00", UnrecognizedValues::Drop)
+            .unwrap());
+        // wire 235 (negative i8) = -1 -> true
+        assert!(s
+            .from_bytes(b"skir\xeb\xff", UnrecognizedValues::Drop)
+            .unwrap());
+        // wire 240 (f32) = 1.0 -> true
+        let mut f32_bytes = b"skir\xf0".to_vec();
+        f32_bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+        assert!(s.from_bytes(&f32_bytes, UnrecognizedValues::Drop).unwrap());
+        // wire 242 (empty string) is invalid for bool
+        assert!(s.from_bytes(b"skir\xf2", UnrecognizedValues::Drop).is_err());
+        // wire 255 (None) is invalid for non-optional bool
+        assert!(s.from_bytes(b"skir\xff", UnrecognizedValues::Drop).is_err());
+    }
+
+    #[test]
+    fn number_adapters_reject_invalid_wire_tags() {
+        for tag in [242_u8, 243, 244, 245, 246, 247, 250, 251, 255] {
+            let bytes = [b's', b'k', b'i', b'r', tag];
+            assert!(
+                Serializer::int32()
+                    .from_bytes(&bytes, UnrecognizedValues::Drop)
+                    .is_err(),
+                "int32 should reject wire tag {tag}"
+            );
+            assert!(
+                Serializer::int64()
+                    .from_bytes(&bytes, UnrecognizedValues::Drop)
+                    .is_err(),
+                "int64 should reject wire tag {tag}"
+            );
+            assert!(
+                Serializer::hash64()
+                    .from_bytes(&bytes, UnrecognizedValues::Drop)
+                    .is_err(),
+                "hash64 should reject wire tag {tag}"
+            );
+            assert!(
+                Serializer::float32()
+                    .from_bytes(&bytes, UnrecognizedValues::Drop)
+                    .is_err(),
+                "float32 should reject wire tag {tag}"
+            );
+            assert!(
+                Serializer::float64()
+                    .from_bytes(&bytes, UnrecognizedValues::Drop)
+                    .is_err(),
+                "float64 should reject wire tag {tag}"
+            );
+            assert!(
+                Serializer::timestamp()
+                    .from_bytes(&bytes, UnrecognizedValues::Drop)
+                    .is_err(),
+                "timestamp should reject wire tag {tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn string_decode_rejects_invalid_wire_tags_and_lengths() {
+        let s = Serializer::string();
+        // Valid wire tags: 0 and 242 -> ""
+        assert_eq!(
+            s.from_bytes(b"skir\x00", UnrecognizedValues::Drop).unwrap(),
+            ""
+        );
+        assert_eq!(
+            s.from_bytes(b"skir\xf2", UnrecognizedValues::Drop).unwrap(),
+            ""
+        );
+        // Invalid wire tags (e.g. 1, 244 empty bytes, 246 empty array, 255 null)
+        for tag in [1_u8, 42, 232, 244, 245, 246, 250, 255] {
+            let bytes = [b's', b'k', b'i', b'r', tag, 0, 0];
+            assert!(
+                s.from_bytes(&bytes, UnrecognizedValues::Drop).is_err(),
+                "string should reject wire tag {tag}"
+            );
+        }
+        // Wire 243 with negative length (-1 encoded as 235, 255)
+        assert!(s
+            .from_bytes(b"skir\xf3\xeb\xff", UnrecognizedValues::Drop)
+            .is_err());
+        // Wire 243 with length larger than remaining buffer (length = 10, only 2 bytes left)
+        assert!(s
+            .from_bytes(b"skir\xf3\x0aab", UnrecognizedValues::Drop)
+            .is_err());
+        // Wire 243 with huge u32 length (1_000_000_000) on short buffer
+        let mut huge = b"skir\xf3\xe9".to_vec();
+        huge.extend_from_slice(&1_000_000_000_u32.to_le_bytes());
+        assert!(s.from_bytes(&huge, UnrecognizedValues::Drop).is_err());
+    }
+
+    #[test]
+    fn bytes_decode_rejects_invalid_wire_tags_and_lengths() {
+        let s = Serializer::bytes();
+        // Valid wire tags: 0 and 244 -> empty
+        assert_eq!(
+            s.from_bytes(b"skir\x00", UnrecognizedValues::Drop).unwrap(),
+            Vec::<u8>::new()
+        );
+        assert_eq!(
+            s.from_bytes(b"skir\xf4", UnrecognizedValues::Drop).unwrap(),
+            Vec::<u8>::new()
+        );
+        // Invalid wire tags (e.g. 1, 242 empty string, 243 string, 246 empty array, 255 null)
+        for tag in [1_u8, 42, 232, 242, 243, 246, 250, 255] {
+            let bytes = [b's', b'k', b'i', b'r', tag, 0, 0];
+            assert!(
+                s.from_bytes(&bytes, UnrecognizedValues::Drop).is_err(),
+                "bytes should reject wire tag {tag}"
+            );
+        }
+        // Wire 245 with negative length (-1 encoded as 235, 255)
+        assert!(s
+            .from_bytes(b"skir\xf5\xeb\xff", UnrecognizedValues::Drop)
+            .is_err());
+        // Wire 245 with length larger than remaining buffer
+        assert!(s
+            .from_bytes(b"skir\xf5\x0a\x01\x02", UnrecognizedValues::Drop)
+            .is_err());
+    }
+
+    #[test]
+    fn array_decode_rejects_invalid_wire_tags_and_lengths_without_panicking() {
+        let s = Serializer::array(Serializer::int32());
+        // Valid wire tags: 0 and 246 -> empty
+        assert_eq!(
+            s.from_bytes(b"skir\x00", UnrecognizedValues::Drop).unwrap(),
+            Vec::<i32>::new()
+        );
+        assert_eq!(
+            s.from_bytes(b"skir\xf6", UnrecognizedValues::Drop).unwrap(),
+            Vec::<i32>::new()
+        );
+        // Previously wire < 246 (except 0) panicked with `u8` subtraction underflow (`wire - 246`)!
+        for tag in [1_u8, 2, 100, 231, 232, 242, 244, 245, 251, 254, 255] {
+            let bytes = [b's', b'k', b'i', b'r', tag, 0, 0, 0, 0];
+            assert!(
+                s.from_bytes(&bytes, UnrecognizedValues::Drop).is_err(),
+                "array should reject wire tag {tag}"
+            );
+        }
+        // Wire 250 with negative length (-1 encoded as 235, 255) — previously panicked with capacity overflow
+        assert!(s
+            .from_bytes(b"skir\xfa\xeb\xff", UnrecognizedValues::Drop)
+            .is_err());
+        // Wire 250 with huge length (u32::MAX) on short buffer — previously panicked/aborted with OOM
+        let mut huge = b"skir\xfa\xe9".to_vec();
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(s.from_bytes(&huge, UnrecognizedValues::Drop).is_err());
+        // Wire 249 (3 items) but only 2 items in buffer
+        assert!(s
+            .from_bytes(b"skir\xf9\x01\x02", UnrecognizedValues::Drop)
+            .is_err());
+    }
+
+    #[test]
+    fn keyed_array_decode_rejects_invalid_wire_tags_and_lengths_without_panicking() {
+        let s = Serializer::<KeyedVec<I32Spec>>::keyed_array(Serializer::int32());
+        // Valid wire tags: 0 and 246 -> empty
+        assert!(s
+            .from_bytes(b"skir\x00", UnrecognizedValues::Drop)
+            .unwrap()
+            .is_empty());
+        assert!(s
+            .from_bytes(b"skir\xf6", UnrecognizedValues::Drop)
+            .unwrap()
+            .is_empty());
+        // Previously wire < 246 (except 0) panicked with `u8` subtraction underflow (`wire - 246`)!
+        for tag in [1_u8, 2, 100, 231, 232, 242, 244, 245, 251, 254, 255] {
+            let bytes = [b's', b'k', b'i', b'r', tag, 0, 0, 0, 0];
+            assert!(
+                s.from_bytes(&bytes, UnrecognizedValues::Drop).is_err(),
+                "keyed_array should reject wire tag {tag}"
+            );
+        }
+        // Wire 250 with negative length (-1 encoded as 235, 255)
+        assert!(s
+            .from_bytes(b"skir\xfa\xeb\xff", UnrecognizedValues::Drop)
+            .is_err());
+        // Wire 250 with huge length (u32::MAX) on short buffer
+        let mut huge = b"skir\xfa\xe9".to_vec();
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(s.from_bytes(&huge, UnrecognizedValues::Drop).is_err());
+        // Wire 248 (2 items) but only 1 item in buffer
+        assert!(s
+            .from_bytes(b"skir\xf8\x01", UnrecognizedValues::Drop)
+            .is_err());
+    }
+
+    #[test]
+    fn skip_value_rejects_negative_and_truncated_lengths() {
+        // Wire 243 (string) with negative length (-1 = 235, 255)
+        let mut s1: &[u8] = &[243, 235, 255];
+        assert!(skip_value(&mut s1).is_err());
+
+        // Wire 245 (bytes) with length exceeding remaining bytes
+        let mut s2: &[u8] = &[245, 5, 1, 2];
+        assert!(skip_value(&mut s2).is_err());
+
+        // Wire 250 (array/struct length N) with negative length (-1 = 235, 255)
+        let mut s3: &[u8] = &[250, 235, 255];
+        assert!(skip_value(&mut s3).is_err());
+
+        // Wire 250 (array/struct length N) with huge length on short buffer
+        let mut s4: &[u8] = &[250, 233, 0xff, 0xff, 0xff, 0x7f];
+        assert!(skip_value(&mut s4).is_err());
+
+        // Wire 248 (2 elements) with only 1 element present
+        let mut s5: &[u8] = &[248, 1];
+        assert!(skip_value(&mut s5).is_err());
     }
 }
