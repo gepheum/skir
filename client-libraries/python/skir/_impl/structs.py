@@ -917,8 +917,20 @@ def _make_decode_fn(
         Expr.local("decode_int64", decode_int64),
         "(stream)",
     )
-    builder.append_ln("else:")
+    builder.append_ln("  if array_len < 0:")
+    builder.append_ln(
+        "    raise ",
+        Expr.local("ValueError", ValueError),
+        "(f'Invalid struct slot count: {array_len}')",
+    )
+    builder.append_ln("elif 247 <= wire <= 249:")
     builder.append_ln("  array_len = wire - 246")
+    builder.append_ln("else:")
+    builder.append_ln(
+        "  raise ",
+        Expr.local("ValueError", ValueError),
+        "(f'Invalid struct wire tag: {wire}')",
+    )
     # Create an instance of the simple class. We'll later change its __class__ attr.
     builder.append_ln(
         "ret = ",

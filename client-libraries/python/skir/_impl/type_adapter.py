@@ -22,6 +22,8 @@ class ByteStream:
         return wire
 
     def read(self, length: int) -> bytes:
+        if length < 0 or self.position + length > len(self.buffer):
+            raise ValueError("Truncated binary payload")
         data = self.buffer[self.position : self.position + length]
         self.position += length
         return data

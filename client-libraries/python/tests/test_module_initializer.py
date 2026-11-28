@@ -2308,3 +2308,20 @@ class EnumNameCaseCompatibilityTestCase(unittest.TestCase):
         from_lower = serializer.from_json("blue")
         self.assertEqual(from_upper, from_lower)
         self.assertEqual(from_upper, Color.blue)
+
+    def test_from_bytes_json_fallback_keeps_unrecognized_and_validates_wire_tags(self):
+        module = self._make_module()
+        Color = module["Color"]
+        # JSON fallback with keep_unrecognized_values=True
+        unrec = Color.serializer.from_bytes(b"99", keep_unrecognized_values=True)
+        self.assertEqual(Color.serializer.to_json(unrec), 99)
+        dropped = Color.serializer.from_bytes(b"99", keep_unrecognized_values=False)
+        self.assertEqual(Color.serializer.to_json(dropped), 0)
+        # Binary unrecognized variant with keep_unrecognized_values=False on enum without removed_numbers
+        dropped_bin = Color.serializer.from_bytes(
+            b"skir\x63", keep_unrecognized_values=False
+        )
+        self.assertIs(dropped_bin, Color.UNKNOWN)
+        # Invalid enum wire tag (e.g. 242 = empty string) must raise ValueError
+        with self.assertRaises(ValueError):
+            Color.serializer.from_bytes(b"skir\xf2")

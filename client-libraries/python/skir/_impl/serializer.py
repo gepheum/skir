@@ -79,8 +79,14 @@ class Serializer(Generic[T]):
             stream = ByteStream(
                 bytes, position=4, keep_unrecognized_values=keep_unrecognized_values
             )
-            return self._decode_fn(stream)
-        return self.from_json_code(bytes.decode("utf-8"))
+            result = self._decode_fn(stream)
+            if stream.position != len(bytes):
+                raise ValueError("Extra bytes after deserialization")
+            return result
+        return self.from_json_code(
+            bytes.decode("utf-8"),
+            keep_unrecognized_values=keep_unrecognized_values,
+        )
 
     @cached_property
     def type_descriptor(self) -> reflection.TypeDescriptor:

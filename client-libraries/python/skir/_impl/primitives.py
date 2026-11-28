@@ -428,14 +428,15 @@ class _StringAdapter(AbstractPrimitiveAdapter[str]):
 
     @staticmethod
     def decode(stream: ByteStream) -> str:
-        wire = stream.read(1)[0]
+        wire = stream.read_wire()
         if wire in (0, 242):
             return ""
-        else:
-            # Should be wire 243
+        elif wire == 243:
             length = decode_int64(stream)
             bytes_data = stream.read(length)
             return bytes_data.decode("utf-8", errors="replace")
+        else:
+            raise ValueError(f"Invalid string wire tag: {wire}")
 
     def decode_fn(self) -> Callable[[ByteStream], str]:
         return _StringAdapter.decode
@@ -514,10 +515,11 @@ class _BytesAdapter(AbstractPrimitiveAdapter[bytes]):
         wire = stream.read_wire()
         if wire in (0, 244):
             return b""
-        else:
-            # Should be wire 245
+        elif wire == 245:
             length = decode_int64(stream)
             return stream.read(length)
+        else:
+            raise ValueError(f"Invalid bytes wire tag: {wire}")
 
     def decode_fn(self) -> Callable[[ByteStream], bytes]:
         return _BytesAdapter.decode

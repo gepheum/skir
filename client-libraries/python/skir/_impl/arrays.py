@@ -143,8 +143,12 @@ class _ArrayAdapter(Generic[T], TypeAdapter[tuple[T, ...]]):
             length: int
             if wire == 250:
                 length = decode_int64(stream)
-            else:
+                if length < 0:
+                    raise ValueError(f"Invalid array length: {length}")
+            elif 247 <= wire <= 249:
                 length = wire - 246
+            else:
+                raise ValueError(f"Invalid array wire tag: {wire}")
             return self.listuple_class(decode_item(stream) for _ in range(length))
 
         return decode

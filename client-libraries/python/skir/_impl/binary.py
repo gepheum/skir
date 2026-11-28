@@ -245,20 +245,22 @@ def decode_unused(stream: ByteStream) -> None:
         return
     elif wire_offset <= 9:
         if wire_offset in (0, 4):  # uint16, uint16 - 65536
-            stream.position += 2
+            stream.read(2)
         elif wire_offset in (1, 5, 8):  # uint32, int32, float32
-            stream.position += 4
+            stream.read(4)
         elif wire_offset == 3:  # uint8 - 256
-            stream.position += 1
+            stream.read(1)
         else:  # 2, 6, 7, 9
-            stream.position += 8
+            stream.read(8)
+    elif wire_offset in (10, 12, 14, 23):  # "", b"", [], None
+        return
     elif wire_offset in (11, 13):  # string, bytes
         length = decode_int64(stream)
-        stream.position += length
+        stream.read(length)
+    elif wire_offset == 16:  # array length==2 or enum wrapper number>=5
+        decode_unused(stream)
+        decode_unused(stream)
     elif wire_offset in (15, 19, 20, 21, 22):  # array length==1, enum value kind==1-4
-        decode_unused(stream)
-    elif wire_offset == 16:  # array length==2
-        decode_unused(stream)
         decode_unused(stream)
     elif wire_offset == 17:  # array length==3
         decode_unused(stream)
@@ -266,5 +268,7 @@ def decode_unused(stream: ByteStream) -> None:
         decode_unused(stream)
     elif wire_offset == 18:  # array length==N
         length = decode_int64(stream)
+        if length < 0:
+            raise ValueError(f"Negative array length: {length}")
         for _ in range(length):
             decode_unused(stream)

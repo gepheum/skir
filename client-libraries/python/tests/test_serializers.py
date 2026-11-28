@@ -644,3 +644,35 @@ class BinarySerializationTestCase(unittest.TestCase):
         self.assertEqual(
             timestamp_ser.from_bytes(timestamp_bytes), Timestamp.from_unix_millis(0)
         )
+
+    def test_invalid_binary_wire_tags_and_trailing_bytes(self):
+        int32_ser = primitive_serializer("int32")
+        string_ser = primitive_serializer("string")
+        bytes_ser = primitive_serializer("bytes")
+        array_ser = array_serializer(int32_ser)
+
+        # Extra trailing bytes must raise ValueError
+        with self.assertRaises(ValueError):
+            int32_ser.from_bytes(b"skir\x01\x00")
+
+        # Truncated string / bytes payload must raise ValueError
+        with self.assertRaises(ValueError):
+            string_ser.from_bytes(b"skir\xf3\x05abc")
+        with self.assertRaises(ValueError):
+            bytes_ser.from_bytes(b"skir\xf5\x05abc")
+
+        # Negative string / bytes / array length must raise ValueError
+        with self.assertRaises(ValueError):
+            string_ser.from_bytes(b"skir\xf3\xeb\xff")
+        with self.assertRaises(ValueError):
+            bytes_ser.from_bytes(b"skir\xf5\xeb\xff")
+        with self.assertRaises(ValueError):
+            array_ser.from_bytes(b"skir\xfa\xeb\xff")
+
+        # Invalid wire tags for string, bytes, and array must raise ValueError
+        with self.assertRaises(ValueError):
+            string_ser.from_bytes(b"skir\xff")
+        with self.assertRaises(ValueError):
+            bytes_ser.from_bytes(b"skir\xff")
+        with self.assertRaises(ValueError):
+            array_ser.from_bytes(b"skir\xff")

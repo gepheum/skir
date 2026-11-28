@@ -528,6 +528,9 @@ def _make_from_json_fn(
                 f"      if json in {removed_numbers_tuple} or not keep_unrecognized_values:"
             )
             builder.append_ln("        return ", unknown_constant_local)
+        else:
+            builder.append_ln("      if not keep_unrecognized_values:")
+            builder.append_ln("        return ", unknown_constant_local)
         builder.append_ln("      return ", unrecognized_class_local, "(json, b'\\0')")
 
     def append_number_branches(numbers: Sequence[int], indent: str) -> None:
@@ -566,6 +569,9 @@ def _make_from_json_fn(
                 f"    if number in {removed_numbers_tuple} or not keep_unrecognized_values:"
             )
             builder.append_ln("      return ", unknown_constant_local)
+        else:
+            builder.append_ln("    if not keep_unrecognized_values:")
+            builder.append_ln("      return ", unknown_constant_local)
         builder.append_ln("    return ", unrecognized_class_local, "(json, b'\\0')")
     else:
         builder.append_ln(f"    if number not in {wrapper_variant_numbers}:")
@@ -576,6 +582,9 @@ def _make_from_json_fn(
             builder.append_ln(
                 f"      if number in {removed_numbers_tuple} or not keep_unrecognized_values:"
             )
+            builder.append_ln("        return ", unknown_constant_local)
+        else:
+            builder.append_ln("      if not keep_unrecognized_values:")
             builder.append_ln("        return ", unknown_constant_local)
         builder.append_ln("      return ", unrecognized_class_local, "(json, b'\\0')")
         append_number_branches(wrapper_variant_numbers, "    ")
@@ -670,7 +679,7 @@ def _make_decode_fn(
     builder = BodyBuilder()
     builder.append_ln("start_offset = stream.position")
     builder.append_ln("wire = stream.buffer[start_offset]")
-    builder.append_ln("if wire <= 238:")
+    builder.append_ln("if wire < 242:")
     # A number
     builder.append_ln("  if wire < 232:")
     builder.append_ln("    stream.position += 1")
@@ -696,6 +705,9 @@ def _make_decode_fn(
             f"    if number in {removed_numbers_tuple} or not stream.keep_unrecognized_values:"
         )
         builder.append_ln("      return ", unknown_constant_local)
+    else:
+        builder.append_ln("    if not stream.keep_unrecognized_values:")
+        builder.append_ln("      return ", unknown_constant_local)
     builder.append_ln("    bytes = stream.buffer[start_offset:stream.position]")
     builder.append_ln("    return ", unrecognized_class_local, "(0, bytes)")
     # An array of 2
@@ -704,8 +716,14 @@ def _make_decode_fn(
     builder.append_ln(
         "  number = ", Expr.local("decode_int64", decode_int64), "(stream)"
     )
-    builder.append_ln("else:")
+    builder.append_ln("elif 251 <= wire <= 254:")
     builder.append_ln("  number = wire - 250")
+    builder.append_ln("else:")
+    builder.append_ln(
+        "  raise ",
+        Expr.local("ValueError", ValueError),
+        "(f'Invalid enum wire tag: {wire}')",
+    )
 
     def append_number_branches(numbers: Sequence[int], indent: str) -> None:
         if len(numbers) == 1:
@@ -740,6 +758,9 @@ def _make_decode_fn(
                 f"if number in {removed_numbers_tuple} or not stream.keep_unrecognized_values:"
             )
             builder.append_ln("  return ", unknown_constant_local)
+        else:
+            builder.append_ln("if not stream.keep_unrecognized_values:")
+            builder.append_ln("  return ", unknown_constant_local)
         builder.append_ln("bytes = stream.buffer[start_offset:stream.position]")
         builder.append_ln("return ", unrecognized_class_local, "(0, bytes)")
     else:
@@ -752,6 +773,9 @@ def _make_decode_fn(
             builder.append_ln(
                 f"  if number in {removed_numbers_tuple} or not stream.keep_unrecognized_values:"
             )
+            builder.append_ln("    return ", unknown_constant_local)
+        else:
+            builder.append_ln("  if not stream.keep_unrecognized_values:")
             builder.append_ln("    return ", unknown_constant_local)
         builder.append_ln("  bytes = stream.buffer[start_offset:stream.position]")
         builder.append_ln("  return ", unrecognized_class_local, "(0, bytes)")
