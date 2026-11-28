@@ -8,7 +8,7 @@ Thumbs.db
 *.swp
 *.swo
 *~
-.vscode/settings.json
+.vscode/
 DO_NOT_SUBMIT
 
 # Node / TypeScript

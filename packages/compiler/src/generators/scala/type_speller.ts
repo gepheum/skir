@@ -59,15 +59,13 @@ export class TypeSpeller {
     flavor: TypeFlavor,
     // Only matters if flavor is "maybe-mutable"
     allRecordsFrozen: boolean | undefined,
-    inGeneric?: boolean,
   ): string;
 
   getScalaType(
     type: ResolvedType,
     flavor: TypeFlavor,
     // Only matters if flavor is "maybe-mutable"
-    allRecordsFrozen: boolean | undefined,
-    inGeneric = false,
+    allRecordsFrozen?: boolean,
   ): string {
     switch (type.kind) {
       case "record": {

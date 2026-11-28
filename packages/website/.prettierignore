@@ -2,6 +2,7 @@ out
 .vitepress/cache
 .vitepress/.temp
 .vitepress/dist
+.vscode
 node_modules
 public/llms-full.txt
 *.md
