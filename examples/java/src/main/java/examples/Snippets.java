@@ -111,7 +111,7 @@ public class Snippets {
                 .build());
 
     assert trialStatus.kind() == SubscriptionStatus.Kind.TRIAL_WRAPPER;
-    assert trialStatus.asTrial().startTime() == now;
+    assert trialStatus.asTrial().startTime().equals(now);
 
     // Subscription.FREE.asTrial();
     // ^ Runtime error: asTrial() can only be called on a trial wrapper.
@@ -209,7 +209,7 @@ public class Snippets {
     final User reserializedEvilJohn =
         serializer.fromJsonCode(
             // fromJson/fromJsonCode can deserialize both dense and readable JSON
-            serializer.toJsonCode(john, JsonFlavor.READABLE));
+            serializer.toJsonCode(evilJohn, JsonFlavor.READABLE));
     assert reserializedEvilJohn.equals(evilJohn);
 
     assert serializer.fromBytes(johnBytes).equals(john);
@@ -224,8 +224,8 @@ public class Snippets {
         .toJsonCode(9223372036854775807L)
         .equals("\"9223372036854775807\"");
     assert Serializers.javaHash64()
-        .toJsonCode(9223372036854775807L)
-        .equals("\"9223372036854775807\"");
+        .toJsonCode(Long.parseUnsignedLong("18446744073709551615"))
+        .equals("\"18446744073709551615\"");
     assert Serializers.timestamp()
         .toJsonCode(Instant.ofEpochMilli(1743682787000L))
         .equals("1743682787000");
@@ -290,13 +290,13 @@ public class Snippets {
     final UserRegistry userRegistry =
         UserRegistry.builder().setUsers(List.of(john, jane, evilJohn)).build();
 
-    // find() returns the user with the given key (specified in the .skir file).
+    // findByKey() returns the user with the given key (specified in the .skir file).
     // In this example, the key is the user id.
     // The first lookup runs in O(N) time, and the following lookups run in O(1)
     // time.
-    assert userRegistry.users().findByKey(43) == jane;
+    assert userRegistry.users().findByKey(43).equals(jane);
     // If multiple elements have the same key, the last one is returned.
-    assert userRegistry.users().findByKey(42) == evilJohn;
+    assert userRegistry.users().findByKey(42).equals(evilJohn);
     assert userRegistry.users().findByKey(100) == null;
 
     // =========================================================================

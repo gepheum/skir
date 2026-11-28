@@ -1042,6 +1042,11 @@ class JavaSourceFileGenerator {
           "never-null",
           it + "_",
         );
+        if (otherExpr === it) {
+          return nullability === "can-be-null"
+            ? `java.util.Objects.requireNonNull(${inputExpr})`
+            : inputExpr;
+        }
         return `${inputExpr}.map(\n(${it}) -> ${otherExpr}\n)`;
       }
       case "record": {

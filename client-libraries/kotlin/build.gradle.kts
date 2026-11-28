@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "build.skir"
-version = "1.1.0"
+version = "1.1.1"
 
 kotlin {
     jvmToolchain(17)
@@ -77,7 +77,7 @@ mavenPublishing {
     coordinates(
         groupId = "build.skir",
         artifactId = "skir-client",
-        version = "1.1.0",
+        version = "1.1.1",
     )
 
     // Configure POM metadata for the published artifact
