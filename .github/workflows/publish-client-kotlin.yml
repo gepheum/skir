@@ -19,15 +19,29 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
-          if [ -z "$SIGNING_KEY" ]; then
-            echo "Error: SIGNING_KEY secret is empty or not exposed to this workflow" >&2
-            exit 1
-          fi
-          if printf '%s\n' "$SIGNING_KEY" | grep -q "BEGIN PGP"; then
-            printf '%s\n' "$SIGNING_KEY" | gpg --dearmor > "${HOME}/secring.gpg"
-          else
-            printf '%s' "$SIGNING_KEY" | base64 --decode > "${HOME}/secring.gpg"
-          fi
+          python3 -c '
+          import os, base64, re, pathlib
+          raw = os.environ.get("SIGNING_KEY", "").strip()
+          if not raw:
+              raise SystemExit("Error: SIGNING_KEY secret is empty")
+          # Strip PGP armor header/footer lines, comment/version headers, and =XXXX CRC24 checksum line
+          lines = [
+              l.strip() for l in raw.splitlines()
+              if l.strip()
+              and not l.strip().startswith("-----")
+              and ":" not in l
+              and not re.match(r"^=[A-Za-z0-9+/]{4}$", l.strip())
+          ]
+          b64 = re.sub(r"=[A-Za-z0-9+/]{4}$", "", "".join(lines))
+          b64 = re.sub(r"[^A-Za-z0-9+/=]", "", b64)
+          # Fix base64 padding if needed
+          if len(b64) % 4:
+              b64 += "=" * (4 - len(b64) % 4)
+          data = base64.b64decode(b64)
+          out = pathlib.Path.home() / "secring.gpg"
+          out.write_bytes(data)
+          print(f"Wrote {len(data)} bytes to {out}")
+          '
       - uses: gradle/actions/setup-gradle@v3
       - name: Add Gradle Properties
         env:
