@@ -416,7 +416,7 @@ class CsharpSourceFileGenerator {
     const kindTypeName = name === "KindType" ? "KindType_" : "KindType";
     const kindMemberName = name === "Kind" ? "Kind_" : "Kind";
 
-    const reservedKindNames = new Set<string>(["Unknown"]);
+    const reservedKindNames = new Set<string>();
     for (const v of variants) {
       if (v.type) {
         reservedKindNames.add(
@@ -432,14 +432,11 @@ class CsharpSourceFileGenerator {
       if (!v.type && reservedKindNames.has(kindName)) {
         kindName = `${kindName}_`;
       }
-      const visitorMethodName =
-        !v.type && upperCamel === "Unknown" ? "OnUnknown_" : `On${upperCamel}`;
       return {
         variant: v,
         memberName: toVariantTypeName(v),
         prefixedName: upperCamel,
         kindName,
-        visitorMethodName,
       };
     });
 
@@ -527,12 +524,12 @@ class CsharpSourceFileGenerator {
     this.lines.push(" public interface IVisitor<R>");
     this.lines.push(" {");
     this.lines.push("  R OnUnknown();");
-    for (const { variant, visitorMethodName } of variantInfos) {
+    for (const { variant, prefixedName } of variantInfos) {
       if (variant.type) {
         const payloadType = this.typeSpeller.getCsharpType(variant.type);
-        this.lines.push(`  R ${visitorMethodName}(${payloadType} value);`);
+        this.lines.push(`  R On${prefixedName}(${payloadType} value);`);
       } else {
-        this.lines.push(`  R ${visitorMethodName}();`);
+        this.lines.push(`  R On${prefixedName}();`);
       }
     }
     this.lines.push(" }");
@@ -543,19 +540,17 @@ class CsharpSourceFileGenerator {
     this.lines.push(`  return ${kindMemberName} switch`);
     this.lines.push("  {");
     this.lines.push(`   ${kindTypeName}.Unknown => visitor.OnUnknown(),`);
-    variantInfos.forEach(
-      ({ variant, prefixedName, kindName, visitorMethodName }) => {
-        if (variant.type) {
-          this.lines.push(
-            `   ${kindTypeName}.${kindName} => visitor.${visitorMethodName}(As${prefixedName}()),`,
-          );
-        } else {
-          this.lines.push(
-            `   ${kindTypeName}.${kindName} => visitor.${visitorMethodName}(),`,
-          );
-        }
-      },
-    );
+    variantInfos.forEach(({ variant, prefixedName, kindName }) => {
+      if (variant.type) {
+        this.lines.push(
+          `   ${kindTypeName}.${kindName} => visitor.On${prefixedName}(As${prefixedName}()),`,
+        );
+      } else {
+        this.lines.push(
+          `   ${kindTypeName}.${kindName} => visitor.On${prefixedName}(),`,
+        );
+      }
+    });
     this.lines.push(
       `   _ => throw new global::System.InvalidOperationException("kind=" + ${kindMemberName}.ToString())`,
     );

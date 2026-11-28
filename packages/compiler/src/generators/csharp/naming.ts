@@ -97,7 +97,6 @@ export const GENERATED_MEMBER_NAMES = new Set<string>([
 
 // Members synthesized inside generated enum record bodies.
 const ENUM_RESERVED_MEMBER_NAMES = new Set<string>([
-  "Unknown",
   "Kind",
   "Kind_",
   "KindType",
