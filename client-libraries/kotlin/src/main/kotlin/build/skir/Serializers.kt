@@ -120,14 +120,13 @@ object Serializers {
 private abstract class PrimitiveSerializer<T> : SerializerImpl<T>() {
     abstract val typeName: String
 
-    override val typeSignature: JsonElement
-        get() =
-            JsonObject(
-                mapOf(
-                    "kind" to JsonPrimitive("primitive"),
-                    "value" to JsonPrimitive(typeName),
-                ),
-            )
+    override val typeSignature: JsonElement get() =
+        JsonObject(
+            mapOf(
+                "kind" to JsonPrimitive("primitive"),
+                "value" to JsonPrimitive(typeName),
+            ),
+        )
 }
 
 private object BoolSerializer : build.skir.PrimitiveSerializer<Boolean>() {
@@ -311,7 +310,6 @@ private object Hash64Serializer : build.skir.PrimitiveSerializer<ULong>() {
             input < 232UL -> {
                 buffer.writeByte(input.toInt())
             }
-
             input < 4294967296UL -> {
                 if (input < 65536UL) {
                     buffer.writeByte(232)
@@ -321,7 +319,6 @@ private object Hash64Serializer : build.skir.PrimitiveSerializer<ULong>() {
                     buffer.writeIntLe(input.toInt())
                 }
             }
-
             else -> {
                 buffer.writeByte(234)
                 buffer.writeLongLe(input.toLong())
@@ -623,7 +620,6 @@ private object StringSerializer : build.skir.PrimitiveSerializer<String>() {
                         out.append("\" +${eolIndent}${INDENT_UNIT}\"")
                     }
                 }
-
                 '\r' -> out.append("\\r")
                 '\t' -> out.append("\\t")
                 '\b' -> out.append("\\b")
