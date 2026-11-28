@@ -3,7 +3,6 @@ import gleam/bytes_tree.{type BytesTree}
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
-import gleam/float
 import gleam/int
 import gleam/json
 import gleam/list
@@ -558,30 +557,7 @@ fn struct_decode_json(
 
 // Converts a dynamic.Dynamic value (parsed from JSON) back to a JSON string.
 fn dynamic_to_json_string(d: dynamic.Dynamic) -> String {
-  case decode.run(d, decode.int) {
-    Ok(n) -> int.to_string(n)
-    _ ->
-      case decode.run(d, decode.bool) {
-        Ok(True) -> "true"
-        Ok(False) -> "false"
-        _ ->
-          case decode.run(d, decode.float) {
-            Ok(f) -> float.to_string(f)
-            _ ->
-              case decode.run(d, decode.string) {
-                Ok(s) -> json.to_string(json.string(s))
-                _ ->
-                  case decode.run(d, decode.list(decode.dynamic)) {
-                    Ok(lst) ->
-                      "["
-                      <> string.join(list.map(lst, dynamic_to_json_string), ",")
-                      <> "]"
-                    _ -> "null"
-                  }
-              }
-          }
-      }
-  }
+  json.to_string(dynamic_to_json(d))
 }
 
 fn dynamic_to_json(d: dynamic.Dynamic) -> json.Json {

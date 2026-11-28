@@ -2,6 +2,9 @@ import gleam/dict
 import gleam/option.{None, Some}
 import gleeunit/should
 import skir_client
+import skir_client/method
+import skir_client/recursive
+import skir_client/service
 import skir_client/timestamp
 import skir_client/type_descriptor
 import skirout/enums
@@ -1527,6 +1530,106 @@ pub fn float_nan_from_bytes_is_zero_test() {
   >>)
   |> should.be_ok
   |> should.equal(0.0)
+}
+
+pub fn unrecognized_json_object_preserved_in_struct_and_enum_test() {
+  // Bug 5: JSON object inside unrecognized struct field / enum variant payload
+  let pt_ser = structs.point_serializer()
+  let decoded_pt =
+    skir_client.from_json_code_with_options(
+      pt_ser,
+      "[1,2,{\"nested\":42}]",
+      keep_unrecognized_values: True,
+    )
+    |> should.be_ok
+  skir_client.to_dense_json_code(pt_ser, decoded_pt)
+  |> should.equal("[1,2,{\"nested\":42}]")
+
+  let enum_ser = enums.weekday_serializer()
+  let decoded_enum =
+    skir_client.from_json_code_with_options(
+      enum_ser,
+      "[99,{\"nested\":42}]",
+      keep_unrecognized_values: True,
+    )
+    |> should.be_ok
+  skir_client.to_dense_json_code(enum_ser, decoded_enum)
+  |> should.equal("[99,{\"nested\":42}]")
+}
+
+pub fn recursive_struct_normalizes_default_on_decode_test() {
+  // Bug 6: recursive_adapter normalizes default values to recursive.Default
+  let ser = structs.rec_a_serializer()
+  let val = structs.rec_a_new(a: recursive.Default, b: recursive.Default)
+  skir_client.to_dense_json_code(ser, val)
+  |> skir_client.from_json_code(ser, _)
+  |> should.be_ok
+  |> should.equal(val)
+
+  skir_client.to_bytes(ser, val)
+  |> skir_client.from_bytes(ser, _)
+  |> should.be_ok
+  |> should.equal(val)
+}
+
+pub fn service_invokes_error_logger_on_error_test() {
+  // Bug 7: service.error_logger is invoked on ServiceError and UnknownError
+  let test_method =
+    method.Method(
+      name: "FailMethod",
+      number: 123,
+      request_serializer: skir_client.int32_serializer(),
+      response_serializer: skir_client.int32_serializer(),
+      doc: "",
+    )
+  let svc =
+    service.new(empty_message: "")
+    |> service.add_method(test_method, fn(req, meta, _state) {
+      case req {
+        1 -> #(
+          Error(service.ServiceError(
+            status: service.E404xNotFound,
+            message: "not found",
+          )),
+          meta,
+          "logged_404",
+        )
+        _ -> #(Error(service.UnknownError(message: "boom")), meta, "logged_500")
+      }
+    })
+    |> service.set_error_logger(fn(info) {
+      info.method_name |> should.equal("FailMethod")
+    })
+
+  let #(resp_404, msg_404) =
+    service.handle_request(svc, "FailMethod:123::1", Nil, Nil)
+  resp_404.status_code |> should.equal(404)
+  msg_404 |> should.equal("logged_404")
+
+  let #(resp_500, msg_500) =
+    service.handle_request(svc, "FailMethod:123::2", Nil, Nil)
+  resp_500.status_code |> should.equal(500)
+  msg_500 |> should.equal("logged_500")
+}
+
+pub fn timestamp_clamping_and_negative_year_formatting_test() {
+  // Bug 8: timestamp clamping to [-8_640_000_000_000_000, 8_640_000_000_000_000]
+  // and negative year formatting
+  let ser = skir_client.timestamp_serializer()
+  let over_max = timestamp.Timestamp(unix_millis: 9_000_000_000_000_000)
+  skir_client.to_dense_json_code(ser, over_max)
+  |> should.equal("8640000000000000")
+
+  let under_min = timestamp.Timestamp(unix_millis: -9_000_000_000_000_000)
+  skir_client.to_dense_json_code(ser, under_min)
+  |> should.equal("-8640000000000000")
+
+  // Year -1: -62_167_219_200_001 ms = -0001-12-31T23:59:59.999Z
+  let neg_year = timestamp.Timestamp(unix_millis: -62_167_219_200_001)
+  skir_client.to_readable_json_code(ser, neg_year)
+  |> should.equal(
+    "{\n  \"unix_millis\": -62167219200001,\n  \"formatted\": \"-0001-12-31T23:59:59.999Z\"\n}",
+  )
 }
 
 // =============================================================================

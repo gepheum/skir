@@ -854,9 +854,67 @@ pub fn bytes_serializer() -> serializer_.Serializer(BitArray) {
 // Timestamp helpers
 // ---------------------------------------------------------------------------
 
+const min_timestamp_millis: Int = -8_640_000_000_000_000
+
+const max_timestamp_millis: Int = 8_640_000_000_000_000
+
+fn clamp_timestamp_millis(ms: Int) -> Int {
+  int.clamp(ms, min: min_timestamp_millis, max: max_timestamp_millis)
+}
+
+fn format_timestamp_rfc3339(v: skir_timestamp.Timestamp) -> String {
+  let clamped = skir_timestamp.Timestamp(unix_millis: clamp_timestamp_millis(v.unix_millis))
+  let iso =
+    gleam_timestamp.to_rfc3339(
+      skir_timestamp.to_gleam_timestamp(clamped),
+      calendar.utc_offset,
+    )
+  // Fix gleam_time's negative-year formatting (e.g. "00-1-12-31..." or "-099-...")
+  case string.split_once(iso, "-") {
+    Ok(#(prefix, rest)) ->
+      case string.split_once(rest, "-") {
+        Ok(#(neg_year_candidate, after_second_dash)) ->
+          case
+            is_all_zeros(prefix)
+            && string.length(prefix) > 0
+            && is_digit_string(neg_year_candidate)
+          {
+            True ->
+              "-"
+              <> string.pad_start(neg_year_candidate, to: 4, with: "0")
+              <> "-"
+              <> after_second_dash
+            False ->
+              case prefix == "" && is_digit_string(neg_year_candidate) {
+                True ->
+                  "-"
+                  <> string.pad_start(neg_year_candidate, to: 4, with: "0")
+                  <> "-"
+                  <> after_second_dash
+                False -> iso
+              }
+          }
+        Error(_) -> iso
+      }
+    Error(_) -> iso
+  }
+}
+
+fn is_all_zeros(s: String) -> Bool {
+  string.to_graphemes(s) |> list.all(fn(c) { c == "0" })
+}
+
+fn is_digit_string(s: String) -> Bool {
+  case int.parse(s) {
+    Ok(n) -> n >= 0
+    Error(_) -> False
+  }
+}
+
 // Encodes unix milliseconds. Values in i32 range reuse i32 encoding;
 // others use wire 239 (decoded identically to wire 238, 64-bit signed LE).
 fn encode_timestamp(ms: Int) -> BitArray {
+  let ms = clamp_timestamp_millis(ms)
   case ms >= -2_147_483_648 && ms <= 2_147_483_647 {
     True -> encode_i32(ms)
     False -> {
@@ -877,18 +935,17 @@ fn timestamp_adapter() -> type_adapter.TypeAdapter(skir_timestamp.Timestamp) {
         }
     }
   }
+  let make_clamped = fn(ms) {
+    skir_timestamp.Timestamp(unix_millis: clamp_timestamp_millis(ms))
+  }
   type_adapter.TypeAdapter(
     is_default: fn(v: skir_timestamp.Timestamp) { v.unix_millis == 0 },
     to_json: fn(v: skir_timestamp.Timestamp, readable) {
-      let ms = v.unix_millis
+      let ms = clamp_timestamp_millis(v.unix_millis)
       case readable {
         type_adapter.Dense -> json.int(ms)
         type_adapter.Readable -> {
-          let iso =
-            gleam_timestamp.to_rfc3339(
-              skir_timestamp.to_gleam_timestamp(v),
-              calendar.utc_offset,
-            )
+          let iso = format_timestamp_rfc3339(v)
           json.object([
             #("unix_millis", json.int(ms)),
             #("formatted", json.string(iso)),
@@ -897,12 +954,8 @@ fn timestamp_adapter() -> type_adapter.TypeAdapter(skir_timestamp.Timestamp) {
       }
     },
     to_readable_json_code: fn(v: skir_timestamp.Timestamp, eol_indent) {
-      let ms = v.unix_millis
-      let iso =
-        gleam_timestamp.to_rfc3339(
-          skir_timestamp.to_gleam_timestamp(v),
-          calendar.utc_offset,
-        )
+      let ms = clamp_timestamp_millis(v.unix_millis)
+      let iso = format_timestamp_rfc3339(v)
       json_utils.readable_json_object(
         [
           #("unix_millis", json.to_string_tree(json.int(ms))),
@@ -914,24 +967,18 @@ fn timestamp_adapter() -> type_adapter.TypeAdapter(skir_timestamp.Timestamp) {
     decode_json: fn(_) {
       decode.one_of(
         decode.int
-          |> decode.map(fn(ms) { skir_timestamp.Timestamp(unix_millis: ms) }),
+          |> decode.map(make_clamped),
         [
           decode.float
-            |> decode.map(fn(f) {
-              skir_timestamp.Timestamp(unix_millis: float.round(f))
-            }),
+            |> decode.map(fn(f) { make_clamped(float.round(f)) }),
           {
             use unix_millis <- decode.field("unix_millis", decode.int)
-            decode.success(skir_timestamp.Timestamp(unix_millis: unix_millis))
+            decode.success(make_clamped(unix_millis))
           },
           decode.string
-            |> decode.map(fn(s) {
-              skir_timestamp.Timestamp(unix_millis: parse_millis_string(s))
-            }),
+            |> decode.map(fn(s) { make_clamped(parse_millis_string(s)) }),
           decode.optional(decode.int)
-            |> decode.map(fn(opt) {
-              skir_timestamp.Timestamp(unix_millis: option.unwrap(opt, 0))
-            }),
+            |> decode.map(fn(opt) { make_clamped(option.unwrap(opt, 0)) }),
         ],
       )
     },
@@ -940,8 +987,7 @@ fn timestamp_adapter() -> type_adapter.TypeAdapter(skir_timestamp.Timestamp) {
     },
     decode: fn(bits, _) {
       case decode_number(bits) {
-        Ok(#(ms, rest)) ->
-          Ok(#(skir_timestamp.Timestamp(unix_millis: ms), rest))
+        Ok(#(ms, rest)) -> Ok(#(make_clamped(ms), rest))
         Error(e) -> Error(e)
       }
     },
@@ -1021,6 +1067,12 @@ fn recursive_adapter(
   item_serializer: serializer_.Serializer(a),
 ) -> type_adapter.TypeAdapter(recursive.Recursive(a)) {
   let item = item_serializer.internal_adapter
+  let wrap_normalized = fn(x) {
+    case item.is_default(x) {
+      True -> recursive.Default
+      False -> recursive.Some(x)
+    }
+  }
   type_adapter.TypeAdapter(
     is_default: fn(v) {
       case v {
@@ -1045,7 +1097,7 @@ fn recursive_adapter(
       }
     },
     decode_json: fn(keep) {
-      item.decode_json(keep) |> decode.map(recursive.Some)
+      item.decode_json(keep) |> decode.map(wrap_normalized)
     },
     encode: fn(v, acc) {
       case v {
@@ -1058,7 +1110,7 @@ fn recursive_adapter(
     },
     decode: fn(bits, keep) {
       case item.decode(bits, keep) {
-        Ok(#(x, remaining)) -> Ok(#(recursive.Some(x), remaining))
+        Ok(#(x, remaining)) -> Ok(#(wrap_normalized(x), remaining))
         Error(e) -> Error(e)
       }
     },

@@ -435,7 +435,7 @@ fn invoke_entry(
   req_meta req_meta: req_meta,
   state state: state,
 ) -> #(RawResponse, message) {
-  let #(result, _new_req_meta, new_state) =
+  let #(result, new_req_meta, new_state) =
     entry.invoke(
       request_dynamic,
       service.keep_unrecognized,
@@ -450,29 +450,41 @@ fn invoke_entry(
         content_type: "application/json",
         data: response_json,
       )
-    Error(ServiceError(status: status, message: msg)) ->
+    Error(ServiceError(status: status, message: msg) as err) -> {
+      let info =
+        ErrorInfo(
+          error: err,
+          message: msg,
+          method_name: entry.name,
+          req_meta: new_req_meta,
+          state: state,
+        )
+      service.error_logger(info)
       RawResponse(
         status_code: error_status_to_http_code(status),
         content_type: "text/plain",
         data: msg,
       )
-    Error(UnknownError(message: msg)) ->
+    }
+    Error(UnknownError(message: msg) as err) -> {
+      let info =
+        ErrorInfo(
+          error: err,
+          message: msg,
+          method_name: entry.name,
+          req_meta: new_req_meta,
+          state: state,
+        )
+      service.error_logger(info)
       RawResponse(
         status_code: 500,
         content_type: "text/plain",
-        data: case
-          service.can_send_unknown_error_message(ErrorInfo(
-            error: UnknownError(message: msg),
-            message: msg,
-            method_name: entry.name,
-            req_meta: req_meta,
-            state: state,
-          ))
-        {
+        data: case service.can_send_unknown_error_message(info) {
           True -> "server error: " <> msg
           False -> "server error"
         },
       )
+    }
   }
   #(raw, new_state)
 }
