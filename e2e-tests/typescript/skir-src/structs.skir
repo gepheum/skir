@@ -104,6 +104,10 @@ struct NameCollision {
     mutable: Mutable;
   }
 
+  struct Mutable {
+    x: int32;
+  }
+
   serializer: bool;
 }
 

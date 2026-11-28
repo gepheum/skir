@@ -370,10 +370,10 @@ describe("record serializers", () => {
     assert.deepEqual(serializer.toBytes(binaryValue).toBuffer(), bytes);
   });
 
-  it("rejects unknown readable fields when asked to keep them", () => {
-    assert.throws(
-      () => emptyStruct.fromJson({ future: 9 }, keep),
-      /unrecognized/i,
+  it("ignores unknown readable fields even when asked to keep unrecognized values", () => {
+    assert.deepEqual(
+      emptyStruct.toJson(emptyStruct.fromJson({ future: 9 }, keep)),
+      [],
     );
     assert.deepEqual(
       emptyStruct.toJson(emptyStruct.fromJson({ future: 9 })),

@@ -276,10 +276,6 @@ extension Internal {
           out.append(String(decoding: u.value, as: UTF8.self))
           return
         }
-        if u.format == .bytes, numberToEntry[u.number] != nil {
-          out.append(String(u.number))
-          return
-        }
       }
       out.append("0")
     }

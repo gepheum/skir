@@ -27,6 +27,7 @@ interface StructSpec {
   ctor: { new (privateKey: symbol): unknown };
   initFn: (target: unknown, initializer: unknown) => void;
   name: string;
+  className?: string;
   parentCtor?: { new (): unknown };
   doc?: string;
   fields: readonly StructFieldSpec[];
@@ -61,6 +62,7 @@ interface EnumSpec<Enum = unknown> {
   };
   createValueFn?: (initializer: unknown) => unknown;
   name: string;
+  className?: string;
   parentCtor?: { new (): unknown };
   doc?: string;
   variants: EnumVariantSpec[];
@@ -167,7 +169,9 @@ export function _initModuleClasses(
     // If the record is nested, expose the record class as a static property of
     // the parent class.
     if (record.parentCtor) {
-      (record.parentCtor as unknown as AnyRecord)[record.name] = record.ctor;
+      (record.parentCtor as unknown as AnyRecord)[
+        record.className ?? record.name
+      ] = record.ctor;
     }
   }
 

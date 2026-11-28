@@ -67,4 +67,17 @@ describe("RPC module integration", () => {
     assert.equal(unexpected.statusCode, 500);
     assert.equal(unexpected.data, "server error");
   });
+
+  it("includes numeric method number in list response", async () => {
+    const service = new skir.Service<undefined>();
+    service.addMethod(echo, async (input): Promise<string> => input);
+    const listResp = await service.handleRequest("list", undefined);
+    assert.equal(listResp.statusCode, 200);
+    const parsed = JSON.parse(listResp.data) as {
+      methods: Array<{ method: string; number: number }>;
+    };
+    assert.equal(parsed.methods.length, 1);
+    assert.equal(parsed.methods[0]?.method, "Echo");
+    assert.equal(parsed.methods[0]?.number, 7);
+  });
 });

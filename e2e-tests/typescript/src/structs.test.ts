@@ -14,6 +14,8 @@ import {
   FullName,
   Item,
   Items,
+  Name,
+  NameCollision,
   Point,
   Triangle,
 } from "../skirout/structs.js";
@@ -553,6 +555,53 @@ describe("struct with indexed arrays", () => {
           {},
         ],
       });
+    });
+
+    it("escaped nested classes and deep qualifiedName work at runtime", () => {
+      // Bug 2.1: Escaped nested classes (Name.Name_.Name__, NameCollision.Foo.Foo_.Foo__,
+      // NameCollision.Enum.Mutable.Mutable_) must exist on the parent class under their escaped names,
+      // and must not overwrite parent.Mutable!
+      const n2 = Name.Name2.create({ name1: Name.Name1.DEFAULT });
+      const deepName = Name.Name_.Name__.create({ name2: n2 });
+      expect(deepName.name2).toBe(n2);
+
+      const topFoo = NameCollision.Foo.DEFAULT;
+      const deepFoo = NameCollision.Foo.Foo_.Foo__.create({
+        x: 42,
+        topLevelFoo: topFoo,
+      });
+      expect(deepFoo.x).toBe(42);
+
+      // NameCollision has a nested struct named Mutable (escaped as Mutable_),
+      // which must not overwrite NameCollision.Mutable (the mutable builder class)!
+      const nestedMutable = NameCollision.Mutable_.create({ x: 99 });
+      expect(nestedMutable.x).toBe(99);
+      const mutableBuilder = new NameCollision.Mutable();
+      mutableBuilder.serializer = true;
+      const frozenNameCollision = mutableBuilder.toFrozen();
+      expect(frozenNameCollision.serializer).toBe(true);
+
+      // Bug 2.3: Deeply nested records (>= 3 levels) must have full qualifiedName
+      expect(Name.Name_.Name__.serializer.typeDescriptor.qualifiedName).toBe(
+        "Name.Name.Name",
+      );
+      expect(
+        NameCollision.Foo.Foo_.Foo__.serializer.typeDescriptor.qualifiedName,
+      ).toBe("NameCollision.Foo.Foo.Foo");
+      const nameDescriptorJson =
+        Name.Name_.Name__.serializer.typeDescriptor.asJson() as {
+          records: Array<{ id: string }>;
+        };
+      const recordIds = nameDescriptorJson.records.map((r) => r.id);
+      expect(recordIds.includes("structs.skir:Name.Name.Name")).toBe(true);
+
+      // Bug 2.4: Readable JSON with unrecognized fields must be ignored even with "keep-unrecognized-values"
+      const point = Point.serializer.fromJson(
+        { x: 5, y: 6, unknownFieldFromFuture: 999 },
+        "keep-unrecognized-values",
+      );
+      expect(point.x).toBe(5);
+      expect(point.y).toBe(6);
     });
   });
 });

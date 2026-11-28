@@ -626,6 +626,8 @@ class TsModuleCodeGenerator {
       ctor: new JavascriptIdentifier(className.value),
       initFn: new JavascriptIdentifier(`init${className.value}`),
       name: className.recordName,
+      className:
+        className.name !== className.recordName ? className.name : undefined,
       parentCtor: parentClassValue
         ? new JavascriptIdentifier(parentClassValue)
         : undefined,
@@ -674,6 +676,8 @@ class TsModuleCodeGenerator {
         ? undefined
         : new JavascriptIdentifier(`createValueOf${className.value}`),
       name: className.recordName,
+      className:
+        className.name !== className.recordName ? className.name : undefined,
       parentCtor: parentClassValue
         ? new JavascriptIdentifier(parentClassValue)
         : undefined,

@@ -558,7 +558,7 @@ export class Service<
       const json = {
         methods: Object.values(this.methodImpls).map((methodImpl) => ({
           method: methodImpl.method.name,
-          number: methodImpl.method.name,
+          number: methodImpl.method.number,
           request: methodImpl.method.requestSerializer.typeDescriptor.asJson(),
           response:
             methodImpl.method.responseSerializer.typeDescriptor.asJson(),

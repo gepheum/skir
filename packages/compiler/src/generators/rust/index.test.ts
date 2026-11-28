@@ -1,5 +1,5 @@
 import { expect } from "buckwheat";
-import { describe, it } from "node:test";
+import { describe, it } from "mocha";
 import { ModuleSet } from "../../module_set.js";
 import { GENERATOR } from "./index.js";
 

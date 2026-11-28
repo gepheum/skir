@@ -69,7 +69,7 @@ abstract class AbstractRecordSerializer<T, F> extends AbstractSerializer<T> {
 
   get qualifiedName(): string {
     const { name, parentType } = this;
-    return parentType ? `${parentType.name}.${name}` : name;
+    return parentType ? `${parentType.qualifiedName}.${name}` : name;
   }
 
   abstract registerFieldsOrVariants(fieldsOrVariants: readonly F[]): void;
@@ -286,10 +286,6 @@ export class StructSerializerImpl<T = unknown>
           initializer[field.property] = field.serializer.fromJson(
             json[name]!,
             keep,
-          );
-        } else if (keep) {
-          throw new Error(
-            `Cannot keep unrecognized readable struct field: ${name}`,
           );
         }
       }

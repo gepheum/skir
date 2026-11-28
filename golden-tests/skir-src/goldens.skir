@@ -1299,6 +1299,10 @@ const UNIT_TESTS: [UnitTest] = [
             kind: "literal",
             value: "0",
           },
+          {
+            kind: "literal",
+            value: "{\"unknown_field\": 42}",
+          },
         ],
         alternative_bytes: [
           {
@@ -2683,6 +2687,28 @@ const UNIT_TESTS: [UnitTest] = [
         expected: {
           kind: "literal",
           value: "[4,[1,1,1]]",
+        },
+      },
+    },
+  },
+  {
+    test_number: 1104,
+    assertion: {
+      kind: "string_equal",
+      value: {
+        actual: {
+          kind: "to_dense_json",
+          value: {
+            kind: "point_from_json_keep_unrecognized",
+            value: {
+              kind: "literal",
+              value: "{\"x\": 10, \"y\": 20, \"unknown_field\": 42, \"color\": {\"r\": 255, \"g\": 128, \"extra\": \"ignored\"}}",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "[0,10,0,0,20,0,[255,128]]",
         },
       },
     },

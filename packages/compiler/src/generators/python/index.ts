@@ -538,7 +538,7 @@ class PythonModuleCodeGenerator {
   }
 
   private writeInitModuleCall(): void {
-    const { inModule, typeSpeller } = this;
+    const { inModule } = this;
     this.pushLine();
     this.pushLine();
     this.pushLine("_module_initializer.init_module(");
