@@ -9,8 +9,11 @@ In your `skir.yml` file, add the following snippet under `generators`:
 ```yaml
 - mod: skir-moonbit-gen
   outDir: ./skirout
-  config: {}
+  config:
+    moonModuleName: "my-org/my-project"
 ```
+
+The `moonModuleName` config option must match the module name declared in your `moon.mod` file.
 
 The generated MoonBit code has a runtime dependency on `gepheum/skir-client`. Add it with:
 

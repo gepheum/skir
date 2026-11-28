@@ -1,4 +1,4 @@
-name = "skir/e2e-tests"
+name = "gepheum/skir-moonbit-example"
 
 version = "0.1.0"
 

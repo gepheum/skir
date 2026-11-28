@@ -1,0 +1,93 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "gepheum/skir-client-async"
+
+import {
+  "gepheum/skir-client",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn get_percent_decoded_query_from_url(String) -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum HttpErrorCode {
+  Code_400_BadRequest
+  Code_401_Unauthorized
+  Code_402_PaymentRequired
+  Code_403_Forbidden
+  Code_404_NotFound
+  Code_405_MethodNotAllowed
+  Code_406_NotAcceptable
+  Code_407_ProxyAuthenticationRequired
+  Code_408_RequestTimeout
+  Code_409_Conflict
+  Code_410_Gone
+  Code_411_LengthRequired
+  Code_412_PreconditionFailed
+  Code_413_ContentTooLarge
+  Code_414_UriTooLong
+  Code_415_UnsupportedMediaType
+  Code_416_RangeNotSatisfiable
+  Code_417_ExpectationFailed
+  Code_418_ImATeapot
+  Code_421_MisdirectedRequest
+  Code_422_UnprocessableContent
+  Code_423_Locked
+  Code_424_FailedDependency
+  Code_425_TooEarly
+  Code_426_UpgradeRequired
+  Code_428_PreconditionRequired
+  Code_429_TooManyRequests
+  Code_431_RequestHeaderFieldsTooLarge
+  Code_451_UnavailableForLegalReasons
+  Code_500_InternalServerError
+  Code_501_NotImplemented
+  Code_502_BadGateway
+  Code_503_ServiceUnavailable
+  Code_504_GatewayTimeout
+  Code_505_HttpVersionNotSupported
+  Code_506_VariantAlsoNegotiates
+  Code_507_InsufficientStorage
+  Code_508_LoopDetected
+  Code_510_NotExtended
+  Code_511_NetworkAuthenticationRequired
+}
+pub fn HttpErrorCode::as_int(Self) -> Int32
+
+pub struct MethodEntry[Meta] {
+  // private fields
+}
+pub fn[Req, Resp, Meta] MethodEntry::new(@skir-client.Method[Req, Resp], async (Req, Meta) -> Result[Resp, ServiceError]) -> Self[Meta]
+
+pub(all) struct MethodErrorInfo[Meta] {
+  error_message : String
+  method_name : String
+  status_code : HttpErrorCode?
+  request_meta : Meta
+}
+
+pub(all) struct RawResponse {
+  data : String
+  status_code : Int32
+  status_text : String
+  content_type : String
+}
+
+pub struct Service[Meta] {
+  // private fields
+}
+pub async fn[Meta] Service::handle_request(Self[Meta], String, Meta) -> RawResponse
+pub fn[Meta] Service::new(Array[MethodEntry[Meta]], unrecognized_values? : @skir-client.UnrecognizedValues, can_send_unknown_error_message? : (MethodErrorInfo[Meta]) -> Bool, error_logger? : (MethodErrorInfo[Meta]) -> Unit, studio_app_js_url? : String) -> Result[Self[Meta], String]
+
+pub(all) struct ServiceError {
+  message : String
+  status_code : HttpErrorCode?
+}
+pub fn ServiceError::new(String, status_code? : HttpErrorCode?) -> Self
+
+// Type aliases
+
+// Traits

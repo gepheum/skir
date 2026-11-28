@@ -1,7 +1,8 @@
 generators:
   - mod: skir-moonbit-gen
     outDir: ./skirout
-    config: {}
+    config:
+      moonModuleName: "skir/e2e-tests"
 
 dependencies:
   "@gepheum/skir-fantasy-game-example": v1.0.0

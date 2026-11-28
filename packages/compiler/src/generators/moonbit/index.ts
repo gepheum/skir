@@ -27,7 +27,11 @@ import {
 } from "./naming.js";
 import { TypeSpeller } from "./type_speller.js";
 
-const Config = z.strictObject({});
+const Config = z.strictObject({
+  moonModuleName: z
+    .string()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._~-]*(\/[a-zA-Z0-9][a-zA-Z0-9._~-]*)*$/),
+});
 
 type Config = z.infer<typeof Config>;
 
@@ -36,7 +40,7 @@ class MoonbitCodeGenerator implements CodeGenerator<Config> {
   readonly configType = Config;
 
   generateCode(input: CodeGenerator.Input<Config>): CodeGenerator.Output {
-    const { recordMap } = input;
+    const { recordMap, config } = input;
     const keyedArrayContext = new KeyedArrayContext(input.modules);
     const outputFiles: CodeGenerator.OutputFile[] = [];
     for (const module of input.modules) {
@@ -44,7 +48,7 @@ class MoonbitCodeGenerator implements CodeGenerator<Config> {
       const fileStem = modulePathToFileStem(module.path);
       outputFiles.push({
         path: `${packageDir}/moon.pkg`,
-        code: generateMoonPkg(module),
+        code: generateMoonPkg(module, config),
       });
       outputFiles.push({
         path: `${packageDir}/${fileStem}.mbt`,
@@ -765,7 +769,7 @@ class MoonbitSourceFileGenerator {
 
 export const GENERATOR = new MoonbitCodeGenerator();
 
-function generateMoonPkg(module: Module): string {
+function generateMoonPkg(module: Module, config: Config): string {
   const imports: string[] = [];
   imports.push(`  "${CLIENT_PACKAGE_PATH}" @client,`);
   if (module.records.length > 0) {
@@ -776,7 +780,9 @@ function generateMoonPkg(module: Module): string {
   for (const importedPath of Object.keys(module.pathToImportedNames)) {
     const alias = modulePathToAlias(importedPath);
     const packageDir = modulePathToPackageDir(importedPath);
-    imports.push(`  "${SKIROUT_PACKAGE_PREFIX}/${packageDir}" @${alias},`);
+    imports.push(
+      `  "${config.moonModuleName}/skirout/${packageDir}" @${alias},`,
+    );
   }
 
   return `import {\n${imports.join("\n")}\n}\n`;
@@ -822,5 +828,4 @@ function toMoonbitStringLiteral(value: string): string {
   return JSON.stringify(value);
 }
 
-const SKIROUT_PACKAGE_PREFIX = "skir/e2e-tests/skirout";
 const CLIENT_PACKAGE_PATH = "gepheum/skir-client";

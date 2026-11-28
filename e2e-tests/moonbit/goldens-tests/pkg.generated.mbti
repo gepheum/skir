@@ -1,0 +1,18 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "skir/e2e-tests/goldens-tests"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+type Evaluated
+
+// Type aliases
+
+// Traits

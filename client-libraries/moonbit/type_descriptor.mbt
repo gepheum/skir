@@ -599,7 +599,7 @@ fn json_as_int(v : Json) -> Result[Int32, String] {
 
 ///|
 fn quote_json_string(s : String) -> String {
-  "\"" + s + "\""
+  json_quoted_string(s)
 }
 
 ///|
@@ -645,4 +645,43 @@ fn join_with_prefix(parts : Array[String], _prefix : String) -> String {
     }
   }
   out
+}
+
+///|
+test "type_descriptor_as_json_escapes_multiline_doc_and_quotes" {
+  let td : TypeDescriptor = {
+    root_type: TypeSignature::Record("user.skir:User"),
+    records: @immut_vector.Vector::from_array([
+      RecordDescriptor::Struct({
+        record_id: "user.skir:User",
+        doc: "Line 1\nLine 2 with \"quotes\" and \\backslash",
+        removed_numbers: @immut_vector.Vector::new(),
+        fields: @immut_vector.Vector::from_array([
+          {
+            name: "name",
+            number: 0,
+            field_type: TypeSignature::Primitive(PrimitiveType::String),
+            doc: "User's \"full\" name\nSecond line\twith tab",
+          },
+        ]),
+      }),
+    ]),
+  }
+  let json = td.as_json()
+  match parse_from_json(json) {
+    Ok(parsed) => {
+      assert_eq(parsed.records.length(), 1)
+      match parsed.records[0] {
+        RecordDescriptor::Struct(sd) => {
+          assert_eq(sd.doc, "Line 1\nLine 2 with \"quotes\" and \\backslash")
+          assert_eq(
+            sd.fields[0].doc,
+            "User's \"full\" name\nSecond line\twith tab",
+          )
+        }
+        _ => panic()
+      }
+    }
+    Err(_) => panic()
+  }
 }

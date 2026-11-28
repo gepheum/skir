@@ -12,4 +12,5 @@
 generators:
   - mod: skir-moonbit-gen
     outDir: ./skirout
-    config: {}
+    config:
+      moonModuleName: "gepheum/skir-moonbit-example"
