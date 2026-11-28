@@ -109,6 +109,20 @@ void main() {
         Serializers.bool.fromBytes(Serializers.int64.toBytes(-1)),
         equals(true),
       );
+      expect(
+        Serializers.bool.fromBytes(Serializers.float32.toBytes(0.5)),
+        equals(true),
+      );
+      expect(
+        Serializers.bool.fromBytes(Serializers.float32.toBytes(double.nan)),
+        equals(false),
+      );
+      expect(
+        Serializers.bool.fromBytes(
+          Serializers.float32.toBytes(double.infinity),
+        ),
+        equals(true),
+      );
     });
 
     test('type descriptor', () {
@@ -601,6 +615,50 @@ void main() {
           reason: 'Failed roundtrip for value: $value',
         );
       }
+
+      // Out-of-range BigInt values (negative and > maxHash64)
+      final negBytes = Serializers.hash64.toBytes(BigInt.from(-1));
+      expect(_bytesToHex(negBytes), equals('736b697200'));
+      expect(Serializers.hash64.fromBytes(negBytes), equals(BigInt.zero));
+
+      final maxHash64 = BigInt.parse('18446744073709551615');
+      final overflowBytes = Serializers.hash64.toBytes(
+        maxHash64 + BigInt.from(100),
+      );
+      expect(_bytesToHex(overflowBytes), equals('736b6972eaffffffffffffffff'));
+      expect(Serializers.hash64.fromBytes(overflowBytes), equals(maxHash64));
+
+      // Decoding from float32/float64 with NaN / Infinity
+      expect(
+        Serializers.hash64.fromBytes(Serializers.float64.toBytes(double.nan)),
+        equals(BigInt.zero),
+      );
+      expect(
+        Serializers.hash64.fromBytes(
+          Serializers.float64.toBytes(double.negativeInfinity),
+        ),
+        equals(BigInt.zero),
+      );
+      expect(
+        Serializers.hash64.fromBytes(
+          Serializers.float64.toBytes(double.infinity),
+        ),
+        equals(maxHash64),
+      );
+      expect(
+        Serializers.int32.fromBytes(Serializers.float64.toBytes(double.nan)),
+        equals(0),
+      );
+      expect(
+        Serializers.int64.fromBytes(Serializers.float64.toBytes(double.nan)),
+        equals(0),
+      );
+      expect(
+        Serializers.int64.fromBytes(
+          Serializers.float64.toBytes(double.infinity),
+        ),
+        equals(9223372036854775807),
+      );
     });
 
     test('type descriptor', () {

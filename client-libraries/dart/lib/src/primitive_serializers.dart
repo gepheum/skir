@@ -4,6 +4,14 @@ abstract class _PrimitiveSerializer<T> extends _SerializerImpl<T> {
   String get typeName;
 }
 
+int _numToInt64(num n) {
+  if (n is int) return n;
+  if (n.isNaN) return 0;
+  if (n >= 9223372036854775807.0) return 9223372036854775807;
+  if (n <= -9223372036854775808.0) return -9223372036854775808;
+  return n.toInt();
+}
+
 class _BoolSerializer extends _PrimitiveSerializer<bool> {
   @override
   bool isDefault(bool value) => !value;
@@ -15,7 +23,8 @@ class _BoolSerializer extends _PrimitiveSerializer<bool> {
 
   @override
   bool decode(_ByteStream stream, bool keepUnrecognizedValues) {
-    return stream.decodeNumber().toInt() != 0;
+    final num number = stream.decodeNumber();
+    return number != 0 && !number.isNaN;
   }
 
   @override
@@ -55,7 +64,7 @@ class _Int32Serializer extends _PrimitiveSerializer<int> {
 
   @override
   int decode(_ByteStream stream, bool keepUnrecognizedValues) {
-    return stream.decodeNumber().toInt();
+    return _numToInt64(stream.decodeNumber()).toSigned(32);
   }
 
   @override
@@ -102,7 +111,7 @@ class _Int64Serializer extends _PrimitiveSerializer<int> {
 
   @override
   int decode(_ByteStream stream, bool keepUnrecognizedValues) {
-    return stream.decodeNumber().toInt();
+    return _numToInt64(stream.decodeNumber());
   }
 
   @override
@@ -143,7 +152,9 @@ class _Hash64Serializer extends _PrimitiveSerializer<BigInt> {
 
   @override
   void encode(BigInt input, Uint8Buffer buffer) {
-    if (input.isValidInt) {
+    if (input <= BigInt.zero) {
+      buffer.add(0);
+    } else if (input.isValidInt) {
       final int intValue = input.toInt();
       if (intValue < 232) {
         buffer.add(intValue);
@@ -159,27 +170,30 @@ class _Hash64Serializer extends _PrimitiveSerializer<BigInt> {
         buffer.add(234);
         _BinaryWriter.writeLongLe(intValue, buffer);
       }
-    } else if (input < BigInt.zero) {
-      buffer.add(0);
     } else {
-      // max int64 < input <= max hash64
+      // max int64 < input
       buffer.add(234);
       if (input <= maxHash64) {
         _BinaryWriter.writeLongLe((input - twoE64).toInt(), buffer);
       } else {
-        buffer.add(maxHash64.toInt());
+        _BinaryWriter.writeLongLe(-1, buffer);
       }
     }
   }
 
   @override
   BigInt decode(_ByteStream stream, bool keepUnrecognizedValues) {
-    final intValue = stream.decodeNumber().toInt();
-    if (intValue < 0) {
-      return BigInt.from(intValue) + twoE64;
-    } else {
-      return BigInt.from(intValue);
+    final num n = stream.decodeNumber();
+    if (n is int) {
+      return n < 0 ? (BigInt.from(n) + twoE64) : BigInt.from(n);
     }
+    if (n.isNaN || n <= 0.0) {
+      return BigInt.zero;
+    }
+    if (n >= 18446744073709551615.0) {
+      return maxHash64;
+    }
+    return BigInt.from(n);
   }
 
   @override
@@ -532,7 +546,7 @@ class _TimestampSerializer extends _PrimitiveSerializer<DateTime> {
 
   @override
   DateTime decode(_ByteStream stream, bool keepUnrecognizedValues) {
-    final unixMillis = _clampUnixMillis(stream.decodeNumber().toInt());
+    final unixMillis = _clampUnixMillis(_numToInt64(stream.decodeNumber()));
     return DateTime.fromMillisecondsSinceEpoch(unixMillis, isUtc: true);
   }
 
