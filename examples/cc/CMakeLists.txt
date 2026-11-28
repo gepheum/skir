@@ -18,9 +18,8 @@ include(FetchContent)
 # skir-client
 FetchContent_Declare(
   skir-client
-  GIT_REPOSITORY https://github.com/gepheum/skir-cc-gen.git
+  GIT_REPOSITORY https://github.com/gepheum/skir-cc-client.git
   GIT_TAG        v1.0.17
-  SOURCE_SUBDIR  client
 )
 
 # cpp-httplib

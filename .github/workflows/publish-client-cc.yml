@@ -1,10 +1,10 @@
-name: "Publish Client: C++ (Mirror skir-cc-gen)"
+name: "Publish Client: C++ (Mirror skir-cc-client)"
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to push to gepheum/skir-cc-gen (e.g. v1.0.5)"
+        description: "Release tag to push to gepheum/skir-cc-client (e.g. v1.0.17)"
         required: true
         type: string
 
@@ -13,17 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Sync client-libraries/cc to gepheum/skir-cc-gen
+      - name: Sync client-libraries/cc to gepheum/skir-cc-client
         env:
           MIRROR_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-cc-gen.git" /tmp/mirror
-          find /tmp/mirror -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-          mkdir -p /tmp/mirror/client
-          rsync -a --delete --exclude='.git' --exclude='build' --exclude='.DS_Store' client-libraries/cc/ /tmp/mirror/client/
-          rsync -a --exclude='.git' --exclude='build' --exclude='.DS_Store' client-libraries/cc/ /tmp/mirror/
+          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-cc-client.git" /tmp/mirror
+          rsync -a --delete --exclude='.git' --exclude='build' --exclude='.DS_Store' client-libraries/cc/ /tmp/mirror/
           cd /tmp/mirror
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

@@ -15,7 +15,7 @@ In your `skir.yml` file, add the following snippet under `generators`:
 
 ## Runtime dependencies
 
-The generated C++ code depends on the [skir client library](https://github.com/gepheum/skir-cc-gen/tree/main/client), [absl](https://abseil.io/) and optionally [GoogleTest](https://github.com/google/googletest).
+The generated C++ code depends on the [skir client library](https://github.com/gepheum/skir-cc-client), [absl](https://abseil.io/) and optionally [GoogleTest](https://github.com/google/googletest).
 
 Add this to your `CMakeLists.txt`:
 
@@ -24,9 +24,8 @@ include(FetchContent)
 
 FetchContent_Declare(
   skir-client
-  GIT_REPOSITORY https://github.com/gepheum/skir-cc-gen.git
+  GIT_REPOSITORY https://github.com/gepheum/skir-cc-client.git
   GIT_TAG        main  # Or pick a specific commit/tag
-  SOURCE_SUBDIR  client
 )
 FetchContent_MakeAvailable(skir-client)
 ```
