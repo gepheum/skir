@@ -433,9 +433,7 @@ class CsharpSourceFileGenerator {
         kindName = `${kindName}_`;
       }
       const visitorMethodName =
-        !v.type && upperCamel === "Unknown"
-          ? "OnUnknown_"
-          : `On${upperCamel}`;
+        !v.type && upperCamel === "Unknown" ? "OnUnknown_" : `On${upperCamel}`;
       return {
         variant: v,
         memberName: toVariantTypeName(v),
@@ -460,9 +458,7 @@ class CsharpSourceFileGenerator {
     this.lines.push(" }");
     this.lines.push("");
 
-    this.lines.push(
-      ` public ${kindTypeName} ${kindMemberName} { get; init; }`,
-    );
+    this.lines.push(` public ${kindTypeName} ${kindMemberName} { get; init; }`);
     this.lines.push(" private object? Value_ { get; init; }");
     this.lines.push("");
 
