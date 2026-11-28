@@ -2219,6 +2219,20 @@ class ModuleInitializerTestCase(unittest.TestCase):
         self.assertEqual(nested.value.entries[0].value.kind, "string")
         self.assertEqual(nested.value.entries[0].value.value, "deep value")
 
+    def test_deserialized_default_fields_produce_minimal_array_len(self):
+        module = self.init_test_module()
+        Point = module["Point"]
+        # Readable JSON with explicit default field value
+        p_readable = Point.serializer.from_json({"x": 0.0})
+        self.assertEqual(Point.serializer.to_json(p_readable), [])
+        self.assertEqual(Point.serializer.to_json(p_readable, readable=True), {})
+        # Dense JSON with trailing default field value
+        p_dense = Point.serializer.from_json([0.0, 0.0, 0.0])
+        self.assertEqual(Point.serializer.to_json(p_dense), [])
+        # Binary with trailing default field value
+        p_bin = Point.serializer.from_bytes(b"skir\xf7\x00")
+        self.assertEqual(Point.serializer.to_json(p_bin), [])
+
 
 class EnumNameCaseCompatibilityTestCase(unittest.TestCase):
     """Tests that enum constant names are recognised in both UPPER_CASE and

@@ -188,7 +188,6 @@ class StructAdapter(Generic[T], TypeAdapter[T]):
             frozen_class=frozen_class,
             simple_class=simple_class,
             fields=fields,
-            removed_numbers=self.spec.removed_numbers,
             num_slots_incl_removed=num_slots_incl_removed,
         )
 
@@ -196,7 +195,6 @@ class StructAdapter(Generic[T], TypeAdapter[T]):
             frozen_class=frozen_class,
             simple_class=simple_class,
             fields=fields,
-            removed_numbers=self.spec.removed_numbers,
             num_slots_incl_removed=self.num_slots_incl_removed,
         )
 
@@ -569,6 +567,22 @@ def _make_to_mutable_fn(
     )
 
 
+def _array_len_expr(fields: Sequence[_Field], target_var: str = "ret") -> Expr:
+    exprs: list[ExprLike] = []
+    # Fields are sorted by number.
+    for field in reversed(fields):
+        attr_expr = f"{target_var}.{field.field.attribute}"
+        exprs.append(
+            LineSpan.join(
+                f"{field.field.number + 1} if ",
+                field.type.is_not_default_expr(attr_expr, attr_expr),
+                " else ",
+            )
+        )
+    exprs.append("0")
+    return Expr.join(*exprs)
+
+
 def _make_to_frozen_fn(
     frozen_class: type,
     simple_class: type,
@@ -596,26 +610,8 @@ def _make_to_frozen_fn(
 
     # Set the _unrecognized field.
     builder.append_ln("ret._unrecognized = self._unrecognized")
-
-    def array_len_expr() -> Expr:
-        exprs: list[ExprLike] = []
-        # Fields are sorted by number.
-        for field in reversed(fields):
-            attr_expr = f"ret.{field.field.attribute}"
-            exprs.append(
-                LineSpan.join(
-                    f"{field.field.number + 1} if ",
-                    field.type.is_not_default_expr(attr_expr, attr_expr),
-                    " else ",
-                )
-            )
-        exprs.append("0")
-        return Expr.join(*exprs)
-
-    # Set the _unrecognized field.
-    builder.append_ln("ret._unrecognized = self._unrecognized")
     # Set array length.
-    builder.append_ln("ret._array_len = ", array_len_expr())
+    builder.append_ln("ret._array_len = ", _array_len_expr(fields))
 
     builder.append_ln(
         "ret.__class__ = ",
@@ -817,7 +813,6 @@ def _make_from_json_fn(
     frozen_class: type,
     simple_class: type,
     fields: Sequence[_Field],
-    removed_numbers: tuple[int, ...],
     num_slots_incl_removed: int,
 ) -> Callable[[Any], Any]:
     builder = BodyBuilder()
@@ -846,10 +841,6 @@ def _make_from_json_fn(
             f" if array_len <= {number} else ",
             field.type.from_json_expr(item_expr, "keep_unrecognized_values"),
         )
-    if fields:
-        num_slots_excl_removed = fields[-1].field.number + 1
-    else:
-        num_slots_excl_removed = 0
     builder.append_ln(
         f"  if array_len <= {num_slots_incl_removed} or not keep_unrecognized_values:"
     )
@@ -862,23 +853,13 @@ def _make_from_json_fn(
         Expr.local("deepcopy", copy.deepcopy),
         f"(json[{num_slots_incl_removed}:]), adjusted_json_array_len=array_len)",
     )
-    builder.append_ln(
-        "  ret._array_len = ",
-        _adjust_array_len_expr(
-            "array_len",
-            removed_numbers=removed_numbers,
-            num_slots_excl_removed=num_slots_excl_removed,
-        ),
-    )
 
     builder.append_ln("else:")
-    builder.append_ln("  array_len = 0")
     # JSON object (readable flavor)
     for field in fields:
         name = field.field.name
         lvalue = f"ret.{field.field.attribute}"
         builder.append_ln(f'  if "{name}" in json:')
-        builder.append_ln(f"    array_len = {field.field.number + 1}")
         builder.append_ln(
             f"    {lvalue} = ",
             field.type.from_json_expr(f'json["{name}"]', "keep_unrecognized_values"),
@@ -887,8 +868,8 @@ def _make_from_json_fn(
         builder.append_ln(f"    {lvalue} = ", field.type.default_expr())
     # Drop unrecognized fields in readable mode.
     builder.append_ln("  ret._unrecognized = None")
-    builder.append_ln("  ret._array_len = array_len")
 
+    builder.append_ln("ret._array_len = ", _array_len_expr(fields))
     builder.append_ln("ret.__class__ = ", Expr.local("Frozen", frozen_class))
     builder.append_ln("return ret")
 
@@ -903,7 +884,6 @@ def _make_decode_fn(
     frozen_class: type,
     simple_class: type,
     fields: Sequence[_Field],
-    removed_numbers: tuple[int, ...],
     num_slots_incl_removed: int,
 ) -> Callable[[ByteStream], Any]:
     builder = BodyBuilder()
@@ -981,14 +961,7 @@ def _make_decode_fn(
     builder.append_ln("else:")
     builder.append_ln("  ret._unrecognized = None")
 
-    builder.append_ln(
-        "ret._array_len = ",
-        _adjust_array_len_expr(
-            "array_len",
-            removed_numbers=removed_numbers,
-            num_slots_excl_removed=num_slots_excl_removed,
-        ),
-    )
+    builder.append_ln("ret._array_len = ", _array_len_expr(fields))
 
     builder.append_ln(
         "ret.__class__ = ",
@@ -1000,29 +973,6 @@ def _make_decode_fn(
         params=["stream"],
         body=builder.build(),
     )
-
-
-def _adjust_array_len_expr(
-    var: str,
-    removed_numbers: tuple[int, ...],
-    num_slots_excl_removed: int,
-) -> str:
-    """
-    When parsing a dense JSON or decoding a binary string, we can reuse the array length
-    in the decoded struct, but we need to account for possibly newly-removed fields. The
-    last field of the adjusted array length cannot be a removed field.
-    """
-    removed_numbers_set = set(removed_numbers)
-    table: list[int] = [0]
-    last_len = 0
-    for i in range(0, num_slots_excl_removed - 1):
-        if i in removed_numbers_set:
-            table.append(last_len)
-        else:
-            table.append(i + 1)
-            last_len = i + 1
-    table_tuple = tuple(table)
-    return f"{table_tuple}[{var}] if {var} < {num_slots_excl_removed} else {num_slots_excl_removed}"
 
 
 def _init_default(default: Any, fields: Sequence[_Field]) -> None:
