@@ -109,14 +109,14 @@ public final class ServiceClient {
 
 /// Error returned by `ServiceClient.invokeRemote` when the server responds
 /// with a non-2xx status code or when a network-level failure occurs.
-struct RpcError: Error, CustomStringConvertible {
+public struct RpcError: Error, CustomStringConvertible {
   /// The HTTP status code returned by the server, or `0` for network-level
   /// failures (e.g. DNS error, connection refused, timeout).
-  let statusCode: Int
+  public let statusCode: Int
   /// A human-readable description of the error.
-  let message: String
+  public let message: String
 
-  var description: String {
+  public var description: String {
     "rpc error \(statusCode): \(message)"
   }
 }

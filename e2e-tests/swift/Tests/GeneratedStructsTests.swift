@@ -9,6 +9,34 @@ final class GeneratedStructsTests: XCTestCase {
     XCTAssertEqual(point.y, 0)
   }
 
+  func testRequiredFieldsInitializerWorksWhenPublicIsFalse() {
+    let point = Structs_skir.Point(x: 10, y: 20)
+    XCTAssertEqual(point.x, 10)
+    XCTAssertEqual(point.y, 20)
+  }
+
+  func testReflectionDescriptorPropertiesArePubliclyAccessible() throws {
+    let td = Structs_skir.Point.serializer.typeDescriptor
+    guard case .structRecord(let sd) = td else {
+      XCTFail("Expected structRecord")
+      return
+    }
+    XCTAssertEqual(sd.name, "Point")
+    XCTAssertEqual(sd.qualifiedName, "Point")
+    XCTAssertEqual(sd.modulePath, "structs.skir")
+    XCTAssertEqual(sd.fields.map { $0.name }, ["x", "y"])
+    XCTAssertEqual(sd.fieldByName("x")?.number, 0)
+    XCTAssertEqual(sd.fieldByNumber(1)?.name, "y")
+
+    let enumTd = Enums_skir.Weekday.serializer.typeDescriptor
+    guard case .enumRecord(let ed) = enumTd else {
+      XCTFail("Expected enumRecord")
+      return
+    }
+    XCTAssertEqual(ed.name, "Weekday")
+    XCTAssertEqual(ed.variantByName("monday")?.number, 1)
+  }
+
   func testPartialFactorySetsProvidedFieldsOnly() {
     let point = Structs_skir.Point.partial(x: 12)
     XCTAssertEqual(point.x, 12)

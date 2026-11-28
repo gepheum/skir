@@ -149,30 +149,28 @@ class SwiftModuleCodeGenerator {
     );
     this.push("\n");
 
-    if (this.config.public) {
-      this.push(`${this.pub}init(\n`);
-      for (const field of struct.fields) {
-        const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
-        const fieldType = typeSpeller.getSwiftType(
-          field.type!,
-          structLocation,
-          field.isRecursive,
-        );
-        this.push(`${fieldName}: ${fieldType},\n`);
-      }
-      this.push(
-        "_unrecognized: SkirClient.UnrecognizedFields<",
-        selfTypeRef,
-        "> = nil,\n",
+    this.push(`${this.pub}init(\n`);
+    for (const field of struct.fields) {
+      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldType = typeSpeller.getSwiftType(
+        field.type!,
+        structLocation,
+        field.isRecursive,
       );
-      this.push(") {\n");
-      for (const field of struct.fields) {
-        const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
-        this.push(`self.${fieldName} = ${fieldName}\n`);
-      }
-      this.push("self._unrecognized = _unrecognized\n");
-      this.push("}\n\n");
+      this.push(`${fieldName}: ${fieldType},\n`);
     }
+    this.push(
+      "_unrecognized: SkirClient.UnrecognizedFields<",
+      selfTypeRef,
+      "> = nil,\n",
+    );
+    this.push(") {\n");
+    for (const field of struct.fields) {
+      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      this.push(`self.${fieldName} = ${fieldName}\n`);
+    }
+    this.push("self._unrecognized = _unrecognized\n");
+    this.push("}\n\n");
 
     this.push(`${this.pub}static let defaultValue = `, selfTypeRef, "(\n");
     for (const field of struct.fields) {

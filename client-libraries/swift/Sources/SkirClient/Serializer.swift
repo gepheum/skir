@@ -67,7 +67,11 @@ public final class Serializer<T> {
     {
       // bytes start with "skir"
       var rest = Array(bytes.dropFirst(4))
-      return try adapter.decode(&rest, keepUnrecognizedValues: keepUnrecognized)
+      let value = try adapter.decode(&rest, keepUnrecognizedValues: keepUnrecognized)
+      guard rest.isEmpty else {
+        throw SkirError("trailing bytes after end of value: \(rest.count) unconsumed byte(s)")
+      }
+      return value
     } else {
       guard let s = String(bytes: bytes, encoding: .utf8) else {
         throw SkirError("invalid UTF-8 in binary payload")
@@ -91,9 +95,9 @@ public final class Serializer<T> {
   }
 }
 
-struct SkirError: Error, CustomStringConvertible {
-  let description: String
-  init(_ message: String) { self.description = message }
+public struct SkirError: Error, CustomStringConvertible {
+  public let description: String
+  public init(_ message: String) { self.description = message }
 }
 
 // =============================================================================

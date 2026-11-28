@@ -341,14 +341,16 @@ extension Internal {
         return toFrozenFn(t)
       }
       let slotCount: Int
-      if wire == 250 {
-        let decoded = try decodeNumber(&input)
-        guard decoded >= 0 else {
-          throw SkirError("unexpected negative struct slot count")
-        }
-        slotCount = Int(decoded)
-      } else {
-        slotCount = Int(wire) - 246
+      switch wire {
+      case 247...249:
+        slotCount = Int(wire - 246)
+      case 250:
+        slotCount = try decodeLength(&input)
+      default:
+        throw SkirError("invalid struct wire tag: \(wire)")
+      }
+      guard slotCount <= input.count else {
+        throw SkirError("unexpected end of input")
       }
       let recognizedCount = slotToIndex.count
       let slotsToFill = min(slotCount, recognizedCount)

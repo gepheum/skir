@@ -255,12 +255,20 @@ internal func decodeNumberBody(_ wire: UInt8, input: inout [UInt8]) throws -> In
   case 241:
     return clampTruncatingInt64(try readFloat64(&input))
   default:
-    return 0
+    throw schemaError("invalid number wire tag: \(wire)")
   }
 }
 
 internal func decodeNumber(_ input: inout [UInt8]) throws -> Int64 {
   try decodeNumberBody(readU8(&input), input: &input)
+}
+
+internal func decodeLength(_ input: inout [UInt8]) throws -> Int {
+  let raw = try decodeNumber(&input)
+  guard raw >= 0, let count = Int(exactly: raw) else {
+    throw schemaError("invalid negative or overflowing length: \(raw)")
+  }
+  return count
 }
 
 private func appendLittleEndian<T: FixedWidthInteger>(_ value: T, to out: inout [UInt8]) {
@@ -406,22 +414,19 @@ internal func skipValue(_ input: inout [UInt8]) throws {
   case 235:
     _ = try takeBytes(1, from: &input, errorMessage: "unexpected end of input in skipValue")
   case 243, 245:
-    let count = try decodeNumber(&input)
-    guard count >= 0 else {
-      throw schemaError("unexpected negative length in skipValue")
-    }
+    let count = try decodeLength(&input)
     _ = try takeBytes(
-      Int(count), from: &input, errorMessage: "unexpected end of input in skipValue")
+      count, from: &input, errorMessage: "unexpected end of input in skipValue")
   case 247...249:
     for _ in 0..<Int(wire - 246) {
       try skipValue(&input)
     }
   case 250:
-    let count = try decodeNumber(&input)
-    guard count >= 0 else {
-      throw schemaError("unexpected negative array length in skipValue")
+    let count = try decodeLength(&input)
+    guard count <= input.count else {
+      throw schemaError("unexpected end of input in skipValue")
     }
-    for _ in 0..<Int(count) {
+    for _ in 0..<count {
       try skipValue(&input)
     }
   case 251...254:
@@ -470,7 +475,7 @@ struct BoolAdapter: TypeAdapter {
   }
 
   func decode(_ input: inout [UInt8], keepUnrecognizedValues _: Bool) throws -> Bool {
-    try readU8(&input) != 0
+    try decodeNumber(&input) != 0
   }
 
   func typeDescriptor() -> Reflection.TypeDescriptor {
@@ -782,11 +787,11 @@ struct StringAdapter: TypeAdapter {
     if wire == 0 || wire == 242 {
       return ""
     }
-    let count = try decodeNumber(&input)
-    guard count >= 0 else {
-      throw schemaError("unexpected negative string length")
+    guard wire == 243 else {
+      throw schemaError("invalid string wire tag: \(wire)")
     }
-    return String(decoding: try takeBytes(Int(count), from: &input), as: UTF8.self)
+    let count = try decodeLength(&input)
+    return String(decoding: try takeBytes(count, from: &input), as: UTF8.self)
   }
 
   func typeDescriptor() -> Reflection.TypeDescriptor {
@@ -829,11 +834,11 @@ struct BytesAdapter: TypeAdapter {
     if wire == 0 || wire == 244 {
       return Foundation.Data()
     }
-    let count = try decodeNumber(&input)
-    guard count >= 0 else {
-      throw schemaError("unexpected negative bytes length")
+    guard wire == 245 else {
+      throw schemaError("invalid bytes wire tag: \(wire)")
     }
-    return Foundation.Data(try takeBytes(Int(count), from: &input))
+    let count = try decodeLength(&input)
+    return Foundation.Data(try takeBytes(count, from: &input))
   }
 
   func typeDescriptor() -> Reflection.TypeDescriptor {
@@ -901,14 +906,16 @@ struct ArrayAdapter<Element>: TypeAdapter {
     }
 
     let count: Int
-    if wire == 250 {
-      let decoded = try decodeNumber(&input)
-      guard decoded >= 0 else {
-        throw schemaError("unexpected negative array length")
-      }
-      count = Int(decoded)
-    } else {
+    switch wire {
+    case 247...249:
       count = Int(wire - 246)
+    case 250:
+      count = try decodeLength(&input)
+    default:
+      throw schemaError("invalid array wire tag: \(wire)")
+    }
+    guard count <= input.count else {
+      throw schemaError("unexpected end of input")
     }
 
     var values: [Element] = []
@@ -985,14 +992,16 @@ struct KeyedArrayAdapter<Spec: KeyedArraySpec>: TypeAdapter {
     }
 
     let count: Int
-    if wire == 250 {
-      let decoded = try decodeNumber(&input)
-      guard decoded >= 0 else {
-        throw schemaError("unexpected negative array length")
-      }
-      count = Int(decoded)
-    } else {
+    switch wire {
+    case 247...249:
       count = Int(wire - 246)
+    case 250:
+      count = try decodeLength(&input)
+    default:
+      throw schemaError("invalid keyed array wire tag: \(wire)")
+    }
+    guard count <= input.count else {
+      throw schemaError("unexpected end of input")
     }
 
     var items: [Spec.Item] = []

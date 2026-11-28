@@ -424,12 +424,14 @@ extension Internal {
         let number: Int32
         if wire == 248 {
           let decoded = try decodeNumber(&input)
-          guard decoded >= Int32.min, decoded <= Int32.max else {
-            return defaultValue
+          guard decoded > 0, decoded <= Int64(Int32.max) else {
+            throw SkirError("invalid enum wrapper variant number: \(decoded)")
           }
           number = Int32(decoded)
-        } else {
+        } else if (251...254).contains(wire) {
           number = Int32(wire) - 250
+        } else {
+          throw SkirError("invalid enum wire tag: \(wire)")
         }
         switch numberToEntry[number] {
         case nil:

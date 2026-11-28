@@ -1,10 +1,10 @@
 import Foundation
 
 public enum Reflection {
-  enum ParseError: Error, CustomStringConvertible {
+  public enum ParseError: Error, CustomStringConvertible {
     case message(String)
 
-    var description: String {
+    public var description: String {
       switch self {
       case .message(let message):
         return message
@@ -60,8 +60,8 @@ public enum Reflection {
   }
 
   public final class ArrayDescriptor: CustomStringConvertible {
-    let itemType: TypeDescriptor
-    let keyExtractor: String
+    public let itemType: TypeDescriptor
+    public let keyExtractor: String
 
     init(itemType: TypeDescriptor, keyExtractor: String) {
       self.itemType = itemType
@@ -74,10 +74,10 @@ public enum Reflection {
   }
 
   public final class StructField: CustomStringConvertible {
-    let name: String
-    let number: Int32
-    let fieldType: TypeDescriptor
-    let doc: String
+    public let name: String
+    public let number: Int32
+    public let fieldType: TypeDescriptor
+    public let doc: String
 
     init(name: String, number: Int32, fieldType: TypeDescriptor, doc: String) {
       self.name = name
@@ -91,10 +91,10 @@ public enum Reflection {
     }
   }
 
-  final class EnumConstantVariant: CustomStringConvertible {
-    let name: String
-    let number: Int32
-    let doc: String
+  public final class EnumConstantVariant: CustomStringConvertible {
+    public let name: String
+    public let number: Int32
+    public let doc: String
 
     init(name: String, number: Int32, doc: String) {
       self.name = name
@@ -102,16 +102,16 @@ public enum Reflection {
       self.doc = doc
     }
 
-    var description: String {
+    public var description: String {
       return "EnumConstantVariant(name: \(name), number: \(number), doc: \(doc))"
     }
   }
 
-  final class EnumWrapperVariant: CustomStringConvertible {
-    let name: String
-    let number: Int32
-    let variantType: TypeDescriptor
-    let doc: String
+  public final class EnumWrapperVariant: CustomStringConvertible {
+    public let name: String
+    public let number: Int32
+    public let variantType: TypeDescriptor
+    public let doc: String
 
     init(name: String, number: Int32, variantType: TypeDescriptor, doc: String) {
       self.name = name
@@ -120,16 +120,16 @@ public enum Reflection {
       self.doc = doc
     }
 
-    var description: String {
+    public var description: String {
       return "EnumWrapperVariant(name: \(name), number: \(number), doc: \(doc))"
     }
   }
 
-  enum EnumVariant: CustomStringConvertible {
+  public enum EnumVariant: CustomStringConvertible {
     case constant(EnumConstantVariant)
     case wrapper(EnumWrapperVariant)
 
-    var name: String {
+    public var name: String {
       switch self {
       case .constant(let v):
         return v.name
@@ -138,7 +138,7 @@ public enum Reflection {
       }
     }
 
-    var number: Int32 {
+    public var number: Int32 {
       switch self {
       case .constant(let v):
         return v.number
@@ -147,7 +147,7 @@ public enum Reflection {
       }
     }
 
-    var doc: String {
+    public var doc: String {
       switch self {
       case .constant(let v):
         return v.doc
@@ -156,7 +156,7 @@ public enum Reflection {
       }
     }
 
-    var variantType: TypeDescriptor? {
+    public var variantType: TypeDescriptor? {
       switch self {
       case .constant:
         return nil
@@ -165,7 +165,7 @@ public enum Reflection {
       }
     }
 
-    var description: String {
+    public var description: String {
       switch self {
       case .constant(let v):
         return v.description
@@ -176,10 +176,10 @@ public enum Reflection {
   }
 
   public final class StructDescriptor: CustomStringConvertible {
-    let name: String
-    let qualifiedName: String
-    let modulePath: String
-    let doc: String
+    public let name: String
+    public let qualifiedName: String
+    public let modulePath: String
+    public let doc: String
 
     private var removedNumbersStorage: Set<Int32>?
     private var fieldsStorage: [StructField]?
@@ -195,14 +195,14 @@ public enum Reflection {
       self.lookups = nil
     }
 
-    var removedNumbers: Set<Int32> {
+    public var removedNumbers: Set<Int32> {
       if removedNumbersStorage == nil {
         removedNumbersStorage = []
       }
       return removedNumbersStorage!
     }
 
-    var fields: [StructField] {
+    public var fields: [StructField] {
       guard let fieldsStorage else {
         fatalError("StructDescriptor fields not yet initialized")
       }
@@ -224,7 +224,7 @@ public enum Reflection {
       removedNumbersStorage = nums
     }
 
-    func fieldByName(_ name: String) -> StructField? {
+    public func fieldByName(_ name: String) -> StructField? {
       let index = ensureLookups().byName[name]
       guard let index else {
         return nil
@@ -232,7 +232,7 @@ public enum Reflection {
       return fields[index]
     }
 
-    func fieldByNumber(_ number: Int32) -> StructField? {
+    public func fieldByNumber(_ number: Int32) -> StructField? {
       let index = ensureLookups().byNumber[number]
       guard let index else {
         return nil
@@ -265,10 +265,10 @@ public enum Reflection {
   }
 
   public final class EnumDescriptor: CustomStringConvertible {
-    let name: String
-    let qualifiedName: String
-    let modulePath: String
-    let doc: String
+    public let name: String
+    public let qualifiedName: String
+    public let modulePath: String
+    public let doc: String
 
     private var removedNumbersStorage: Set<Int32>?
     private var variantsStorage: [EnumVariant]?
@@ -284,14 +284,14 @@ public enum Reflection {
       self.lookups = nil
     }
 
-    var removedNumbers: Set<Int32> {
+    public var removedNumbers: Set<Int32> {
       if removedNumbersStorage == nil {
         removedNumbersStorage = []
       }
       return removedNumbersStorage!
     }
 
-    var variants: [EnumVariant] {
+    public var variants: [EnumVariant] {
       guard let variantsStorage else {
         fatalError("EnumDescriptor variants not yet initialized")
       }
@@ -313,7 +313,7 @@ public enum Reflection {
       removedNumbersStorage = nums
     }
 
-    func variantByName(_ name: String) -> EnumVariant? {
+    public func variantByName(_ name: String) -> EnumVariant? {
       let index = ensureLookups().byName[name]
       guard let index else {
         return nil
@@ -321,7 +321,7 @@ public enum Reflection {
       return variants[index]
     }
 
-    func variantByNumber(_ number: Int32) -> EnumVariant? {
+    public func variantByNumber(_ number: Int32) -> EnumVariant? {
       let index = ensureLookups().byNumber[number]
       guard let index else {
         return nil

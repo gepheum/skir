@@ -168,6 +168,70 @@ final class SerializersTests: XCTestCase {
     XCTAssertEqual(try s.fromBytes(s.toBytes("test")), "test")
     XCTAssertNil(try s.fromBytes(s.toBytes(nil)))
   }
+
+  // MARK: - Binary Wire Validation (Bug 2.3)
+
+  func testFromBytesRejectsTrailingBytes() {
+    XCTAssertThrowsError(try Serializers.int32.fromBytes([0x73, 0x6B, 0x69, 0x72, 42, 0]))
+    XCTAssertThrowsError(try Serializers.string.fromBytes([0x73, 0x6B, 0x69, 0x72, 242, 0]))
+    XCTAssertThrowsError(
+      try Serializers.array(Serializers.int32).fromBytes([0x73, 0x6B, 0x69, 0x72, 246, 0]))
+  }
+
+  func testBoolDecodeHandlesMultibyteNumbersAndRejectsInvalidWires() throws {
+    let s = Serializers.bool
+    // wire 232 (u16) = 1 -> true, consumes all 3 payload bytes
+    XCTAssertEqual(try s.fromBytes([0x73, 0x6B, 0x69, 0x72, 232, 1, 0]), true)
+    // wire 232 (u16) = 0 -> false
+    XCTAssertEqual(try s.fromBytes([0x73, 0x6B, 0x69, 0x72, 232, 0, 0]), false)
+    // wire 235 (negative i8) = -1 -> true
+    XCTAssertEqual(try s.fromBytes([0x73, 0x6B, 0x69, 0x72, 235, 255]), true)
+    // wire 242 (empty string) -> error
+    XCTAssertThrowsError(try s.fromBytes([0x73, 0x6B, 0x69, 0x72, 242]))
+    // wire 255 (null) -> error
+    XCTAssertThrowsError(try s.fromBytes([0x73, 0x6B, 0x69, 0x72, 255]))
+  }
+
+  func testStringAndBytesRejectInvalidWireTagsAndLengths() throws {
+    // String valid wire tags: 0 and 242 -> ""
+    XCTAssertEqual(try Serializers.string.fromBytes([0x73, 0x6B, 0x69, 0x72, 0]), "")
+    XCTAssertEqual(try Serializers.string.fromBytes([0x73, 0x6B, 0x69, 0x72, 242]), "")
+    // String invalid wire tags
+    for tag: UInt8 in [1, 42, 244, 245, 246, 250, 255] {
+      XCTAssertThrowsError(try Serializers.string.fromBytes([0x73, 0x6B, 0x69, 0x72, tag]))
+    }
+    // String negative length (wire 243, -1 = 235, 255)
+    XCTAssertThrowsError(
+      try Serializers.string.fromBytes([0x73, 0x6B, 0x69, 0x72, 243, 235, 255]))
+
+    // Bytes valid wire tags: 0 and 244 -> empty Data
+    XCTAssertEqual(try Serializers.bytes.fromBytes([0x73, 0x6B, 0x69, 0x72, 0]), Data())
+    XCTAssertEqual(try Serializers.bytes.fromBytes([0x73, 0x6B, 0x69, 0x72, 244]), Data())
+    // Bytes invalid wire tags
+    for tag: UInt8 in [1, 42, 242, 243, 246, 250, 255] {
+      XCTAssertThrowsError(try Serializers.bytes.fromBytes([0x73, 0x6B, 0x69, 0x72, tag]))
+    }
+    // Bytes negative length (wire 245, -1 = 235, 255)
+    XCTAssertThrowsError(
+      try Serializers.bytes.fromBytes([0x73, 0x6B, 0x69, 0x72, 245, 235, 255]))
+  }
+
+  func testArrayAndEnumRejectInvalidWireTagsWithoutCrashing() throws {
+    let arrSer = Serializers.array(Serializers.int32)
+    XCTAssertEqual(try arrSer.fromBytes([0x73, 0x6B, 0x69, 0x72, 0]), [])
+    XCTAssertEqual(try arrSer.fromBytes([0x73, 0x6B, 0x69, 0x72, 246]), [])
+    // Previously wire < 246 (except 0) crashed with UInt8 subtraction underflow!
+    for tag: UInt8 in [1, 2, 100, 231, 242, 244, 245, 251, 254, 255] {
+      XCTAssertThrowsError(try arrSer.fromBytes([0x73, 0x6B, 0x69, 0x72, tag]))
+    }
+    // Wire 250 with negative length (-1 = 235, 255)
+    XCTAssertThrowsError(try arrSer.fromBytes([0x73, 0x6B, 0x69, 0x72, 250, 235, 255]))
+
+    // Enum invalid wire tags (242...247, 249, 250, 255)
+    for tag: UInt8 in [242, 243, 244, 245, 246, 247, 249, 250, 255] {
+      XCTAssertThrowsError(try TestColor.serializer.fromBytes([0x73, 0x6B, 0x69, 0x72, tag]))
+    }
+  }
 }
 
 // MARK: - Enum name case-compatibility tests
