@@ -11,6 +11,8 @@ const readU32Le = decode_utils.readU32Le;
 const readU64Le = decode_utils.readU64Le;
 const decodeNumberBody = decode_utils.decodeNumberBody;
 const decodeNumber = decode_utils.decodeNumber;
+const decodeLength = decode_utils.decodeLength;
+const floatToI64Clamped = decode_utils.floatToI64Clamped;
 const encodeUint32 = decode_utils.encodeUint32;
 
 pub fn StructAdapter(comptime T: type) type {
@@ -264,7 +266,7 @@ pub fn StructAdapter(comptime T: type) type {
                 },
                 242 => try out.appendSlice(allocator, "\"\""),
                 243 => {
-                    const n: usize = @intCast(try decodeNumber(input));
+                    const n = try decodeLength(input);
                     if (input.*.len < n) return error.UnexpectedEndOfInput;
                     const sbytes = input.*[0..n];
                     input.* = input.*[n..];
@@ -281,7 +283,8 @@ pub fn StructAdapter(comptime T: type) type {
                     try out.append(allocator, ']');
                 },
                 250 => {
-                    const n: usize = @intCast(try decodeNumber(input));
+                    const n = try decodeLength(input);
+                    if (n > input.*.len) return error.UnexpectedEndOfInput;
                     try out.append(allocator, '[');
                     for (0..n) |i| {
                         if (i > 0) try out.append(allocator, ',');
@@ -376,7 +379,7 @@ pub fn StructAdapter(comptime T: type) type {
             } else if (v >= 232 and v <= 65535) {
                 try out.append(allocator, 232);
                 try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u16, @intCast(v))));
-            } else if (v <= std.math.maxInt(i32)) {
+            } else if (v >= 0 and v <= std.math.maxInt(i32)) {
                 try out.append(allocator, 233);
                 try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u32, @bitCast(@as(i32, @intCast(v))))));
             } else {
@@ -390,13 +393,13 @@ pub fn StructAdapter(comptime T: type) type {
                 .null => try out.append(allocator, 0),
                 .bool => |b| try out.append(allocator, if (b) 1 else 0),
                 .integer => |n| try encodeI64Compat(n, allocator, out),
-                .float => |f| try encodeI64Compat(@intFromFloat(@round(f)), allocator, out),
+                .float => |f| try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out),
                 .number_string => |snum| {
                     if (std.fmt.parseInt(i64, snum, 10)) |n| {
                         try encodeI64Compat(n, allocator, out);
                     } else |_| {
                         if (std.fmt.parseFloat(f64, snum)) |f| {
-                            try encodeI64Compat(@intFromFloat(@round(f)), allocator, out);
+                            try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out);
                         } else |_| {
                             try out.append(allocator, 0);
                         }
@@ -547,11 +550,12 @@ pub fn StructAdapter(comptime T: type) type {
             if (wire == 0 or wire == 246) return T.default;
 
             const encoded_slot_count: usize = if (wire == 250)
-                @intCast(try decodeNumber(input))
+                try decodeLength(input)
             else if (wire >= 247 and wire <= 249)
                 @intCast(wire - 246)
             else
                 return T.default;
+            if (encoded_slot_count > input.*.len) return error.UnexpectedEndOfInput;
 
             var t = T.default;
             const recognized_count = self.slot_to_index.items.len;

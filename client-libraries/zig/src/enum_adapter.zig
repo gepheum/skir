@@ -11,6 +11,10 @@ const readU32Le = decode_utils.readU32Le;
 const readU64Le = decode_utils.readU64Le;
 const decodeNumberBody = decode_utils.decodeNumberBody;
 const decodeNumber = decode_utils.decodeNumber;
+const decodeLength = decode_utils.decodeLength;
+const floatToI64Clamped = decode_utils.floatToI64Clamped;
+const floatToI32Clamped = decode_utils.floatToI32Clamped;
+const i64ToI32Clamped = decode_utils.i64ToI32Clamped;
 const encodeUint32 = decode_utils.encodeUint32;
 
 pub fn EnumAdapter(comptime T: type) type {
@@ -458,8 +462,8 @@ pub fn EnumAdapter(comptime T: type) type {
 
         pub fn fromJson(self: *const Self, allocator: std.mem.Allocator, json: std.json.Value, keep_unrecognized: bool) anyerror!T {
             return switch (json) {
-                .integer => |n| try self.resolveConstantLookup(allocator, @intCast(n), keep_unrecognized, false),
-                .float => |f| try self.resolveConstantLookup(allocator, @intFromFloat(@round(f)), keep_unrecognized, false),
+                .integer => |n| try self.resolveConstantLookup(allocator, i64ToI32Clamped(n), keep_unrecognized, false),
+                .float => |f| try self.resolveConstantLookup(allocator, floatToI32Clamped(@round(f)), keep_unrecognized, false),
                 .bool => |b| try self.resolveConstantLookup(allocator, if (b) 1 else 0, keep_unrecognized, false),
                 .string => |str| blk: {
                     if (self.name_to_kind_ordinal.get(str)) |ko| {
@@ -477,8 +481,8 @@ pub fn EnumAdapter(comptime T: type) type {
                 .array => |arr| blk: {
                     if (arr.items.len != 2) break :blk T.unknown;
                     const number: i32 = switch (arr.items[0]) {
-                        .integer => |n| @intCast(n),
-                        .float => |f| @intFromFloat(@round(f)),
+                        .integer => |n| i64ToI32Clamped(n),
+                        .float => |f| floatToI32Clamped(@round(f)),
                         else => 0,
                     };
                     break :blk try self.fromNumberAndPayload(allocator, number, arr.items[1], keep_unrecognized);
@@ -597,7 +601,7 @@ pub fn EnumAdapter(comptime T: type) type {
             } else if (v >= 232 and v <= 65535) {
                 try out.append(allocator, 232);
                 try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u16, @intCast(v))));
-            } else if (v <= std.math.maxInt(i32)) {
+            } else if (v >= 0 and v <= std.math.maxInt(i32)) {
                 try out.append(allocator, 233);
                 try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u32, @bitCast(@as(i32, @intCast(v))))));
             } else {
@@ -620,13 +624,13 @@ pub fn EnumAdapter(comptime T: type) type {
                 .null => try out.append(allocator, 0),
                 .bool => |b| try out.append(allocator, if (b) 1 else 0),
                 .integer => |n| try encodeI64Compat(n, allocator, out),
-                .float => |f| try encodeI64Compat(@intFromFloat(@round(f)), allocator, out),
+                .float => |f| try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out),
                 .number_string => |snum| {
                     if (std.fmt.parseInt(i64, snum, 10)) |n| {
                         try encodeI64Compat(n, allocator, out);
                     } else |_| {
                         if (std.fmt.parseFloat(f64, snum)) |f| {
-                            try encodeI64Compat(@intFromFloat(@round(f)), allocator, out);
+                            try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out);
                         } else |_| {
                             try out.append(allocator, 0);
                         }
@@ -728,13 +732,14 @@ pub fn EnumAdapter(comptime T: type) type {
             const wire = try readU8(input);
 
             if (wire < 242) {
-                const n: i32 = @intCast(try decodeNumberBody(wire, input));
+                const n = i64ToI32Clamped(try decodeNumberBody(wire, input));
                 return try self.resolveConstantLookup(allocator, n, keep_unrecognized, true);
             }
 
-            const wrapper_number: i32 = if (wire == 248)
-                @intCast(try decodeNumber(input))
-            else if (wire >= 251 and wire <= 254)
+            const wrapper_number: i32 = if (wire == 248) blk: {
+                const len = try decodeLength(input);
+                break :blk if (len > std.math.maxInt(i32)) std.math.maxInt(i32) else @intCast(len);
+            } else if (wire >= 251 and wire <= 254)
                 @as(i32, wire) - 250
             else
                 return T.unknown;

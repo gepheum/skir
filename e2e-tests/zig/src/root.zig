@@ -106,3 +106,27 @@ test "methods access values" {
     try std.testing.expectEqualStrings("True", true_method.name);
     try std.testing.expectEqual(@as(i64, 78901), true_method.number);
 }
+
+test "bug 1: integer and container decoders do not panic on out-of-range inputs" {
+    const alloc = std.testing.allocator;
+    try std.testing.expectEqual(std.math.maxInt(i32), try skir_client.int32Serializer().deserialize(alloc, "9999999999999", .{}));
+    try std.testing.expectEqual(std.math.minInt(i32), try skir_client.int32Serializer().deserialize(alloc, "-9999999999999", .{}));
+    try std.testing.expectEqual(@as(i32, 0), try skir_client.int32Serializer().deserialize(alloc, "\"NaN\"", .{}));
+    try std.testing.expectEqual(std.math.maxInt(i32), try skir_client.int32Serializer().deserialize(alloc, "\"Infinity\"", .{}));
+    try std.testing.expectEqual(std.math.minInt(i32), try skir_client.int32Serializer().deserialize(alloc, "\"-Infinity\"", .{}));
+
+    try std.testing.expectEqual(std.math.maxInt(i64), try skir_client.int64Serializer().deserialize(alloc, "1e30", .{}));
+    try std.testing.expectEqual(std.math.minInt(i64), try skir_client.int64Serializer().deserialize(alloc, "-1e30", .{}));
+    try std.testing.expectEqual(@as(i64, 0), try skir_client.int64Serializer().deserialize(alloc, "\"NaN\"", .{}));
+
+    try std.testing.expectEqual(std.math.maxInt(u64), try skir_client.hash64Serializer().deserialize(alloc, "1e30", .{}));
+    try std.testing.expectEqual(@as(u64, 0), try skir_client.hash64Serializer().deserialize(alloc, "-1e30", .{}));
+    try std.testing.expectEqual(@as(u64, 0), try skir_client.hash64Serializer().deserialize(alloc, "\"NaN\"", .{}));
+
+    const arr_s = skir_client.arraySerializer(skir_client.int32Serializer());
+    try std.testing.expectError(error.InvalidWireType, arr_s.deserialize(alloc, "skir\x01", .{}));
+    try std.testing.expectError(error.InvalidWireType, arr_s.deserialize(alloc, "skir\xff", .{}));
+    try std.testing.expectError(error.InvalidWireType, arr_s.deserialize(alloc, "skir\xfa\xeb\xff", .{}));
+    try std.testing.expectError(error.InvalidWireType, skir_client.stringSerializer().deserialize(alloc, "skir\xf3\xeb\xff", .{}));
+    try std.testing.expectError(error.InvalidWireType, skir_client.bytesSerializer().deserialize(alloc, "skir\xf5\xeb\xff", .{}));
+}

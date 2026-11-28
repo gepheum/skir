@@ -495,9 +495,15 @@ pub fn Service(comptime Meta: type) type {
             };
 
             const entry = switch (method_val) {
-                .integer => |n| self.by_num.get(@intCast(n)) orelse {
-                    const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {d}", .{n});
-                    return RawResponse.badRequest(msg);
+                .integer => |n| blk: {
+                    if (n < 0 or n > std.math.maxInt(u32)) {
+                        const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {d}", .{n});
+                        return RawResponse.badRequest(msg);
+                    }
+                    break :blk self.by_num.get(@intCast(n)) orelse {
+                        const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {d}", .{n});
+                        return RawResponse.badRequest(msg);
+                    };
                 },
                 .string => |name| blk: {
                     const number = self.by_name.get(name) orelse {
