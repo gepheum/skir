@@ -688,7 +688,8 @@ inline JsonTokenType NextImpl(JsonTokenizer::State &state) {
   }
 }
 
-template <typename number> inline number FloatToNumber(double value) {
+template <typename number>
+inline number FloatToNumber(double value) {
   if constexpr (std::is_same_v<number, bool>) {
     return static_cast<bool>(value);
   } else if constexpr (std::is_same_v<number, double>) {

@@ -3844,7 +3844,7 @@ const User* maybe_jane = users.find_or_null(43);
 assert(maybe_jane != nullptr && *maybe_jane == jane);
 
 assert(users.find_or_default(45).name == "");
-// Duplicates: find returns last one.
+// Duplicates: find returns first one.
 ```
 
 #### Equality and hashing
