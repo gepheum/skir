@@ -271,13 +271,25 @@ public sealed class StructAdapter<T, TBuilder> : ITypeAdapter<T>
 
     private T DecodeImpl(byte[] data, ref int offset, bool keep)
     {
-        if (offset >= data.Length) return _default;
         byte wire = Serializers.ReadU8_(data, ref offset);
         if (wire == 0 || wire == 246) return _default;
 
-        int encodedSlotCount = wire == 250
-            ? (int)Serializers.DecodeNumber(data, ref offset)
-            : wire - 246;
+        int encodedSlotCount;
+        if (wire >= 247 && wire <= 249)
+        {
+            encodedSlotCount = wire - 246;
+        }
+        else if (wire == 250)
+        {
+            long rawCount = Serializers.DecodeNumber(data, ref offset);
+            if (rawCount < 0 || rawCount > data.Length - offset)
+                throw new InvalidOperationException($"Invalid struct slot count: {rawCount}");
+            encodedSlotCount = (int)rawCount;
+        }
+        else
+        {
+            throw new InvalidOperationException($"Unexpected wire tag for struct: {wire}");
+        }
 
         var b = _newBuilder();
         int recognized = _slotToIndex.Count;

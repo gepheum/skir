@@ -1,12 +1,13 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace SkirClient.Internal;
 
 public sealed class Indexer<TValue, TKey> where TKey : notnull
 {
     private readonly Func<TValue, TKey> _keySelector;
-    private readonly Dictionary<ImmutableArray<TValue>, ImmutableDictionary<TKey, int>> _cache = [];
-    private readonly System.Threading.Lock _mutex = new();
+    private readonly ConditionalWeakTable<TValue[], ImmutableDictionary<TKey, int>> _cache = new();
 
     /// <summary>Creates an indexer using <paramref name="keySelector"/> as key projection.</summary>
     public Indexer(Func<TValue, TKey> keySelector)
@@ -19,17 +20,18 @@ public sealed class Indexer<TValue, TKey> where TKey : notnull
     /// </summary>
     public ImmutableDictionary<TKey, int> Index(ImmutableArray<TValue> values)
     {
-        lock (_mutex)
+        if (values.IsDefaultOrEmpty)
         {
-            if (_cache.TryGetValue(values, out var cached))
-            {
-                return cached;
-            }
-
-            var map = BuildIndex(values);
-            _cache[values] = map;
-            return map;
+            return ImmutableDictionary<TKey, int>.Empty;
         }
+
+        TValue[]? backingArray = ImmutableCollectionsMarshal.AsArray(values);
+        if (backingArray is null)
+        {
+            return ImmutableDictionary<TKey, int>.Empty;
+        }
+
+        return _cache.GetValue(backingArray, _ => BuildIndex(values));
     }
 
     private ImmutableDictionary<TKey, int> BuildIndex(ImmutableArray<TValue> values)

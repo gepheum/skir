@@ -68,4 +68,43 @@ generators:
     expect(file.code.includes("let GetStatus :")).toBe(true);
     expect(file.code.includes("let Origin :")).toBe(true);
   });
+
+  it("disambiguates default_arg field param and enum nested Kind record", () => {
+    const moduleSet = ModuleSet.compile(
+      new Map([
+        [
+          "collisions.skir",
+          `
+        struct HasDefaultArg {
+          default_arg: int32;
+        }
+        enum MyEnum {
+          struct Kind {
+            x: int32;
+          }
+          kind_val: Kind;
+        }
+      `,
+        ],
+      ]),
+      "no-cache",
+      "strict",
+    );
+    expect(moduleSet.errors).toMatch([]);
+
+    const modules = Array.from(moduleSet.modules.values()).map((r) => r.result);
+    const output = GENERATOR.generateCode({
+      modules,
+      recordMap: moduleSet.recordMap,
+      config: {},
+    });
+    const code = output.files[0]!.code;
+    expect(
+      code.includes(
+        "DefaultArg = global.Microsoft.FSharp.Core.Operators.defaultArg defaultArg (0)",
+      ),
+    ).toBe(true);
+    expect(code.includes("type MyEnum_Kind =")).toBe(true);
+    expect(code.includes("type MyEnum_Kind_ =")).toBe(true);
+  });
 });

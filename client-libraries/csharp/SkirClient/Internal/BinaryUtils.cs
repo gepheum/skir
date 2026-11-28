@@ -36,7 +36,30 @@ internal static class BinaryUtils
         return value;
     }
 
-    private static long DecodeNumberBody(byte wire, byte[] data, ref int offset)
+    internal static int FloatToInt32Clamped(double d)
+    {
+        if (double.IsNaN(d)) return 0;
+        if (d >= 2147483647.0) return int.MaxValue;
+        if (d <= -2147483648.0) return int.MinValue;
+        return (int)d;
+    }
+
+    internal static long FloatToInt64Clamped(double d)
+    {
+        if (double.IsNaN(d)) return 0L;
+        if (d >= 9223372036854775807.0) return long.MaxValue;
+        if (d <= -9223372036854775808.0) return long.MinValue;
+        return (long)d;
+    }
+
+    internal static ulong FloatToUInt64Clamped(double d)
+    {
+        if (double.IsNaN(d) || d <= 0.0) return 0UL;
+        if (d >= 18446744073709551615.0) return ulong.MaxValue;
+        return (ulong)d;
+    }
+
+    internal static long DecodeNumberBody(byte wire, byte[] data, ref int offset)
     {
         return wire switch
         {
@@ -48,9 +71,9 @@ internal static class BinaryUtils
             236 => ReadU16(data, ref offset) - 65536L,
             237 => (int)ReadU32(data, ref offset),
             238 or 239 => (long)ReadU64(data, ref offset),
-            240 => ReadU32(data, ref offset),
-            241 => (long)ReadU64(data, ref offset),
-            _ => 0,
+            240 => FloatToInt64Clamped(BitConverter.UInt32BitsToSingle(ReadU32(data, ref offset))),
+            241 => FloatToInt64Clamped(BitConverter.Int64BitsToDouble((long)ReadU64(data, ref offset))),
+            _ => throw new InvalidOperationException($"Unexpected wire tag for number: {wire}"),
         };
     }
 
@@ -58,6 +81,28 @@ internal static class BinaryUtils
     {
         byte wire = ReadU8(data, ref offset);
         return DecodeNumberBody(wire, data, ref offset);
+    }
+
+    internal static int DecodeInt32(byte[] data, ref int offset)
+    {
+        byte wire = ReadU8(data, ref offset);
+        return wire switch
+        {
+            240 => FloatToInt32Clamped(BitConverter.UInt32BitsToSingle(ReadU32(data, ref offset))),
+            241 => FloatToInt32Clamped(BitConverter.Int64BitsToDouble((long)ReadU64(data, ref offset))),
+            _ => (int)DecodeNumberBody(wire, data, ref offset),
+        };
+    }
+
+    internal static ulong DecodeUInt64(byte[] data, ref int offset)
+    {
+        byte wire = ReadU8(data, ref offset);
+        return wire switch
+        {
+            240 => FloatToUInt64Clamped(BitConverter.UInt32BitsToSingle(ReadU32(data, ref offset))),
+            241 => FloatToUInt64Clamped(BitConverter.Int64BitsToDouble((long)ReadU64(data, ref offset))),
+            _ => (ulong)DecodeNumberBody(wire, data, ref offset),
+        };
     }
 
     // Returns bytes in little-endian order regardless of host endianness.
@@ -78,11 +123,15 @@ internal static class BinaryUtils
         else { output.Add(233); output.AddRange(LE(BitConverter.GetBytes(n))); }
     }
 
+    private static void Advance(byte[] data, ref int offset, int count)
+    {
+        if (count < 0 || offset > data.Length - count)
+            throw new InvalidOperationException("Unexpected end of input");
+        offset += count;
+    }
+
     internal static void SkipValue(byte[] data, ref int offset)
     {
-        if (offset >= data.Length)
-            return;
-
         byte wire = ReadU8(data, ref offset);
         if (wire <= 231)
             return;
@@ -90,41 +139,35 @@ internal static class BinaryUtils
         switch (wire)
         {
             case 232:
-                offset += 2;
+            case 236:
+                Advance(data, ref offset, 2);
                 return;
             case 233:
-                offset += 4;
+            case 237:
+            case 240:
+                Advance(data, ref offset, 4);
                 return;
             case 234:
             case 238:
             case 239:
-                offset += 8;
+            case 241:
+                Advance(data, ref offset, 8);
                 return;
             case 235:
-                offset += 1;
-                return;
-            case 236:
-                offset += 2;
-                return;
-            case 237:
-                offset += 4;
-                return;
-            case 240:
-                offset += 4;
-                return;
-            case 241:
-                offset += 8;
+                Advance(data, ref offset, 1);
                 return;
             case 242:
             case 244:
             case 246:
+            case 255:
                 return;
             case 243:
             case 245:
                 {
                     long n = DecodeNumber(data, ref offset);
-                    if (n > 0)
-                        offset += (int)n;
+                    if (n < 0 || n > int.MaxValue)
+                        throw new InvalidOperationException($"Invalid byte/string length: {n}");
+                    Advance(data, ref offset, (int)n);
                     return;
                 }
             case 247:
@@ -135,7 +178,7 @@ internal static class BinaryUtils
                 SkipValue(data, ref offset);
                 return;
             case 248:
-                _ = DecodeNumber(data, ref offset);
+                SkipValue(data, ref offset);
                 SkipValue(data, ref offset);
                 return;
             case 249:
@@ -146,12 +189,14 @@ internal static class BinaryUtils
             case 250:
                 {
                     long count = DecodeNumber(data, ref offset);
+                    if (count < 0 || count > int.MaxValue)
+                        throw new InvalidOperationException($"Invalid array/struct count: {count}");
                     for (long i = 0; i < count; i++)
                         SkipValue(data, ref offset);
                     return;
                 }
             default:
-                return;
+                throw new InvalidOperationException($"Unexpected wire tag: {wire}");
         }
     }
 }

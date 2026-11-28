@@ -105,10 +105,18 @@ let testExternal () =
     assertTrue (qc.CollectionName = "") "QuestCollection default"
     assertTrue (q.QuestId = 0) "Quest default"
 
+let testNameCollisions () =
+    let nc = Skirout_Structs.NameCollision.Create(defaultArg = 42, serializer = true)
+    assertTrue (nc.DefaultArg = 42) "NameCollision.DefaultArg"
+    assertTrue (nc.Serializer_ = true) "NameCollision.Serializer_"
+    let k = Skirout_Structs.NameCollision_Enum.Kind_(Skirout_Structs.NameCollision_Enum_Kind_.Create())
+    assertTrue (k.Kind = Skirout_Structs.NameCollision_Enum_Kind.KindWrapper) "NameCollision_Enum.Kind"
+
 let run () =
     testFullName ()
     testEnumsAndPatternMatching ()
     testKeyedArrays ()
     testConstantsAndMethods ()
     testExternal ()
+    testNameCollisions ()
     printfn "All F# skirout E2E tests passed!"

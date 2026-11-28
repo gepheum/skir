@@ -375,7 +375,6 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
 
     private T DecodeImpl(byte[] data, ref int offset, bool keep)
     {
-        if (offset >= data.Length) return _default;
         byte wire = Serializers.ReadU8_(data, ref offset);
 
         if (wire < 242)
@@ -392,7 +391,7 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
         else if (wire >= 251 && wire <= 254)
             number = wire - 250;
         else
-            return _default; // invalid/reserved wire byte
+            throw new InvalidOperationException($"Unexpected wire tag for enum: {wire}");
 
         if (!_numberToEntry.TryGetValue(number, out var ae))
         {

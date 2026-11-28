@@ -273,7 +273,7 @@ class FsharpModuleGenerator {
         const paramName = toFieldParamName(field);
         const defaultExpr = this.typeSpeller.getFieldDefaultExpr(field);
         this.lines.push(
-          `                ${propName} = defaultArg ${paramName} (${defaultExpr})`,
+          `                ${propName} = global.Microsoft.FSharp.Core.Operators.defaultArg ${paramName} (${defaultExpr})`,
         );
       }
       this.lines.push("                _unrecognized = null");

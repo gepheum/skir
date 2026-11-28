@@ -127,28 +127,52 @@ file static class SHelper_
     }
 
     // Decodes the body of a variable-length number given the already-consumed wire byte.
-    internal static long DecodeNumberBody(byte wire, byte[] data, ref int offset)
+    internal static long DecodeNumberBody(byte wire, byte[] data, ref int offset) =>
+        BinaryUtils.DecodeNumberBody(wire, data, ref offset);
+
+    internal static long DecodeNumber(byte[] data, ref int offset) =>
+        BinaryUtils.DecodeNumber(data, ref offset);
+
+    internal static int DecodeInt32(byte[] data, ref int offset) =>
+        BinaryUtils.DecodeInt32(data, ref offset);
+
+    internal static ulong DecodeUInt64(byte[] data, ref int offset) =>
+        BinaryUtils.DecodeUInt64(data, ref offset);
+
+    internal static int FloatToInt32Clamped(double d) => BinaryUtils.FloatToInt32Clamped(d);
+    internal static long FloatToInt64Clamped(double d) => BinaryUtils.FloatToInt64Clamped(d);
+    internal static ulong FloatToUInt64Clamped(double d) => BinaryUtils.FloatToUInt64Clamped(d);
+
+    internal static int ParseInt32String(string? s)
     {
-        return wire switch
-        {
-            <= 231 => wire,
-            232 => ReadU16(data, ref offset),
-            233 => ReadU32(data, ref offset),
-            234 => (long)ReadU64(data, ref offset),// reinterpret bits
-            235 => ReadU8(data, ref offset) - 256L,
-            236 => ReadU16(data, ref offset) - 65536L,
-            237 => (int)ReadU32(data, ref offset),
-            238 or 239 => (long)ReadU64(data, ref offset),
-            240 => (long)Math.Round(BitConverter.UInt32BitsToSingle(ReadU32(data, ref offset))),
-            241 => (long)Math.Round(BitConverter.Int64BitsToDouble((long)ReadU64(data, ref offset))),
-            _ => 0,
-        };
+        if (string.IsNullOrEmpty(s)) return 0;
+        if (int.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int i))
+            return i;
+        if (long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long l))
+            return l > int.MaxValue ? int.MaxValue : l < int.MinValue ? int.MinValue : (int)l;
+        if (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d))
+            return FloatToInt32Clamped(d);
+        return 0;
     }
 
-    internal static long DecodeNumber(byte[] data, ref int offset)
+    internal static long ParseInt64String(string? s)
     {
-        byte wire = ReadU8(data, ref offset);
-        return DecodeNumberBody(wire, data, ref offset);
+        if (string.IsNullOrEmpty(s)) return 0L;
+        if (long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long l))
+            return l;
+        if (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d))
+            return FloatToInt64Clamped(d);
+        return 0L;
+    }
+
+    internal static ulong ParseUInt64String(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return 0UL;
+        if (ulong.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out ulong u))
+            return u;
+        if (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d))
+            return FloatToUInt64Clamped(d);
+        return 0UL;
     }
 
     internal static byte ReadU8(byte[] data, ref int offset) => BinaryUtils.ReadU8(data, ref offset);
@@ -282,8 +306,15 @@ file sealed class BoolAdapter : ITypeAdapter<bool>
     public void Encode(bool input, List<byte> output) =>
         output.Add(input ? (byte)1 : (byte)0);
 
-    public bool Decode(byte[] data, ref int offset, bool keepUnrecognizedValues) =>
-        SHelper_.ReadU8(data, ref offset) != 0;
+    public bool Decode(byte[] data, ref int offset, bool keepUnrecognizedValues)
+    {
+        byte wire = SHelper_.ReadU8(data, ref offset);
+        if (wire == 240)
+            return BitConverter.UInt32BitsToSingle(SHelper_.ReadU32(data, ref offset)) != 0f;
+        if (wire == 241)
+            return BitConverter.Int64BitsToDouble((long)SHelper_.ReadU64(data, ref offset)) != 0d;
+        return SHelper_.DecodeNumberBody(wire, data, ref offset) != 0;
+    }
 
     public TypeDescriptor TypeDescriptor { get; } = new PrimitiveDescriptor(PrimitiveType.Bool);
 }
@@ -301,12 +332,12 @@ file sealed class Int32Adapter : ITypeAdapter<int>
         return json.ValueKind switch
         {
             JsonValueKind.Number =>
-                json.TryGetInt64(out long i) ? (int)i : (int)json.GetDouble(),
-            // Mirrors TypeScript: +(json as string) | 0
-            JsonValueKind.String =>
-                double.TryParse(json.GetString(), System.Globalization.NumberStyles.Any,
-                    System.Globalization.CultureInfo.InvariantCulture, out double d)
-                    ? (int)d : 0,
+                json.TryGetInt32(out int i32) ? i32 :
+                json.TryGetInt64(out long i64) ? (int)i64 :
+                SHelper_.FloatToInt32Clamped(json.GetDouble()),
+            JsonValueKind.String => SHelper_.ParseInt32String(json.GetString()),
+            JsonValueKind.True => 1,
+            JsonValueKind.False => 0,
             _ => 0,
         };
     }
@@ -314,7 +345,7 @@ file sealed class Int32Adapter : ITypeAdapter<int>
     public void Encode(int input, List<byte> output) => SHelper_.EncodeI32(input, output);
 
     public int Decode(byte[] data, ref int offset, bool keepUnrecognizedValues) =>
-        (int)SHelper_.DecodeNumber(data, ref offset);
+        SHelper_.DecodeInt32(data, ref offset);
 
     public TypeDescriptor TypeDescriptor { get; } = new PrimitiveDescriptor(PrimitiveType.Int32);
 }
@@ -342,9 +373,10 @@ file sealed class Int64Adapter : ITypeAdapter<long>
         return json.ValueKind switch
         {
             JsonValueKind.Number =>
-                json.TryGetInt64(out long i) ? i : (long)Math.Round(json.GetDouble()),
-            JsonValueKind.String =>
-                long.TryParse(json.GetString(), out long l) ? l : 0L,
+                json.TryGetInt64(out long i) ? i : SHelper_.FloatToInt64Clamped(json.GetDouble()),
+            JsonValueKind.String => SHelper_.ParseInt64String(json.GetString()),
+            JsonValueKind.True => 1L,
+            JsonValueKind.False => 0L,
             _ => 0L,
         };
     }
@@ -388,9 +420,10 @@ file sealed class Hash64Adapter : ITypeAdapter<ulong>
         {
             JsonValueKind.Number =>
                 json.TryGetUInt64(out ulong u) ? u :
-                json.TryGetDouble(out double d) ? (d < 0.0 ? 0UL : (ulong)Math.Round(d)) : 0UL,
-            JsonValueKind.String =>
-                ulong.TryParse(json.GetString(), out ulong u) ? u : 0UL,
+                json.TryGetDouble(out double d) ? SHelper_.FloatToUInt64Clamped(d) : 0UL,
+            JsonValueKind.String => SHelper_.ParseUInt64String(json.GetString()),
+            JsonValueKind.True => 1UL,
+            JsonValueKind.False => 0UL,
             _ => 0UL,
         };
     }
@@ -404,7 +437,7 @@ file sealed class Hash64Adapter : ITypeAdapter<ulong>
     }
 
     public ulong Decode(byte[] data, ref int offset, bool keepUnrecognizedValues) =>
-        (ulong)SHelper_.DecodeNumber(data, ref offset);
+        SHelper_.DecodeUInt64(data, ref offset);
 
     public TypeDescriptor TypeDescriptor { get; } = new PrimitiveDescriptor(PrimitiveType.Hash64);
 }
@@ -561,8 +594,11 @@ file sealed class BytesAdapter : ITypeAdapter<ImmutableBytes>
     {
         byte wire = SHelper_.ReadU8(data, ref offset);
         if (wire == 0 || wire == 244) return ImmutableBytes.Empty;
-        int n = (int)SHelper_.DecodeNumber(data, ref offset);
-        if (offset + n > data.Length) throw new InvalidOperationException("Unexpected end of input");
+        if (wire != 245) throw new InvalidOperationException($"Unexpected wire tag for bytes: {wire}");
+        long rawLen = SHelper_.DecodeNumber(data, ref offset);
+        if (rawLen < 0 || rawLen > int.MaxValue || offset > data.Length - (int)rawLen)
+            throw new InvalidOperationException("Unexpected end of input");
+        int n = (int)rawLen;
         byte[] result = new byte[n];
         System.Array.Copy(data, offset, result, 0, n);
         offset += n;
@@ -608,13 +644,10 @@ file sealed class TimestampAdapter : ITypeAdapter<DateTimeOffset>
         switch (json.ValueKind)
         {
             case JsonValueKind.Number:
-                ms = json.TryGetInt64(out long i) ? i : (long)Math.Round(json.GetDouble());
+                ms = json.TryGetInt64(out long i) ? i : SHelper_.FloatToInt64Clamped(json.GetDouble());
                 break;
             case JsonValueKind.String:
-                ms = double.TryParse(json.GetString(),
-                    System.Globalization.NumberStyles.Any,
-                    System.Globalization.CultureInfo.InvariantCulture, out double d)
-                    ? (long)Math.Round(d) : 0L;
+                ms = SHelper_.ParseInt64String(json.GetString());
                 break;
             case JsonValueKind.Object:
                 if (json.TryGetProperty("unix_millis", out JsonElement field))
@@ -681,8 +714,11 @@ file sealed class StringAdapter : ITypeAdapter<string>
     {
         byte wire = SHelper_.ReadU8(data, ref offset);
         if (wire == 0 || wire == 242) return "";
-        int n = (int)SHelper_.DecodeNumber(data, ref offset);
-        if (offset + n > data.Length) throw new InvalidOperationException("Unexpected end of input");
+        if (wire != 243) throw new InvalidOperationException($"Unexpected wire tag for string: {wire}");
+        long rawLen = SHelper_.DecodeNumber(data, ref offset);
+        if (rawLen < 0 || rawLen > int.MaxValue || offset > data.Length - (int)rawLen)
+            throw new InvalidOperationException("Unexpected end of input");
+        int n = (int)rawLen;
         string s = Encoding.UTF8.GetString(data, offset, n);
         offset += n;
         return s;
@@ -906,11 +942,26 @@ file sealed class ArrayAdapter_<T>(Serializer<T> inner, string keyExtractor = ""
 
     public ImmutableArray<T> Decode(byte[] data, ref int offset, bool keep)
     {
-        if (offset >= data.Length) return [];
         byte wire = SHelper_.ReadU8(data, ref offset);
         if (wire == 0 || wire == 246) return [];
 
-        int count = wire == 250 ? (int)SHelper_.DecodeNumber(data, ref offset) : wire - 246;
+        int count;
+        if (wire >= 247 && wire <= 249)
+        {
+            count = wire - 246;
+        }
+        else if (wire == 250)
+        {
+            long rawCount = SHelper_.DecodeNumber(data, ref offset);
+            if (rawCount < 0 || rawCount > data.Length - offset)
+                throw new InvalidOperationException($"Invalid array length: {rawCount}");
+            count = (int)rawCount;
+        }
+        else
+        {
+            throw new InvalidOperationException($"Unexpected wire tag for array: {wire}");
+        }
+
         var builder = ImmutableArray.CreateBuilder<T>(count);
         for (int i = 0; i < count; i++) builder.Add(_inner.Decode(data, ref offset, keep));
         return builder.ToImmutable();

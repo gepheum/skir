@@ -98,9 +98,13 @@ struct NameCollision {
 
     struct Mutable {}
     mutable: Mutable;
+
+    struct Kind {}
+    kind: Kind;
   }
 
   serializer: bool;
+  default_arg: int32;
 }
 
 struct RecA {

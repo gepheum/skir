@@ -164,7 +164,9 @@ export function modulePathToFsharpModuleName(modulePath: string): string {
  */
 export function getTypeName(record: RecordLocation): string {
   const parts: string[] = [];
-  for (const ancestor of record.recordAncestors) {
+  const ancestors = record.recordAncestors;
+  for (let i = 0; i < ancestors.length; i++) {
+    const ancestor = ancestors[i]!;
     let current = toTypeSegment(ancestor.name.text);
     if (
       parts.length === 0 &&
@@ -175,7 +177,11 @@ export function getTypeName(record: RecordLocation): string {
       current = current.concat("_");
     }
     const parent = parts.at(-1);
-    if (parent === current) {
+    const parentRecord = i > 0 ? ancestors[i - 1] : undefined;
+    if (
+      parent === current ||
+      (current === "Kind" && parentRecord?.recordType === "enum")
+    ) {
       current = `${current}_`;
     }
     parts.push(current);
