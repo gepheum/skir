@@ -1,24 +1,36 @@
 package build.skir.reflection
 
 /**
- * A witness that two types [T] and [U] are guaranteed to be identical at runtime, even
- * if the compiler sees them as different types.
+ * A bidirectional converter between two equivalent runtime representations [T] and [U]
+ * of a Skir type (for example, between a field's type [T] and its canonical visitor type [U]).
  *
- * Provides safe casting methods to make the compiler happy.
+ * Provides type-safe conversion methods to make the compiler happy without unsafe casts
+ * in visitor implementations.
  */
-sealed class TypeEquivalence<T, U> {
+abstract class TypeEquivalence<T, U> internal constructor() {
     /** Converts from type [U] to type [T]. */
-    @Suppress("UNCHECKED_CAST")
-    fun toT(u: U): T = u as T
+    abstract fun toT(u: U): T
 
     /** Converts from type [T] to type [U]. */
-    @Suppress("UNCHECKED_CAST")
-    fun fromT(t: T): U = t as U
+    abstract fun fromT(t: T): U
 
-    private data object Instance : TypeEquivalence<Nothing, Nothing>()
+    private object Identity : TypeEquivalence<Any?, Any?>() {
+        override fun toT(u: Any?): Any? = u
+
+        override fun fromT(t: Any?): Any? = t
+    }
+
+    internal class Custom<T, U>(
+        private val toTFn: (U) -> T,
+        private val fromTFn: (T) -> U,
+    ) : TypeEquivalence<T, U>() {
+        override fun toT(u: U): T = toTFn(u)
+
+        override fun fromT(t: T): U = fromTFn(t)
+    }
 
     companion object {
         @Suppress("UNCHECKED_CAST")
-        internal fun <T, U> get(): TypeEquivalence<T, U> = Instance as TypeEquivalence<T, U>
+        internal fun <T, U> get(): TypeEquivalence<T, U> = Identity as TypeEquivalence<T, U>
     }
 }

@@ -118,7 +118,8 @@ fi
 
 # Kotlin E2E tests
 if should_run "kotlin"; then
-  echo "=== Running Kotlin E2E tests ==="
+  echo "=== Running Kotlin client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/kotlin" && ./gradlew test ktlintCheck spotlessCheck)
   node "$SKIR_CLI" format --ci -r kotlin
   node "$SKIR_CLI" gen -r kotlin
   cd kotlin

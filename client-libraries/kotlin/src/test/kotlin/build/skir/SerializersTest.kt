@@ -1407,14 +1407,18 @@ class SerializersTest {
             is PrimitiveDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.JavaReflective<*> -> {}
+            is OptionalDescriptor.AdaptedReflective<*, *> -> {}
             is ArrayDescriptor.Reflective<*, *> -> {}
+            is ArrayDescriptor.AdaptedReflective<*, *> -> {}
             is RecordDescriptor.Reflective<*, *> -> {}
         }
         when (build.skir.Serializers.bool.typeDescriptor) {
             is PrimitiveDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.JavaReflective<*> -> {}
+            is OptionalDescriptor.AdaptedReflective<*, *> -> {}
             is ArrayDescriptor.Reflective<*, *> -> {}
+            is ArrayDescriptor.AdaptedReflective<*, *> -> {}
             is StructDescriptor.Reflective<*, *> -> {}
             is EnumDescriptor.Reflective<*> -> {}
         }
@@ -1432,5 +1436,45 @@ class SerializersTest {
             is StructDescriptor -> {}
             is EnumDescriptor -> {}
         }
+    }
+
+    @Test
+    fun `test Scala option and seq serializers`() {
+        val optSerializer = build.skir.scala.ScalaSerializers.option(build.skir.Serializers.int32)
+        val someVal = scala.Some.apply(42)
+        val noneVal = scala.Option.empty<Int>()
+        assertThat(optSerializer.toJsonCode(someVal)).isEqualTo("42")
+        assertThat(optSerializer.toJsonCode(noneVal)).isEqualTo("null")
+        assertThat(optSerializer.fromJsonCode("42")).isEqualTo(someVal)
+        assertThat(optSerializer.fromJsonCode("null")).isEqualTo(noneVal)
+        assertThat(optSerializer.fromBytes(optSerializer.toBytes(someVal))).isEqualTo(someVal)
+        assertThat(optSerializer.fromBytes(optSerializer.toBytes(noneVal))).isEqualTo(noneVal)
+
+        val seqSerializer = build.skir.scala.ScalaSerializers.seq(build.skir.Serializers.string)
+        val builder = scala.collection.immutable.Vector.newBuilder<String>()
+        builder.addOne("a")
+        builder.addOne("b")
+        val seqVal = builder.result()
+        val emptySeq = build.skir.internal.emptyFrozenSeq<String>()
+        assertThat(build.skir.internal.toFrozenSeq(seqVal)).isSameInstanceAs(seqVal)
+        assertThat(build.skir.internal.toFrozenSeq(seqVal) { it }).isSameInstanceAs(seqVal)
+        assertThat(seqSerializer.toJsonCode(seqVal)).isEqualTo("[\"a\",\"b\"]")
+        assertThat(seqSerializer.toJsonCode(emptySeq)).isEqualTo("[]")
+        assertThat(seqSerializer.fromJsonCode("[\"a\",\"b\"]")).isEqualTo(seqVal)
+        assertThat(seqSerializer.fromJsonCode("[]")).isEqualTo(emptySeq)
+        assertThat(seqSerializer.fromBytes(seqSerializer.toBytes(seqVal))).isEqualTo(seqVal)
+        assertThat(seqSerializer.fromBytes(seqSerializer.toBytes(emptySeq))).isEqualTo(emptySeq)
+
+        val keyedSerializer =
+            build.skir.internal.keyedSeqSerializer(
+                build.skir.Serializers.string,
+                "self",
+                { it },
+            )
+        val keyedSeq = build.skir.scala.KeyedSeq.toKeyedSeq(seqVal) { it }
+        assertThat(keyedSeq.findByKey("a")).isEqualTo(scala.Some.apply("a"))
+        assertThat(keyedSeq.findByKey("z")).isEqualTo(scala.Option.empty<String>())
+        assertThat(keyedSerializer.fromJsonCode(keyedSerializer.toJsonCode(keyedSeq))).isEqualTo(keyedSeq)
+        assertThat(keyedSerializer.fromBytes(keyedSerializer.toBytes(keyedSeq))).isEqualTo(keyedSeq)
     }
 }

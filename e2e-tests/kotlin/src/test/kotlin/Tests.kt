@@ -437,7 +437,9 @@ class Tests {
             is PrimitiveDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.JavaReflective<*> -> {}
+            is OptionalDescriptor.AdaptedReflective<*, *> -> {}
             is ArrayDescriptor.Reflective<*, *> -> {}
+            is ArrayDescriptor.AdaptedReflective<*, *> -> {}
             is StructDescriptor.Reflective<*, *> -> {}
             is EnumDescriptor.Reflective<*> -> {}
         }
@@ -446,7 +448,9 @@ class Tests {
             is PrimitiveDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.Reflective<*> -> {}
             is OptionalDescriptor.JavaReflective<*> -> {}
+            is OptionalDescriptor.AdaptedReflective<*, *> -> {}
             is ArrayDescriptor.Reflective<*, *> -> {}
+            is ArrayDescriptor.AdaptedReflective<*, *> -> {}
             is RecordDescriptor.Reflective<*, *> -> {}
         }
 

@@ -8,17 +8,17 @@
 #   ./pre_commit.sh --lang <name>   # Format & test a single language only (e.g. --lang rust)
 #
 # Supported languages for --lang:
-#   cc, csharp, dart, gleam, go, java, kotlin, moonbit, python, rust, swift, typescript, zig
+#   cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, python, ruby, rust, scala, swift, typescript, zig
 #
 
 set -e
 
 validate_lang() {
   case "$1" in
-    cc|csharp|dart|gleam|go|java|kotlin|moonbit|python|rust|swift|typescript|zig) ;;
+    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|python|ruby|rust|scala|swift|typescript|zig) ;;
     *)
       echo "Unknown language: $1" >&2
-      echo "Supported languages: cc, csharp, dart, gleam, go, java, kotlin, moonbit, python, rust, swift, typescript, zig" >&2
+      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, python, ruby, rust, scala, swift, typescript, zig" >&2
       exit 1
       ;;
   esac

@@ -69,6 +69,25 @@ class ReflectionTest {
         val nullResult = allStringsToUpperCase(nullInput, descriptor)
         assertThat(nullResult).isNull()
     }
+
+    @Test
+    fun `test allStringsToUpperCase with scala option and seq`() {
+        val optDescriptor = build.skir.scala.ScalaSerializers.option(build.skir.Serializers.string).typeDescriptor
+        assertThat(allStringsToUpperCase(scala.Some.apply("hello"), optDescriptor))
+            .isEqualTo(scala.Some.apply("HELLO"))
+        assertThat(allStringsToUpperCase(scala.Option.empty(), optDescriptor))
+            .isEqualTo(scala.Option.empty<String>())
+
+        val seqDescriptor = build.skir.scala.ScalaSerializers.seq(build.skir.Serializers.string).typeDescriptor
+        val builder = scala.collection.immutable.Vector.newBuilder<String>()
+        builder.addOne("hello")
+        builder.addOne("world")
+        val expectedBuilder = scala.collection.immutable.Vector.newBuilder<String>()
+        expectedBuilder.addOne("HELLO")
+        expectedBuilder.addOne("WORLD")
+        assertThat(allStringsToUpperCase(builder.result(), seqDescriptor))
+            .isEqualTo(expectedBuilder.result())
+    }
 }
 
 /**
@@ -111,19 +130,6 @@ private class ToUpperCaseVisitor<T>(
     override fun <NotNull : Any> visitOptional(
         descriptor: OptionalDescriptor.Reflective<NotNull>,
         equivalence: TypeEquivalence<T, NotNull?>,
-    ) {
-        result =
-            equivalence.toT(
-                descriptor.map(
-                    equivalence.fromT(input),
-                    ToUpperCaseTransformer.INSTANCE,
-                ),
-            )
-    }
-
-    override fun <NotNull : Any> visitJavaOptional(
-        descriptor: OptionalDescriptor.JavaReflective<NotNull>,
-        equivalence: TypeEquivalence<T, Optional<NotNull>>,
     ) {
         result =
             equivalence.toT(

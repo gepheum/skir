@@ -4,6 +4,7 @@ import build.skir.JsonFlavor
 import build.skir.Serializers
 import build.skir.reflection.StructDescriptor
 import build.skir.reflection.TypeDescriptor
+import build.skir.scala.ScalaSerializers
 import okio.ByteString
 import skirout.user.SubscriptionStatus
 import skirout.user.TARZAN
@@ -12,9 +13,7 @@ import skirout.user.UserHistory
 import skirout.user.UserRegistry
 import skirout.user.User_OrMutable
 import java.time.Instant
-import java.util.ArrayList
-import java.util.List
-import java.util.Optional
+import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 object Snippets:
@@ -32,7 +31,7 @@ object Snippets:
       userId = 42,
       name = "John Doe",
       quote = "Coffee is just a socially acceptable form of rage.",
-      pets = List.of(
+      pets = Seq(
         User.Pet(
           name = "Dumbo",
           heightInMeters = 1.0f,
@@ -53,7 +52,7 @@ object Snippets:
     val jane = User.partial(
       userId = 43,
       name = "Jane Doe",
-      pets = List.of(
+      pets = Seq(
         User.Pet.partial(
           name = "Fido",
           picture = "🐶",
@@ -105,18 +104,18 @@ object Snippets:
     assert(userHistory.user.userId == 42)
 
     // Similarly, 'mutablePets' provides access to a mutable version of 'pets'.
-    // It returns the existing list if already mutable, or creates and returns a
+    // It returns the existing buffer if already mutable, or creates and returns a
     // mutable shallow copy.
-    lyla.mutablePets.add(
+    lyla.mutablePets.addOne(
       User.Pet(
         name = "Simba",
         heightInMeters = 0.4f,
         picture = "🦁",
       ),
     )
-    lyla.mutablePets.add(new User.Pet.Mutable(name = "Cupcake"))
+    lyla.mutablePets.addOne(new User.Pet.Mutable(name = "Cupcake"))
 
-    // lyla.pets.add(new User.Pet.Mutable(name = "Cupcake"))
+    // lyla.pets.addOne(new User.Pet.Mutable(name = "Cupcake"))
     // ^ Does not compile: 'User.pets' is read-only
 
     // =========================================================================
@@ -127,7 +126,7 @@ object Snippets:
     // the properties of the copy hold a frozen value.
     val evilJaneBuilder = jane.toMutable()
     evilJaneBuilder.name = "Evil Jane"
-    evilJaneBuilder.mutablePets.add(
+    evilJaneBuilder.mutablePets.addOne(
       User.Pet(
         name = "Shadow",
         heightInMeters = 0.5f,
@@ -295,16 +294,16 @@ object Snippets:
     // =========================================================================
 
     assert(
-      Serializers.javaOptional(Serializers.string()).toJsonCode(Optional.of("foo")) ==
+      ScalaSerializers.option(Serializers.string()).toJsonCode(Some("foo")) ==
         "\"foo\"",
     )
     assert(
-      Serializers.javaOptional(Serializers.string()).toJsonCode(Optional.empty()) ==
+      ScalaSerializers.option(Serializers.string()).toJsonCode(None) ==
         "null",
     )
 
     assert(
-      Serializers.list(Serializers.bool()).toJsonCode(List.of(true, false)) ==
+      ScalaSerializers.seq(Serializers.bool()).toJsonCode(Seq(true, false)) ==
         "[1,0]",
     )
 
@@ -336,7 +335,7 @@ object Snippets:
     // }
 
     // =========================================================================
-    // KEYED LISTS
+    // KEYED SEQUENCES
     // =========================================================================
 
     // In the .skir file:
@@ -344,34 +343,34 @@ object Snippets:
     //     users: [User|user_id];
     //   }
 
-    val userRegistry = UserRegistry(users = List.of(john, jane, evilJohn))
+    val userRegistry = UserRegistry(users = Seq(john, jane, evilJohn))
 
-    // findByKey() returns the user with the given key (specified in the .skir file).
-    // In this example, the key is the user id.
+    // findByKey() returns Some(user) with the given key (specified in the .skir file),
+    // or None if not found. In this example, the key is the user id.
     // The first lookup runs in O(N) time, and the following lookups run in O(1)
     // time.
-    assert(userRegistry.users.findByKey(43) eq jane)
+    assert(userRegistry.users.findByKey(43).contains(jane))
 
     // If multiple elements have the same key, the last one is returned.
-    assert(userRegistry.users.findByKey(42) eq evilJohn)
-    assert(userRegistry.users.findByKey(100) == null)
+    assert(userRegistry.users.findByKey(42).contains(evilJohn))
+    assert(userRegistry.users.findByKey(100).isEmpty)
 
     // =========================================================================
-    // FROZEN LISTS AND COPIES
+    // IMMUTABLE SEQUENCES AND COPIES
     // =========================================================================
 
-    // Since all Skir objects are deeply immutable, all lists contained in a
+    // Since all Skir objects are deeply immutable, all sequences contained in a
     // Skir object are also deeply immutable.
-    // This section helps understand when lists are copied and when they are
+    // This section helps understand when sequences are copied and when they are
     // not.
-    val pets = new ArrayList[User.Pet]()
-    pets.add(User.Pet.partial(name = "Fluffy", picture = "🐶"))
-    pets.add(User.Pet.partial(name = "Fido", picture = "🐻"))
+    val pets = ArrayBuffer[User.Pet]()
+    pets.addOne(User.Pet.partial(name = "Fluffy", picture = "🐶"))
+    pets.addOne(User.Pet.partial(name = "Fido", picture = "🐻"))
 
     val jade = User.partial(
       name = "Jade",
       pets = pets,
-      // ^ 'pets' is mutable, so Skir makes an immutable shallow copy of it
+      // ^ 'pets' is mutable (ArrayBuffer), so Skir makes an immutable copy of it
     )
 
     assert(pets == jade.pets)

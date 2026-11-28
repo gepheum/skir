@@ -17,7 +17,6 @@ import skirout.user.User
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -52,7 +51,7 @@ object StartService:
     ): GetUserResponse =
       val userId = request.userId
       val user = idToUser.get(userId)
-      GetUserResponse.partial(user = Optional.ofNullable(user))
+      GetUserResponse.partial(user = Option(user))
 
     // Async
     def addUser(

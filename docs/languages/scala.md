@@ -51,14 +51,12 @@ For every struct `S` in the `.skir` file, Skir generates a frozen (deeply immuta
 #### Frozen structs
 
 ```scala
-import java.util.List
-
 // Construct a frozen User.
 val john = User(
   userId = 42,
   name = "John Doe",
   quote = "Coffee is just a socially acceptable form of rage.",
-  pets = List.of(
+  pets = Seq(
     User.Pet(
       name = "Dumbo",
       heightInMeters = 1.0f,
@@ -79,13 +77,11 @@ assert(john.name == "John Doe")
 #### Partial construction
 
 ```scala
-import java.util.List
-
 // With .partial(), you don't need to specify all the fields of the struct.
 val jane = User.partial(
   userId = 43,
   name = "Jane Doe",
-  pets = List.of(
+  pets = Seq(
     User.Pet.partial(
       name = "Fido",
       picture = "🐶",
@@ -144,17 +140,17 @@ userHistory.mutableUser.name = "John the Second"
 assert(userHistory.user.name == "John the Second")
 assert(userHistory.user.userId == 42)
 
-// Similarly, 'mutablePets' provides access to a mutable version of 'pets'.
-// It returns the existing list if already mutable, or creates and returns a
-// mutable shallow copy.
-lyla.mutablePets.add(
+// Similarly, 'mutablePets' provides access to a mutable version of 'pets'
+// (a scala.collection.mutable.Buffer). It returns the existing buffer if
+// already mutable, or creates and returns a mutable shallow copy.
+lyla.mutablePets.addOne(
   User.Pet(
     name = "Simba",
     heightInMeters = 0.4f,
     picture = "🦁",
   ),
 )
-lyla.mutablePets.add(new User.Pet.Mutable(name = "Cupcake"))
+lyla.mutablePets.addOne(new User.Pet.Mutable(name = "Cupcake"))
 ```
 
 #### Converting between frozen and mutable structs
@@ -164,7 +160,7 @@ lyla.mutablePets.add(new User.Pet.Mutable(name = "Cupcake"))
 // the properties of the copy hold a frozen value.
 val evilJaneBuilder = jane.toMutable()
 evilJaneBuilder.name = "Evil Jane"
-evilJaneBuilder.mutablePets.add(
+evilJaneBuilder.mutablePets.addOne(
   User.Pet(
     name = "Shadow",
     heightInMeters = 0.5f,
@@ -264,6 +260,8 @@ def getInfoText(status: SubscriptionStatus): String =
     case SubscriptionStatus.FREE               => "Free user"
     case SubscriptionStatus.PREMIUM            => "Premium user"
     case SubscriptionStatus.TrialWrapper(t)    => s"On trial since ${t.startTime}"
+    // Use `_: SubscriptionStatus.Unknown` (the class) rather than `SubscriptionStatus.UNKNOWN`
+    // (the value) so the Scala compiler can verify that the pattern match is exhaustive.
     case _: SubscriptionStatus.Unknown         => "Unknown subscription status"
   }
 
@@ -359,20 +357,19 @@ assert(
 
 ```scala
 import build.skir.Serializers
-import java.util.List
-import java.util.Optional
+import build.skir.scala.ScalaSerializers
 
 assert(
-  Serializers.javaOptional(Serializers.string()).toJsonCode(Optional.of("foo")) ==
+  ScalaSerializers.option(Serializers.string()).toJsonCode(Some("foo")) ==
     "\"foo\"",
 )
 assert(
-  Serializers.javaOptional(Serializers.string()).toJsonCode(Optional.empty()) ==
+  ScalaSerializers.option(Serializers.string()).toJsonCode(None) ==
     "null",
 )
 
 assert(
-  Serializers.list(Serializers.bool()).toJsonCode(List.of(true, false)) ==
+  ScalaSerializers.seq(Serializers.bool()).toJsonCode(Seq(true, false)) ==
     "[1,0]",
 )
 ```
@@ -404,46 +401,44 @@ println(TARZAN)
 // }
 ```
 
-### Keyed lists
+### Keyed sequences
 
 ```scala
-import java.util.List
-
 // In the .skir file:
 //   struct UserRegistry {
 //     users: [User|user_id];
 //   }
 
-val userRegistry = UserRegistry(users = List.of(john, jane, evilJohn))
+val userRegistry = UserRegistry(users = Seq(john, jane, evilJohn))
 
-// findByKey() returns the user with the given key (specified in the .skir file).
-// In this example, the key is the user id.
+// findByKey() returns Some(user) with the given key (specified in the .skir file),
+// or None if not found. In this example, the key is the user id.
 // The first lookup runs in O(N) time, and the following lookups run in O(1)
 // time.
-assert(userRegistry.users.findByKey(43L) eq jane)
+assert(userRegistry.users.findByKey(43L).contains(jane))
 
 // If multiple elements have the same key, the last one is returned.
-assert(userRegistry.users.findByKey(42L) eq evilJohn)
-assert(userRegistry.users.findByKey(100L) == null)
+assert(userRegistry.users.findByKey(42L).contains(evilJohn))
+assert(userRegistry.users.findByKey(100L).isEmpty)
 ```
 
-### Frozen lists and copies
+### Immutable sequences and copies
 
 ```scala
-import java.util.ArrayList
+import scala.collection.mutable.ArrayBuffer
 
-// Since all Skir objects are deeply immutable, all lists contained in a
-// Skir object are also deeply immutable.
-// This section helps understand when lists are copied and when they are
+// Since all Skir objects are deeply immutable, all sequences contained in a
+// Skir object are also deeply immutable (scala.collection.immutable.Seq).
+// This section helps understand when sequences are copied and when they are
 // not.
-val pets = new ArrayList[User.Pet]()
-pets.add(User.Pet.partial(name = "Fluffy", picture = "🐶"))
-pets.add(User.Pet.partial(name = "Fido", picture = "🐻"))
+val pets = ArrayBuffer[User.Pet]()
+pets.addOne(User.Pet.partial(name = "Fluffy", picture = "🐶"))
+pets.addOne(User.Pet.partial(name = "Fido", picture = "🐻"))
 
 val jade = User.partial(
   name = "Jade",
   pets = pets,
-  // ^ 'pets' is mutable, so Skir makes an immutable shallow copy of it
+  // ^ 'pets' is mutable (ArrayBuffer), so Skir makes an immutable copy of it
 )
 
 assert(pets == jade.pets)
@@ -452,7 +447,7 @@ assert(!(pets eq jade.pets))
 val jack = User.partial(
   name = "Jack",
   pets = jade.pets,
-  // ^ 'jade.pets' is already immutable, so Skir does not make a copy
+  // ^ 'jade.pets' is already an immutable.Seq of frozen Pets, so Skir does not make a copy
 )
 
 assert(jack.pets eq jade.pets)

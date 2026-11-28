@@ -27,7 +27,6 @@ import build.skir.reflection.StructDescriptor;
 import build.skir.reflection.TypeDescriptor;
 import build.skir.reflection.TypeEquivalence;
 import java.util.List;
-import java.util.Optional;
 
 public class AllStringsToUpperCase {
   private AllStringsToUpperCase() {}
@@ -118,15 +117,6 @@ public class AllStringsToUpperCase {
     public <NotNull> void visitOptional(
         OptionalDescriptor.Reflective<NotNull> descriptor,
         TypeEquivalence<T, NotNull> equivalence) {
-      result =
-          equivalence.toT(
-              descriptor.map(equivalence.fromT(input), ToUpperCaseTransformer.INSTANCE));
-    }
-
-    @Override
-    public <NotNull> void visitJavaOptional(
-        OptionalDescriptor.JavaReflective<NotNull> descriptor,
-        TypeEquivalence<T, Optional<NotNull>> equivalence) {
       result =
           equivalence.toT(
               descriptor.map(equivalence.fromT(input), ToUpperCaseTransformer.INSTANCE));

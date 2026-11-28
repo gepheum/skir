@@ -37,7 +37,7 @@ object CallService:
           userId = 42,
           name = "John Doe",
           quote = "",
-          pets = List.of(),
+          pets = Seq.empty,
           subscriptionStatus = SubscriptionStatus.UNKNOWN,
         ),
       ),

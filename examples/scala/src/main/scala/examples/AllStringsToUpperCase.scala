@@ -27,7 +27,6 @@ import build.skir.reflection.StructDescriptor
 import build.skir.reflection.TypeDescriptor
 import build.skir.reflection.TypeEquivalence
 import java.util.List
-import java.util.Optional
 
 object AllStringsToUpperCase:
   /**
@@ -56,14 +55,6 @@ object AllStringsToUpperCase:
     override def visitOptional[NotNull](
       descriptor: OptionalDescriptor.Reflective[NotNull],
       equivalence: TypeEquivalence[T, NotNull],
-    ): Unit =
-      result = equivalence.toT(
-        descriptor.map(equivalence.fromT(input), ToUpperCaseTransformer),
-      )
-
-    override def visitJavaOptional[NotNull](
-      descriptor: OptionalDescriptor.JavaReflective[NotNull],
-      equivalence: TypeEquivalence[T, Optional[NotNull]],
     ): Unit =
       result = equivalence.toT(
         descriptor.map(equivalence.fromT(input), ToUpperCaseTransformer),

@@ -30,7 +30,7 @@ interface ReflectiveTypeVisitor<T> {
     fun visitEnum(descriptor: EnumDescriptor.Reflective<T>)
 
     /**
-     * Visits an optional type (nullable type).
+     * Visits an optional type (nullable type, `java.util.Optional`, or `scala.Option`).
      *
      * [equivalence] allows safe conversion between [T] and [NotNull?].
      */
@@ -40,17 +40,7 @@ interface ReflectiveTypeVisitor<T> {
     )
 
     /**
-     * Visits an optional type (nullable type) for Java interop.
-     *
-     * [equivalence] allows safe conversion between [T] and [java.util.Optional<Other>].
-     */
-    fun <Other : Any> visitJavaOptional(
-        descriptor: OptionalDescriptor.JavaReflective<Other>,
-        equivalence: TypeEquivalence<T, java.util.Optional<Other>>,
-    )
-
-    /**
-     * Visits an array type.
+     * Visits an array type (Kotlin/Java `List`, `KeyedList`, Scala `Seq`, or `KeyedSeq`).
      *
      * [equivalence] allows safe conversion between [T] and [L].
      */
@@ -109,12 +99,6 @@ interface ReflectiveTypeVisitor<T> {
         override fun <NotNull : Any> visitOptional(
             descriptor: OptionalDescriptor.Reflective<NotNull>,
             equivalence: TypeEquivalence<T, NotNull?>,
-        ) {
-        }
-
-        override fun <Other : Any> visitJavaOptional(
-            descriptor: OptionalDescriptor.JavaReflective<Other>,
-            equivalence: TypeEquivalence<T, java.util.Optional<Other>>,
         ) {
         }
 
@@ -186,10 +170,24 @@ interface ReflectiveTypeVisitor<T> {
                         visitor,
                     )
                 }
+                is OptionalDescriptor.AdaptedReflective<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    visitAdaptedOptionalImpl(
+                        descriptor as OptionalDescriptor.AdaptedReflective<Any, T>,
+                        visitor,
+                    )
+                }
                 is ArrayDescriptor.Reflective<*, *> -> {
                     @Suppress("UNCHECKED_CAST")
                     visitArrayImpl(
                         descriptor as ArrayDescriptor.Reflective<Any?, List<Any?>>,
+                        visitor,
+                    )
+                }
+                is ArrayDescriptor.AdaptedReflective<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    visitAdaptedArrayImpl(
+                        descriptor as ArrayDescriptor.AdaptedReflective<Any?, T>,
                         visitor,
                     )
                 }
@@ -236,14 +234,39 @@ interface ReflectiveTypeVisitor<T> {
             )
         }
 
+        @Suppress("UNCHECKED_CAST")
         private fun <Other : Any, T> visitJavaOptionalImpl(
             descriptor: OptionalDescriptor.JavaReflective<Other>,
             visitor: ReflectiveTypeVisitor<T>,
         ) {
-            visitor.visitJavaOptional(
-                descriptor,
-                TypeEquivalence.get(),
-            )
+            val adapter =
+                object : OptionalDescriptor.Reflective<Other> {
+                    override val otherType: TypeDescriptor.Reflective<Other>
+                        get() = descriptor.otherType
+                }
+            val equivalence =
+                TypeEquivalence.Custom<T, Other?>(
+                    toTFn = { u -> java.util.Optional.ofNullable(u) as T },
+                    fromTFn = { t -> (t as java.util.Optional<Other>).orElse(null) },
+                )
+            visitor.visitOptional(adapter, equivalence)
+        }
+
+        private fun <Other : Any, T> visitAdaptedOptionalImpl(
+            descriptor: OptionalDescriptor.AdaptedReflective<Other, T>,
+            visitor: ReflectiveTypeVisitor<T>,
+        ) {
+            val adapter =
+                object : OptionalDescriptor.Reflective<Other> {
+                    override val otherType: TypeDescriptor.Reflective<Other>
+                        get() = descriptor.otherType
+                }
+            val equivalence =
+                TypeEquivalence.Custom<T, Other?>(
+                    toTFn = { u -> descriptor.wrap(u) },
+                    fromTFn = { t -> descriptor.extract(t) },
+                )
+            visitor.visitOptional(adapter, equivalence)
         }
 
         private fun <E, L : List<E>, T> visitArrayImpl(
@@ -254,6 +277,27 @@ interface ReflectiveTypeVisitor<T> {
                 descriptor,
                 TypeEquivalence.get(),
             )
+        }
+
+        private fun <E, T> visitAdaptedArrayImpl(
+            descriptor: ArrayDescriptor.AdaptedReflective<E, T>,
+            visitor: ReflectiveTypeVisitor<T>,
+        ) {
+            val adapter =
+                object : ArrayDescriptor.Reflective<E, List<E>> {
+                    override val itemType: TypeDescriptor.Reflective<E>
+                        get() = descriptor.itemType
+                    override val keyProperty: String?
+                        get() = descriptor.keyProperty
+
+                    override fun toList(list: List<E>): List<E> = build.skir.internal.toFrozenList(list)
+                }
+            val equivalence =
+                TypeEquivalence.Custom<T, List<E>>(
+                    toTFn = { list -> descriptor.fromJavaList(list) },
+                    fromTFn = { t -> descriptor.toJavaList(t) },
+                )
+            visitor.visitArray(adapter, equivalence)
         }
     }
 }

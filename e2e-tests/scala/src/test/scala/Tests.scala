@@ -119,7 +119,7 @@ class Tests {
       skirout.structs
         .Triangle(
           color = skirout.structs.Color(r = 127, g = 128, b = 139),
-          points = Seq(new skirout.structs.Point.Mutable(x = 1, y = 2)).asJava,
+          points = Seq(new skirout.structs.Point.Mutable(x = 1, y = 2)),
         )
         .copy(
           color = new skirout.structs.Color.Mutable(r = 10),
@@ -127,7 +127,7 @@ class Tests {
     ).isEqualTo(
       skirout.structs.Triangle(
         color = skirout.structs.Color(r = 10, g = 0, b = 0),
-        points = Seq(skirout.structs.Point(x = 1, y = 2)).asJava,
+        points = Seq(skirout.structs.Point(x = 1, y = 2)),
       ),
     )
   }
@@ -140,7 +140,7 @@ class Tests {
         skirout.structs.Point(x = 0, y = 0),
         skirout.structs.Point(x = 10, y = 0),
         skirout.structs.Point(x = 0, y = 20),
-      ).asJava,
+      ),
     )
     val mutableTriangle = triangle.toMutable()
     assertThat(mutableTriangle.toFrozen().color).isSameInstanceAs(triangle.color)
@@ -156,10 +156,10 @@ class Tests {
       triangle.points,
     )
 
-    mutableTriangle.mutablePoints.add(
+    mutableTriangle.mutablePoints.addOne(
       new skirout.structs.Point.Mutable(x = 10, y = 10),
     )
-    mutableTriangle.mutablePoints.add(
+    mutableTriangle.mutablePoints.addOne(
       new skirout.structs.Point.Mutable(x = 20, y = 20),
     )
     assertThat(mutableTriangle.toFrozen().points).isEqualTo(
@@ -169,7 +169,7 @@ class Tests {
         skirout.structs.Point(x = 0, y = 20),
         skirout.structs.Point(x = 10, y = 10),
         skirout.structs.Point(x = 20, y = 20),
-      ).asJava,
+      ),
     )
   }
 
@@ -318,7 +318,7 @@ class Tests {
       arrayWithInt64Key = Seq(
         skirout.structs.Item.partial(int64 = 123L, string = "a123"),
         skirout.structs.Item.partial(int64 = 234L, string = "a234"),
-      ).asJava,
+      ),
     )
     assertThat(
       skirout.structs.Items
@@ -326,9 +326,9 @@ class Tests {
         .arrayWithInt64Key,
     ).isSameInstanceAs(items.arrayWithInt64Key)
     assertThat(items.arrayWithInt64Key.findByKey(123L)).isEqualTo(
-      skirout.structs.Item.partial(int64 = 123L, string = "a123"),
+      Some(skirout.structs.Item.partial(int64 = 123L, string = "a123")),
     )
-    assertThat(items.arrayWithInt64Key.findByKey(345L)).isNull()
+    assertThat(items.arrayWithInt64Key.findByKey(345L)).isEqualTo(None)
   }
 
   @Test
@@ -336,10 +336,10 @@ class Tests {
     val items = skirout.structs.Items.partial(
       arrayWithStringKey = Seq(
         skirout.structs.Item.partial(string = "a123", otherString = "b123"),
-      ).asJava,
+      ),
       arrayWithOtherStringKey = Seq(
         skirout.structs.Item.partial(string = "a234", otherString = "b234"),
-      ).asJava,
+      ),
     )
 
     val firstCopy = skirout.structs.Items.partial(
@@ -478,7 +478,7 @@ class Tests {
   def testGeneratedStructSerializeAndDeserialize(): Unit = {
     val triangle = skirout.structs.Triangle(
       color = skirout.structs.Color(r = 127, g = 128, b = 139),
-      points = Seq(new skirout.structs.Point.Mutable(x = 1, y = 2)).asJava,
+      points = Seq(new skirout.structs.Point.Mutable(x = 1, y = 2)),
     )
     val serializer = skirout.structs.Triangle.serializer
     assertThat(serializer.toJsonCode(triangle))
@@ -530,12 +530,12 @@ class Tests {
       bars = Seq(
         skirout.schema_change.BarAfter.partial(x = 1.0F, s = "bar1"),
         skirout.schema_change.BarAfter.partial(x = 2.0F, s = "bar2"),
-      ).asJava,
+      ),
       enums = Seq(
         skirout.schema_change.EnumAfter.A,
         skirout.schema_change.EnumAfter.CWrapper("foo"),
         skirout.schema_change.EnumAfter.D,
-      ).asJava,
+      ),
     )
     val fooAfterSerializer = skirout.schema_change.FooAfter.serializer
     val fooBeforeSerializer = skirout.schema_change.FooBefore.serializer
@@ -565,12 +565,12 @@ class Tests {
       bars = Seq(
         skirout.schema_change.BarAfter.partial(x = 1.0F, s = "bar1"),
         skirout.schema_change.BarAfter.partial(x = 2.0F, s = "bar2"),
-      ).asJava,
+      ),
       enums = Seq(
         skirout.schema_change.EnumAfter.A,
         skirout.schema_change.EnumAfter.CWrapper("foo"),
         skirout.schema_change.EnumAfter.D,
-      ).asJava,
+      ),
     )
     val fooAfterSerializer = skirout.schema_change.FooAfter.serializer
     val fooBeforeSerializer = skirout.schema_change.FooBefore.serializer
@@ -592,13 +592,13 @@ class Tests {
           bars = Seq(
             skirout.schema_change.BarBefore.partial(x = 1.0F),
             skirout.schema_change.BarBefore.partial(x = 2.0F),
-          ).asJava,
+          ),
           n = 42,
           enums = Seq(
             skirout.schema_change.EnumBefore.A,
             skirout.schema_change.EnumBefore.UNKNOWN,
             skirout.schema_change.EnumBefore.UNKNOWN,
-          ).asJava,
+          ),
         ),
       ),
     )
@@ -607,11 +607,11 @@ class Tests {
   @Test
   def testGeneratedStructHonorRemovedFieldsJson(): Unit = {
     val fooBefore = skirout.schema_change.FooBefore.partial(
-      bars = Seq(skirout.schema_change.BarBefore.partial(y = true)).asJava,
+      bars = Seq(skirout.schema_change.BarBefore.partial(y = true)),
       enums = Seq(
         skirout.schema_change.EnumBefore.B,
         skirout.schema_change.EnumBefore.CWrapper("foo"),
-      ).asJava,
+      ),
     )
     val fooBeforeSerializer = skirout.schema_change.FooBefore.serializer
     val fooAfterSerializer = skirout.schema_change.FooAfter.serializer
@@ -627,11 +627,11 @@ class Tests {
   @Test
   def testGeneratedStructHonorRemovedFieldsBytes(): Unit = {
     val fooBefore = skirout.schema_change.FooBefore.partial(
-      bars = Seq(skirout.schema_change.BarBefore.partial(y = true)).asJava,
+      bars = Seq(skirout.schema_change.BarBefore.partial(y = true)),
       enums = Seq(
         skirout.schema_change.EnumBefore.B,
         skirout.schema_change.EnumBefore.CWrapper("foo"),
-      ).asJava,
+      ),
     )
     val fooBeforeSerializer = skirout.schema_change.FooBefore.serializer
     val fooAfterSerializer = skirout.schema_change.FooAfter.serializer
@@ -664,9 +664,9 @@ class Tests {
                 name = "foo",
                 value = skirout.enums.JsonValue.NULL,
               ),
-            ).asJava,
+            ),
           ),
-        ).asJava,
+        ),
       ),
     )
     assertThat(skirout.constants.INFINITY).isEqualTo(Float.PositiveInfinity)

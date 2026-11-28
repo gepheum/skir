@@ -112,16 +112,6 @@ private class ToUpperCaseVisitor<T>(val input: T) : ReflectiveTypeVisitor.Noop<T
             )
     }
 
-    override fun <Other : Any> visitJavaOptional(
-        descriptor: OptionalDescriptor.JavaReflective<Other>,
-        equivalence: TypeEquivalence<T, java.util.Optional<Other>>,
-    ) {
-        result =
-            equivalence.toT(
-                descriptor.map(equivalence.fromT(input), ToUpperCaseTransformer),
-            )
-    }
-
     override fun <E, L : List<E>> visitArray(
         descriptor: ArrayDescriptor.Reflective<E, L>,
         equivalence: TypeEquivalence<T, L>,

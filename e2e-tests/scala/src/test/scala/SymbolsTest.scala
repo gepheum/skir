@@ -11,7 +11,7 @@ class SymbolsTest {
       skirout.enums.JsonValue.BooleanWrapper(true),
       skirout.enums.JsonValue.StringWrapper("skir"),
       skirout.enums.JsonValue.ArrayWrapper(
-        Seq(skirout.enums.JsonValue.NumberWrapper(1.0)).asJava,
+        Seq(skirout.enums.JsonValue.NumberWrapper(1.0)),
       ),
     )
     for (value <- values) {

@@ -246,6 +246,35 @@ class OptionalDescriptor internal constructor(
             }
         }
     }
+
+    /**
+     * Adds runtime introspection capabilities to an [OptionalDescriptor] for non-Kotlin/Java
+     * optional wrapper types (such as `scala.Option<T>`).
+     */
+    interface AdaptedReflective<T : Any, Wrapper> :
+        OptionalDescriptorBase<TypeDescriptor.Reflective<T>>,
+        TypeDescriptor.Reflective<Wrapper> {
+        /** Extracts the underlying nullable value from [wrapper]. */
+        fun extract(wrapper: Wrapper): T?
+
+        /** Wraps a nullable value into [Wrapper]. */
+        fun wrap(value: T?): Wrapper
+
+        /**
+         * Transforms the wrapped value if present, preserving empty values.
+         */
+        fun map(
+            input: Wrapper,
+            transformer: ReflectiveTransformer,
+        ): Wrapper {
+            val extracted = extract(input)
+            return if (extracted != null) {
+                wrap(transformer.transform(extracted, otherType))
+            } else {
+                input
+            }
+        }
+    }
 }
 
 interface ArrayDescriptorBase<ItemType : TypeDescriptorBase> : TypeDescriptorBase {
@@ -280,6 +309,34 @@ class ArrayDescriptor internal constructor(
         ): L {
             return toList(
                 collection.map { element ->
+                    transformer.transform(element, itemType)
+                },
+            )
+        }
+    }
+
+    /**
+     * Adds runtime introspection capabilities to an [ArrayDescriptor] for non-`java.util.List`
+     * immutable sequence types (such as `scala.collection.immutable.Seq<E>`).
+     */
+    interface AdaptedReflective<E, Collection> :
+        ArrayDescriptorBase<TypeDescriptor.Reflective<E>>, TypeDescriptor.Reflective<Collection> {
+        /** Converts a [List] of elements into the target [Collection] type. */
+        fun fromJavaList(list: List<E>): Collection
+
+        /** Converts the [Collection] into a [List] of elements. */
+        fun toJavaList(collection: Collection): List<E>
+
+        /**
+         * Transforms each element in the collection using [transformer].
+         * Returns a new collection containing the transformed elements.
+         */
+        fun map(
+            collection: Collection,
+            transformer: ReflectiveTransformer,
+        ): Collection {
+            return fromJavaList(
+                toJavaList(collection).map { element ->
                     transformer.transform(element, itemType)
                 },
             )
@@ -641,7 +698,16 @@ private fun notReflectiveImpl(
             OptionalDescriptor(
                 otherType = notReflectiveImpl(descriptor.otherType, inProgress),
             )
+        is OptionalDescriptor.AdaptedReflective<*, *> ->
+            OptionalDescriptor(
+                otherType = notReflectiveImpl(descriptor.otherType, inProgress),
+            )
         is ArrayDescriptor.Reflective<*, *> ->
+            ArrayDescriptor(
+                itemType = notReflectiveImpl(descriptor.itemType, inProgress),
+                keyProperty = descriptor.keyProperty,
+            )
+        is ArrayDescriptor.AdaptedReflective<*, *> ->
             ArrayDescriptor(
                 itemType = notReflectiveImpl(descriptor.itemType, inProgress),
                 keyProperty = descriptor.keyProperty,

@@ -2,5 +2,5 @@
 
 set -e
 
-./gradlew ktlintFormat
+./gradlew ktlintFormat spotlessApply
 ./gradlew test

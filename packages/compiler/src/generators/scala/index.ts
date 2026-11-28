@@ -402,7 +402,7 @@ class ScalaSourceFileGenerator {
           const name =
             (f.isRecursive === "hard" ? "__" : "") +
             namer.structFieldToScalaName(f);
-          return `(this.${name} : ${typeSpeller.getScalaType(f.type!, "boxed")})`;
+          return `(this.${name} : _root_.scala.Any)`;
         })
         .join(", "),
       ")\n\n",
@@ -514,10 +514,10 @@ class ScalaSourceFileGenerator {
     );
     for (const field of fields) {
       const fieldName = namer.structFieldToScalaName(field);
-      const allRecordsFrozen = !!field.isRecursive;
-      const expr = allRecordsFrozen
-        ? `this.${fieldName}`
-        : this.toFrozenExpression(`this.${fieldName}`, field.type!);
+      const expr =
+        field.isRecursive && field.type!.kind !== "array"
+          ? `this.${fieldName}`
+          : this.toFrozenExpression(`this.${fieldName}`, field.type!);
       this.push(`${expr},\n`);
     }
     this.push("this._unrecognizedFields,\n", ")\n\n");
@@ -551,14 +551,13 @@ class ScalaSourceFileGenerator {
           type.item,
           "maybe-mutable",
           false,
-          true,
         );
         bodyLines = [
           `${accessor} match {\n`,
-          `case _m: _root_.build.skir.internal.MutableList[?] =>\n`,
+          `case _m: _root_.scala.collection.mutable.Buffer[?] =>\n`,
           `_m.asInstanceOf[${mutableType}]\n`,
           "case _v =>\n",
-          `val _m = new _root_.build.skir.internal.MutableList[${itemMaybeMutableType}](_v)\n`,
+          `val _m = _root_.scala.collection.mutable.ArrayBuffer.from[${itemMaybeMutableType}](_v)\n`,
           `${accessor} = _m\n`,
           "_m\n",
           "}\n",
@@ -883,21 +882,21 @@ class ScalaSourceFileGenerator {
         break;
       }
       case "array": {
-        const itemType = this.typeSpeller.getScalaType(type.item, "boxed");
+        const itemType = this.typeSpeller.getScalaType(type.item, "frozen");
         if (type.key) {
           const { keyType } = type.key;
-          let scalaKeyType = this.typeSpeller.getScalaType(keyType, "boxed");
+          let scalaKeyType = this.typeSpeller.getScalaType(keyType, "frozen");
           if (keyType.kind === "record") {
             scalaKeyType += ".Kind";
           }
-          return `_root_.build.skir.internal.FrozenListKt.emptyKeyedList[${itemType}, ${scalaKeyType}]()`;
+          return `_root_.build.skir.internal.ScalaCollectionsKt.emptyKeyedSeq[${itemType}, ${scalaKeyType}]()`;
         } else {
-          return `_root_.build.skir.internal.FrozenListKt.emptyFrozenList[${itemType}]()`;
+          return `_root_.build.skir.internal.ScalaCollectionsKt.emptyFrozenSeq[${itemType}]()`;
         }
       }
       case "optional": {
-        const otherType = this.typeSpeller.getScalaType(type.other, "boxed");
-        return `_root_.java.util.Optional.empty[${otherType}]()`;
+        const otherType = this.typeSpeller.getScalaType(type.other, "frozen");
+        return `_root_.scala.Option.empty[${otherType}]`;
       }
       case "record": {
         const record = this.typeSpeller.recordMap.get(type.key)!;
@@ -927,18 +926,8 @@ class ScalaSourceFileGenerator {
         return inputExpr;
       }
       case "array": {
-        const itemInitType = typeSpeller.getScalaType(
-          type.item,
-          "initializer",
-          undefined,
-          true,
-        );
-        const itemBoxedType = typeSpeller.getScalaType(
-          type.item,
-          "boxed",
-          undefined,
-          true,
-        );
+        const itemInitType = typeSpeller.getScalaType(type.item, "initializer");
+        const itemFrozenType = typeSpeller.getScalaType(type.item, "frozen");
         const itemToFrozenExpr = this.toFrozenExpression(
           it,
           type.item,
@@ -949,25 +938,20 @@ class ScalaSourceFileGenerator {
             .map((f) => namer.structFieldToScalaName(f.name.text))
             .join(".");
           const { keyType } = type.key;
-          let keyBoxedType = typeSpeller.getScalaType(
-            keyType,
-            "boxed",
-            undefined,
-            true,
-          );
+          let keyFrozenType = typeSpeller.getScalaType(keyType, "frozen");
           if (keyType.kind === "record") {
-            keyBoxedType += ".Kind";
+            keyFrozenType += ".Kind";
           }
           if (itemToFrozenExpr === it) {
-            return `_root_.build.skir.internal.FrozenListKt.toKeyedList(${inputExpr}, "${path}", (${it}: ${itemBoxedType}) => (${it}.${path} : ${keyBoxedType}))`;
+            return `_root_.build.skir.internal.ScalaCollectionsKt.toKeyedSeq(${inputExpr}, "${path}", (${it}: ${itemFrozenType}) => (${it}.${path} : ${keyFrozenType}))`;
           } else {
-            return `_root_.build.skir.internal.FrozenListKt.toKeyedList(${inputExpr}, "${path}", (${it}: ${itemBoxedType}) => (${it}.${path} : ${keyBoxedType}), (${it}: ${itemInitType}) => ${itemToFrozenExpr})`;
+            return `_root_.build.skir.internal.ScalaCollectionsKt.toKeyedSeq(${inputExpr}, "${path}", (${it}: ${itemFrozenType}) => (${it}.${path} : ${keyFrozenType}), (${it}: ${itemInitType}) => ${itemToFrozenExpr})`;
           }
         } else {
           if (itemToFrozenExpr === it) {
-            return `_root_.build.skir.internal.FrozenListKt.toFrozenList(${inputExpr})`;
+            return `_root_.build.skir.internal.ScalaCollectionsKt.toFrozenSeq(${inputExpr})`;
           } else {
-            return `_root_.build.skir.internal.FrozenListKt.toFrozenList(${inputExpr}, (${it}: ${itemInitType}) => ${itemToFrozenExpr})`;
+            return `_root_.build.skir.internal.ScalaCollectionsKt.toFrozenSeq(${inputExpr}, (${it}: ${itemInitType}) => ${itemToFrozenExpr})`;
           }
         }
       }
@@ -976,13 +960,11 @@ class ScalaSourceFileGenerator {
         if (otherExpr === it) {
           return inputExpr;
         } else {
-          const otherBoxedType = typeSpeller.getScalaType(
+          const otherFrozenType = typeSpeller.getScalaType(
             type.other,
-            "boxed",
-            undefined,
-            true,
+            "frozen",
           );
-          return `${inputExpr}.map[${otherBoxedType}]((${it}) => ${otherExpr})`;
+          return `${inputExpr}.map[${otherFrozenType}]((${it}) => ${otherExpr})`;
         }
       }
       case "record": {

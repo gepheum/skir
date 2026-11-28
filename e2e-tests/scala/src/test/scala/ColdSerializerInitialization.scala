@@ -42,7 +42,7 @@ object ColdSerializerInitialization {
 
   private def recordAccess(): Unit = {
     val value = skirout.recursive_value.Record.partial(
-      fields = Seq(skirout.recursive_value.Field.partial(name = "leaf")).asJava,
+      fields = Seq(skirout.recursive_value.Field.partial(name = "leaf")),
     )
     val serializer = skirout.recursive_value.Record.serializer
     assert(serializer.fromBytes(serializer.toBytes(value)) == value)
@@ -50,7 +50,7 @@ object ColdSerializerInitialization {
 
   private def valueAccess(): Unit = {
     val value = skirout.recursive_value.Value.createRecord(
-      fields = Seq(skirout.recursive_value.Field.partial(name = "leaf")).asJava,
+      fields = Seq(skirout.recursive_value.Field.partial(name = "leaf")),
     )
     val serializer = skirout.recursive_value.Value.serializer
     assert(serializer.fromBytes(serializer.toBytes(value)) == value)

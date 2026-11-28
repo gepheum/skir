@@ -91,7 +91,7 @@ if should_run "kotlin"; then
   echo "=== Formatting Kotlin client & E2E tests ==="
   node "$SKIR_CLI" format -r kotlin
   (cd kotlin && ./gradlew ktlintFormat)
-  (cd "$ROOT_DIR/client-libraries/kotlin" && ./gradlew ktlintFormat)
+  (cd "$ROOT_DIR/client-libraries/kotlin" && ./gradlew ktlintFormat spotlessApply)
 fi
 
 if should_run "java"; then

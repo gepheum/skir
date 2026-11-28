@@ -109,60 +109,46 @@ export class TypeSpeller {
             type.item,
             "initializer",
             allRecordsFrozen,
-            true,
           );
-          return `_root_.java.lang.Iterable[? <: ${itemType}]`;
-        } else if (
-          flavor === "frozen" ||
-          flavor === "boxed" ||
-          (flavor === "maybe-mutable" && allRecordsFrozen)
-        ) {
+          return `_root_.scala.collection.Iterable[${itemType}]`;
+        } else if (flavor === "frozen" || flavor === "boxed") {
           const itemType = this.getScalaType(
             type.item,
-            "boxed",
+            "frozen",
             allRecordsFrozen,
-            true,
           );
           if (type.key) {
             const { keyType } = type.key;
-            let scalaKeyType = this.getScalaType(
-              keyType,
-              "boxed",
-              undefined,
-              true,
-            );
+            let scalaKeyType = this.getScalaType(keyType, "frozen", undefined);
             if (keyType.kind === "record") {
               scalaKeyType += ".Kind";
             }
-            return `_root_.build.skir.KeyedList[${itemType}, ${scalaKeyType}]`;
+            return `_root_.build.skir.scala.KeyedSeq[${itemType}, ${scalaKeyType}]`;
           } else {
-            return `_root_.java.util.List[${itemType}]`;
+            return `_root_.scala.collection.immutable.Seq[${itemType}]`;
           }
         } else if (flavor === "maybe-mutable") {
           if (!this.needsConversionToFrozen(type.item, allRecordsFrozen)) {
             const itemType = this.getScalaType(
               type.item,
-              "boxed",
+              "frozen",
               allRecordsFrozen,
-              true,
             );
-            return `_root_.java.util.List[${itemType}]`;
+            return `_root_.scala.collection.Seq[${itemType}]`;
           }
           const itemType = this.getScalaType(
             type.item,
             "maybe-mutable",
             allRecordsFrozen,
-            true,
           );
-          return `_root_.java.util.List[? <: ${itemType}]`;
+          return `_root_.scala.collection.Seq[${itemType}]`;
         } else if (flavor === "mutable") {
           const itemType = this.getScalaType(
             type.item,
             "maybe-mutable",
             allRecordsFrozen,
-            true,
           );
-          return `_root_.build.skir.internal.MutableList[${itemType}]`;
+          return `_root_.scala.collection.mutable.Buffer[${itemType}]`;
         } else {
           const _: "kind" = flavor;
           throw TypeError();
@@ -177,11 +163,10 @@ export class TypeSpeller {
         ) {
           const otherType = this.getScalaType(
             type.other,
-            "boxed",
+            "frozen",
             allRecordsFrozen,
-            true,
           );
-          return `_root_.java.util.Optional[${otherType}]`;
+          return `_root_.scala.Option[${otherType}]`;
         } else {
           const innerFlavor =
             flavor === "initializer" ? "initializer" : "maybe-mutable";
@@ -189,28 +174,24 @@ export class TypeSpeller {
             type.other,
             innerFlavor,
             allRecordsFrozen,
-            true,
           );
-          return `_root_.java.util.Optional[? <: ${otherType}]`;
+          return `_root_.scala.Option[${otherType}]`;
         }
       }
       case "primitive": {
         const { primitive } = type;
-        const useBoxed = flavor === "boxed" || inGeneric;
         switch (primitive) {
           case "bool":
-            return useBoxed
-              ? "_root_.java.lang.Boolean"
-              : "_root_.scala.Boolean";
+            return "_root_.scala.Boolean";
           case "int32":
-            return useBoxed ? "_root_.java.lang.Integer" : "_root_.scala.Int";
+            return "_root_.scala.Int";
           case "int64":
           case "hash64":
-            return useBoxed ? "_root_.java.lang.Long" : "_root_.scala.Long";
+            return "_root_.scala.Long";
           case "float32":
-            return useBoxed ? "_root_.java.lang.Float" : "_root_.scala.Float";
+            return "_root_.scala.Float";
           case "float64":
-            return useBoxed ? "_root_.java.lang.Double" : "_root_.scala.Double";
+            return "_root_.scala.Double";
           case "timestamp":
             return "_root_.java.time.Instant";
           case "string":
@@ -235,17 +216,17 @@ export class TypeSpeller {
       case "primitive": {
         switch (type.primitive) {
           case "bool":
-            return "_root_.build.skir.Serializers.bool()";
+            return "_root_.build.skir.Serializers.bool().asInstanceOf[_root_.build.skir.Serializer[_root_.scala.Boolean]]";
           case "int32":
-            return "_root_.build.skir.Serializers.int32()";
+            return "_root_.build.skir.Serializers.int32().asInstanceOf[_root_.build.skir.Serializer[_root_.scala.Int]]";
           case "int64":
-            return "_root_.build.skir.Serializers.int64()";
+            return "_root_.build.skir.Serializers.int64().asInstanceOf[_root_.build.skir.Serializer[_root_.scala.Long]]";
           case "hash64":
-            return "_root_.build.skir.Serializers.javaHash64()";
+            return "_root_.build.skir.Serializers.javaHash64().asInstanceOf[_root_.build.skir.Serializer[_root_.scala.Long]]";
           case "float32":
-            return "_root_.build.skir.Serializers.float32()";
+            return "_root_.build.skir.Serializers.float32().asInstanceOf[_root_.build.skir.Serializer[_root_.scala.Float]]";
           case "float64":
-            return "_root_.build.skir.Serializers.float64()";
+            return "_root_.build.skir.Serializers.float64().asInstanceOf[_root_.build.skir.Serializer[_root_.scala.Double]]";
           case "timestamp":
             return "_root_.build.skir.Serializers.timestamp()";
           case "string":
@@ -262,20 +243,20 @@ export class TypeSpeller {
           const path = type.key.path
             .map((f) => this.namer.structFieldToScalaName(f.name.text))
             .join(".");
-          const itemBoxedType = this.getScalaType(type.item, "boxed");
+          const itemType = this.getScalaType(type.item, "frozen");
           const { keyType } = type.key;
-          let keyBoxedType = this.getScalaType(keyType, "boxed");
+          let scalaKeyType = this.getScalaType(keyType, "frozen");
           if (keyType.kind === "record") {
-            keyBoxedType += ".Kind";
+            scalaKeyType += ".Kind";
           }
           return (
-            `_root_.build.skir.internal.ListSerializerKt.keyedListSerializer[${itemBoxedType}, ${keyBoxedType}](\n` +
+            `_root_.build.skir.internal.ScalaCollectionsKt.keyedSeqSerializer[${itemType}, ${scalaKeyType}](\n` +
             this.getSerializerExpression(type.item, registryModulePath) +
-            `,\n"${keyChain}",\n(_it: ${itemBoxedType}) => (_it.${path} : ${keyBoxedType}),\n)`
+            `,\n"${keyChain}",\n(_it: ${itemType}) => (_it.${path} : ${scalaKeyType}),\n)`
           );
         } else {
           return (
-            "_root_.build.skir.Serializers.list(\n" +
+            `_root_.build.skir.scala.ScalaSerializers.seq[${this.getScalaType(type.item, "frozen")}](\n` +
             this.getSerializerExpression(type.item, registryModulePath) +
             ",\n)"
           );
@@ -283,7 +264,7 @@ export class TypeSpeller {
       }
       case "optional": {
         return (
-          `_root_.build.skir.Serializers.javaOptional(\n` +
+          `_root_.build.skir.scala.ScalaSerializers.option[${this.getScalaType(type.other, "frozen")}](\n` +
           this.getSerializerExpression(type.other, registryModulePath) +
           `,\n)`
         );

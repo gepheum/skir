@@ -41,7 +41,7 @@ class GoldenAssertionError(
 class GoldensTest {
   @TestFactory
   def goldens(): java.util.List[DynamicTest] = {
-    val tests = UNIT_TESTS.asScala.toSeq
+    val tests = UNIT_TESTS
     tests.zipWithIndex.map { case (unitTest, i) =>
       if (unitTest.testNumber != tests.head.testNumber + i) {
         throw new RuntimeException(
@@ -77,7 +77,7 @@ class GoldensTest {
         val value = assertion.asInstanceOf[Assertion.BytesInWrapper].value
         val actual = evaluateBytes(value.actual)
         val actualHex = actual.hex()
-        val expectedList = value.expected.asScala
+        val expectedList = value.expected
         val found = expectedList.exists(_.hex() == actualHex)
         if (!found) {
           throw new GoldenAssertionError(
@@ -95,7 +95,7 @@ class GoldensTest {
       case Assertion.Kind.STRING_IN_WRAPPER =>
         val value = assertion.asInstanceOf[Assertion.StringInWrapper].value
         val actual = evaluateString(value.actual)
-        val expectedList = value.expected.asScala
+        val expectedList = value.expected
         if (!expectedList.contains(actual)) {
           throw new GoldenAssertionError(actual, expectedList.mkString(" or "))
         }
@@ -236,7 +236,7 @@ class GoldensTest {
     }
 
     // Make sure the encoded value can be skipped.
-    for (expectedBytes <- input.expectedBytes.asScala) {
+    for (expectedBytes <- input.expectedBytes) {
       val expectedBytesList = expectedBytes.toByteArray()
       val buffer = new Array[Byte](expectedBytesList.length + 2)
       val prefix = "skir".getBytes()
@@ -261,7 +261,7 @@ class GoldensTest {
     val typedValue = evaluateTypedValue(input.value)
     val anySerializer = typedValue.serializer.asInstanceOf[Serializer[Any]]
 
-    for (alternativeJson <- input.alternativeJsons.asScala) {
+    for (alternativeJson <- input.alternativeJsons) {
       try {
         val roundTripJson = toDenseJson(
           anySerializer,
@@ -286,7 +286,7 @@ class GoldensTest {
 
     for (
       json <-
-        input.expectedDenseJson.asScala ++ input.expectedReadableJson.asScala
+        input.expectedDenseJson ++ input.expectedReadableJson
     ) {
       try {
         val roundTripJson = toDenseJson(
@@ -305,7 +305,7 @@ class GoldensTest {
       }
     }
 
-    for (alternativeBytes <- input.alternativeBytes.asScala) {
+    for (alternativeBytes <- input.alternativeBytes) {
       try {
         val roundTripBytes = toBytes(
           anySerializer,
@@ -328,7 +328,7 @@ class GoldensTest {
       }
     }
 
-    for (bytes <- input.expectedBytes.asScala) {
+    for (bytes <- input.expectedBytes) {
       try {
         val roundTripBytes = toBytes(
           anySerializer,
@@ -346,8 +346,8 @@ class GoldensTest {
       }
     }
 
-    if (input.expectedTypeDescriptor.isPresent) {
-      val expectedTypeDescriptor = input.expectedTypeDescriptor.get()
+    if (input.expectedTypeDescriptor.isDefined) {
+      val expectedTypeDescriptor = input.expectedTypeDescriptor.get
       val actual = typedValue.serializer.typeDescriptor().asJsonCode()
       verifyAssertion(
         Assertion.createStringEqual(
@@ -548,12 +548,16 @@ class GoldensTest {
       case TypedValue.Kind.BOOL_OPTIONAL_WRAPPER =>
         TypedValueType(
           literal.asInstanceOf[TypedValue.BoolOptionalWrapper].value,
-          Serializers.javaOptional(Serializers.bool()),
+          build.skir.scala.ScalaSerializers.option(
+            Serializers.bool().asInstanceOf[Serializer[Boolean]],
+          ),
         )
       case TypedValue.Kind.INTS_WRAPPER =>
         TypedValueType(
           literal.asInstanceOf[TypedValue.IntsWrapper].value,
-          Serializers.list(Serializers.int32()),
+          build.skir.scala.ScalaSerializers.seq(
+            Serializers.int32().asInstanceOf[Serializer[Int]],
+          ),
         )
       case TypedValue.Kind.POINT_WRAPPER =>
         TypedValueType(
