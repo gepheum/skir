@@ -1,6 +1,7 @@
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic/decode
 import gleam/json
+import gleam/set.{type Set}
 import gleam/string_tree
 import skir_client/type_descriptor.{type TypeDescriptor}
 
@@ -37,6 +38,6 @@ pub type TypeAdapter(a) {
     decode_json: fn(UnrecognizedValues) -> decode.Decoder(a),
     encode: fn(a, BytesTree) -> BytesTree,
     decode: fn(BitArray, UnrecognizedValues) -> Result(#(a, BitArray), String),
-    type_descriptor: fn() -> TypeDescriptor,
+    type_descriptor: fn(Set(String)) -> TypeDescriptor,
   )
 }

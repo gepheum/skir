@@ -59,7 +59,7 @@ fn bool_adapter() -> type_adapter.TypeAdapter(Bool) {
         _ -> Error("expected at least 1 byte for bool")
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Bool),
         records: dict.new(),
@@ -194,7 +194,7 @@ fn int32_adapter() -> type_adapter.TypeAdapter(Int) {
     },
     encode: fn(v, acc) { bytes_tree.append(acc, encode_i32(v)) },
     decode: fn(bits, _) { decode_number(bits) },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Int32),
         records: dict.new(),
@@ -251,7 +251,7 @@ fn int64_adapter() -> type_adapter.TypeAdapter(Int) {
     },
     encode: fn(v, acc) { bytes_tree.append(acc, encode_i64(v)) },
     decode: fn(bits, _) { decode_number(bits) },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Int64),
         records: dict.new(),
@@ -326,7 +326,7 @@ fn hash64_adapter() -> type_adapter.TypeAdapter(Int) {
     },
     encode: fn(v, acc) { bytes_tree.append(acc, encode_uint64(v)) },
     decode: fn(bits, _) { decode_number(bits) },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Hash64),
         records: dict.new(),
@@ -442,7 +442,7 @@ fn float32_adapter() -> type_adapter.TypeAdapter(Float) {
           }
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Float32),
         records: dict.new(),
@@ -500,7 +500,7 @@ fn float64_adapter() -> type_adapter.TypeAdapter(Float) {
           }
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Float64),
         records: dict.new(),
@@ -810,7 +810,7 @@ fn string_adapter() -> type_adapter.TypeAdapter(String) {
         _ -> Error("unexpected end of input")
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.StringType),
         records: dict.new(),
@@ -895,7 +895,7 @@ fn bytes_adapter() -> type_adapter.TypeAdapter(BitArray) {
         _ -> Error("unexpected end of input")
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Bytes),
         records: dict.new(),
@@ -1004,7 +1004,7 @@ fn timestamp_adapter() -> type_adapter.TypeAdapter(skir_timestamp.Timestamp) {
         Error(e) -> Error(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Primitive(type_descriptor.Timestamp),
         records: dict.new(),
@@ -1059,8 +1059,8 @@ fn optional_adapter(
           }
       }
     },
-    type_descriptor: fn() {
-      let item_td = item.type_descriptor()
+    type_descriptor: fn(visited) {
+      let item_td = item.type_descriptor(visited)
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Optional(item_td.type_sig),
         records: item_td.records,
@@ -1121,7 +1121,7 @@ fn recursive_adapter(
         Error(e) -> Error(e)
       }
     },
-    type_descriptor: fn() { item.type_descriptor() },
+    type_descriptor: fn(visited) { item.type_descriptor(visited) },
   )
 }
 
@@ -1169,8 +1169,8 @@ fn list_adapter(
         Ok(#(count, rest)) -> decode_list_items(item, count, rest, keep, [])
       }
     },
-    type_descriptor: fn() {
-      let item_td = item.type_descriptor()
+    type_descriptor: fn(visited) {
+      let item_td = item.type_descriptor(visited)
       type_descriptor.TypeDescriptor(
         type_sig: type_descriptor.Array(
           item_type: item_td.type_sig,

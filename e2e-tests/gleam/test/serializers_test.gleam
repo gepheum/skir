@@ -1,8 +1,11 @@
+import gleam/dict
 import gleam/option.{None, Some}
 import gleeunit/should
 import skir_client
 import skir_client/timestamp
 import skir_client/type_descriptor
+import skirout/enums
+import skirout/structs
 
 // =============================================================================
 // bool_serializer — to_dense_json
@@ -1447,6 +1450,26 @@ pub fn array_binary_round_trip_nonempty_test() {
   |> skir_client.from_bytes(s, _)
   |> should.be_ok
   |> should.equal([1, 2, 3])
+}
+
+// =============================================================================
+// Recursive struct & enum — type_descriptor
+// =============================================================================
+
+pub fn type_descriptor_recursive_enum_json_value_test() {
+  let td = skir_client.type_descriptor(enums.json_value_serializer())
+  td.type_sig |> should.equal(type_descriptor.Record("enums.skir:JsonValue"))
+  dict.has_key(td.records, "enums.skir:JsonValue") |> should.be_true
+  dict.has_key(td.records, "enums.skir:JsonValue.Pair") |> should.be_true
+  dict.size(td.records) |> should.equal(2)
+}
+
+pub fn type_descriptor_mutually_recursive_structs_rec_a_rec_b_test() {
+  let td = skir_client.type_descriptor(structs.rec_a_serializer())
+  td.type_sig |> should.equal(type_descriptor.Record("structs.skir:RecA"))
+  dict.has_key(td.records, "structs.skir:RecA") |> should.be_true
+  dict.has_key(td.records, "structs.skir:RecB") |> should.be_true
+  dict.size(td.records) |> should.equal(2)
 }
 
 // =============================================================================

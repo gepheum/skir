@@ -9,6 +9,7 @@ import gleam/json
 import gleam/list
 import gleam/option
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 import gleam/string_tree
 import skir_client/internal/decode_utils
@@ -79,7 +80,7 @@ pub type FieldAdapter(s) {
     encode: fn(s, BytesTree) -> BytesTree,
     decode: fn(BitArray, s, type_adapter.UnrecognizedValues) ->
       Result(#(s, BitArray), String),
-    type_descriptor: fn() -> type_descriptor.TypeDescriptor,
+    type_descriptor: fn(Set(String)) -> type_descriptor.TypeDescriptor,
   )
 }
 
@@ -88,7 +89,7 @@ pub fn field_spec_to_field_adapter(
   number number: Int,
   doc doc: String,
   default _default: f,
-  type_sig type_sig: type_descriptor.TypeSignature,
+  type_sig _type_sig: type_descriptor.TypeSignature,
   get get: fn(s) -> f,
   set set: fn(s, f) -> s,
   serializer field_serializer: FieldSerializer(f),
@@ -115,7 +116,7 @@ pub fn field_spec_to_field_adapter(
             Error(e) -> Error(e)
           }
         },
-        type_descriptor: fn() { ta.type_descriptor() },
+        type_descriptor: fn(visited) { ta.type_descriptor(visited) },
       )
     }
     Lazy(f) ->
@@ -142,11 +143,8 @@ pub fn field_spec_to_field_adapter(
             Error(e) -> Error(e)
           }
         },
-        type_descriptor: fn() {
-          type_descriptor.TypeDescriptor(
-            type_sig: type_sig,
-            records: dict.new(),
-          )
+        type_descriptor: fn(visited) {
+          f().internal_adapter.type_descriptor(visited)
         },
       )
   }
@@ -269,39 +267,50 @@ pub fn new_serializer(
           keep_unrecognized,
         )
       },
-      type_descriptor: fn() {
+      type_descriptor: fn(visited) {
         let id = module_path <> ":" <> qualified_name
-        let field_tds = list.map(ordered_fields, fn(f) { f.type_descriptor() })
-        let struct_fields =
-          list.map2(ordered_fields, field_tds, fn(f, ftd) {
-            type_descriptor.StructField(
-              name: f.name,
-              number: f.number,
-              field_type: ftd.type_sig,
-              doc: f.doc,
+        case set.contains(visited, id) {
+          True ->
+            type_descriptor.TypeDescriptor(
+              type_sig: type_descriptor.Record(id),
+              records: dict.new(),
             )
-          })
-        let all_records =
-          list.fold(field_tds, dict.new(), fn(acc, ftd) {
-            dict.merge(acc, ftd.records)
-          })
-        let struct_descriptor =
-          type_descriptor.StructDescriptor(
-            name: name,
-            qualified_name: qualified_name,
-            module_path: module_path,
-            doc: doc,
-            removed_numbers: removed_numbers,
-            fields: struct_fields,
-          )
-        type_descriptor.TypeDescriptor(
-          type_sig: type_descriptor.Record(id),
-          records: dict.insert(
-            all_records,
-            id,
-            type_descriptor.StructRecord(struct_descriptor),
-          ),
-        )
+          False -> {
+            let visited = set.insert(visited, id)
+            let field_tds =
+              list.map(ordered_fields, fn(f) { f.type_descriptor(visited) })
+            let struct_fields =
+              list.map2(ordered_fields, field_tds, fn(f, ftd) {
+                type_descriptor.StructField(
+                  name: f.name,
+                  number: f.number,
+                  field_type: ftd.type_sig,
+                  doc: f.doc,
+                )
+              })
+            let all_records =
+              list.fold(field_tds, dict.new(), fn(acc, ftd) {
+                dict.merge(acc, ftd.records)
+              })
+            let struct_descriptor =
+              type_descriptor.StructDescriptor(
+                name: name,
+                qualified_name: qualified_name,
+                module_path: module_path,
+                doc: doc,
+                removed_numbers: removed_numbers,
+                fields: struct_fields,
+              )
+            type_descriptor.TypeDescriptor(
+              type_sig: type_descriptor.Record(id),
+              records: dict.insert(
+                all_records,
+                id,
+                type_descriptor.StructRecord(struct_descriptor),
+              ),
+            )
+          }
+        }
       },
     ),
   )

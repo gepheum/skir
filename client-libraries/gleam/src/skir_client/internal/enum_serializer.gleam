@@ -9,6 +9,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option}
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 import gleam/string_tree
 import skir_client/internal/decode_utils
@@ -94,7 +95,7 @@ pub type VariantAdapter(e) {
     wrap_default: fn() -> Option(e),
     /// For wrapper variants: returns `Some(TypeDescriptor)` for the inner type.
     /// For constant variants: returns `None`.
-    type_descriptor: fn() -> Option(type_descriptor.TypeDescriptor),
+    type_descriptor: fn(Set(String)) -> Option(type_descriptor.TypeDescriptor),
   )
 }
 
@@ -127,7 +128,7 @@ pub fn constant_variant(
     encode_payload: fn(_e, tree) { tree },
     wrap_decode: fn(bits, _keep) { Ok(#(instance, bits)) },
     wrap_default: fn() { option.None },
-    type_descriptor: fn() { option.None },
+    type_descriptor: fn(_visited) { option.None },
   )
 }
 
@@ -142,7 +143,7 @@ pub fn wrapper_variant(
   number number: Int,
   doc doc: String,
   serializer serializer_fn: fn() -> serializer.Serializer(v),
-  type_sig type_sig: Option(type_descriptor.TypeSignature),
+  type_sig _type_sig: Option(type_descriptor.TypeSignature),
   wrap wrap: fn(v) -> e,
   unwrap unwrap: fn(e) -> v,
 ) -> VariantAdapter(e) {
@@ -202,16 +203,8 @@ pub fn wrapper_variant(
         Error(_) -> option.None
       }
     },
-    type_descriptor: fn() {
-      case type_sig {
-        option.None ->
-          option.Some(serializer_fn().internal_adapter.type_descriptor())
-        option.Some(sig) ->
-          option.Some(type_descriptor.TypeDescriptor(
-            type_sig: sig,
-            records: dict.new(),
-          ))
-      }
+    type_descriptor: fn(visited) {
+      option.Some(serializer_fn().internal_adapter.type_descriptor(visited))
     },
   )
 }
@@ -314,7 +307,7 @@ pub fn new_serializer(
           keep,
         )
       },
-      type_descriptor: fn() {
+      type_descriptor: fn(visited) {
         enum_type_descriptor(
           name,
           qualified_name,
@@ -322,6 +315,7 @@ pub fn new_serializer(
           doc,
           variants,
           removed_numbers,
+          visited,
         )
       },
     ),
@@ -906,50 +900,63 @@ fn enum_type_descriptor(
   doc: String,
   variants: List(VariantAdapter(e)),
   removed_numbers: List(Int),
+  visited: Set(String),
 ) -> type_descriptor.TypeDescriptor {
   let id = module_path <> ":" <> qualified_name
-  let variants_desc =
-    list.map(variants, fn(v) {
-      case v.type_descriptor() {
-        option.None ->
-          type_descriptor.ConstantVariant(
-            name: v.name,
-            number: v.number,
-            doc: v.doc,
-          )
-        option.Some(td) ->
-          type_descriptor.WrapperVariant(
-            name: v.name,
-            number: v.number,
-            variant_type: td.type_sig,
-            doc: v.doc,
-          )
-      }
-    })
-  let all_records =
-    list.fold(variants, dict.new(), fn(acc, v) {
-      case v.type_descriptor() {
-        option.None -> acc
-        option.Some(td) -> dict.merge(acc, td.records)
-      }
-    })
-  let enum_descriptor =
-    type_descriptor.EnumDescriptor(
-      name: name,
-      qualified_name: qualified_name,
-      module_path: module_path,
-      doc: doc,
-      removed_numbers: removed_numbers,
-      variants: variants_desc,
-    )
-  type_descriptor.TypeDescriptor(
-    type_sig: type_descriptor.Record(id),
-    records: dict.insert(
-      all_records,
-      id,
-      type_descriptor.EnumRecord(enum_descriptor),
-    ),
-  )
+  case set.contains(visited, id) {
+    True ->
+      type_descriptor.TypeDescriptor(
+        type_sig: type_descriptor.Record(id),
+        records: dict.new(),
+      )
+    False -> {
+      let visited = set.insert(visited, id)
+      let variant_tds =
+        list.map(variants, fn(v) { v.type_descriptor(visited) })
+      let variants_desc =
+        list.map2(variants, variant_tds, fn(v, vtd) {
+          case vtd {
+            option.None ->
+              type_descriptor.ConstantVariant(
+                name: v.name,
+                number: v.number,
+                doc: v.doc,
+              )
+            option.Some(td) ->
+              type_descriptor.WrapperVariant(
+                name: v.name,
+                number: v.number,
+                variant_type: td.type_sig,
+                doc: v.doc,
+              )
+          }
+        })
+      let all_records =
+        list.fold(variant_tds, dict.new(), fn(acc, vtd) {
+          case vtd {
+            option.None -> acc
+            option.Some(td) -> dict.merge(acc, td.records)
+          }
+        })
+      let enum_descriptor =
+        type_descriptor.EnumDescriptor(
+          name: name,
+          qualified_name: qualified_name,
+          module_path: module_path,
+          doc: doc,
+          removed_numbers: removed_numbers,
+          variants: variants_desc,
+        )
+      type_descriptor.TypeDescriptor(
+        type_sig: type_descriptor.Record(id),
+        records: dict.insert(
+          all_records,
+          id,
+          type_descriptor.EnumRecord(enum_descriptor),
+        ),
+      )
+    }
+  }
 }
 
 // =============================================================================

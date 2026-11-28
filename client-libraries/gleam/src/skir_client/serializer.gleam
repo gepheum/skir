@@ -4,6 +4,7 @@ import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
 import gleam/result
+import gleam/set
 import gleam/string_tree
 import skir_client/internal/json_utils
 import skir_client/internal/type_adapter
@@ -138,7 +139,7 @@ pub fn from_bytes_with_options(
 
 /// Returns the TypeDescriptor for the type this serializer handles.
 pub fn type_descriptor(serializer: Serializer(a)) -> TypeDescriptor {
-  serializer.internal_adapter.type_descriptor()
+  serializer.internal_adapter.type_descriptor(set.new())
 }
 
 // =============================================================================
