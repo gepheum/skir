@@ -1,82 +1,142 @@
-# OS
+# OS & Editor
 .DS_Store
+Thumbs.db
+.idea/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+.vscode/settings.json
+DO_NOT_SUBMIT
 
 # Node / TypeScript
 node_modules/
-dist/
-dev-dist/
+**/packages/**/dist/
+**/packages/**/dev-dist/
+**/e2e-tests/typescript/dist/
+**/examples/**/dist/
+/packages/language-server/out/
+/packages/vscode/out/
+/packages/vscode/.vscode-test/
+/packages/vscode/*.vsix
+/packages/website/.next/
+/packages/website/.vitepress/cache/
+/packages/website/.vitepress/.temp/
+/packages/website/.vscode/
+/packages/website/out/
+/packages/website/build/
+/packages/website/coverage/
+/packages/website/.turbo/
+/packages/website/.env*
+/packages/website/next-env.d.ts
+/packages/website/BLOG.md
+/packages/compiler/playground/
+/examples/typescript/**/bundle.js
+/examples/lost_and_found/frontend/.vite/
 *.tsbuildinfo
-.next/
-.vitepress/cache/
-.vitepress/.temp/
-out/
+*.log
 
 # Python
-.venv/
-venv/
-test-env/
+**/python*/.venv/
+**/python*/venv/
+**/python*/test-env/
+**/python*/build/
+**/python*/dist/
+**/python*/**/*.egg-info/
+/examples/multilingual/**/venv/
 __pycache__/
 *.py[cod]
-*.egg-info/
 
 # Rust
-target/
+**/rust/target/
+/client-libraries/rust/Cargo.lock
 
-# Java / Kotlin / Gradle
+# Java / Kotlin / Scala / Gradle
 .gradle/
 .kotlin/
-build/
-!**/src/**/build/
-!**/src/**/build/**
-
-# IDE
-.idea/
+/client-libraries/kotlin/build/
+/client-libraries/kotlin/secring.gpg
+/e2e-tests/java/build/
+/e2e-tests/kotlin/build/
+/e2e-tests/scala/build/
+/examples/java/build/
+/examples/kotlin/build/
+/examples/scala/build/
+/examples/lost_and_found/backend/build/
+/examples/lost_and_found/backend/out/
 
 # C# / F# / .NET
 **/csharp/**/bin/
 **/csharp/**/obj/
+**/csharp/**/TestResults/
 **/fsharp/**/bin/
 **/fsharp/**/obj/
-artifacts/
+/client-libraries/csharp/artifacts/
+.vs/
+*.user
+*.suo
 
 # Dart / Flutter
 .dart_tool/
-pubspec.lock
+.packages
+.pub-cache/
+.pub/
+**/dart/build/
+**/dart/doc/api/
+**/dart/pubspec.lock
+/examples/hello_flutter/**/build/
+/examples/hello_flutter/**/pubspec.lock
+
+# Gleam
+**/gleam/build/
 
 # Swift
-.build/
-.swiftpm/
+**/swift/.build/
+**/swift/.swiftpm/
+**/swift/Packages/
+**/swift/*.resolved
+xcuserdata/
+DerivedData/
 
 # Zig
-.zig-cache/
-zig-out/
-e2e-tests/zig/docs/
+**/zig/.zig-cache/
+**/zig/zig-cache/
+**/zig/zig-out/
+/e2e-tests/zig/docs/
 
 # C++ / CMake
-_deps/
+**/cc/build/
+**/cc/cmake-build-*/
+**/cc/CMakeFiles/
+**/cc/CMakeCache.txt
+**/cc/cmake_install.cmake
+**/cc/Makefile
+**/cc/_deps/
+**/cc/.cache/
 compile_commands.json
-.cache/
 
-# MoonBit / OCaml (Dune)
-_build/
-*.install
-.merlin
-.mooncakes/
-deps/
+# MoonBit
+/_build/
+/.mooncakes/
+**/moonbit*/_build/
+**/moonbit*/.mooncakes/
+**/moonbit*/deps/
+
+# OCaml (Dune)
+**/ocaml/_build/
+**/ocaml/*.install
+**/ocaml/.merlin
 
 # Ruby
-*.gem
-.bundle/
-vendor/bundle/
+**/ruby/*.gem
+**/ruby/.bundle/
+**/ruby/vendor/bundle/
 
 # Skir generated output & external dependencies cache
 skirout/
 skir-external/
 
-# VSIX packages
-*.vsix
-
 # Local scratch / notes
 /todos/
-
-.vscode/settings.json
