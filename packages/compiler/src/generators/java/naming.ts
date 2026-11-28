@@ -44,6 +44,7 @@ export class Namer {
       if (
         name === "Kind" ||
         name === "Builder" ||
+        name === "Visitor" ||
         /[^a-z]Wrapper$/.test(name) ||
         (i === 0 && (name === "Constants" || name === "Methods"))
       ) {

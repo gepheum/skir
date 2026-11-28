@@ -14,7 +14,9 @@ pub fn float_min() -> Float {
 
 /// Decodes 4 little-endian IEEE 754 float32 bytes.
 /// Maps +Infinity -> float_max(), -Infinity -> float_min(), and NaN -> 0.0.
-pub fn decode_float32_bytes(bits: BitArray) -> Result(#(Float, BitArray), String) {
+pub fn decode_float32_bytes(
+  bits: BitArray,
+) -> Result(#(Float, BitArray), String) {
   case bits {
     // +Infinity: 0x7F800000 little-endian
     <<0, 0, 128, 127, remaining:bits>> -> Ok(#(float_max(), remaining))
@@ -29,7 +31,9 @@ pub fn decode_float32_bytes(bits: BitArray) -> Result(#(Float, BitArray), String
 
 /// Decodes 8 little-endian IEEE 754 float64 bytes.
 /// Maps +Infinity -> float_max(), -Infinity -> float_min(), and NaN -> 0.0.
-pub fn decode_float64_bytes(bits: BitArray) -> Result(#(Float, BitArray), String) {
+pub fn decode_float64_bytes(
+  bits: BitArray,
+) -> Result(#(Float, BitArray), String) {
   case bits {
     // +Infinity: 0x7FF0000000000000 little-endian
     <<0, 0, 0, 0, 0, 0, 240, 127, remaining:bits>> ->
@@ -129,8 +133,7 @@ pub fn skip_value(bits: BitArray) -> Result(BitArray, String) {
         243 | 245 ->
           case decode_number(rest) {
             Error(e) -> Error(e)
-            Ok(#(n, _)) if n < 0 ->
-              Error("negative byte length in skip_value")
+            Ok(#(n, _)) if n < 0 -> Error("negative byte length in skip_value")
             Ok(#(n, after_len)) ->
               case after_len {
                 <<_:bytes-size(n), r:bits>> -> Ok(r)

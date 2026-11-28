@@ -2643,4 +2643,48 @@ const UNIT_TESTS: [UnitTest] = [
       |},
     },
   },
+  {
+    test_number: 1102,
+    assertion: {
+      kind: "string_equal",
+      value: {
+        actual: {
+          kind: "to_dense_json",
+          value: {
+            kind: "my_enum_from_json_keep_unrecognized",
+            value: {
+              kind: "literal",
+              value: "[4,[1,1,1,2,2]]",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "[4,[1,1,1,0,2]]",
+        },
+      },
+    },
+  },
+  {
+    test_number: 1103,
+    assertion: {
+      kind: "string_equal",
+      value: {
+        actual: {
+          kind: "to_dense_json",
+          value: {
+            kind: "my_enum_from_json_drop_unrecognized",
+            value: {
+              kind: "literal",
+              value: "[4,[1,1,1,2,2]]",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "[4,[1,1,1]]",
+        },
+      },
+    },
+  },
 ];

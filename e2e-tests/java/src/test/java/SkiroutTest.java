@@ -97,6 +97,15 @@ public class SkiroutTest {
     Assertions.assertEquals(
         "{\n  \"a\": {\n    \"b\": {\n      \"a\": {\n        \"bool\": true\n      }\n    }\n  }\n}",
         recA.toString());
+    // Calling updateA / updateB after toBuilder() on a struct whose recursive field is at DEFAULT
+    // must not throw NPE.
+    final RecA updatedDefault =
+        RecA.DEFAULT.toBuilder()
+            .updateA(a -> a.toBuilder().setBool(true).build())
+            .updateB(b -> b.toBuilder().updateA(a -> a.toBuilder().setBool(true).build()).build())
+            .build();
+    Assertions.assertTrue(updatedDefault.a().bool());
+    Assertions.assertTrue(updatedDefault.b().a().bool());
   }
 
   @Test

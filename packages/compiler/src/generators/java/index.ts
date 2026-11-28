@@ -413,9 +413,13 @@ class JavaSourceFileGenerator {
         recordMap.get(type.key)!.record.recordType === "struct";
       if (isStruct) {
         const updaterType = `java.util.function.Function<? super ${javaType}, ? extends ${javaType}>`;
+        const currentValExpr =
+          field.isRecursive === "hard"
+            ? `this.${fieldName} != null ? this.${fieldName} : ${this.getDefaultExpression(type)}`
+            : `this.${fieldName}`;
         this.push(
           `public Builder update${upperCamelName}(${updaterType} updater) {\n`,
-          `return set${upperCamelName}(updater.apply(this.${fieldName}));\n`,
+          `return set${upperCamelName}(updater.apply(${currentValExpr}));\n`,
           "}\n\n",
         );
       }

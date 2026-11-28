@@ -887,8 +887,7 @@ fn enum_type_descriptor(
       )
     False -> {
       let visited = set.insert(visited, id)
-      let variant_tds =
-        list.map(variants, fn(v) { v.type_descriptor(visited) })
+      let variant_tds = list.map(variants, fn(v) { v.type_descriptor(visited) })
       let variants_desc =
         list.map2(variants, variant_tds, fn(v, vtd) {
           case vtd {

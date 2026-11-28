@@ -44,7 +44,7 @@ class GoldensTest < Minitest::Test
   TypedValueType = Struct.new(:value, :serializer, keyword_init: true)
 
   def test_goldens
-    assert_equal 102, UNIT_TESTS.length
+    assert_equal 104, UNIT_TESTS.length
     UNIT_TESTS.each do |unit_test|
       verify_assertion(unit_test.assertion)
     rescue GoldenAssertionError => e

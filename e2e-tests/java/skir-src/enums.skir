@@ -49,6 +49,8 @@ enum Kind {
   struct WrapOption {}
   wrap_option: WrapOption;
   create_option: WrapOption;
+  struct Visitor {}
+  visitor: Visitor;
 }
 
 enum Status {

@@ -738,9 +738,7 @@ fn string_adapter() -> type_adapter.TypeAdapter(String) {
                   }
               }
             _ ->
-              Error(
-                "unexpected wire byte for string: " <> int.to_string(wire),
-              )
+              Error("unexpected wire byte for string: " <> int.to_string(wire))
           }
         _ -> Error("unexpected end of input")
       }
@@ -829,9 +827,7 @@ fn bytes_adapter() -> type_adapter.TypeAdapter(BitArray) {
                   }
               }
             _ ->
-              Error(
-                "unexpected wire byte for bytes: " <> int.to_string(wire),
-              )
+              Error("unexpected wire byte for bytes: " <> int.to_string(wire))
           }
         _ -> Error("unexpected end of input")
       }
@@ -863,7 +859,8 @@ fn clamp_timestamp_millis(ms: Int) -> Int {
 }
 
 fn format_timestamp_rfc3339(v: skir_timestamp.Timestamp) -> String {
-  let clamped = skir_timestamp.Timestamp(unix_millis: clamp_timestamp_millis(v.unix_millis))
+  let clamped =
+    skir_timestamp.Timestamp(unix_millis: clamp_timestamp_millis(v.unix_millis))
   let iso =
     gleam_timestamp.to_rfc3339(
       skir_timestamp.to_gleam_timestamp(clamped),

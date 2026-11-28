@@ -281,8 +281,9 @@ class EnumSerializer<Enum : Any> private constructor(
             internal fun <Enum : Any, T> wrapFromJson(
                 variant: WrapperVariant<Enum, T>,
                 json: JsonElement,
+                keepUnrecognizedValues: Boolean,
             ): Enum {
-                val value = variant.valueSerializer.fromJson(json)
+                val value = variant.valueSerializer.impl.fromJson(json, keepUnrecognizedValues = keepUnrecognizedValues)
                 return variant.wrap(value)
             }
 
@@ -403,7 +404,7 @@ class EnumSerializer<Enum : Any> private constructor(
                     is RemovedNumber<Enum> -> unknown.constant
                     is WrapperVariant<Enum, *> -> {
                         val second = json[1]
-                        WrapperVariant.wrapFromJson(variant, second)
+                        WrapperVariant.wrapFromJson(variant, second, keepUnrecognizedValues = keepUnrecognizedValues)
                     }
                     null ->
                         if (keepUnrecognizedValues && number != null) {
@@ -420,7 +421,12 @@ class EnumSerializer<Enum : Any> private constructor(
                     is UnknownVariant<Enum>, is ConstantVariant<Enum> -> throw IllegalArgumentException(
                         "$name refers to a constant variant",
                     )
-                    is WrapperVariant<Enum, *> -> WrapperVariant.wrapFromJson(variant, value)
+                    is WrapperVariant<Enum, *> ->
+                        WrapperVariant.wrapFromJson(
+                            variant,
+                            value,
+                            keepUnrecognizedValues = keepUnrecognizedValues,
+                        )
                     null -> unknown.constant
                 }
             }
