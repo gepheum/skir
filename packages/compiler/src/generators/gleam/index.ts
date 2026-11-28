@@ -692,7 +692,7 @@ class GleamSourceFileGenerator {
       if (field.isRecursive === false) {
         const varName = toFieldName(field.name.text);
         const serExpr = typeSpeller.getFieldSerializerExpression(field);
-        this.push(`let ${varName}_serializer = ${serExpr}\n`);
+        this.push(`let f_${varName}_serializer_ = ${serExpr}\n`);
       }
     }
     this.push(`struct_serializer_.new_serializer(\n`);
@@ -725,7 +725,7 @@ class GleamSourceFileGenerator {
         this.push(`}),\n`);
       } else {
         this.push(
-          `serializer: struct_serializer_.Eager(${fieldName}_serializer),\n`,
+          `serializer: struct_serializer_.Eager(f_${fieldName}_serializer_),\n`,
         );
       }
       this.push(`),\n`);
@@ -761,9 +761,9 @@ class GleamSourceFileGenerator {
         const defExpr = typeSpeller.getFieldDefaultExpression(field);
         const serExpr =
           field.isRecursive === false
-            ? `${varName}_serializer`
+            ? `f_${varName}_serializer_`
             : typeSpeller.getFieldSerializerExpression(field);
-        this.push(`use #(${varName}, arr) <- result_.try(case arr {\n`);
+        this.push(`use #(f_${varName}_, arr) <- result_.try(case arr {\n`);
         this.push(`[] -> Ok(#(${defExpr}, []))\n`);
         this.push(
           `[elem, ..arr] -> decode_.run(elem, ${serExpr}.internal_adapter.decode_json(keep)) |> result_.map(fn(v) { #(v, arr) })\n`,
@@ -794,10 +794,10 @@ class GleamSourceFileGenerator {
         const defExpr = typeSpeller.getFieldDefaultExpression(field);
         const serExpr =
           field.isRecursive === false
-            ? `${varName}_serializer`
+            ? `f_${varName}_serializer_`
             : typeSpeller.getFieldSerializerExpression(field);
         this.push(
-          `use #(${varName}, bits) <- result_.try(case slots_to_fill > ${slot} {\n`,
+          `use #(f_${varName}_, bits) <- result_.try(case slots_to_fill > ${slot} {\n`,
         );
         this.push(
           `active if active -> ${serExpr}.internal_adapter.decode(bits, keep)\n`,
@@ -1087,7 +1087,7 @@ function fieldArgLabels(
   return fields
     .map((f) => {
       const varName = toFieldName(f.name.text);
-      return `${varName}:`;
+      return `${varName}: f_${varName}_`;
     })
     .join(", ");
 }

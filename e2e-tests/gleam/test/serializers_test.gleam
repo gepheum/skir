@@ -1472,6 +1472,63 @@ pub fn type_descriptor_mutually_recursive_structs_rec_a_rec_b_test() {
   dict.size(td.records) |> should.equal(2)
 }
 
+pub fn shadowing_test_struct_round_trip_test() {
+  let s = structs.shadowing_test_serializer()
+  let val =
+    structs.shadowing_test_new(
+      point: structs.point_new(x: 1, y: 2),
+      backup_point: structs.point_new(x: 3, y: 4),
+      arr: 10,
+      bits: 20,
+      keep: 30,
+      slots_to_fill: 40,
+      after_shadow: 50,
+    )
+  skir_client.to_dense_json_code(s, val)
+  |> skir_client.from_json_code(s, _)
+  |> should.be_ok
+  |> should.equal(val)
+
+  skir_client.to_bytes(s, val)
+  |> skir_client.from_bytes(s, _)
+  |> should.be_ok
+  |> should.equal(val)
+}
+
+pub fn float_nan_from_bytes_is_zero_test() {
+  skir_client.from_bytes(skir_client.float32_serializer(), <<
+    115,
+    107,
+    105,
+    114,
+    240,
+    0,
+    0,
+    192,
+    127,
+  >>)
+  |> should.be_ok
+  |> should.equal(0.0)
+
+  skir_client.from_bytes(skir_client.float64_serializer(), <<
+    115,
+    107,
+    105,
+    114,
+    241,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    248,
+    127,
+  >>)
+  |> should.be_ok
+  |> should.equal(0.0)
+}
+
 // =============================================================================
 // Helpers
 // =============================================================================

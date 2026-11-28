@@ -11,6 +11,7 @@ import gleam/string
 import gleam/string_tree
 import gleam/time/calendar
 import gleam/time/timestamp as gleam_timestamp
+import skir_client/internal/decode_utils
 import skir_client/internal/json_utils
 import skir_client/internal/type_adapter
 import skir_client/recursive
@@ -107,61 +108,7 @@ fn encode_i32(v: Int) -> BitArray {
 // Decodes a variable-length number from a BitArray.
 // Returns Ok(#(value, rest)) or Error(message).
 fn decode_number(bits: BitArray) -> Result(#(Int, BitArray), String) {
-  case bits {
-    <<wire, rest:bits>> ->
-      case wire {
-        _ if wire <= 231 -> Ok(#(wire, rest))
-        232 ->
-          case rest {
-            <<v:size(16)-little, r:bits>> -> Ok(#(v, r))
-            _ -> Error("unexpected end of input")
-          }
-        233 ->
-          case rest {
-            <<v:size(32)-little, r:bits>> -> Ok(#(v, r))
-            _ -> Error("unexpected end of input")
-          }
-        234 ->
-          case rest {
-            <<v:size(64)-little, r:bits>> -> Ok(#(v, r))
-            _ -> Error("unexpected end of input")
-          }
-        235 ->
-          case rest {
-            <<b, r:bits>> -> Ok(#(b - 256, r))
-            _ -> Error("unexpected end of input")
-          }
-        236 ->
-          case rest {
-            <<v:size(16)-little, r:bits>> -> Ok(#(v - 65_536, r))
-            _ -> Error("unexpected end of input")
-          }
-        237 ->
-          case rest {
-            <<v:size(32)-little-signed, r:bits>> -> Ok(#(v, r))
-            _ -> Error("unexpected end of input")
-          }
-        238 | 239 ->
-          case rest {
-            <<v:size(64)-little-signed, r:bits>> -> Ok(#(v, r))
-            _ -> Error("unexpected end of input")
-          }
-        240 ->
-          // float32 wire: read 4 bytes, truncate to int
-          case rest {
-            <<v:float-size(32)-little, r:bits>> -> Ok(#(float.truncate(v), r))
-            _ -> Error("unexpected end of input")
-          }
-        241 ->
-          // float64 wire: read 8 bytes, truncate to int
-          case rest {
-            <<v:float-size(64)-little, r:bits>> -> Ok(#(float.truncate(v), r))
-            _ -> Error("unexpected end of input")
-          }
-        _ -> Ok(#(0, rest))
-      }
-    _ -> Error("unexpected end of input")
-  }
+  decode_utils.decode_number(bits)
 }
 
 // Parses a JSON string that should represent an integer.
@@ -366,13 +313,13 @@ fn float_to_json_str(f: Float) -> String {
 // Returns the maximum representable Float (used in place of +Infinity,
 // which is not representable in Erlang).
 fn float_max() -> Float {
-  1.7976931348623157e308
+  decode_utils.float_max()
 }
 
 // Returns the minimum representable Float (used in place of -Infinity,
 // which is not representable in Erlang).
 fn float_min() -> Float {
-  -1.7976931348623157e308
+  decode_utils.float_min()
 }
 
 fn float_decode_json() -> decode.Decoder(Float) {
@@ -426,15 +373,7 @@ fn float32_adapter() -> type_adapter.TypeAdapter(Float) {
     },
     decode: fn(bits, _) {
       case bits {
-        <<240, rest:bits>> ->
-          case rest {
-            // +Infinity: 0x7F800000 little-endian
-            <<0, 0, 128, 127, remaining:bits>> -> Ok(#(float_max(), remaining))
-            // -Infinity: 0xFF800000 little-endian
-            <<0, 0, 128, 255, remaining:bits>> -> Ok(#(float_min(), remaining))
-            <<v:float-size(32)-little, remaining:bits>> -> Ok(#(v, remaining))
-            _ -> Error("truncated float32 data")
-          }
+        <<240, rest:bits>> -> decode_utils.decode_float32_bytes(rest)
         _ ->
           case decode_number(bits) {
             Ok(#(n, rest)) -> Ok(#(int.to_float(n), rest))
@@ -482,17 +421,7 @@ fn float64_adapter() -> type_adapter.TypeAdapter(Float) {
     },
     decode: fn(bits, _) {
       case bits {
-        <<241, rest:bits>> ->
-          case rest {
-            // +Infinity: 0x7FF0000000000000 little-endian
-            <<0, 0, 0, 0, 0, 0, 240, 127, remaining:bits>> ->
-              Ok(#(float_max(), remaining))
-            // -Infinity: 0xFFF0000000000000 little-endian
-            <<0, 0, 0, 0, 0, 0, 240, 255, remaining:bits>> ->
-              Ok(#(float_min(), remaining))
-            <<v:float-size(64)-little, remaining:bits>> -> Ok(#(v, remaining))
-            _ -> Error("truncated float64 data")
-          }
+        <<241, rest:bits>> -> decode_utils.decode_float64_bytes(rest)
         _ ->
           case decode_number(bits) {
             Ok(#(n, rest)) -> Ok(#(int.to_float(n), rest))
@@ -789,9 +718,11 @@ fn string_adapter() -> type_adapter.TypeAdapter(String) {
         <<wire, rest:bits>> ->
           case wire {
             0 | 242 -> Ok(#("", rest))
-            _ ->
+            243 ->
               case decode_number(rest) {
                 Error(e) -> Error(e)
+                Ok(#(n, _)) if n < 0 ->
+                  Error("negative string length: " <> int.to_string(n))
                 Ok(#(n, after_len)) ->
                   case n {
                     0 -> Ok(#("", after_len))
@@ -806,6 +737,10 @@ fn string_adapter() -> type_adapter.TypeAdapter(String) {
                       }
                   }
               }
+            _ ->
+              Error(
+                "unexpected wire byte for string: " <> int.to_string(wire),
+              )
           }
         _ -> Error("unexpected end of input")
       }
@@ -877,9 +812,11 @@ fn bytes_adapter() -> type_adapter.TypeAdapter(BitArray) {
         <<wire, rest:bits>> ->
           case wire {
             0 | 244 -> Ok(#(<<>>, rest))
-            _ ->
+            245 ->
               case decode_number(rest) {
                 Error(e) -> Error(e)
+                Ok(#(n, _)) if n < 0 ->
+                  Error("negative bytes length: " <> int.to_string(n))
                 Ok(#(n, after_len)) ->
                   case n {
                     0 -> Ok(#(<<>>, after_len))
@@ -891,6 +828,10 @@ fn bytes_adapter() -> type_adapter.TypeAdapter(BitArray) {
                       }
                   }
               }
+            _ ->
+              Error(
+                "unexpected wire byte for bytes: " <> int.to_string(wire),
+              )
           }
         _ -> Error("unexpected end of input")
       }
@@ -1236,6 +1177,8 @@ fn decode_list_count(bits: BitArray) -> Result(#(Int, BitArray), String) {
         250 ->
           case decode_number(rest) {
             Error(e) -> Error(e)
+            Ok(#(n, _)) if n < 0 ->
+              Error("negative list count in decode_list_count")
             Ok(#(n, rest2)) -> Ok(#(n, rest2))
           }
         // Legacy: 0-231 single byte count
@@ -1295,9 +1238,9 @@ fn decode_list_items(
   keep: type_adapter.UnrecognizedValues,
   acc: List(a),
 ) -> Result(#(List(a), BitArray), String) {
-  case count {
-    0 -> Ok(#(list.reverse(acc), bits))
-    _ ->
+  case count <= 0 {
+    True -> Ok(#(list.reverse(acc), bits))
+    False ->
       case item.decode(bits, keep) {
         Error(e) -> Error(e)
         Ok(#(v, rest)) ->

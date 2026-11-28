@@ -135,6 +135,16 @@ struct Floats {
   y: float64;
 }
 
+struct ShadowingTest {
+  point: Point;
+  backup_point: Point;
+  arr: int32;
+  bits: int32;
+  keep: int32;
+  slots_to_fill: int32;
+  after_shadow: int32;
+}
+
 struct True {
   self: [True];
   to_frozen: bool?;

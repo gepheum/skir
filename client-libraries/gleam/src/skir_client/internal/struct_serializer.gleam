@@ -682,7 +682,12 @@ fn decode_slot_count(
   rest: BitArray,
 ) -> Result(#(Int, BitArray), String) {
   case wire {
-    250 -> decode_utils.decode_number(rest)
+    250 ->
+      case decode_utils.decode_number(rest) {
+        Error(e) -> Error(e)
+        Ok(#(n, _)) if n < 0 -> Error("negative slot count in struct")
+        Ok(#(n, rest2)) -> Ok(#(n, rest2))
+      }
     247 | 248 | 249 -> Ok(#(wire - 246, rest))
     _ -> Error("unexpected wire byte for struct: " <> int.to_string(wire))
   }
