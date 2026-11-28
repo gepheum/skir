@@ -133,6 +133,7 @@ compile_commands.json
 **/ruby/*.gem
 **/ruby/.bundle/
 **/ruby/vendor/bundle/
+**/ruby/Gemfile.lock
 
 # Skir generated output & external dependencies cache
 skirout/

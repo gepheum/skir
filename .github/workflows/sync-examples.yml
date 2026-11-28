@@ -83,6 +83,8 @@ jobs:
             git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/${REPO}.git" /tmp/example-mirror
             rsync -a --delete \
               --exclude='.git' \
+              --exclude='.DS_Store' \
+              --exclude='Gemfile.lock' \
               --exclude='node_modules' \
               --exclude='build' \
               --exclude='_build' \
