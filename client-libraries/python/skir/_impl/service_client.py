@@ -41,10 +41,11 @@ class ServiceClient:
                 request_json,
             ]
         )
+        body_bytes = body.encode("utf-8")
         headers = {
             **headers,
             "Content-Type": "text/plain; charset=utf-8",
-            "Content-Length": str(len(body)),
+            "Content-Length": str(len(body_bytes)),
         }
         connection_options: dict[str, Any] = {}
         if timeout_secs is not None:
@@ -57,7 +58,7 @@ class ServiceClient:
             conn.request(
                 "POST",
                 self._path,
-                body=body,
+                body=body_bytes,
                 headers=headers,
             )
             response = conn.getresponse()
@@ -67,7 +68,10 @@ class ServiceClient:
         finally:
             conn.close()
         if status_code in range(200, 300):
-            return method.response_serializer.from_json_code(response_data)
+            return method.response_serializer.from_json_code(
+                response_data,
+                keep_unrecognized_values=True,
+            )
         else:
             message = f"HTTP status {status_code}"
             if re.match(r"text/plain\b", content_type):
@@ -115,11 +119,12 @@ class ServiceClient:
                 request_json,
             ]
         )
+        body_bytes = body.encode("utf-8")
 
         request_headers = {
             **headers,
             "Content-Type": "text/plain; charset=utf-8",
-            "Content-Length": str(len(body)),
+            "Content-Length": str(len(body_bytes)),
         }
 
         # Build the URL
@@ -127,7 +132,7 @@ class ServiceClient:
 
         async with aiohttp_client_session.post(
             url,
-            data=body,
+            data=body_bytes,
             headers=request_headers,
         ) as response:
             status_code = response.status
@@ -135,7 +140,10 @@ class ServiceClient:
             response_data = await response.text(encoding="utf-8", errors="ignore")
 
         if status_code in range(200, 300):
-            return method.response_serializer.from_json_code(response_data)
+            return method.response_serializer.from_json_code(
+                response_data,
+                keep_unrecognized_values=True,
+            )
         else:
             message = f"HTTP status {status_code}"
             if re.match(r"text/plain\b", content_type):
@@ -148,6 +156,6 @@ class _AiohttpClientSession(Protocol):
         self,
         url: str,
         *,
-        data: str,
+        data: str | bytes,
         headers: Mapping[str, str],
     ) -> Any: ...
