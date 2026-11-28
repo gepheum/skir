@@ -18,9 +18,10 @@ The generated Rust code has a runtime dependency on the `skir-client` crate. Add
 skir-client = "0.1"
 ```
 
-In your `src/lib.rs` (or `src/main.rs`), expose the generated module:
+In your `src/lib.rs` (or `src/main.rs`), re-export `skir_client` and expose the generated module:
 
 ```rust
+pub use ::skir_client;
 pub mod skirout;
 ```
 

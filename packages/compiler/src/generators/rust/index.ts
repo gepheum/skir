@@ -231,8 +231,8 @@ class RustSourceFileGenerator {
       this.push(commentify(docToCommentText(field.doc)));
       this.push(`pub fn ${getterName}(&self) -> &${fieldType} {\n`);
       this.push(`match &self._${field.name.text}_rec {\n`);
-      this.push(`Some(boxed) => boxed.as_ref(),\n`);
-      this.push(`None => ${fieldType}::default_ref(),\n`);
+      this.push(`${namer.some}(boxed) => boxed.as_ref(),\n`);
+      this.push(`${namer.none} => ${fieldType}::default_ref(),\n`);
       this.push("}\n");
       this.push("}\n");
     }
@@ -246,14 +246,14 @@ class RustSourceFileGenerator {
       this.push(`${typeName} {\n`);
       for (const field of struct.record.fields) {
         if (field.isRecursive === "hard") {
-          this.push(`_${field.name.text}_rec: None,\n`);
+          this.push(`_${field.name.text}_rec: ${namer.none},\n`);
         } else {
           const fieldName = toRustFieldName(field.name.text);
           const defaultExpr = typeSpeller.getDefaultExpr(field.type!);
           this.push(`${fieldName}: ${defaultExpr},\n`);
         }
       }
-      this.push(`_unrecognized: None,\n`);
+      this.push(`_unrecognized: ${namer.none},\n`);
       this.push("}\n");
       this.push("}\n");
       this.push("}\n\n");
@@ -349,7 +349,7 @@ class RustSourceFileGenerator {
 
     this.push(`impl ${namer.default} for ${typeName} {\n`);
     this.push(`fn default() -> Self {\n`);
-    this.push(`${typeName}::Unknown(None)\n`);
+    this.push(`${typeName}::Unknown(${namer.none})\n`);
     this.push("}\n");
     this.push("}\n\n");
     if (this.keyedArrayContext.isEnumUsedAsKey(record.record)) {
@@ -412,9 +412,9 @@ class RustSourceFileGenerator {
       kindOrdinal++;
     }
     this.push(`},\n`);
-    this.push(`|u| ${typeName}::Unknown(Some(u)),\n`);
+    this.push(`|u| ${typeName}::Unknown(${namer.some}(u)),\n`);
     this.push(
-      `|x: &${typeName}| match x { ${typeName}::Unknown(Some(u)) => Some(u.as_ref()), _ => None },\n`,
+      `|x: &${typeName}| match x { ${typeName}::Unknown(${namer.some}(u)) => ${namer.some}(u.as_ref()), _ => ${namer.none} },\n`,
     );
     this.push(`"${enumModulePath}",\n`);
     this.push(`"${enumQualifiedName}",\n`);
@@ -437,7 +437,7 @@ class RustSourceFileGenerator {
   private writeInitializeModuleSerializersFn(
     records: readonly RecordLocation[],
   ): void {
-    const { typeSpeller } = this;
+    const { namer, typeSpeller } = this;
     this.pushSeparator("initialize_module_serializers()");
     this.push("fn initialize_module_serializers() {\n");
     this.push("static INIT: std::sync::LazyLock<()> =\n");
@@ -488,7 +488,7 @@ class RustSourceFileGenerator {
             let wrapFn: string;
             let getValueFn: string;
             if (doesWrapperVariantNeedBoxing(variant.type)) {
-              wrapFn = `|v| ${typeName}::${variantName}(Box::new(v))`;
+              wrapFn = `|v| ${typeName}::${variantName}(${namer.box}::new(v))`;
               getValueFn = `|x| match x { ${typeName}::${variantName}(b) => b.as_ref(), _ => unreachable!() }`;
             } else {
               wrapFn = `|v| ${typeName}::${variantName}(v)`;

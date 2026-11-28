@@ -89,7 +89,7 @@ export class TypeSpeller {
         }
       }
       case "optional": {
-        return "None";
+        return this.namer.none;
       }
       case "primitive": {
         const { primitive } = type;

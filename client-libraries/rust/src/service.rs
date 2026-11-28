@@ -359,7 +359,8 @@ where
     ) -> RawResponse {
         let raw_request = request_json.clone();
         match (entry.invoke)(request_json, keep_unrecognized, readable, meta.clone()).await {
-            Ok(response_json) => RawResponse::ok_json(response_json),
+            Ok(Ok(response_json)) => RawResponse::ok_json(response_json),
+            Ok(Err(bad_req_msg)) => RawResponse::bad_request(bad_req_msg),
             Err(e) => {
                 let info = MethodErrorInfo {
                     error: e,
@@ -480,13 +481,14 @@ where
                     let req = match req_serializer.from_json(&request_json, policy) {
                         Ok(r) => r,
                         Err(e) => {
-                            let err = ServiceError {
-                                status_code: HttpErrorCode::_400_BadRequest,
-                                message: format!("bad request: can't parse JSON: {e}"),
-                                source: None,
-                            };
-                            return Box::pin(async move { Err(anyhow::Error::from(err)) })
-                                as Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>;
+                            let msg = format!("bad request: can't parse JSON: {e}");
+                            return Box::pin(async move { Ok(Err(msg)) })
+                                as Pin<
+                                    Box<
+                                        dyn Future<Output = anyhow::Result<Result<String, String>>>
+                                            + Send,
+                                    >,
+                                >;
                         }
                     };
                     let fut = impl_fn(req, meta);
@@ -498,9 +500,11 @@ where
                         } else {
                             JsonFlavor::Dense
                         };
-                        Ok(resp_serializer.to_json(&resp, flavor))
+                        Ok(Ok(resp_serializer.to_json(&resp, flavor)))
                     })
-                        as Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>
+                        as Pin<
+                            Box<dyn Future<Output = anyhow::Result<Result<String, String>>> + Send>,
+                        >
                 },
             ),
         };
@@ -590,7 +594,8 @@ struct MethodEntry<Meta> {
                 bool,
                 bool,
                 Meta,
-            ) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = anyhow::Result<Result<String, String>>> + Send>>
             + Send
             + Sync,
     >,
@@ -644,3 +649,79 @@ fn http_status_text(code: u16) -> &'static str {
 
 const DEFAULT_STUDIO_APP_JS_URL: &str =
     "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+
+    use super::*;
+    use crate::serializer::Serializer;
+
+    fn block_on<F: Future>(mut fut: F) -> F::Output {
+        fn noop(_: *const ()) {}
+        fn clone(p: *const ()) -> RawWaker {
+            RawWaker::new(p, &VTABLE)
+        }
+        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+        let mut cx = Context::from_waker(&waker);
+        let mut fut = unsafe { Pin::new_unchecked(&mut fut) };
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(out) => out,
+            Poll::Pending => panic!("future returned Pending in synchronous test"),
+        }
+    }
+
+    fn echo_method() -> Method<i32, i32> {
+        Method {
+            name: "Echo".to_owned(),
+            number: 1,
+            request_serializer: Serializer::int32(),
+            response_serializer: Serializer::int32(),
+            doc: String::new(),
+        }
+    }
+
+    #[test]
+    fn malformed_request_json_returns_400_without_invoking_error_logger() {
+        let log_count = Arc::new(AtomicUsize::new(0));
+        let log_count_clone = Arc::clone(&log_count);
+
+        let service = ServiceBuilder::<()>::new()
+            .set_error_logger(move |_| {
+                log_count_clone.fetch_add(1, Ordering::SeqCst);
+            })
+            .add_method(&echo_method(), |req, _| async move { Ok(req) })
+            .unwrap()
+            .build();
+
+        // Colon format with invalid JSON payload for the method argument
+        let resp = block_on(service.handle_request("Echo:1::not_valid_json", ()));
+        assert_eq!(resp.status_code, 400);
+        assert_eq!(log_count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn handler_error_invokes_error_logger() {
+        let log_count = Arc::new(AtomicUsize::new(0));
+        let log_count_clone = Arc::clone(&log_count);
+
+        let service = ServiceBuilder::<()>::new()
+            .set_error_logger(move |_| {
+                log_count_clone.fetch_add(1, Ordering::SeqCst);
+            })
+            .add_method(&echo_method(), |_, _| async move {
+                Err(anyhow::anyhow!("boom"))
+            })
+            .unwrap()
+            .build();
+
+        let resp = block_on(service.handle_request("Echo:1::42", ()));
+        assert_eq!(resp.status_code, 500);
+        assert_eq!(log_count.load(Ordering::SeqCst), 1);
+    }
+}

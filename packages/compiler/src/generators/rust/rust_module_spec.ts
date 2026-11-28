@@ -1,4 +1,5 @@
 import { Module } from "skir-internal";
+import { toRustModuleSegment } from "./naming.js";
 
 export interface RustModuleSpec {
   readonly path: string;
@@ -20,12 +21,17 @@ export function collectRustModuleSpecs(
 ): readonly RustModuleSpec[] {
   const pathToModuleSpec = new Map<string, MutableRustModuleSpec>();
   for (const skirModule of skirModules) {
-    const rustModulePath = "base/".concat(
-      skirModule.path
-        .replace(/^@/, "external/")
-        .replace(/-/g, "_")
-        .replace(/\.skir$/, ".rs"),
-    );
+    const rustModulePath = "base/"
+      .concat(
+        skirModule.path
+          .replace(/^@/, "external/")
+          .replace(/-/g, "_")
+          .replace(/\.skir$/, "")
+          .split("/")
+          .map(toRustModuleSegment)
+          .join("/"),
+      )
+      .concat(".rs");
     // Upsert the spec for this module's own .rs file.
     {
       const moduleSpec = pathToModuleSpec.get(rustModulePath);

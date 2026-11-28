@@ -66,4 +66,69 @@ describe("skir-rust-gen", () => {
     // Must not emit any unsafe blocks
     expect(code.includes("unsafe")).toBe(false);
   });
+
+  it("escapes Rust keyword module paths and qualifies Box/Some/None when records collide", () => {
+    const pathToCode = new Map<string, string>([
+      [
+        "match/type.skir",
+        `
+          struct Box {
+            x: int32?;
+            t: timestamp;
+          }
+
+          struct Some {
+            s: Some;
+          }
+
+          struct None {}
+
+          enum Wrapper {
+            b: Box;
+          }
+        `,
+      ],
+      [
+        "use_keyword_mod.skir",
+        `
+          import * as t from "match/type.skir";
+
+          struct Holder {
+            b: t.Box;
+          }
+        `,
+      ],
+    ]);
+
+    const moduleSet = ModuleSet.compile(pathToCode, "no-cache", "strict");
+    expect(moduleSet.errors).toMatch([]);
+
+    const modules = [...moduleSet.modules.values()].map((m) => m.result);
+    const output = GENERATOR.generateCode({
+      modules,
+      recordMap: moduleSet.recordMap,
+      config: {},
+    });
+
+    const paths = output.files.map((f) => f.path);
+    expect(paths.includes("base/match_/type_.rs")).toBe(true);
+    expect(paths.includes("base/match_.rs")).toBe(true);
+
+    const gatewayFile = output.files.find((f) => f.path === "base/match_.rs")!;
+    expect(gatewayFile.code.includes("pub mod type_;")).toBe(true);
+
+    const typeFile = output.files.find(
+      (f) => f.path === "base/match_/type_.rs",
+    )!;
+    expect(typeFile.code.includes("::std::boxed::Box::new(v)")).toBe(true);
+    expect(typeFile.code.includes("::std::option::Option::Some")).toBe(true);
+    expect(typeFile.code.includes("::std::option::Option::None")).toBe(true);
+
+    const holderFile = output.files.find(
+      (f) => f.path === "base/use_keyword_mod.rs",
+    )!;
+    expect(
+      holderFile.code.includes("crate::skirout::base::match_::type_::Box"),
+    ).toBe(true);
+  });
 });
