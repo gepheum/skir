@@ -1328,17 +1328,14 @@ pub fn optional_encode_none_is_single_zero_byte_test() {
   |> should.equal(<<115, 107, 105, 114, 255>>)
 }
 
-pub fn optional_encode_some_starts_with_one_byte_test() {
-  // "skir" prefix (4 bytes) + 0x01 tag + encoded value
-  let bytes =
-    skir_client.to_bytes(
-      skir_client.optional_serializer(skir_client.int32_serializer()),
-      Some(0),
-    )
-  case bytes {
-    <<115, 107, 105, 114, 1, _:bits>> -> Nil
-    _ -> should.fail()
-  }
+pub fn optional_encode_some_has_no_tag_prefix_test() {
+  // "skir" prefix (4 bytes) + encoded value directly (wire 0 for Some(0))
+  let s = skir_client.optional_serializer(skir_client.int32_serializer())
+  let bytes = skir_client.to_bytes(s, Some(0))
+  bytes |> should.equal(<<115, 107, 105, 114, 0>>)
+  skir_client.from_bytes(s, bytes)
+  |> should.be_ok
+  |> should.equal(Some(0))
 }
 
 // =============================================================================

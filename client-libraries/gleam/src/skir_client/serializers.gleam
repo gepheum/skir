@@ -1046,19 +1046,17 @@ fn optional_adapter(
     encode: fn(v, acc) {
       case v {
         None -> bytes_tree.append(acc, <<255>>)
-        Some(x) -> item.encode(x, bytes_tree.append(acc, <<1>>))
+        Some(x) -> item.encode(x, acc)
       }
     },
     decode: fn(bits, keep) {
       case bits {
-        <<0, rest:bits>> -> Ok(#(None, rest))
         <<255, rest:bits>> -> Ok(#(None, rest))
-        <<1, rest:bits>> ->
-          case item.decode(rest, keep) {
+        _ ->
+          case item.decode(bits, keep) {
             Ok(#(x, remaining)) -> Ok(#(Some(x), remaining))
             Error(e) -> Error(e)
           }
-        _ -> Error("expected 0, 1, or 255 byte for optional tag")
       }
     },
     type_descriptor: fn() {

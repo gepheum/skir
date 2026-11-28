@@ -951,7 +951,9 @@ void main() {
       expect(fromLower, isA<ColorRed>());
     });
 
-    test('enum serializer - wrapper variant wrapping optional null in readable JSON', () {
+    test(
+        'enum serializer - wrapper variant wrapping optional null in readable JSON',
+        () {
       final builder = internal__EnumSerializerBuilder.create(
         recordId: 'test:OptEnum',
         doc: '',

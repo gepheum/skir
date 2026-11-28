@@ -1139,16 +1139,16 @@ const UNIT_TESTS: [UnitTest] = [
       value: {|
         value: {
           kind: "bool_optional",
-          value: null,
+          value: true,
         },
         expected_dense_json: [
-          "null",
+          "1",
         ],
         expected_readable_json: [
-          "null",
+          "true",
         ],
         expected_bytes: [
-          "hex:736b6972ff",
+          "hex:736b697201",
         ],
         expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"optional\",\n    \"value\": {\n      \"kind\": \"primitive\",\n      \"value\": \"bool\"\n    }\n  },\n  \"records\": []\n}",
       |},

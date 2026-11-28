@@ -371,8 +371,7 @@ void main() {
       list.add(enums.JsonValue.wrapBoolean(true));
       expect((wrappedArr1 as enums.JsonValue_arrayWrapper).value.length,
           equals(1));
-      expect(
-          enums.JsonValue.serializer.fromJsonCode('[4,[1]]'),
+      expect(enums.JsonValue.serializer.fromJsonCode('[4,[1]]'),
           equals(enums.JsonValue.serializer.fromJsonCode('[4,[1]]')));
     });
 
