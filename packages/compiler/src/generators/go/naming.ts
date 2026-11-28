@@ -1,7 +1,10 @@
 import { type Field, type RecordLocation, convertCase } from "skir-internal";
 
 export function modulePathToPackageName(modulePath: string): string {
-  return modulePath.replace(/^.*\//, "").replace(/\.skir$/, "");
+  return modulePath
+    .replace(/^.*\//, "")
+    .replace(/-/g, "_")
+    .replace(/\.skir$/, "");
 }
 
 export function modulePathToPackagePath(modulePath: string): string {

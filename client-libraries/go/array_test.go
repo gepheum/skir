@@ -229,6 +229,26 @@ func TestBackward_singleElement(t *testing.T) {
 	}
 }
 
+func TestArray_isComparableWithoutPanic(t *testing.T) {
+	a1 := ArrayFromSlice([]int{1, 2, 3})
+	a2 := ArrayFromSlice([]int{1, 2, 3})
+	// Direct comparison and interface comparison must not panic at runtime.
+	_ = a1 == a2
+	_ = any(a1) == any(a2)
+	// Empty arrays compare equal.
+	if ArrayFromSlice[int](nil) != ArrayFromSlice([]int{}) {
+		t.Error("expected empty ArrayFromSlice(nil) and ArrayFromSlice([]int{}) to compare equal")
+	}
+	// Optional[Array[T]] comparison must not panic at runtime.
+	opt1 := OptionalOf(a1)
+	opt2 := OptionalOf(a2)
+	_ = opt1 == opt2
+	_ = any(opt1) == any(opt2)
+	if (Optional[Array[int]]{}) != (Optional[Array[int]]{}) {
+		t.Error("expected two absent Optional[Array[int]] values to compare equal")
+	}
+}
+
 func assertPanics(t *testing.T, label string, fn func()) {
 	t.Helper()
 	defer func() {
