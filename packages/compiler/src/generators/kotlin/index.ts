@@ -891,6 +891,16 @@ class KotlinSourceFileGenerator {
         }
       }
       case "optional": {
+        if (type.other.kind === "record") {
+          const recordLocation = this.typeSpeller.recordMap.get(
+            type.other.key,
+          )!;
+          if (recordLocation.record.recordType === "struct") {
+            return `${inputExpr}?.toFrozen()`;
+          } else {
+            return inputExpr;
+          }
+        }
         const otherExpr = this.toFrozenExpression(inputExpr, type.other);
         if (otherExpr === inputExpr) {
           return otherExpr;

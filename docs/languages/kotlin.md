@@ -325,7 +325,7 @@ assert(reserializedJohn.equals(john))
 // fromJson/fromJsonCode can deserialize both dense and readable JSON
 val reserializedEvilJohn: User =
     serializer.fromJsonCode(
-        serializer.toJsonCode(john, JsonFlavor.READABLE),
+        serializer.toJsonCode(evilJohn, JsonFlavor.READABLE),
     )
 assert(reserializedEvilJohn.equals(evilJohn))
 
@@ -337,20 +337,20 @@ assert(serializer.fromBytes(johnBytes).equals(john))
 ```kotlin
 assert(Serializers.bool.toJsonCode(true) == "1")
 assert(Serializers.int32.toJsonCode(3) == "3")
-assert(Serializers.int64.toJsonCode(9223372036854775807) == "\\"9223372036854775807\\"")
+assert(Serializers.int64.toJsonCode(9223372036854775807L) == "\"9223372036854775807\"")
 assert(
-    Serializers.hash64.toJsonCode(BigInteger("18446744073709551615")) ==
-        "\\"18446744073709551615\\""
+    Serializers.hash64.toJsonCode(18446744073709551615UL) ==
+        "\"18446744073709551615\""
 )
 assert(
-    Serializers.timestamp.toJsonCode(Instant.ofEpochMilli(1743682787000)) ==
+    Serializers.timestamp.toJsonCode(Instant.ofEpochMilli(1743682787000L)) ==
         "1743682787000"
 )
 assert(Serializers.float32.toJsonCode(3.14f) == "3.14")
 assert(Serializers.float64.toJsonCode(3.14) == "3.14")
 assert(Serializers.string.toJsonCode("Foo") == "\"Foo\"")
 assert(
-    Serializers.bytes.toJsonCode(byteArrayOf(1, 2, 3)) == "\"AQID\""
+    Serializers.bytes.toJsonCode(okio.ByteString.of(1, 2, 3)) == "\"AQID\""
 )
 ```
 
@@ -399,7 +399,7 @@ println(TARZAN)
 
 val userRegistry = UserRegistry(users = listOf(john, jane, evilJohn))
 
-// find() returns the user with the given key (specified in the .skir file).
+// findByKey() returns the user with the given key (specified in the .skir file).
 // In this example, the key is the user id.
 // The first lookup runs in O(N) time, and the following lookups run in O(1)
 // time.

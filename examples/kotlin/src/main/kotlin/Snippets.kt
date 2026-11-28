@@ -265,7 +265,7 @@ fun main() {
     // fromJson/fromJsonCode can deserialize both dense and readable JSON
     val reserializedEvilJohn: User =
         serializer.fromJsonCode(
-            serializer.toJsonCode(john, JsonFlavor.READABLE),
+            serializer.toJsonCode(evilJohn, JsonFlavor.READABLE),
         )
     assert(reserializedEvilJohn.equals(evilJohn))
 
@@ -282,8 +282,8 @@ fun main() {
             == "\"9223372036854775807\"",
     )
     assert(
-        Serializers.javaHash64.toJsonCode(9223372036854775807L) ==
-            "\"9223372036854775807\"",
+        Serializers.hash64.toJsonCode(18446744073709551615UL) ==
+            "\"18446744073709551615\"",
     )
     assert( //
         Serializers.timestamp.toJsonCode(
@@ -353,7 +353,7 @@ fun main() {
 
     val userRegistry = UserRegistry(users = listOf(john, jane, evilJohn))
 
-    // find() returns the user with the given key (specified in the .skir file).
+    // findByKey() returns the user with the given key (specified in the .skir file).
     // In this example, the key is the user id.
     // The first lookup runs in O(N) time, and the following lookups run in O(1)
     // time.

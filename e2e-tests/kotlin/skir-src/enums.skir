@@ -31,6 +31,9 @@ enum EnumWithNameConflict {
   if: bool;
   foo: int32;
   foo_wrapper: int32;
+  a;
+  struct A {}
+  struct Companion {}
   struct FooWrapper {}
   struct Unknown {}
 }

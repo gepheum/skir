@@ -94,6 +94,7 @@ struct NameCollision {
   array: Array;
 
   struct Value {}
+  struct Companion {}
 
   enum Enum {
     default;

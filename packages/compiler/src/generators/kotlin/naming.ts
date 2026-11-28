@@ -29,13 +29,18 @@ export class Namer {
     const { recordAncestors } = record;
     const parts: string[] = [];
     for (let i = 0; i < recordAncestors.length; ++i) {
-      const record = recordAncestors[i]!;
-      let name = record.name.text;
-      const parentType = i > 0 ? recordAncestors[i - 1]!.recordType : undefined;
+      const ancestor = recordAncestors[i]!;
+      let name = ancestor.name.text;
+      const parent = i > 0 ? recordAncestors[i - 1]! : undefined;
+      const parentType = parent?.recordType;
       if (
         (parentType === "struct" && STRUCT_NESTED_TYPE_NAMES.has(name)) ||
         (parentType === "enum" &&
-          (ENUM_NESTED_TYPE_NAMES.has(name) || /[a-z]Wrapper$/.test(name)))
+          (ENUM_NESTED_TYPE_NAMES.has(name) ||
+            /[a-z]Wrapper$/.test(name) ||
+            parent!.fields.some(
+              (f) => !f.type && toEnumConstantName(f) === name,
+            )))
       ) {
         name += "_";
       }
@@ -155,10 +160,14 @@ export interface ClassName {
 }
 
 /** Generated types nested within a struct class. */
-const STRUCT_NESTED_TYPE_NAMES: ReadonlySet<string> = new Set(["Mutable"]);
+const STRUCT_NESTED_TYPE_NAMES: ReadonlySet<string> = new Set([
+  "Companion",
+  "Mutable",
+]);
 
 /** Generated types nested within an enum class. */
 const ENUM_NESTED_TYPE_NAMES: ReadonlySet<string> = new Set([
+  "Companion",
   "Kind",
   "Unknown",
 ]);
