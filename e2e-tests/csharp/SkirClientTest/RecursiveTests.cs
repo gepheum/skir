@@ -140,4 +140,14 @@ public sealed class RecursiveTests
         Assert.True(outerRecursive.Value.HasValue);
         Assert.Equal(42, outerRecursive.Value.Value);
     }
+
+    [Fact]
+    public void Serialize_DefaultRecursiveStruct_DoesNotThrow()
+    {
+        var recSer = Serializers.Recursive(Skirout_User.UserProfiles.Serializer);
+        Assert.Equal("[]", recSer.ToJson(Recursive<Skirout_User.UserProfiles>.Default));
+        Assert.Equal("{}", recSer.ToJson(Recursive<Skirout_User.UserProfiles>.Default, readable: true));
+        byte[] bytes = recSer.ToBytes(Recursive<Skirout_User.UserProfiles>.Default);
+        Assert.Equal(Skirout_User.UserProfiles.Default, recSer.FromBytes(bytes).Value);
+    }
 }

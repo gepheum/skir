@@ -168,6 +168,8 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
         _nameToKindOrdinal[name] = kindOrdinal;
         var upper = name.ToUpperInvariant();
         if (upper != name) _nameToKindOrdinal[upper] = kindOrdinal;
+        var lower = name.ToLowerInvariant();
+        if (lower != name) _nameToKindOrdinal[lower] = kindOrdinal;
         while (_kindOrdinalToEntry.Count <= kindOrdinal) _kindOrdinalToEntry.Add(null);
         _kindOrdinalToEntry[kindOrdinal] = new WrapperEntry<V>(name, number, doc, serializer.Adapter, wrap, getValue);
     }
@@ -276,7 +278,8 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                     {
                         if (entry.Constant is T c) return c;
                         // Constant-context for a wrapper: return default payload wrapped
-                        return _default;
+                        var defaultJson = JsonDocument.Parse("0").RootElement;
+                        try { return entry.WrapFromJson(defaultJson, false); } catch { return _default; }
                     }
                     return _default;
                 }
@@ -299,6 +302,8 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                         if (entry.Constant is T c) return c;
                         if (valJson.ValueKind != JsonValueKind.Undefined)
                             return entry.WrapFromJson(valJson, keep);
+                        var defaultJson = JsonDocument.Parse("0").RootElement;
+                        try { return entry.WrapFromJson(defaultJson, false); } catch { return _default; }
                     }
                     return _default;
                 }

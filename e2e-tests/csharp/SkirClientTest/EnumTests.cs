@@ -17,6 +17,9 @@ public sealed class EnumTests
     {
         Assert.Equal(Weekday.KindType.Monday, Weekday.Monday.Kind);
         Assert.Equal(Weekday.KindType.Unknown, Weekday.Unknown.Kind);
+        Assert.Equal(Kind.KindType.Foo, Kind.Foo.Kind_);
+        Assert.Equal(EnumWithNameConflictB.KindType.FooWrapper_, EnumWithNameConflictB.FooWrapper.Kind);
+        Assert.Equal(EnumWithNameConflictB.KindType.FooWrapper, EnumWithNameConflictB.WrapFoo("x").Kind);
     }
 
     [Fact]

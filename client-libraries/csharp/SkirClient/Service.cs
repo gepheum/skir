@@ -306,10 +306,10 @@ public sealed class Service<TMeta>
                 return RawResponse.BadRequest("bad request: 'method' field must be a string or integer");
         }
 
-        if (!obj.TryGetPropertyValue("request", out JsonNode? requestNode) || requestNode == null)
+        if (!obj.TryGetPropertyValue("request", out JsonNode? requestNode))
             return RawResponse.BadRequest("bad request: missing 'request' field in JSON");
 
-        string requestJson = requestNode.ToJsonString();
+        string requestJson = requestNode?.ToJsonString() ?? "null";
         return await InvokeEntry(entry!, requestJson, _keepUnrecognizedValues, readable: true, meta).ConfigureAwait(false);
     }
 

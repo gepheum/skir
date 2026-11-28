@@ -1,5 +1,6 @@
 import {
   JsonValue,
+  Kind,
   Weekday,
 } from "enums.skir";
 import * as car from "vehicles/car.skir";
@@ -41,6 +42,7 @@ struct Item {
   bytes: bytes;
   timestamp: timestamp;
   other_string: string;
+  kind_enum: Kind;
 }
 
 struct Items {
@@ -53,6 +55,7 @@ struct Items {
   array_with_bytes_key: [Item|bytes];
   array_with_timestamp_key: [Item|timestamp];
   array_with_other_string_key: [Item|other_string];
+  array_with_kind_enum_key: [Item|kind_enum.kind];
 }
 
 struct JsonValues {

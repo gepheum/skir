@@ -246,4 +246,98 @@ public sealed class BinaryValidationAndIndexerTests
         }
         Assert.False(weakRef.IsAlive);
     }
+
+    [Fact]
+    public void OptionalSerializers_PreservesPresentDefaultValues()
+    {
+        // 1. OptionalValueAdapter_ (value types: bool?, int?)
+        var optBoolSer = Serializers.OptionalValue(Serializers.Bool);
+        Assert.Null(optBoolSer.FromJson(optBoolSer.ToJson(null)));
+        Assert.Null(optBoolSer.FromBytes(optBoolSer.ToBytes(null)));
+        Assert.Equal((bool?)false, optBoolSer.FromJson(optBoolSer.ToJson(false)));
+        Assert.Equal((bool?)false, optBoolSer.FromBytes(optBoolSer.ToBytes(false)));
+        Assert.Equal((bool?)true, optBoolSer.FromJson(optBoolSer.ToJson(true)));
+        Assert.Equal((bool?)true, optBoolSer.FromBytes(optBoolSer.ToBytes(true)));
+
+        var optIntSer = Serializers.OptionalValue(Serializers.Int32);
+        Assert.Null(optIntSer.FromJson(optIntSer.ToJson(null)));
+        Assert.Null(optIntSer.FromBytes(optIntSer.ToBytes(null)));
+        Assert.Equal((int?)0, optIntSer.FromJson(optIntSer.ToJson(0)));
+        Assert.Equal((int?)0, optIntSer.FromBytes(optIntSer.ToBytes(0)));
+
+        var optArraySer = Serializers.OptionalValue(Serializers.Array(Serializers.Int32));
+        Assert.Null(optArraySer.FromJson(optArraySer.ToJson(null)));
+        Assert.Null(optArraySer.FromBytes(optArraySer.ToBytes(null)));
+        Assert.Equal(ImmutableArray<int>.Empty, optArraySer.FromJson(optArraySer.ToJson(ImmutableArray<int>.Empty)));
+        Assert.Equal(ImmutableArray<int>.Empty, optArraySer.FromBytes(optArraySer.ToBytes(ImmutableArray<int>.Empty)));
+
+        // 2. OptionalRefAdapter_ (reference types: string?, DummyPoint?)
+        var optPointSer = Serializers.Optional(CreatePointSerializer());
+        var defaultPt = new DummyPoint(0);
+        Assert.Null(optPointSer.FromJson(optPointSer.ToJson(null)));
+        Assert.Null(optPointSer.FromBytes(optPointSer.ToBytes(null)));
+        Assert.Equal(defaultPt, optPointSer.FromJson(optPointSer.ToJson(defaultPt)));
+        Assert.Equal(defaultPt, optPointSer.FromBytes(optPointSer.ToBytes(defaultPt)));
+
+        var optStringSer = Serializers.Optional(Serializers.String);
+        Assert.Null(optStringSer.FromJson(optStringSer.ToJson(null)));
+        Assert.Null(optStringSer.FromBytes(optStringSer.ToBytes(null)));
+        Assert.Equal("", optStringSer.FromJson(optStringSer.ToJson("")));
+        Assert.Equal("", optStringSer.FromBytes(optStringSer.ToBytes("")));
+
+        // 3. OptionalCustomAdapter_ (custom option wrappers like F# option)
+        var optCustomSer = Serializers.OptionalCustom<string, (bool HasValue, string Value)>(
+            Serializers.String,
+            noneValue: (false, ""),
+            wrapSome: v => (true, v),
+            isNone: opt => !opt.HasValue,
+            unwrapSome: opt => opt.Value);
+        Assert.Equal((false, ""), optCustomSer.FromJson(optCustomSer.ToJson((false, ""))));
+        Assert.Equal((false, ""), optCustomSer.FromBytes(optCustomSer.ToBytes((false, ""))));
+        Assert.Equal((true, ""), optCustomSer.FromJson(optCustomSer.ToJson((true, ""))));
+        Assert.Equal((true, ""), optCustomSer.FromBytes(optCustomSer.ToBytes((true, ""))));
+    }
+
+    private sealed record DummyWrapperEnum(int Kind, int Payload = 0, UnrecognizedVariant<DummyWrapperEnum>? Unrecognized = null);
+
+    [Fact]
+    public void Enum_WrapperVariantInConstantJsonContext_WrapsDefaultPayload()
+    {
+        var unknown = new DummyWrapperEnum(0);
+        var adapter = new EnumAdapter<DummyWrapperEnum>(
+            x => x.Kind,
+            u => new DummyWrapperEnum(0, 0, u),
+            x => x.Unrecognized,
+            unknown,
+            "test.skir",
+            "DummyWrapperEnum",
+            ""
+        );
+        adapter.AddWrapperVariant("paid", 2, 1, Serializers.Int32, v => new DummyWrapperEnum(1, v), x => x.Payload);
+        adapter.Finalize_();
+        var ser = adapter.ToSerializer();
+
+        Assert.Equal(new DummyWrapperEnum(1, 0), ser.FromJson("2"));
+        Assert.Equal(new DummyWrapperEnum(1, 0), ser.FromJson("\"paid\""));
+        Assert.Equal(new DummyWrapperEnum(1, 0), ser.FromJson("\"PAID\""));
+        Assert.Equal(new DummyWrapperEnum(1, 0), ser.FromJson("{\"kind\":\"paid\"}"));
+    }
+
+    [Fact]
+    public async Task Service_HandleJsonRequest_AcceptsNullRequest()
+    {
+        var method = new Method<int?, string>(
+            "EchoNullable",
+            100,
+            "",
+            Serializers.OptionalValue(Serializers.Int32),
+            Serializers.String);
+        var service = Service<string>.Builder()
+            .AddMethod(method, (req, _) => Task.FromResult(req.HasValue ? req.Value.ToString() : "was_null"))
+            .Build();
+
+        var resp = await service.HandleRequest("{\"method\":\"EchoNullable\",\"request\":null}", "meta");
+        Assert.Equal(200, resp.StatusCode);
+        Assert.Equal("\"was_null\"", resp.Data);
+    }
 }

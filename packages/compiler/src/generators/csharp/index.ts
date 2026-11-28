@@ -415,14 +415,35 @@ class CsharpSourceFileGenerator {
     const fqBase = this.getFullyQualifiedTypeName(record);
     const kindTypeName = name === "KindType" ? "KindType_" : "KindType";
     const kindMemberName = name === "Kind" ? "Kind_" : "Kind";
-    const kindMemberVisibility = name === "Kind" ? "internal" : "public";
+
+    const reservedKindNames = new Set<string>(["Unknown"]);
+    for (const v of variants) {
+      if (v.type) {
+        reservedKindNames.add(
+          `${convertCase(v.name.text, "UpperCamel")}Wrapper`,
+        );
+      }
+    }
 
     // Pre-compute variant type names to reuse in declarations and _initAdapter.
-    const variantInfos = variants.map((v) => ({
-      variant: v,
-      memberName: toVariantTypeName(v),
-      prefixedName: convertCase(v.name.text, "UpperCamel"),
-    }));
+    const variantInfos = variants.map((v) => {
+      const upperCamel = convertCase(v.name.text, "UpperCamel");
+      let kindName = v.type ? `${upperCamel}Wrapper` : upperCamel;
+      if (!v.type && reservedKindNames.has(kindName)) {
+        kindName = `${kindName}_`;
+      }
+      const visitorMethodName =
+        !v.type && upperCamel === "Unknown"
+          ? "OnUnknown_"
+          : `On${upperCamel}`;
+      return {
+        variant: v,
+        memberName: toVariantTypeName(v),
+        prefixedName: upperCamel,
+        kindName,
+        visitorMethodName,
+      };
+    });
 
     // Add XML documentation for the enum
     this.lines.push(...this.formatDocAsXmlSummary(record.record.doc, ""));
@@ -432,17 +453,15 @@ class CsharpSourceFileGenerator {
     this.lines.push(` public enum ${kindTypeName}`);
     this.lines.push(" {");
     this.lines.push("  Unknown,");
-    variantInfos.forEach(({ variant }, i) => {
+    variantInfos.forEach(({ kindName }, i) => {
       const suffix = i < variantInfos.length - 1 ? "," : "";
-      const upperCamel = convertCase(variant.name.text, "UpperCamel");
-      const kindName = variant.type ? `${upperCamel}Wrapper` : upperCamel;
       this.lines.push(`  ${kindName}${suffix}`);
     });
     this.lines.push(" }");
     this.lines.push("");
 
     this.lines.push(
-      ` ${kindMemberVisibility} ${kindTypeName} ${kindMemberName} { get; init; }`,
+      ` public ${kindTypeName} ${kindMemberName} { get; init; }`,
     );
     this.lines.push(" private object? Value_ { get; init; }");
     this.lines.push("");
@@ -458,12 +477,10 @@ class CsharpSourceFileGenerator {
       ` public static readonly ${fqBase} Unknown = new(${kindTypeName}.Unknown, null);`,
     );
 
-    for (const { variant, memberName } of variantInfos) {
+    for (const { variant, memberName, kindName } of variantInfos) {
       if (!variant.type) {
         // Add XML documentation for constant variant
         this.lines.push(...this.formatDocAsXmlSummary(variant.doc));
-        const upperCamel = convertCase(variant.name.text, "UpperCamel");
-        const kindName = upperCamel;
         this.lines.push(
           ` public static readonly ${fqBase} ${memberName} = new(${kindTypeName}.${kindName}, null);`,
         );
@@ -474,12 +491,11 @@ class CsharpSourceFileGenerator {
       this.lines.push("");
     }
 
-    for (const { variant, prefixedName } of variantInfos) {
+    for (const { variant, prefixedName, kindName } of variantInfos) {
       if (!variant.type) {
         continue;
       }
       const payloadType = this.typeSpeller.getCsharpType(variant.type);
-      const kindName = `${convertCase(variant.name.text, "UpperCamel")}Wrapper`;
 
       // Add XML documentation for Wrap* method
       this.lines.push(...this.formatDocAsXmlSummary(variant.doc));
@@ -515,12 +531,12 @@ class CsharpSourceFileGenerator {
     this.lines.push(" public interface IVisitor<R>");
     this.lines.push(" {");
     this.lines.push("  R OnUnknown();");
-    for (const { variant, prefixedName } of variantInfos) {
+    for (const { variant, visitorMethodName } of variantInfos) {
       if (variant.type) {
         const payloadType = this.typeSpeller.getCsharpType(variant.type);
-        this.lines.push(`  R On${prefixedName}(${payloadType} value);`);
+        this.lines.push(`  R ${visitorMethodName}(${payloadType} value);`);
       } else {
-        this.lines.push(`  R On${prefixedName}();`);
+        this.lines.push(`  R ${visitorMethodName}();`);
       }
     }
     this.lines.push(" }");
@@ -531,19 +547,19 @@ class CsharpSourceFileGenerator {
     this.lines.push(`  return ${kindMemberName} switch`);
     this.lines.push("  {");
     this.lines.push(`   ${kindTypeName}.Unknown => visitor.OnUnknown(),`);
-    variantInfos.forEach(({ variant, prefixedName }) => {
-      const upperCamel = convertCase(variant.name.text, "UpperCamel");
-      const kindName = variant.type ? `${upperCamel}Wrapper` : upperCamel;
-      if (variant.type) {
-        this.lines.push(
-          `   ${kindTypeName}.${kindName} => visitor.On${prefixedName}(As${prefixedName}()),`,
-        );
-      } else {
-        this.lines.push(
-          `   ${kindTypeName}.${kindName} => visitor.On${prefixedName}(),`,
-        );
-      }
-    });
+    variantInfos.forEach(
+      ({ variant, prefixedName, kindName, visitorMethodName }) => {
+        if (variant.type) {
+          this.lines.push(
+            `   ${kindTypeName}.${kindName} => visitor.${visitorMethodName}(As${prefixedName}()),`,
+          );
+        } else {
+          this.lines.push(
+            `   ${kindTypeName}.${kindName} => visitor.${visitorMethodName}(),`,
+          );
+        }
+      },
+    );
     this.lines.push(
       `   _ => throw new global::System.InvalidOperationException("kind=" + ${kindMemberName}.ToString())`,
     );
@@ -874,7 +890,9 @@ class CsharpSourceFileGenerator {
         if (partName !== "kind") {
           return null;
         }
-        selectorExpr = `${selectorExpr}.Kind`;
+        const enumTypeName = getTypeName(currentRecord);
+        const kindMemberName = enumTypeName === "Kind" ? "Kind_" : "Kind";
+        selectorExpr = `${selectorExpr}.${kindMemberName}`;
         currentRecord = undefined;
         continue;
       }
@@ -891,18 +909,9 @@ class CsharpSourceFileGenerator {
         convertCase(partName, "UpperCamel");
       selectorExpr = `${selectorExpr}.${propertyName}`;
 
-      let nextType: ResolvedType = fieldDecl.type;
+      const nextType: ResolvedType = fieldDecl.type;
       if (fieldDecl.isRecursive === "hard") {
         selectorExpr = `${selectorExpr}.Value`;
-      } else if (fieldDecl.isRecursive === "via-optional") {
-        selectorExpr = `${selectorExpr}.Value`;
-        if (nextType.kind === "optional") {
-          nextType = nextType.other;
-        }
-      }
-
-      if (nextType.kind === "optional") {
-        nextType = nextType.other;
       }
 
       if (nextType.kind === "record") {

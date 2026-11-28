@@ -74,6 +74,7 @@ enum EnumWithNameConflictB {
   kind: string;
   kind_type: string;
   foo: string;
+  foo_wrapper;
   wrap_foo;
   is_foo;
 }

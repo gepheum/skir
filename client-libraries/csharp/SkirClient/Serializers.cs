@@ -742,8 +742,7 @@ file sealed class OptionalRefAdapter_<T>(Serializer<T> inner) : ITypeAdapter<T?>
     public T? FromJson(JsonElement json, bool keep)
     {
         if (json.ValueKind == JsonValueKind.Null) return null;
-        var result = _inner.FromJson(json, keep);
-        return _inner.IsDefault(result) ? null : result;
+        return _inner.FromJson(json, keep);
     }
 
     public void Encode(T? v, List<byte> output)
@@ -759,8 +758,7 @@ file sealed class OptionalRefAdapter_<T>(Serializer<T> inner) : ITypeAdapter<T?>
             offset++;
             return null;
         }
-        var result = _inner.Decode(data, ref offset, keep);
-        return _inner.IsDefault(result) ? null : result;
+        return _inner.Decode(data, ref offset, keep);
     }
 
     public TypeDescriptor TypeDescriptor { get; } = new OptionalDescriptor(inner.TypeDescriptor);
@@ -786,8 +784,7 @@ file sealed class OptionalCustomAdapter_<T, TOptional>(
     public TOptional FromJson(JsonElement json, bool keep)
     {
         if (json.ValueKind == JsonValueKind.Null) return noneValue;
-        var result = _inner.FromJson(json, keep);
-        return _inner.IsDefault(result) ? noneValue : wrapSome(result);
+        return wrapSome(_inner.FromJson(json, keep));
     }
 
     public void Encode(TOptional v, List<byte> output)
@@ -803,8 +800,7 @@ file sealed class OptionalCustomAdapter_<T, TOptional>(
             offset++;
             return noneValue;
         }
-        var result = _inner.Decode(data, ref offset, keep);
-        return _inner.IsDefault(result) ? noneValue : wrapSome(result);
+        return wrapSome(_inner.Decode(data, ref offset, keep));
     }
 
     public TypeDescriptor TypeDescriptor { get; } = new OptionalDescriptor(inner.TypeDescriptor);
@@ -823,21 +819,14 @@ file sealed class RecursiveAdapter_<T>(Serializer<T> inner) : ITypeAdapter<Recur
         {
             _inner.ToJson(r.Value!, eolIndent, sb);
         }
-        else if (default(T) is T defVal)
-        {
-            _inner.ToJson(defVal, eolIndent, sb);
-        }
         else
         {
             sb.Append(eolIndent != null ? "{}" : "[]");
         }
     }
 
-    public Recursive<T> FromJson(JsonElement json, bool keep)
-    {
-        T value = _inner.FromJson(json, keep);
-        return _inner.IsDefault(value) ? SkirClient.Recursive<T>.Default : SkirClient.Recursive<T>.FromValue(value);
-    }
+    public Recursive<T> FromJson(JsonElement json, bool keep) =>
+        SkirClient.Recursive<T>.FromValue(_inner.FromJson(json, keep));
 
     public void Encode(Recursive<T> r, List<byte> output)
     {
@@ -845,21 +834,14 @@ file sealed class RecursiveAdapter_<T>(Serializer<T> inner) : ITypeAdapter<Recur
         {
             _inner.Encode(r.Value!, output);
         }
-        else if (default(T) is T defVal)
-        {
-            _inner.Encode(defVal, output);
-        }
         else
         {
             output.Add(246);
         }
     }
 
-    public Recursive<T> Decode(byte[] data, ref int offset, bool keep)
-    {
-        T value = _inner.Decode(data, ref offset, keep);
-        return _inner.IsDefault(value) ? SkirClient.Recursive<T>.Default : SkirClient.Recursive<T>.FromValue(value);
-    }
+    public Recursive<T> Decode(byte[] data, ref int offset, bool keep) =>
+        SkirClient.Recursive<T>.FromValue(_inner.Decode(data, ref offset, keep));
 
     public TypeDescriptor TypeDescriptor => inner.TypeDescriptor;
 }
@@ -879,8 +861,7 @@ file sealed class OptionalValueAdapter_<T>(Serializer<T> inner) : ITypeAdapter<T
     public T? FromJson(JsonElement json, bool keep)
     {
         if (json.ValueKind == JsonValueKind.Null) return null;
-        var result = _inner.FromJson(json, keep);
-        return _inner.IsDefault(result) ? null : (T?)result;
+        return _inner.FromJson(json, keep);
     }
 
     public void Encode(T? v, List<byte> output)
@@ -896,8 +877,7 @@ file sealed class OptionalValueAdapter_<T>(Serializer<T> inner) : ITypeAdapter<T
             offset++;
             return null;
         }
-        var result = _inner.Decode(data, ref offset, keep);
-        return _inner.IsDefault(result) ? null : (T?)result;
+        return _inner.Decode(data, ref offset, keep);
     }
 
     public TypeDescriptor TypeDescriptor { get; } = new OptionalDescriptor(inner.TypeDescriptor);
