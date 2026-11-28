@@ -624,14 +624,16 @@ type timestampAdapter struct{}
 
 // isDefault returns true when the time corresponds to unix epoch (millis == 0),
 // matching the TypeScript default value Timestamp.UNIX_EPOCH.
-func (a *timestampAdapter) isDefault(input time.Time) bool { return input.UnixMilli() == 0 }
+func (a *timestampAdapter) isDefault(input time.Time) bool {
+	return clampTimestampMillis(input.UnixMilli()) == 0
+}
 
 // toJson mirrors TypeScript TimestampSerializer.toJson:
 //
 //	dense:    unix millis as JSON number
 //	readable: {"unix_millis": N, "formatted": "<ISO-8601>"}
 func (a *timestampAdapter) toJson(input time.Time, eolIndent *string, out *strings.Builder) {
-	ms := input.UnixMilli()
+	ms := clampTimestampMillis(input.UnixMilli())
 	if eolIndent == nil {
 		// All valid timestamps fit within Number.MAX_SAFE_INTEGER so we can
 		// always use a JSON number here.
@@ -649,7 +651,7 @@ func (a *timestampAdapter) toJson(input time.Time, eolIndent *string, out *strin
 	// Format matches TypeScript Date.toISOString(): always UTC, always 3
 	// fractional-second digits.
 	out.WriteString(`"formatted": "`)
-	out.WriteString(input.UTC().Format("2006-01-02T15:04:05.000Z"))
+	out.WriteString(time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z"))
 	out.WriteByte('"')
 	out.WriteString(*eolIndent)
 	out.WriteByte('}')
@@ -695,7 +697,7 @@ func (a *timestampAdapter) fromJson(json fastjson.Value, _ bool) (time.Time, err
 //	unixMillis == 0 → writeUint8(0)
 //	else            → wire 239 + writeInt64(unix millis)
 func (a *timestampAdapter) encode(input time.Time, out *binaryOutput) {
-	ms := input.UnixMilli()
+	ms := clampTimestampMillis(input.UnixMilli())
 	if ms == 0 {
 		out.writeUint8(0)
 		return

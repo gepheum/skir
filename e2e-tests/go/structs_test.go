@@ -187,6 +187,28 @@ func TestItem_default_userIsDefault(t *testing.T) {
 	if d.User() != structs.Item_User_default() {
 		t.Error("default Item User should equal Item_User_default()")
 	}
+	if d.Timestamp().UnixMilli() != 0 {
+		t.Errorf("default Item Timestamp().UnixMilli() = %d, want 0 (Unix epoch)", d.Timestamp().UnixMilli())
+	}
+}
+
+func TestItem_partialBuilder_unsetTimestampIsUnixEpoch(t *testing.T) {
+	item := structs.Item_partialBuilder().SetBool(true).Build()
+	if item.Timestamp().UnixMilli() != 0 {
+		t.Errorf("unset Item Timestamp().UnixMilli() = %d, want 0 (Unix epoch)", item.Timestamp().UnixMilli())
+	}
+	// Serializing an Item with only Bool=true (field 0) should not emit the unset timestamp field (field 7).
+	json := structs.Item_serializer().ToJson(item)
+	if json != "[1]" {
+		t.Errorf("Item_serializer().ToJson(item) = %s, want [1]", json)
+	}
+	decoded, err := structs.Item_serializer().FromJson("[1]")
+	if err != nil {
+		t.Fatalf("FromJson([1]) error: %v", err)
+	}
+	if decoded.Timestamp().UnixMilli() != 0 {
+		t.Errorf("decoded Item Timestamp().UnixMilli() = %d, want 0", decoded.Timestamp().UnixMilli())
+	}
 }
 
 func TestItem_SetUser_nilPanics(t *testing.T) {

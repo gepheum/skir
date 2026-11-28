@@ -518,6 +518,14 @@ class GoSourceFileGenerator {
         );
         const goType = typeSpeller.getGoType(fieldType);
         this.push(`  ${fieldName}: ${goType}_default(),\n`);
+      } else if (
+        fieldType.kind === "primitive" &&
+        fieldType.primitive === "timestamp"
+      ) {
+        const fieldName = "_".concat(
+          convertCase(field.name.text, "lowerCamel"),
+        );
+        this.push(`  ${fieldName}: time.UnixMilli(0).UTC(),\n`);
       }
     }
     this.push("}\n\n");
