@@ -950,5 +950,37 @@ void main() {
       expect(fromUpper, isA<ColorRed>());
       expect(fromLower, isA<ColorRed>());
     });
+
+    test('enum serializer - wrapper variant wrapping optional null in readable JSON', () {
+      final builder = internal__EnumSerializerBuilder.create(
+        recordId: 'test:OptEnum',
+        doc: '',
+        unknownInstance: colorUnknown,
+        enumInstance: colorUnknown as Color,
+        getOrdinal: (it) => it is ColorCustomOption ? 1 : 0,
+        wrapUnrecognized: (unrecognized) => ColorUnknown(unrecognized),
+        getUnrecognized: (unknown) => unknown.unrecognized,
+      );
+      builder.addWrapperVariant<ColorCustomOption, int?>(
+        4,
+        'custom_opt',
+        'customOpt',
+        Serializers.optional(Serializers.int32),
+        '',
+        (rgb) => ColorCustomOption(rgb ?? -1),
+        (custom) => custom.rgb == -1 ? null : custom.rgb,
+        ordinal: 1,
+      );
+      builder.finalize();
+      final ser = builder.serializer;
+
+      final readableNull = ser.toJsonCode(
+        const ColorCustomOption(-1),
+        readableFlavor: true,
+      );
+      final restored = ser.fromJsonCode(readableNull);
+      expect(restored, isA<ColorCustomOption>());
+      expect((restored as ColorCustomOption).rgb, equals(-1));
+    });
   });
 }

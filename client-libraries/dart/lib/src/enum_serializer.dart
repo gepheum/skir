@@ -291,11 +291,10 @@ class _EnumSerializerImpl<E> extends ReflectiveEnumDescriptor<E>
       }
     } else if (json is Map<String, dynamic>) {
       final name = json['kind'] as String?;
-      final value = json['value'];
-      if (name != null && value != null) {
+      if (name != null && json.containsKey('value')) {
         final variant = nameToVariant[name];
         if (variant is _WrapperVariant<E, E, dynamic>) {
-          return variant.wrapFromJson(value, keepUnrecognizedValues);
+          return variant.wrapFromJson(json['value'], keepUnrecognizedValues);
         }
       }
     }
