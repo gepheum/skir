@@ -82,11 +82,7 @@ export class KeyedArrayContext {
       const specName = getZigKeySpecSuffix(fieldPath);
       let zigKeyExpr = "item.".concat(
         fieldPath.path
-          .map((part) =>
-            toStructFieldName(part.name.text).concat(
-              part.declaration?.isRecursive ? "()" : "",
-            ),
-          )
+          .map((part) => toStructFieldName(part.name.text))
           .join("."),
       );
       if (fieldPath.keyType.kind === "record") {

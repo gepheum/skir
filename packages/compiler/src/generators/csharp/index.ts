@@ -901,10 +901,6 @@ class CsharpSourceFileGenerator {
       selectorExpr = `${selectorExpr}.${propertyName}`;
 
       const nextType: ResolvedType = fieldDecl.type;
-      if (fieldDecl.isRecursive === "hard") {
-        selectorExpr = `${selectorExpr}.Value`;
-      }
-
       if (nextType.kind === "record") {
         currentRecord = this.typeSpeller.recordMap.get(nextType.key);
       } else {

@@ -1,6 +1,5 @@
 import type {
   Field,
-  FieldPath,
   Primitive,
   PrimitiveType,
   RecordKey,
@@ -9,12 +8,7 @@ import type {
   ResolvedType,
 } from "skir-internal";
 import { KeyedArrayContext } from "./keyed_array_context.js";
-import {
-  getTypeName,
-  modulePathToImportAlias,
-  toFieldGetterName,
-  toStructFieldName,
-} from "./naming.js";
+import { getTypeName, modulePathToImportAlias } from "./naming.js";
 
 export class TypeSpeller {
   constructor(
@@ -117,29 +111,6 @@ export class TypeSpeller {
       return `_this_file.${typeName}`;
     }
     return `${modulePathToImportAlias(recordLocation.modulePath)}.${typeName}`;
-  }
-
-  getKeyAccessor(baseExpr: string, fieldPath: FieldPath): string {
-    const parts = fieldPath.path;
-    let expr = baseExpr;
-    for (const [index, part] of parts.entries()) {
-      const isLast = index === parts.length - 1;
-      if (
-        isLast &&
-        fieldPath.keyType.kind === "record" &&
-        part.name.text === "kind"
-      ) {
-        expr = `${expr}.kind()`;
-        continue;
-      }
-
-      if (part.declaration?.isRecursive === "hard") {
-        expr = `${expr}.${toFieldGetterName(part.name.text)}()`;
-      } else {
-        expr = `${expr}.${toStructFieldName(part.name.text)}`;
-      }
-    }
-    return expr;
   }
 }
 

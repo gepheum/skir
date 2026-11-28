@@ -876,19 +876,7 @@ class FsharpModuleGenerator {
         convertCase(partName, "UpperCamel");
       selectorExpr = `${selectorExpr}.${propertyName}`;
 
-      let nextType: ResolvedType = fieldDecl.type;
-      if (fieldDecl.isRecursive === "hard") {
-        selectorExpr = `${selectorExpr}.Value`;
-      } else if (fieldDecl.isRecursive === "via-optional") {
-        selectorExpr = `(Option.get ${selectorExpr}).Value`;
-        if (nextType.kind === "optional") {
-          nextType = nextType.other;
-        }
-      } else if (nextType.kind === "optional") {
-        selectorExpr = `(Option.get ${selectorExpr})`;
-        nextType = nextType.other;
-      }
-
+      const nextType: ResolvedType = fieldDecl.type;
       if (nextType.kind === "record") {
         currentRecord = this.typeSpeller.recordMap.get(nextType.key);
       } else {

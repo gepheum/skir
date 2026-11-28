@@ -307,6 +307,9 @@ export class ModuleSet {
       // type depends on the record where the field is defined.
       // Store the result in the Field object.
       this.storeFieldRecursivity(record);
+    }
+    for (const moduleRecord of module.records) {
+      const { record } = moduleRecord;
       // Verify that the `key` field of every array type is valid.
       for (const field of record.fields) {
         const { type } = field;
@@ -535,6 +538,13 @@ export class ModuleSet {
           pathItem.declaration = field;
           if (!field.type) {
             // An error was already registered.
+            return;
+          }
+          if (field.isRecursive === "hard") {
+            errors.push({
+              token: fieldName,
+              message: "Cannot traverse recursive field in key path",
+            });
             return;
           }
           currentType = field.type;

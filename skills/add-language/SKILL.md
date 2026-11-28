@@ -68,13 +68,11 @@ The Skir compiler frontend ([packages/compiler/src/module_set.ts](file:///Users/
 4. **Keyed Array (`[Item|key_path]`) Path Invariants:**
    - In `ArrayType`, if `type.key` (`FieldPath`) is present:
      - `type.item` is **guaranteed** to be a `struct` (`ResolvedRecordRef` with `recordType === "struct"`).
-     - Every intermediate step in `type.key.path` is **guaranteed** to be a non-optional `struct` field (`kind === "record"`).
+     - Every intermediate step in `type.key.path` is **guaranteed** to be a non-optional, non-recursive (`field.isRecursive !== "hard"`) `struct` field (`kind === "record"`).
      - The final step in `type.key.path` is **guaranteed** to be either a `primitive` field (`type.key.keyType.kind === "primitive"`) OR `.kind` on an `enum` field (`type.key.keyType.kind === "record"` with `recordType === "enum"`, and the last path item's `name.text === "kind"`).
-     - **Important Consequence:** An `optional` (`T?`) field is **rejected** by `validateArrayKeys` in `module_set.ts` and can **never** appear anywhere in a keyed-array key path!
-     - Furthermore, because `collectTypeDeps` in `module_set.ts` only sets `field.isRecursive === "via-optional"` when the field's top-level type is `optional` (`T?`), a `via-optional` field can **never** appear in a keyed-array key path either!
-     - The only special cases a key-extractor generator must handle along `type.key.path` are:
-       1. A `hard` recursive struct field (`field.isRecursive === "hard"`) if `hard` recursive fields are wrapped in an indirection type like `Recursive<T>` or `Box<T>`.
-       2. The final `.kind` accessor when the enum itself is named `Kind` (if `enum Kind` renames its `.Kind` property to `.Kind_`, as in C#).
+     - **Important Consequence:** Both `optional` (`T?`) fields and `hard` recursive (`field.isRecursive === "hard"`) struct fields are **rejected** by `validateArrayKeys` in `module_set.ts` and can **never** appear anywhere in a keyed-array key path!
+     - Because `via-optional` fields are also `optional` (`T?`) at the top level, **no recursive indirection** (`Recursive<T>`, `Box<T>`, or getter unwrapping) or optional unwrapping is ever needed when generating key extractors along `type.key.path`!
+     - The only special case a key-extractor generator must handle along `type.key.path` is the final `.kind` accessor (including when the enum itself is named `Kind` and renames its `.Kind` property to `.Kind_`, as in C#).
 5. **Recursion Classification (`field.isRecursive`):**
    - `false`: The field's type does not depend on the enclosing record.
    - `"hard"`: The enclosing struct's default instance (`S.DEFAULT`) contains `S.DEFAULT` through this field (direct self-recursion `struct A { a: A; }` or mutual struct recursion `struct A { b: B; } struct B { a: A; }` without passing through an array `[...]`, optional `T?`, or enum).

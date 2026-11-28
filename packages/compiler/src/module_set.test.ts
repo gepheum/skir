@@ -565,7 +565,7 @@ describe("module set", () => {
       });
     });
 
-    it("works with recursive type", () => {
+    it("disallows recursive field in key path", () => {
       const input = new Input();
       input.pathToCode.set(
         "path/to/module",
@@ -581,37 +581,14 @@ describe("module set", () => {
       const moduleSet = input.doCompile();
 
       expect(moduleSet.modules.get("path/to/module")).toMatch({
-        result: {
-          nameToDeclaration: {
-            Foo: {
-              fields: [
-                {
-                  name: { text: "foos" },
-                  type: {
-                    kind: "array",
-                    item: {
-                      kind: "record",
-                      key: "path/to/module:18",
-                    },
-                    key: {
-                      pipeToken: { text: "|" },
-                      path: [
-                        { name: { text: "foo" } },
-                        { name: { text: "x" } },
-                      ],
-                      keyType: {
-                        kind: "primitive",
-                        primitive: "int32",
-                      },
-                    },
-                  },
-                },
-                {},
-                {},
-              ],
+        errors: [
+          {
+            token: {
+              text: "foo",
             },
+            message: "Cannot traverse recursive field in key path",
           },
-        },
+        ],
       });
     });
 

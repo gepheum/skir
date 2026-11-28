@@ -76,13 +76,7 @@ export class KeyedArrayContext {
             keyType.kind === "primitive" && keyType.primitive === "string";
           let rustKeyType = typeSpeller.getRustType(keyType);
           let rustKeyExpr = "item.".concat(
-            fieldPath.path
-              .map((p) =>
-                toStructFieldName(p.name.text).concat(
-                  p.declaration?.isRecursive === "hard" ? "()" : "",
-                ),
-              )
-              .join("."),
+            fieldPath.path.map((p) => toStructFieldName(p.name.text)).join("."),
           );
           const keyExtractorParts = fieldPath.path.map((p) => p.name.text);
           if (fieldPath.keyType.kind === "record") {
