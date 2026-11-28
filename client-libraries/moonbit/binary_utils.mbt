@@ -45,12 +45,8 @@ fn OutputStream::write_bytes(
 }
 
 ///|
-fn OutputStream::to_int_array(self : OutputStream) -> Array[Int32] {
-  let bytes : Array[Int32] = []
-  for b in self.bytes {
-    bytes.push(b.to_int())
-  }
-  bytes
+fn OutputStream::to_bytes(self : OutputStream) -> Bytes {
+  Bytes::from_array(self.bytes)
 }
 
 ///|
@@ -60,12 +56,11 @@ priv struct InputStream {
 }
 
 ///|
-fn InputStream::from_int_array(bytes : Array[Int32]) -> InputStream {
-  let out : Array[Byte] = []
-  for b in bytes {
-    out.push(b.to_byte())
-  }
-  { bytes: out, offset: 0, }
+fn InputStream::from_bytes(
+  bytes : Bytes,
+  start_offset~ : Int32 = 0,
+) -> InputStream {
+  { bytes: bytes.to_array(), offset: start_offset, }
 }
 
 ///|
@@ -87,10 +82,14 @@ fn InputStream::peek_int(self : InputStream) -> Result[Int32, String] {
 }
 
 ///|
-fn InputStream::remaining_int_array(self : InputStream) -> Array[Int32] {
-  let out : Array[Int32] = []
-  for i in self.offset..<self.bytes.length() {
-    out.push(self.bytes[i].to_int())
+fn InputStream::slice_bytes(
+  self : InputStream,
+  start_offset : Int32,
+  end_offset : Int32,
+) -> Bytes {
+  let out : Array[Byte] = []
+  for i in start_offset..<end_offset {
+    out.push(self.bytes[i])
   }
-  out
+  Bytes::from_array(out)
 }

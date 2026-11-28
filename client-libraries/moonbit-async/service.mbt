@@ -594,10 +594,7 @@ fn percent_decode(input : StringView) -> String {
   let mut i = 0
   while i < bytes.length() {
     let c = bytes[i]
-    if c == b'+' {
-      out.push(b' ')
-      i = i + 1
-    } else if c == b'%' && i + 2 < bytes.length() {
+    if c == b'%' && i + 2 < bytes.length() {
       match (hex_value(bytes[i + 1]), hex_value(bytes[i + 2])) {
         (Some(hi), Some(lo)) => {
           out.push((hi * 16 + lo).to_byte())

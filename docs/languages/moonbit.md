@@ -59,8 +59,8 @@ println(john.name)
 // John Doe
 
 let evil_john = john.copy(
-  name=@client.KeepOrSet::Set("Evil John"),
-  quote=@client.KeepOrSet::Set("I solemnly swear I am up to no good."),
+  name=Set("Evil John"),
+  quote=Set("I solemnly swear I am up to no good."),
 )
 
 println(evil_john.name)
@@ -69,8 +69,8 @@ println(evil_john.user_id.to_string())
 // 42
 
 let jane = @skirout_user.User::default().copy(
-  user_id=@client.KeepOrSet::Set(43),
-  name=@client.KeepOrSet::Set("Jane Doe"),
+  user_id=Set(43),
+  name=Set("Jane Doe"),
 )
 
 println(jane.name)

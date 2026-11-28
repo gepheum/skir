@@ -1472,12 +1472,12 @@ test "binary_round_trip_false" {
 
 ///|
 test "binary_encoding_true_is_skir_then_1" {
-  assert_eq(bool_serializer().to_bytes(true), [115, 107, 105, 114, 1])
+  assert_eq(bool_serializer().to_bytes(true), b"skir\x01")
 }
 
 ///|
 test "binary_encoding_false_is_skir_then_0" {
-  assert_eq(bool_serializer().to_bytes(false), [115, 107, 105, 114, 0])
+  assert_eq(bool_serializer().to_bytes(false), b"skir\x00")
 }
 
 ///|
@@ -1596,9 +1596,10 @@ test "float32_binary_round_trip" {
 
 ///|
 test "float32_binary_encoding_1_5" {
-  assert_eq(float32_serializer().to_bytes(Float::from_double(1.5)), [
-    115, 107, 105, 114, 240, 0, 0, 192, 63,
-  ])
+  assert_eq(
+    float32_serializer().to_bytes(Float::from_double(1.5)),
+    b"skir\xf0\x00\x00\xc0\x3f",
+  )
 }
 
 ///|
@@ -1624,9 +1625,10 @@ test "float64_binary_round_trip" {
 
 ///|
 test "float64_binary_encoding_1_5" {
-  assert_eq(float64_serializer().to_bytes(1.5), [
-    115, 107, 105, 114, 241, 0, 0, 0, 0, 0, 0, 248, 63,
-  ])
+  assert_eq(
+    float64_serializer().to_bytes(1.5),
+    b"skir\xf1\x00\x00\x00\x00\x00\x00\xf8\x3f",
+  )
 }
 
 ///|
@@ -1696,7 +1698,7 @@ test "array_from_json_null_is_empty" {
 ///|
 test "array_encode_empty_is_wire_246" {
   let s = vector_serializer(int32_serializer())
-  assert_eq(s.to_bytes(@immut_vector.Vector::new()), [115, 107, 105, 114, 246])
+  assert_eq(s.to_bytes(@immut_vector.Vector::new()), b"skir\xf6")
 }
 
 ///|
@@ -1741,9 +1743,7 @@ test "optional_from_json_value_is_some" {
 
 ///|
 test "optional_encode_none_is_wire_255" {
-  assert_eq(optional_serializer(int32_serializer()).to_bytes(None), [
-    115, 107, 105, 114, 255,
-  ])
+  assert_eq(optional_serializer(int32_serializer()).to_bytes(None), b"skir\xff")
 }
 
 ///|
@@ -1798,7 +1798,7 @@ test "recursive_from_json_empty_object_is_default" {
 test "recursive_encode_default_is_wire_246" {
   assert_eq(
     recursive_serializer(int32_serializer()).to_bytes(Recursive::Default),
-    [115, 107, 105, 114, 246],
+    b"skir\xf6",
   )
 }
 
@@ -1822,26 +1822,23 @@ test "recursive_binary_round_trip" {
 ///|
 test "from_bytes_json_fallback_and_negative_length_rejection" {
   // "42" as UTF-8 bytes
-  let json_bytes = [52, 50]
+  let json_bytes = b"42"
   assert_eq(expect_ok_int(int32_serializer().from_bytes(json_bytes)), 42)
 
   // Invalid negative length in string (wire 243 followed by wire 235, 255 -> -1)
-  match string_serializer().from_bytes([115, 107, 105, 114, 243, 235, 255]) {
+  match string_serializer().from_bytes(b"skir\xf3\xeb\xff") {
     Ok(_) => panic()
     Err(_) => ()
   }
 
   // Invalid negative length in bytes (wire 245 followed by wire 235, 255 -> -1)
-  match bytes_serializer().from_bytes([115, 107, 105, 114, 245, 235, 255]) {
+  match bytes_serializer().from_bytes(b"skir\xf5\xeb\xff") {
     Ok(_) => panic()
     Err(_) => ()
   }
 
   // Invalid negative length in vector (wire 250 followed by wire 235, 255 -> -1)
-  match
-    vector_serializer(int32_serializer()).from_bytes([
-      115, 107, 105, 114, 250, 235, 255,
-    ]) {
+  match vector_serializer(int32_serializer()).from_bytes(b"skir\xfa\xeb\xff") {
     Ok(_) => panic()
     Err(_) => ()
   }

@@ -158,10 +158,10 @@ pub(all) enum Recursive[T] {
 pub struct Serializer[T] {
   // private fields
 }
-pub fn[T] Serializer::from_bytes(Self[T], Array[Int32], unrecognized_values? : UnrecognizedValues) -> Result[T, String]
+pub fn[T] Serializer::from_bytes(Self[T], Bytes, unrecognized_values? : UnrecognizedValues) -> Result[T, String]
 pub fn[T] Serializer::from_json(Self[T], @json.Json, unrecognized_values? : UnrecognizedValues) -> Result[T, String]
 pub fn[T] Serializer::from_json_code(Self[T], String, unrecognized_values? : UnrecognizedValues) -> Result[T, String]
-pub fn[T] Serializer::to_bytes(Self[T], T) -> Array[Int32]
+pub fn[T] Serializer::to_bytes(Self[T], T) -> Bytes
 pub fn[T] Serializer::to_dense_json_code(Self[T], T) -> String
 pub fn[T] Serializer::to_readable_json(Self[T], T) -> @json.Json
 pub fn[T] Serializer::type_descriptor(Self[T]) -> TypeDescriptor

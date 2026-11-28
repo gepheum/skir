@@ -273,15 +273,6 @@ fn[T, Mutable] Internal_StructAdapter::from_readable_json_impl(
 }
 
 ///|
-fn struct_int_array_to_bytes(bytes : Array[Int32]) -> Bytes {
-  let out : Array[Byte] = []
-  for b in bytes {
-    out.push(b.to_byte())
-  }
-  Bytes::from_array(out)
-}
-
-///|
 fn struct_record_id(record : RecordDescriptor) -> String {
   match record {
     RecordDescriptor::Struct(value) => value.record_id
@@ -512,22 +503,19 @@ pub fn[T, Mutable] Internal_StructAdapter::serializer(
 
           if slot_count > recognized_count {
             if struct_should_keep_unrecognized(policy) {
-              let before = cur.remaining_int_array()
+              let start_offset = cur.offset
               for _ in recognized_count..<slot_count {
                 match skip_value(cur) {
                   Ok(next) => cur = next
                   Err(e) => return Err(e)
                 }
               }
-              let after_len = cur.remaining_int_array().length()
-              let consumed_len = before.length() - after_len
-              let captured = before[0:consumed_len].iter().to_array()
               (self.set_unrecognized)(
                 value,
                 Some(
                   unrecognized_fields_from_bytes(
                     slot_count,
-                    struct_int_array_to_bytes(captured),
+                    cur.slice_bytes(start_offset, cur.offset),
                   ),
                 ),
               )

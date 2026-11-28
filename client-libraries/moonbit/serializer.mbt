@@ -69,14 +69,14 @@ pub fn[T] Serializer::from_json_code(
 
 ///|
 /// Serializes `input` to the Skir binary wire format.
-pub fn[T] Serializer::to_bytes(self : Serializer[T], input : T) -> Array[Int32] {
+pub fn[T] Serializer::to_bytes(self : Serializer[T], input : T) -> Bytes {
   let mut out = OutputStream::new()
   out = out.write_int(115)
   out = out.write_int(107)
   out = out.write_int(105)
   out = out.write_int(114)
   out = (self.adapter.encode)(input, out)
-  out.to_int_array()
+  out.to_bytes()
 }
 
 ///|
@@ -89,29 +89,27 @@ pub fn[T] Serializer::to_bytes(self : Serializer[T], input : T) -> Array[Int32] 
 /// untrusted or malicious sources.
 pub fn[T] Serializer::from_bytes(
   self : Serializer[T],
-  bytes : Array[Int32],
+  bytes : Bytes,
   unrecognized_values~ : UnrecognizedValues = UnrecognizedValues::Drop,
 ) -> Result[T, String] {
-  match bytes {
-    [115, 107, 105, 114, .. payload] =>
-      match
-        (self.adapter.decode)(
-          InputStream::from_int_array(payload.iter().to_array()),
-          unrecognized_values,
-        ) {
-        Ok((value, _tail)) => Ok(value)
-        Err(e) => Err(e)
-      }
-    _ => {
-      let raw : Array[Byte] = []
-      for b in bytes {
-        raw.push(b.to_byte())
-      }
-      let code = @utf8.decode(Bytes::from_array(raw)[:]) catch {
-        _ => return Err("invalid binary payload")
-      }
-      self.from_json_code(code, unrecognized_values~)
+  if bytes.length() >= 4 &&
+    bytes[0] == b's' &&
+    bytes[1] == b'k' &&
+    bytes[2] == b'i' &&
+    bytes[3] == b'r' {
+    match
+      (self.adapter.decode)(
+        InputStream::from_bytes(bytes, start_offset=4),
+        unrecognized_values,
+      ) {
+      Ok((value, _tail)) => Ok(value)
+      Err(e) => Err(e)
     }
+  } else {
+    let code = @utf8.decode(bytes[:]) catch {
+      _ => return Err("invalid binary payload")
+    }
+    self.from_json_code(code, unrecognized_values~)
   }
 }
 

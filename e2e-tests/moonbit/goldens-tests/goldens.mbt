@@ -30,22 +30,12 @@ fn parse_json_or_none(code : String) -> Json? {
 }
 
 ///|
-fn bytes_to_ints(bytes : Bytes) -> Array[Int32] {
-  let out : Array[Int32] = []
-  for b in bytes.to_array() {
-    out.push(b.to_int())
-  }
-  out
-}
-
-///|
-fn bytes_has_prefix(payload : Array[Int32], prefix : Bytes) -> Bool {
-  let expected = bytes_to_ints(prefix)
-  if payload.length() < expected.length() {
+fn bytes_has_prefix(payload : Bytes, prefix : Bytes) -> Bool {
+  if payload.length() < prefix.length() {
     return false
   }
-  for i in 0..<expected.length() {
-    if payload[i] != expected[i] {
+  for i in 0..<prefix.length() {
+    if payload[i] != prefix[i] {
       return false
     }
   }
@@ -90,11 +80,11 @@ fn json_matches_candidates(
 
 ///|
 fn bytes_matches_candidates(
-  actual : Array[Int32],
+  actual : Bytes,
   expected : @client.ImmutVector[Bytes],
 ) -> Bool {
   for candidate in expected.iter() {
-    if actual == bytes_to_ints(candidate) {
+    if actual == candidate {
       return true
     }
   }
@@ -133,10 +123,10 @@ fn evaluate_string_expression(
 ///|
 fn evaluate_bytes_expression(
   expr : @goldens.BytesExpression,
-) -> Result[Array[Int32], String] {
+) -> Result[Bytes, String] {
   match expr {
     @goldens.BytesExpression::Unknown(_) => Err("unknown bytes expression")
-    @goldens.BytesExpression::Literal(value) => Ok(bytes_to_ints(value))
+    @goldens.BytesExpression::Literal(value) => Ok(value)
     @goldens.BytesExpression::ToBytes(value) =>
       match evaluate_typed_value(value) {
         Ok(v) => Ok(evaluated_to_bytes(v))
@@ -229,7 +219,7 @@ fn evaluated_to_readable_json(value : Evaluated) -> String {
 }
 
 ///|
-fn evaluated_to_bytes(value : Evaluated) -> Array[Int32] {
+fn evaluated_to_bytes(value : Evaluated) -> Bytes {
   match value {
     Evaluated::Bool(v) => @client.bool_serializer().to_bytes(v)
     Evaluated::Int32(v) => @client.int32_serializer().to_bytes(v)
@@ -395,7 +385,7 @@ fn evaluated_from_json(
 ///|
 fn evaluated_from_bytes(
   value : Evaluated,
-  bytes : Array[Int32],
+  bytes : Bytes,
   keep_unrecognized : Bool,
 ) -> Result[Evaluated, String] {
   let p = policy(keep_unrecognized)
@@ -747,7 +737,7 @@ fn verify_reserialize_value(
   }
 
   for candidate in assertion.expected_bytes.iter() {
-    match evaluated_from_bytes(evaluated, bytes_to_ints(candidate), false) {
+    match evaluated_from_bytes(evaluated, candidate, false) {
       Ok(parsed) => if parsed != evaluated { return Some("roundtrip_bytes") }
       Err(_) => return Some("roundtrip_bytes")
     }

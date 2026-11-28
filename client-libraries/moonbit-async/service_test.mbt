@@ -32,12 +32,12 @@ test "get_percent_decoded_query_from_url: keeps plain query" {
 }
 
 ///|
-test "get_percent_decoded_query_from_url: percent and plus decode" {
+test "get_percent_decoded_query_from_url: percent decode preserves plus" {
   assert_string_eq(
     @skir-client-async.get_percent_decoded_query_from_url(
       "/api/search?q=hello%20moonbit+world",
     ),
-    "q=hello moonbit world",
+    "q=hello moonbit+world",
   )
 }
 

@@ -256,15 +256,6 @@ fn[T] Internal_EnumAdapter::entry_at_kind(
 }
 
 ///|
-fn enum_int_array_to_bytes(bytes : Array[Int32]) -> Bytes {
-  let out : Array[Byte] = []
-  for b in bytes {
-    out.push(b.to_byte())
-  }
-  Bytes::from_array(out)
-}
-
-///|
 fn enum_record_id(record : RecordDescriptor) -> String {
   match record {
     RecordDescriptor::Struct(value) => value.record_id
@@ -511,7 +502,7 @@ pub fn[T] Internal_EnumAdapter::serializer(
     },
     decode: fn(input : InputStream, policy : UnrecognizedValues) {
       let keep = enum_is_keep(policy)
-      let before = input.remaining_int_array()
+      let start_offset = input.offset
       match input.read_int() {
         Ok((wire, rest)) =>
           if wire < 242 {
@@ -536,17 +527,12 @@ pub fn[T] Internal_EnumAdapter::serializer(
                     }
                   None =>
                     if keep && !self.contains_removed(number) {
-                      let consumed_len = before.length() -
-                        tail.remaining_int_array().length()
-                      let captured = before[0:consumed_len]
                       Ok(
                         (
                           (self.wrap_unrecognized)(
                             unrecognized_variant_from_bytes(
                               number,
-                              enum_int_array_to_bytes(
-                                captured.iter().to_array(),
-                              ),
+                              input.slice_bytes(start_offset, tail.offset),
                             ),
                           ),
                           tail,
@@ -604,17 +590,12 @@ pub fn[T] Internal_EnumAdapter::serializer(
                 match skip_value(cur) {
                   Ok(next) =>
                     if keep && !self.contains_removed(number) {
-                      let consumed_len = before.length() -
-                        next.remaining_int_array().length()
-                      let captured = before[0:consumed_len]
                       Ok(
                         (
                           (self.wrap_unrecognized)(
                             unrecognized_variant_from_bytes(
                               number,
-                              enum_int_array_to_bytes(
-                                captured.iter().to_array(),
-                              ),
+                              input.slice_bytes(start_offset, next.offset),
                             ),
                           ),
                           next,

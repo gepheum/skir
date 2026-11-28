@@ -147,16 +147,16 @@ test "generated_mutually_recursive_type_descriptors" {
   assert_eq(found_string_expr, true)
 
   // Invalid wire tags for struct and enum should return Err, not desync or misread
-  match @structs.Point::serializer().from_bytes([115, 107, 105, 114, 255]) {
+  match @structs.Point::serializer().from_bytes(b"skir\xff") {
     Ok(_) => panic()
     Err(_) => ()
   }
-  match @enums.Status::serializer().from_bytes([115, 107, 105, 114, 242]) {
+  match @enums.Status::serializer().from_bytes(b"skir\xf2") {
     Ok(_) => panic()
     Err(_) => ()
   }
   // JSON payload passed to from_bytes should fall back to JSON decoding
-  match @structs.Point::serializer().from_bytes([91, 49, 44, 50, 93]) {
+  match @structs.Point::serializer().from_bytes(b"[1,2]") {
     Ok(pt) => {
       assert_eq(pt.x, 1)
       assert_eq(pt.y, 2)
