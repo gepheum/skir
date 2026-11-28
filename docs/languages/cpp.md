@@ -247,8 +247,8 @@ assert(skir::ToDenseJson(skir::ByteString("\x01\x02\x03")) == "\"AQID\"");
 
 ```cpp
 // Skir type: string?
-assert(skir::ToDenseJson(std::optional<std::string>("foo")) == "\"foo\"");
-assert(skir::ToDenseJson(std::optional<std::string>()) == "null");
+assert(skir::ToDenseJson(absl::optional<std::string>("foo")) == "\"foo\"");
+assert(skir::ToDenseJson(absl::optional<std::string>()) == "null");
 
 // Skir type: [bool]
 assert(skir::ToDenseJson(std::vector<bool>{true, false}) == "[1,0]");
@@ -276,11 +276,11 @@ assert(users.find_or_default(44).name == "Lyla Doe");
 assert(users.find_or_default(45).name == "");
 
 // If multiple items have the same key, find_or_null and find_or_default
-// return the last one. Duplicates are allowed but generally discouraged.
+// return the first one. Duplicates are allowed but generally discouraged.
 User evil_lyla = lyla;
 evil_lyla.name = "Evil Lyla";
 users.push_back(evil_lyla);
-assert(users.find_or_default(44).name == "Evil Lyla");
+assert(users.find_or_default(44).name == "Lyla Doe");
 ```
 
 #### Equality and hashing

@@ -133,6 +133,7 @@ struct True {
   to_frozen: bool?;
   to_mutable: bool?;
   and: bool?;
+  whole: bool?;
 }
 
 struct Bundle {

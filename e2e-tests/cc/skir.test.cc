@@ -1148,6 +1148,12 @@ TEST(SkirlibTest, JsonStringEscapingAndUtf8Validation) {
   EXPECT_EQ(skir::ToDenseJson("这是什么"), "\"这是什么\"");
   EXPECT_EQ(skir::ToDenseJson("\xf0\x90\x8c\xbc"), "\"𐌼\"");
   EXPECT_EQ(skir::ToDenseJson(std::string({'\0', '\0'})), "\"\\u0000\\u0000\"");
+  EXPECT_THAT(MakeReserializer(std::string("a\0b", 3))
+                  .ExpectDenseJson("\"a\\u0000b\"")
+                  .ExpectBytes("f303610062")
+                  .Check()
+                  .ok(),
+              IsTrue());
   // Invalid UTF-8 sequences, from https://stackoverflow.com/questions/1301402
   EXPECT_EQ(skir::ToDenseJson("\xc3z"), "\"�z\"");
   EXPECT_EQ(skir::ToDenseJson("\xc3\xc3"), "\"��\"");
@@ -1311,6 +1317,58 @@ TEST(Skirlib, DecodeUrlQueryString) {
               absl::InvalidArgumentError("Invalid escape sequence"));
   EXPECT_THAT(skir::service::DecodeUrlQueryString("%4z"),
               absl::InvalidArgumentError("Invalid escape sequence"));
+}
+
+TEST(SkirlibTest, FloatToIntegerClamping) {
+  // Out-of-range finite floats in JSON should clamp without Undefined Behavior.
+  EXPECT_EQ(*skir::Parse<int32_t>("1e30"), std::numeric_limits<int32_t>::max());
+  EXPECT_EQ(*skir::Parse<int32_t>("-1e30"),
+            std::numeric_limits<int32_t>::min());
+  EXPECT_EQ(*skir::Parse<int64_t>("1e30"), std::numeric_limits<int64_t>::max());
+  EXPECT_EQ(*skir::Parse<int64_t>("-1e30"),
+            std::numeric_limits<int64_t>::min());
+  EXPECT_EQ(*skir::Parse<uint64_t>("1e30"),
+            std::numeric_limits<uint64_t>::max());
+  EXPECT_EQ(*skir::Parse<uint64_t>("-10.5"), 0ULL);
+
+  // Out-of-range finite floats in binary (wire 240 and 241) should also clamp.
+  const skir::ByteString max_f32_bytes =
+      skir::ToBytes(std::numeric_limits<float>::max());
+  const skir::ByteString low_f32_bytes =
+      skir::ToBytes(-std::numeric_limits<float>::max());
+  const skir::ByteString max_f64_bytes =
+      skir::ToBytes(std::numeric_limits<double>::max());
+  const skir::ByteString low_f64_bytes =
+      skir::ToBytes(-std::numeric_limits<double>::max());
+
+  EXPECT_EQ(*skir::Parse<int32_t>(max_f32_bytes.as_string()),
+            std::numeric_limits<int32_t>::max());
+  EXPECT_EQ(*skir::Parse<int32_t>(low_f32_bytes.as_string()),
+            std::numeric_limits<int32_t>::min());
+  EXPECT_EQ(*skir::Parse<int64_t>(max_f64_bytes.as_string()),
+            std::numeric_limits<int64_t>::max());
+  EXPECT_EQ(*skir::Parse<int64_t>(low_f64_bytes.as_string()),
+            std::numeric_limits<int64_t>::min());
+  EXPECT_EQ(*skir::Parse<uint64_t>(max_f64_bytes.as_string()),
+            std::numeric_limits<uint64_t>::max());
+  EXPECT_EQ(*skir::Parse<uint64_t>(low_f64_bytes.as_string()), 0ULL);
+}
+
+TEST(SkirlibTest, ByteStringSelfAssignment) {
+  skir::ByteString bytes("hello world");
+  const skir::ByteString &same_ref = bytes;
+  bytes = same_ref;
+  EXPECT_EQ(bytes.as_string(), "hello world");
+
+  skir::ByteString &move_ref = bytes;
+  bytes = std::move(move_ref);
+  EXPECT_EQ(bytes.as_string(), "hello world");
+
+  bytes = bytes.as_string();
+  EXPECT_EQ(bytes.as_string(), "hello world");
+
+  bytes = bytes.as_string().substr(6);
+  EXPECT_EQ(bytes.as_string(), "world");
 }
 
 } // namespace

@@ -81,20 +81,27 @@ public:
   ~ByteString() { FreeData(); }
 
   ByteString &operator=(absl::string_view other) {
+    const uint8_t *new_data = CopyData(other);
+    const size_t new_length = other.length();
     FreeData();
-    data_ = CopyData(other);
-    length_ = other.length();
+    data_ = new_data;
+    length_ = new_length;
     return *this;
   }
   ByteString &operator=(const ByteString &other) {
-    return (*this) = other.as_string();
+    if (&other != this) {
+      *this = other.as_string();
+    }
+    return *this;
   }
   ByteString &operator=(ByteString &&other) {
-    FreeData();
-    data_ = other.data_;
-    length_ = other.length_;
-    other.data_ = nullptr;
-    other.length_ = 0;
+    if (&other != this) {
+      FreeData();
+      data_ = other.data_;
+      length_ = other.length_;
+      other.data_ = nullptr;
+      other.length_ = 0;
+    }
     return *this;
   }
 
@@ -164,7 +171,7 @@ using key_type =
 //   users.push_back({.id = 2, .name = "Bob"});
 //   const User* user = users.find_or_null(1);  // returns pointer to Alice
 //
-// If multiple items in the container have the same key, only the last one can
+// If multiple items in the container have the same key, only the first one can
 // be found when calling find_or_null() or find_or_default().
 //
 // Accessors, such as at(), operator[], front(), and back() all return constant
@@ -334,14 +341,14 @@ public:
     std::swap(slot_type_, other.slot_type_);
   }
 
-  // Returns a pointer to the last item with the given key or nullptr if no such
-  // item exists.
+  // Returns a pointer to the first item with the given key or nullptr if no
+  // such item exists.
   template <typename K>
   const T *absl_nullable find_or_null(const K &key) const {
     return find_or_null_impl(key_type<T, GetKey>(key));
   }
 
-  // Returns the last item with the given key or a constant reference to a
+  // Returns the first item with the given key or a constant reference to a
   // zero-initialized T if no such item exists.
   //
   // In some cases, this can help you write more succint code than if you were
@@ -357,7 +364,7 @@ public:
     return find_or_default_impl(key_type<T, GetKey>(key));
   }
 
-  // Returns the last item with the given key or default_value if no such item
+  // Returns the first item with the given key or default_value if no such item
   // exists.
   template <typename K>
   const T &find_or_default(const K &key, const T &default_value) const {

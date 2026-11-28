@@ -271,6 +271,14 @@ TEST(skiroutTest, StatusEnumSimpleOps) {
   EXPECT_EQ(e.as_error(), "E");
   e.as_error() = "EE";
   EXPECT_EQ(e.as_error(), "EE");
+  const StatusEnum &same_ref = e;
+  e = same_ref;
+  ASSERT_TRUE(e.is_error());
+  EXPECT_EQ(e.as_error(), "EE");
+  StatusEnum &move_ref = e;
+  e = std::move(move_ref);
+  ASSERT_TRUE(e.is_error());
+  EXPECT_EQ(e.as_error(), "EE");
   ASSERT_FALSE(StatusEnum().is_error());
 }
 
@@ -562,6 +570,14 @@ TEST(skiroutTest, NestedRecordAlias) {
                                skirout_structs::Name_Name_Name>);
   static_assert(std::is_same_v<skirout_enums::JsonValue::Pair,
                                skirout_enums::JsonValue_Pair>);
+  const skirout_structs::True t = skirout_structs::True::whole{
+      .and_ = true,
+      .self = {},
+      .to_frozen = absl::nullopt,
+      .to_mutable = absl::nullopt,
+      .whole_ = true,
+  };
+  EXPECT_EQ(t.whole_, true);
 }
 
 TEST(skiroutTest, StructMatcher) {

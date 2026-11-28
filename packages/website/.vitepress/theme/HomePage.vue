@@ -204,7 +204,7 @@ const footerLinks = {
       <div class="skir-container">
         <div class="skir-max-5xl">
           <div class="skir-section-header">
-            <h2 class="skir-section-title">One schema, 10+ languages, zero headaches</h2>
+            <h2 class="skir-section-title">One schema, 18 languages, zero headaches</h2>
             <p class="skir-section-subtitle">
               One YAML file. One command.
               <br />

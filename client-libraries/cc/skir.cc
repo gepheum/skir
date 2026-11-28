@@ -243,7 +243,6 @@ inline void CopyUtf8String(const std::string &input, ByteSink &out) {
           return;
         } else {
           *(out_pos++) = 0;
-          out.PushUnsafe(0);
         }
       } else {
         out.set_pos(out_pos);
@@ -689,6 +688,50 @@ inline JsonTokenType NextImpl(JsonTokenizer::State &state) {
   }
 }
 
+template <typename number> inline number FloatToNumber(double value) {
+  if constexpr (std::is_same_v<number, bool>) {
+    return static_cast<bool>(value);
+  } else if constexpr (std::is_same_v<number, double>) {
+    return value;
+  } else if constexpr (std::is_same_v<number, float>) {
+    if (value > std::numeric_limits<float>::max()) {
+      return std::numeric_limits<float>::infinity();
+    }
+    if (value < -std::numeric_limits<float>::max()) {
+      return -std::numeric_limits<float>::infinity();
+    }
+    return static_cast<float>(value);
+  } else if constexpr (std::is_same_v<number, int32_t>) {
+    if (std::isnan(value))
+      return 0;
+    if (value >= 2147483647.0)
+      return std::numeric_limits<int32_t>::max();
+    if (value <= -2147483648.0)
+      return std::numeric_limits<int32_t>::min();
+    return static_cast<int32_t>(value);
+  } else if constexpr (std::is_same_v<number, uint32_t>) {
+    if (std::isnan(value) || value <= 0.0)
+      return 0;
+    if (value >= 4294967295.0)
+      return std::numeric_limits<uint32_t>::max();
+    return static_cast<uint32_t>(value);
+  } else if constexpr (std::is_same_v<number, int64_t>) {
+    if (std::isnan(value))
+      return 0;
+    if (value >= 9223372036854775808.0)
+      return std::numeric_limits<int64_t>::max();
+    if (value <= -9223372036854775808.0)
+      return std::numeric_limits<int64_t>::min();
+    return static_cast<int64_t>(value);
+  } else if constexpr (std::is_same_v<number, uint64_t>) {
+    if (std::isnan(value) || value <= 0.0)
+      return 0;
+    if (value >= 18446744073709551616.0)
+      return std::numeric_limits<uint64_t>::max();
+    return static_cast<uint64_t>(value);
+  }
+}
+
 template <typename number>
 inline void ParseJsonNumber(JsonTokenizer &tokenizer, number &out) {
   switch (tokenizer.state().token_type) {
@@ -710,7 +753,7 @@ inline void ParseJsonNumber(JsonTokenizer &tokenizer, number &out) {
     tokenizer.Next();
     break;
   case JsonTokenType::kFloat:
-    out = static_cast<number>(tokenizer.state().float_value);
+    out = FloatToNumber<number>(tokenizer.state().float_value);
     tokenizer.Next();
     break;
   case JsonTokenType::kString: {
@@ -924,7 +967,7 @@ inline void ParseNumberWithWire(uint8_t wire, ByteSource &source, number &out) {
     if (!kIsFloatOrDouble && !std::isfinite(u.f)) {
       return source.RaiseError();
     }
-    out = static_cast<number>(u.f);
+    out = FloatToNumber<number>(u.f);
     break;
   }
   case 9: {
@@ -940,7 +983,7 @@ inline void ParseNumberWithWire(uint8_t wire, ByteSource &source, number &out) {
     if (!kIsFloatOrDouble && !std::isfinite(u.f)) {
       return source.RaiseError();
     }
-    out = static_cast<number>(u.f);
+    out = FloatToNumber<number>(u.f);
     break;
   }
   default: {

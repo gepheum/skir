@@ -981,8 +981,10 @@ class CcLibFilesGenerator {
     source.mainMiddle.push(
       `${className}& ${className}::operator=(const ${className}& other) {`,
     );
-    source.mainMiddle.push("  free_value();");
-    source.mainMiddle.push("  copy(other);");
+    source.mainMiddle.push("  if (&other != this) {");
+    source.mainMiddle.push("    free_value();");
+    source.mainMiddle.push("    copy(other);");
+    source.mainMiddle.push("  }");
     source.mainMiddle.push("  return *this;");
     source.mainMiddle.push("}");
     source.mainMiddle.push("");
@@ -990,11 +992,13 @@ class CcLibFilesGenerator {
     source.mainMiddle.push(
       `${className}& ${className}::operator=(${className}&& other) {`,
     );
-    source.mainMiddle.push("  free_value();");
-    source.mainMiddle.push("  kind_ = other.kind_;");
-    source.mainMiddle.push("  value_ = other.value_;");
-    source.mainMiddle.push("  other.kind_ = kind_type::kUnknown;");
-    source.mainMiddle.push("  other.value_._unrecognized = nullptr;");
+    source.mainMiddle.push("  if (&other != this) {");
+    source.mainMiddle.push("    free_value();");
+    source.mainMiddle.push("    kind_ = other.kind_;");
+    source.mainMiddle.push("    value_ = other.value_;");
+    source.mainMiddle.push("    other.kind_ = kind_type::kUnknown;");
+    source.mainMiddle.push("    other.value_._unrecognized = nullptr;");
+    source.mainMiddle.push("  }");
     source.mainMiddle.push("  return *this;");
     source.mainMiddle.push("}");
     source.mainMiddle.push("");
@@ -2171,7 +2175,7 @@ function fileContentsToCode(fileContents: FileContents): string {
 export const GENERATOR = new CcCodeGenerator();
 
 function maybeEscapeLowerCaseName(name: string): string {
-  return CC_KEYWORDS.has(name) ? `${name}_` : name;
+  return CC_KEYWORDS.has(name) || name === "whole" ? `${name}_` : name;
 }
 
 function numberToCharLiterals(n: number): string {
