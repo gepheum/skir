@@ -82,10 +82,7 @@ const BoolAdapter = struct {
     }
 
     pub fn decode(_: Self, _: std.mem.Allocator, input: *[]const u8, _: bool) anyerror!bool {
-        if (input.len == 0) return error.UnexpectedEndOfInput;
-        const b = input.*[0];
-        input.* = input.*[1..];
-        return b != 0;
+        return (try decodeNumber(input)) != 0;
     }
 
     pub fn typeDescriptor(_: Self) *const TypeDescriptor {
@@ -309,7 +306,13 @@ const Hash64Adapter = struct {
     }
 
     pub fn decode(_: Self, _: std.mem.Allocator, input: *[]const u8, _: bool) anyerror!u64 {
-        return @bitCast(try decodeNumber(input));
+        const wire = try readU8(input);
+        return switch (wire) {
+            234 => try readU64Le(input),
+            240 => floatToU64Clamped(@round(@as(f64, @as(f32, @bitCast(try readU32Le(input)))))),
+            241 => floatToU64Clamped(@round(@as(f64, @bitCast(try readU64Le(input))))),
+            else => @bitCast(try decodeNumberBody(wire, input)),
+        };
     }
 
     pub fn typeDescriptor(_: Self) *const TypeDescriptor {
@@ -330,8 +333,8 @@ const max_timestamp_millis: i64 = 8_640_000_000_000_000;
 ///
 /// Uses Howard Hinnant's civil-from-days algorithm.
 /// https://howardhinnant.github.io/date_algorithms.html
-fn millisToIso8601(ms_raw: i64) [24]u8 {
-    const ms = std.math.clamp(ms_raw, min_timestamp_millis, max_timestamp_millis);
+fn millisToIso8601(ms: i64) ?[24]u8 {
+    if (ms < min_timestamp_millis or ms > max_timestamp_millis) return null;
     const millis_part: u32 = @intCast(@mod(ms, 1000));
     const secs = @divFloor(ms, 1000);
     const time_of_day: u32 = @intCast(@mod(secs, 86400));
@@ -350,9 +353,10 @@ fn millisToIso8601(ms_raw: i64) [24]u8 {
     const d = doy - (153 * mp + 2) / 5 + 1;
     const m = if (mp < 10) mp + 3 else mp - 9;
     const y: i64 = if (m <= 2) y_base + 1 else y_base;
+    if (y < 0 or y > 9999) return null;
 
     var buf: [24]u8 = undefined;
-    // Year (4 digits, always positive in the supported range)
+    // Year (4 digits, 0000..9999)
     const y_u = @as(u32, @intCast(y));
     buf[0] = '0' + @as(u8, @intCast(y_u / 1000));
     buf[1] = '0' + @as(u8, @intCast(y_u / 100 % 10));
@@ -400,21 +404,22 @@ const TimestampAdapter = struct {
     pub fn toJson(_: Self, allocator: std.mem.Allocator, input: Timestamp, eol_indent: ?[]const u8, out: *std.ArrayList(u8)) anyerror!void {
         const ms = input.unix_millis;
         if (eol_indent) |eol| {
-            // Readable: {"unix_millis": N, "formatted": "ISO8601"}
+            // Readable: {"unix_millis": N, "formatted": "ISO8601"} (or without "formatted" for out-of-4-digit-year dates)
             var ms_buf: [32]u8 = undefined;
             const ms_str = std.fmt.bufPrint(&ms_buf, "{d}", .{ms}) catch unreachable;
-            const iso = millisToIso8601(ms);
             try out.append(allocator, '{');
             try out.appendSlice(allocator, eol);
             try out.appendSlice(allocator, "  ");
             try out.appendSlice(allocator, "\"unix_millis\": ");
             try out.appendSlice(allocator, ms_str);
-            try out.append(allocator, ',');
-            try out.appendSlice(allocator, eol);
-            try out.appendSlice(allocator, "  ");
-            try out.appendSlice(allocator, "\"formatted\": \"");
-            try out.appendSlice(allocator, &iso);
-            try out.append(allocator, '"');
+            if (millisToIso8601(ms)) |iso| {
+                try out.append(allocator, ',');
+                try out.appendSlice(allocator, eol);
+                try out.appendSlice(allocator, "  ");
+                try out.appendSlice(allocator, "\"formatted\": \"");
+                try out.appendSlice(allocator, &iso);
+                try out.append(allocator, '"');
+            }
             try out.appendSlice(allocator, eol);
             try out.append(allocator, '}');
         } else {
@@ -1837,19 +1842,19 @@ test "hash64Serializer: typeDescriptor is primitive hash64" {
 // =============================================================================
 
 test "millisToIso8601: epoch" {
-    try std.testing.expectEqualStrings("1970-01-01T00:00:00.000Z", &millisToIso8601(0));
+    try std.testing.expectEqualStrings("1970-01-01T00:00:00.000Z", &(millisToIso8601(0).?));
 }
 
 test "millisToIso8601: known date" {
-    try std.testing.expectEqualStrings("2009-02-13T23:31:30.000Z", &millisToIso8601(1_234_567_890_000));
+    try std.testing.expectEqualStrings("2009-02-13T23:31:30.000Z", &(millisToIso8601(1_234_567_890_000).?));
 }
 
 test "millisToIso8601: milliseconds" {
-    try std.testing.expectEqualStrings("2009-02-13T23:31:30.123Z", &millisToIso8601(1_234_567_890_123));
+    try std.testing.expectEqualStrings("2009-02-13T23:31:30.123Z", &(millisToIso8601(1_234_567_890_123).?));
 }
 
 test "millisToIso8601: negative millis" {
-    try std.testing.expectEqualStrings("1969-12-31T23:59:59.000Z", &millisToIso8601(-1000));
+    try std.testing.expectEqualStrings("1969-12-31T23:59:59.000Z", &(millisToIso8601(-1000).?));
 }
 
 // =============================================================================
@@ -2106,7 +2111,7 @@ const TestIntKeyedSpec = struct {
     pub const Value = i32;
     pub const Key = i32;
 
-    pub fn getGet(v: i32) i32 {
+    pub fn getKey(v: i32) i32 {
         return v;
     }
 

@@ -7,7 +7,7 @@ const std = @import("std");
 /// `Spec` must declare:
 /// - `Value`: the element type,
 /// - `Key`: the key type (must be hashable by `std.AutoHashMap`),
-/// - `fn getGet(Value) Key`: extracts the key from an element,
+/// - `fn getKey(Value) Key`: extracts the key from an element,
 /// - `const default_value: Value`: a sentinel value used by
 ///   `findByKeyOrDefault` when no match is found,
 /// - `const key_extractor: []const u8`: dot-separated path to the key field.
@@ -72,7 +72,7 @@ pub fn KeyedArray(comptime Spec: type) type {
             errdefer map.deinit();
 
             for (self.values) |*value| {
-                try map.put(Spec.getGet(value.*), value);
+                try map.put(Spec.getKey(value.*), value);
             }
 
             self.key_index = map;
@@ -110,7 +110,7 @@ test "KeyedArray indexes lazily and returns defaults" {
         pub const Value = Entry;
         pub const Key = i32;
 
-        pub fn getGet(entry: Entry) i32 {
+        pub fn getKey(entry: Entry) i32 {
             return entry.id;
         }
 
@@ -145,7 +145,7 @@ test "KeyedArray empty creates an empty container" {
         pub const Value = Entry;
         pub const Key = i32;
 
-        pub fn getGet(entry: Entry) i32 {
+        pub fn getKey(entry: Entry) i32 {
             return entry.id;
         }
 

@@ -63,6 +63,7 @@ pub const StructDescriptor = type_descriptor.StructDescriptor;
 pub const StructField = type_descriptor.StructField;
 pub const TypeDescriptor = type_descriptor.TypeDescriptor;
 pub const typeDescriptorFromJson = type_descriptor.typeDescriptorFromJson;
+pub const typeDescriptorToJson = type_descriptor.typeDescriptorToJson;
 
 // Internal hooks (generated/runtime internals)
 pub const _EnumAdapter = enum_adapter.EnumAdapter;
@@ -74,6 +75,8 @@ pub const _structSerializerFromStatic = struct_adapter._structSerializerFromStat
 
 // Include tests from service modules so `zig build test` discovers them.
 test {
+    _ = @import("keyed_array.zig");
     _ = @import("service.zig");
     _ = @import("service_client.zig");
+    _ = @import("type_descriptor.zig");
 }

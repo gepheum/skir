@@ -649,7 +649,7 @@ class ZigSourceFileGenerator {
     this.push(`pub const ${keySpec.specName} = struct {\n`);
     this.push(`pub const Value = ${keySpec.valueType};\n`);
     this.push(`pub const Key = ${keySpec.zigKeyType};\n`);
-    this.push(`pub fn getGet(item: Value) Key {\n`);
+    this.push(`pub fn getKey(item: Value) Key {\n`);
     this.push(`return ${keySpec.zigKeyExpr};\n`);
     this.push(`}\n`);
     this.push(`pub const default_value: Value = Value.default;\n`);
@@ -1141,10 +1141,11 @@ function relativePathFromModule(
     return "skir_client";
   }
 
-  const fromFile = `src/skirout/${modulePathToOutputPath(fromModulePath)}`;
-  const toFile = `src/skirout/${modulePathToOutputPath(toModulePath)}`;
-  const fromDir = fromFile.slice(0, fromFile.lastIndexOf("/"));
-  const fromParts = fromDir.split("/");
+  const fromFile = modulePathToOutputPath(fromModulePath);
+  const toFile = modulePathToOutputPath(toModulePath);
+  const lastSlash = fromFile.lastIndexOf("/");
+  const fromParts =
+    lastSlash >= 0 ? fromFile.slice(0, lastSlash).split("/") : [];
   const toParts = toFile.split("/");
   let common = 0;
   while (common < fromParts.length && fromParts[common] === toParts[common]) {

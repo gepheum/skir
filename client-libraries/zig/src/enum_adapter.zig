@@ -443,17 +443,6 @@ pub fn EnumAdapter(comptime T: type) type {
                     return;
                 }
 
-                if (u.payload_wire) |payload_wire| {
-                    var buf: [64]u8 = undefined;
-                    const n_text = std.fmt.bufPrint(&buf, "{d}", .{u.number}) catch unreachable;
-                    try out.append(allocator, '[');
-                    try out.appendSlice(allocator, n_text);
-                    try out.append(allocator, ',');
-                    try appendUnknownPayloadWireAsDenseJson(allocator, payload_wire, out);
-                    try out.append(allocator, ']');
-                    return;
-                }
-
                 var buf: [64]u8 = undefined;
                 const text = std.fmt.bufPrint(&buf, "{d}", .{u.number}) catch unreachable;
                 try out.appendSlice(allocator, text);
@@ -511,13 +500,10 @@ pub fn EnumAdapter(comptime T: type) type {
         }
 
         fn fromNumberAndPayload(self: *const Self, allocator: std.mem.Allocator, number: i32, payload: std.json.Value, keep_unrecognized: bool) anyerror!T {
+            if (number == 0) return T.unknown;
             if (self.number_to_entry.get(number)) |any| {
                 return switch (any) {
-                    .removed => if (keep_unrecognized) blk: {
-                        const uv = try allocator.create(unrecognized.UnrecognizedVariant(T));
-                        uv.* = .{ .number = number, .from_wire = false };
-                        break :blk self.wrap_unrecognized(uv);
-                    } else T.unknown,
+                    .removed => T.unknown,
                     .constant => |ko| blk: {
                         if (ko < self.kind_ordinal_to_entry.items.len) {
                             if (self.kind_ordinal_to_entry.items[ko]) |entry| {
@@ -547,13 +533,10 @@ pub fn EnumAdapter(comptime T: type) type {
         }
 
         fn resolveConstantLookup(self: *const Self, allocator: std.mem.Allocator, number: i32, keep_unrecognized: bool, from_wire: bool) anyerror!T {
+            if (number == 0) return T.unknown;
             if (self.number_to_entry.get(number)) |any| {
                 return switch (any) {
-                    .removed => if (keep_unrecognized) blk: {
-                        const uv = try allocator.create(unrecognized.UnrecognizedVariant(T));
-                        uv.* = .{ .number = number, .from_wire = from_wire };
-                        break :blk self.wrap_unrecognized(uv);
-                    } else T.unknown,
+                    .removed => T.unknown,
                     .constant => |ko| blk: {
                         if (ko < self.kind_ordinal_to_entry.items.len) {
                             if (self.kind_ordinal_to_entry.items[ko]) |entry| {
@@ -616,72 +599,6 @@ pub fn EnumAdapter(comptime T: type) type {
             } else {
                 try out.append(allocator, 248);
                 try encodeUint32(@intCast(number), allocator, out);
-            }
-        }
-
-        fn encodeUnknownJsonPayloadValue(allocator: std.mem.Allocator, value: std.json.Value, out: *std.ArrayList(u8)) anyerror!void {
-            switch (value) {
-                .null => try out.append(allocator, 0),
-                .bool => |b| try out.append(allocator, if (b) 1 else 0),
-                .integer => |n| try encodeI64Compat(n, allocator, out),
-                .float => |f| try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out),
-                .number_string => |snum| {
-                    if (std.fmt.parseInt(i64, snum, 10)) |n| {
-                        try encodeI64Compat(n, allocator, out);
-                    } else |_| {
-                        if (std.fmt.parseFloat(f64, snum)) |f| {
-                            try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out);
-                        } else |_| {
-                            try out.append(allocator, 0);
-                        }
-                    }
-                },
-                .string => |str| {
-                    if (str.len == 0) {
-                        try out.append(allocator, 242);
-                    } else {
-                        try out.append(allocator, 243);
-                        try encodeUint32(@intCast(str.len), allocator, out);
-                        try out.appendSlice(allocator, str);
-                    }
-                },
-                .array => |arr| {
-                    const n = arr.items.len;
-                    if (n == 0) {
-                        try out.append(allocator, 246);
-                    } else if (n <= 3) {
-                        try out.append(allocator, @intCast(246 + n));
-                    } else {
-                        try out.append(allocator, 250);
-                        try encodeUint32(@intCast(n), allocator, out);
-                    }
-                    for (arr.items) |item| {
-                        try encodeUnknownJsonPayloadValue(allocator, item, out);
-                    }
-                },
-                else => try out.append(allocator, 0),
-            }
-        }
-
-        fn encodeUnknownJsonPayloadSnippet(allocator: std.mem.Allocator, payload_json: []const u8, out: *std.ArrayList(u8)) anyerror!void {
-            const parsed = try std.json.parseFromSlice(std.json.Value, allocator, payload_json, .{});
-            defer parsed.deinit();
-            try encodeUnknownJsonPayloadValue(allocator, parsed.value, out);
-        }
-
-        fn appendUnknownPayloadWireAsDenseJson(allocator: std.mem.Allocator, payload_wire: []const u8, out: *std.ArrayList(u8)) anyerror!void {
-            var input = payload_wire;
-            const wire = try readU8(&input);
-            switch (wire) {
-                0...241 => {
-                    const n = try decodeNumberBody(wire, &input);
-                    var buf: [64]u8 = undefined;
-                    const text = std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable;
-                    try out.appendSlice(allocator, text);
-                },
-                242 => try out.appendSlice(allocator, "\"\""),
-                246 => try out.appendSlice(allocator, "[]"),
-                else => try out.append(allocator, '0'),
             }
         }
 
@@ -749,7 +666,7 @@ pub fn EnumAdapter(comptime T: type) type {
                     .wrapper => |ko| blk: {
                         if (ko < self.kind_ordinal_to_entry.items.len) {
                             if (self.kind_ordinal_to_entry.items[ko]) |entry| {
-                                break :blk try entry.wrap_decode_fn(entry.ctx, allocator, input, false);
+                                break :blk try entry.wrap_decode_fn(entry.ctx, allocator, input, keep_unrecognized);
                             }
                         }
                         try skipValue(input);

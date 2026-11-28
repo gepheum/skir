@@ -28,7 +28,7 @@ pub fn readU64Le(input: *[]const u8) error{UnexpectedEndOfInput}!u64 {
     return v;
 }
 
-pub fn decodeNumberBody(wire: u8, input: *[]const u8) error{UnexpectedEndOfInput}!i64 {
+pub fn decodeNumberBody(wire: u8, input: *[]const u8) error{ UnexpectedEndOfInput, InvalidWireType }!i64 {
     return switch (wire) {
         0...231 => @as(i64, wire),
         232 => @as(i64, try readU16Le(input)),
@@ -38,11 +38,13 @@ pub fn decodeNumberBody(wire: u8, input: *[]const u8) error{UnexpectedEndOfInput
         236 => @as(i64, try readU16Le(input)) - 65536,
         237 => @as(i64, @as(i32, @bitCast(try readU32Le(input)))),
         238, 239 => @as(i64, @bitCast(try readU64Le(input))),
-        else => 0,
+        240 => floatToI64Clamped(@round(@as(f64, @as(f32, @bitCast(try readU32Le(input)))))),
+        241 => floatToI64Clamped(@round(@as(f64, @bitCast(try readU64Le(input))))),
+        else => error.InvalidWireType,
     };
 }
 
-pub fn decodeNumber(input: *[]const u8) error{UnexpectedEndOfInput}!i64 {
+pub fn decodeNumber(input: *[]const u8) error{ UnexpectedEndOfInput, InvalidWireType }!i64 {
     const wire = try readU8(input);
     return decodeNumberBody(wire, input);
 }

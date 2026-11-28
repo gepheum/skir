@@ -231,12 +231,6 @@ pub fn StructAdapter(comptime T: type) type {
                 } else {
                     if (maybe_unrecognized) |u| {
                         const tail_index = slot - recognized_count;
-                        if (u.dense_tail_wire) |tail_wire| {
-                            if (tail_index < tail_wire.len) {
-                                try appendWireValueAsDenseJson(allocator, tail_wire[tail_index], out);
-                                continue;
-                            }
-                        }
                         if (u.dense_tail_json) |tail| {
                             if (tail_index < tail.len) {
                                 try out.appendSlice(allocator, tail[tail_index]);
@@ -248,52 +242,6 @@ pub fn StructAdapter(comptime T: type) type {
                 }
             }
             try out.append(allocator, ']');
-        }
-
-        fn appendWireValueAsDenseJson(allocator: std.mem.Allocator, raw: []const u8, out: *std.ArrayList(u8)) anyerror!void {
-            var rest = raw;
-            try appendWireValueAsDenseJsonFromInput(allocator, &rest, out);
-        }
-
-        fn appendWireValueAsDenseJsonFromInput(allocator: std.mem.Allocator, input: *[]const u8, out: *std.ArrayList(u8)) anyerror!void {
-            const wire = try readU8(input);
-            switch (wire) {
-                0...241 => {
-                    const n = try decodeNumberBody(wire, input);
-                    var buf: [64]u8 = undefined;
-                    const text = std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable;
-                    try out.appendSlice(allocator, text);
-                },
-                242 => try out.appendSlice(allocator, "\"\""),
-                243 => {
-                    const n = try decodeLength(input);
-                    if (input.*.len < n) return error.UnexpectedEndOfInput;
-                    const sbytes = input.*[0..n];
-                    input.* = input.*[n..];
-                    try writeJsonEscapedString(sbytes, allocator, out);
-                },
-                246 => try out.appendSlice(allocator, "[]"),
-                247...249 => {
-                    const n: usize = @intCast(wire - 246);
-                    try out.append(allocator, '[');
-                    for (0..n) |i| {
-                        if (i > 0) try out.append(allocator, ',');
-                        try appendWireValueAsDenseJsonFromInput(allocator, input, out);
-                    }
-                    try out.append(allocator, ']');
-                },
-                250 => {
-                    const n = try decodeLength(input);
-                    if (n > input.*.len) return error.UnexpectedEndOfInput;
-                    try out.append(allocator, '[');
-                    for (0..n) |i| {
-                        if (i > 0) try out.append(allocator, ',');
-                        try appendWireValueAsDenseJsonFromInput(allocator, input, out);
-                    }
-                    try out.append(allocator, ']');
-                },
-                else => try out.append(allocator, '0'),
-            }
         }
 
         fn toReadableJson(self: *const Self, allocator: std.mem.Allocator, input: *const T, eol_indent: []const u8, out: *std.ArrayList(u8)) anyerror!void {
@@ -337,105 +285,13 @@ pub fn StructAdapter(comptime T: type) type {
             const known_slots = self.getKnownSlotCount(input);
 
             if (self.get_unrecognized(input)) |u| {
-                const preserve = if (u.dense_tail_json != null)
-                    true
-                else
-                    self.canPreserveUnknownDenseTail();
-                if (preserve) {
+                if (u.dense_tail_json != null) {
                     const preserved_slots = self.slot_to_index.items.len + u.dense_extra_count;
                     return @max(known_slots, preserved_slots);
                 }
             }
 
             return known_slots;
-        }
-
-        fn maxFieldSlotCount(self: *const Self) usize {
-            var max_slot: usize = 0;
-            for (self.ordered_entries.items) |e| {
-                const slot: usize = @intCast(e.number + 1);
-                if (slot > max_slot) max_slot = slot;
-            }
-            return max_slot;
-        }
-
-        fn canPreserveUnknownDenseTail(self: *const Self) bool {
-            // Preserve unknown tail only when there are no trailing removed slots.
-            return self.slot_to_index.items.len == self.maxFieldSlotCount();
-        }
-
-        fn encodeI64Compat(v: i64, allocator: std.mem.Allocator, out: *std.ArrayList(u8)) anyerror!void {
-            if (v >= std.math.minInt(i32) and v <= -65537) {
-                try out.append(allocator, 237);
-                try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(i32, @intCast(v))));
-            } else if (v >= -65536 and v <= -257) {
-                try out.append(allocator, 236);
-                try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u16, @intCast(v + 65536))));
-            } else if (v >= -256 and v <= -1) {
-                try out.append(allocator, 235);
-                try out.append(allocator, @as(u8, @intCast(v + 256)));
-            } else if (v >= 0 and v <= 231) {
-                try out.append(allocator, @intCast(v));
-            } else if (v >= 232 and v <= 65535) {
-                try out.append(allocator, 232);
-                try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u16, @intCast(v))));
-            } else if (v >= 0 and v <= std.math.maxInt(i32)) {
-                try out.append(allocator, 233);
-                try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(u32, @bitCast(@as(i32, @intCast(v))))));
-            } else {
-                try out.append(allocator, 238);
-                try out.appendSlice(allocator, &std.mem.toBytes(std.mem.nativeToLittle(i64, v)));
-            }
-        }
-
-        fn encodeUnknownJsonValue(allocator: std.mem.Allocator, value: std.json.Value, out: *std.ArrayList(u8)) anyerror!void {
-            switch (value) {
-                .null => try out.append(allocator, 0),
-                .bool => |b| try out.append(allocator, if (b) 1 else 0),
-                .integer => |n| try encodeI64Compat(n, allocator, out),
-                .float => |f| try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out),
-                .number_string => |snum| {
-                    if (std.fmt.parseInt(i64, snum, 10)) |n| {
-                        try encodeI64Compat(n, allocator, out);
-                    } else |_| {
-                        if (std.fmt.parseFloat(f64, snum)) |f| {
-                            try encodeI64Compat(floatToI64Clamped(@round(f)), allocator, out);
-                        } else |_| {
-                            try out.append(allocator, 0);
-                        }
-                    }
-                },
-                .string => |str| {
-                    if (str.len == 0) {
-                        try out.append(allocator, 242);
-                    } else {
-                        try out.append(allocator, 243);
-                        try encodeUint32(@intCast(str.len), allocator, out);
-                        try out.appendSlice(allocator, str);
-                    }
-                },
-                .array => |arr| {
-                    const n = arr.items.len;
-                    if (n == 0) {
-                        try out.append(allocator, 246);
-                    } else if (n <= 3) {
-                        try out.append(allocator, @intCast(246 + n));
-                    } else {
-                        try out.append(allocator, 250);
-                        try encodeUint32(@intCast(n), allocator, out);
-                    }
-                    for (arr.items) |item| {
-                        try encodeUnknownJsonValue(allocator, item, out);
-                    }
-                },
-                else => try out.append(allocator, 0),
-            }
-        }
-
-        fn encodeUnknownJsonSnippet(allocator: std.mem.Allocator, json_snippet: []const u8, out: *std.ArrayList(u8)) anyerror!void {
-            const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_snippet, .{});
-            defer parsed.deinit();
-            try encodeUnknownJsonValue(allocator, parsed.value, out);
         }
 
         pub fn fromJson(self: *const Self, allocator: std.mem.Allocator, json: std.json.Value, keep_unrecognized: bool) anyerror!T {
@@ -504,9 +360,6 @@ pub fn StructAdapter(comptime T: type) type {
                 if (u.dense_tail_wire != null) {
                     const preserved_slots = recognized_count + u.dense_extra_count;
                     slot_count = @max(slot_count, preserved_slots);
-                } else if (u.dense_tail_json != null and self.canPreserveUnknownDenseTail()) {
-                    const preserved_slots = recognized_count + u.dense_extra_count;
-                    slot_count = @max(slot_count, preserved_slots);
                 }
             }
             if (slot_count <= 3) {
@@ -530,12 +383,6 @@ pub fn StructAdapter(comptime T: type) type {
                         if (u.dense_tail_wire) |tail_wire| {
                             if (tail_index < tail_wire.len) {
                                 try out.appendSlice(allocator, tail_wire[tail_index]);
-                                continue;
-                            }
-                        }
-                        if (u.dense_tail_json) |tail| {
-                            if (tail_index < tail.len) {
-                                try encodeUnknownJsonSnippet(allocator, tail[tail_index], out);
                                 continue;
                             }
                         }

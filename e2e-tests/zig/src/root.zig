@@ -130,3 +130,140 @@ test "bug 1: integer and container decoders do not panic on out-of-range inputs"
     try std.testing.expectError(error.InvalidWireType, skir_client.stringSerializer().deserialize(alloc, "skir\xf3\xeb\xff", .{}));
     try std.testing.expectError(error.InvalidWireType, skir_client.bytesSerializer().deserialize(alloc, "skir\xf5\xeb\xff", .{}));
 }
+
+test "bug 2: int64 and hash64 decode float32 and float64 wire tags and consume payload bytes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const f64_bytes = try skir_client.float64Serializer().serialize(alloc, 42.0, .{ .format = .binary });
+    try std.testing.expectEqual(@as(i64, 42), try skir_client.int64Serializer().deserialize(alloc, f64_bytes, .{}));
+    try std.testing.expectEqual(@as(u64, 42), try skir_client.hash64Serializer().deserialize(alloc, f64_bytes, .{}));
+
+    const f32_arr_bytes = try skir_client.arraySerializer(skir_client.float32Serializer()).serialize(
+        alloc,
+        &.{ 10.0, 20.0 },
+        .{ .format = .binary },
+    );
+    const i64_arr = try skir_client.arraySerializer(skir_client.int64Serializer()).deserialize(alloc, f32_arr_bytes, .{});
+    try std.testing.expectEqualSlices(i64, &.{ 10, 20 }, i64_arr);
+}
+
+test "bug 4: enum wrapper binary keep_unrecognized, variant 0 unknown, and removed variants dropped in JSON" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    // Variant 0 with keepUnrecognizedValues = true must stay Unknown(null)
+    const e0_json = try skirout_schema_change.EnumAfter.serializer().deserialize(alloc, "0", .{ .keepUnrecognizedValues = true });
+    try std.testing.expect(e0_json == .Unknown and e0_json.Unknown == null);
+    const e0_bin = try skirout_schema_change.EnumAfter.serializer().deserialize(alloc, "skir\x00", .{ .keepUnrecognizedValues = true });
+    try std.testing.expect(e0_bin == .Unknown and e0_bin.Unknown == null);
+
+    // Removed variant numbers in JSON must be dropped even when keepUnrecognizedValues = true
+    const before = skirout_schema_change.RemovalBefore{
+        .a = "AA",
+        .b = "BB",
+        .es = &.{
+            .C,
+            .D,
+            .{ .E = "EE" },
+        },
+    };
+    const before_json = try skirout_schema_change.RemovalBefore.serializer().serialize(alloc, before, .{});
+    const after_val = try skirout_schema_change.RemovalAfter.serializer().deserialize(alloc, before_json, .{ .keepUnrecognizedValues = true });
+    const after_json = try skirout_schema_change.RemovalAfter.serializer().serialize(alloc, after_val, .{});
+    const round_trip = try skirout_schema_change.RemovalBefore.serializer().deserialize(alloc, after_json, .{ .keepUnrecognizedValues = true });
+    try std.testing.expectEqual(@as(usize, 3), round_trip.es.len);
+    try std.testing.expect(round_trip.es[0] == .C);
+    try std.testing.expect(round_trip.es[1] == .Unknown);
+    try std.testing.expect(round_trip.es[2] == .Unknown);
+
+    // Wrapper variant binary decode forwards keepUnrecognizedValues to wrapped payload
+    const my_enum_Keep = try skirout_external_goldens.MyEnum.serializer().deserialize(
+        alloc,
+        "skir\xfe\xfa\x05\x01\x01\x01\x02\x02",
+        .{ .keepUnrecognizedValues = true },
+    );
+    const reencoded = try skirout_external_goldens.MyEnum.serializer().serialize(alloc, my_enum_Keep, .{ .format = .binary });
+    try std.testing.expectEqualSlices(u8, "skir\xfe\xfa\x05\x01\x01\x01\x00\x02", reencoded);
+}
+
+test "bug 5: typeDescriptor asJson deduplicates records by module_path:qualified_name" {
+    const alloc = std.testing.allocator;
+    const user_td_a = skirout_user.User.serializer().typeDescriptor();
+    const user_td_b = skirout_service_user.User.serializer().typeDescriptor();
+
+    const enum_td_a: skir_client.TypeDescriptor = .{
+        .enum_record = .{
+            .name = "Status",
+            .qualified_name = "Status",
+            .module_path = "mod_a.skir",
+            .variants = &.{},
+        },
+    };
+    const enum_td_b: skir_client.TypeDescriptor = .{
+        .enum_record = .{
+            .name = "Status",
+            .qualified_name = "Status",
+            .module_path = "mod_b.skir",
+            .variants = &.{},
+        },
+    };
+
+    const fields = [_]skir_client.StructField{
+        .{ .name = "u1", .number = 0, .field_type = &user_td_a },
+        .{ .name = "u2", .number = 1, .field_type = &user_td_b },
+        .{ .name = "s1", .number = 2, .field_type = &enum_td_a },
+        .{ .name = "s2", .number = 3, .field_type = &enum_td_b },
+    };
+    const holder_td: skir_client.TypeDescriptor = .{
+        .struct_record = .{
+            .name = "Holder",
+            .qualified_name = "Holder",
+            .module_path = "holder.skir",
+            .fields = &fields,
+        },
+    };
+
+    const json = try holder_td.asJson(alloc);
+    defer alloc.free(json);
+
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"id\": \"user.skir:User\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"id\": \"service_user.skir:User\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"id\": \"service_user.skir:SubscriptionStatus\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"id\": \"mod_a.skir:Status\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"id\": \"mod_b.skir:Status\"") != null);
+}
+
+test "bug 6: struct unrecognized fields are only preserved in their original format" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    // Point has fields x=0, y=1 (no trailing removed slots).
+    const from_json = try structs.Point.serializer().deserialize(alloc, "[10,20,99]", .{ .keepUnrecognizedValues = true });
+    const re_json = try structs.Point.serializer().serialize(alloc, from_json, .{ .format = .denseJson });
+    try std.testing.expectEqualStrings("[10,20,99]", re_json);
+    const to_bin = try structs.Point.serializer().serialize(alloc, from_json, .{ .format = .binary });
+    try std.testing.expectEqualSlices(u8, "skir\xf8\x0a\x14", to_bin);
+
+    const from_bin = try structs.Point.serializer().deserialize(alloc, "skir\xf9\x0a\x14\x63", .{ .keepUnrecognizedValues = true });
+    const re_bin = try structs.Point.serializer().serialize(alloc, from_bin, .{ .format = .binary });
+    try std.testing.expectEqualSlices(u8, "skir\xf9\x0a\x14\x63", re_bin);
+    const to_json = try structs.Point.serializer().serialize(alloc, from_bin, .{ .format = .denseJson });
+    try std.testing.expectEqualStrings("[10,20]", to_json);
+}
+
+test "bug 8: timestamp readable JSON omits formatted string for dates outside 0000..9999 without panicking" {
+    const alloc = std.testing.allocator;
+    const min_ts = skir_client.Timestamp{ .unix_millis = -8_640_000_000_000_000 };
+    const min_json = try skir_client.timestampSerializer().serialize(alloc, min_ts, .{ .format = .readableJson });
+    defer alloc.free(min_json);
+    try std.testing.expectEqualStrings("{\n  \"unix_millis\": -8640000000000000\n}", min_json);
+
+    const max_ts = skir_client.Timestamp{ .unix_millis = 8_640_000_000_000_000 };
+    const max_json = try skir_client.timestampSerializer().serialize(alloc, max_ts, .{ .format = .readableJson });
+    defer alloc.free(max_json);
+    try std.testing.expectEqualStrings("{\n  \"unix_millis\": 8640000000000000\n}", max_json);
+}
