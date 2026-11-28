@@ -19,8 +19,15 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
-          brew install gpg
-          echo "$SIGNING_KEY" | gpg --dearmor > ${HOME}/secring.gpg
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "Error: SIGNING_KEY secret is empty or not exposed to this workflow" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$SIGNING_KEY" | grep -q "BEGIN PGP"; then
+            printf '%s\n' "$SIGNING_KEY" | gpg --dearmor > "${HOME}/secring.gpg"
+          else
+            printf '%s' "$SIGNING_KEY" | base64 --decode > "${HOME}/secring.gpg"
+          fi
       - uses: gradle/actions/setup-gradle@v3
       - name: Add Gradle Properties
         env:
