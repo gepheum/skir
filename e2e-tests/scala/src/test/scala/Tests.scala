@@ -329,6 +329,22 @@ class Tests {
       Some(skirout.structs.Item.partial(int64 = 123L, string = "a123")),
     )
     assertThat(items.arrayWithInt64Key.findByKey(345L)).isEqualTo(None)
+    assertThat(items.arrayWithInt64Key.mapView).isEqualTo(
+      Map(
+        123L -> skirout.structs.Item.partial(int64 = 123L, string = "a123"),
+        234L -> skirout.structs.Item.partial(int64 = 234L, string = "a234"),
+      ),
+    )
+    assertThat(items.arrayWithInt64Key.map(_.string)).isEqualTo(
+      Seq("a123", "a234"),
+    )
+
+    val directKeyedSeq =
+      build.skir.scala.KeyedSeq.toKeyedSeq(Seq("a", "bb", "cc"), _.length)
+    assertThat(directKeyedSeq.findByKey(1)).isEqualTo(Some("a"))
+    assertThat(directKeyedSeq.findByKey(2)).isEqualTo(Some("cc"))
+    assertThat(directKeyedSeq.findByKey(3)).isEqualTo(None)
+    assertThat(directKeyedSeq.mapView).isEqualTo(Map(1 -> "a", 2 -> "cc"))
   }
 
   @Test
