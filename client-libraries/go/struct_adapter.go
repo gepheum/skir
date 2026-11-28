@@ -1,6 +1,7 @@
 package skir_client
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -22,7 +23,7 @@ type internalFieldEntry[T, Builder any] interface {
 	entryToJson(frozen T, eolIndent *string, out *strings.Builder)
 	setEntryFromJson(builder Builder, v fastjson.Value, keepUnrecognized bool) error
 	encodeEntry(frozen T, out *binaryOutput)
-	decodeEntry(builder Builder, in *binaryInput, keepUnrecognized bool)
+	decodeEntry(builder Builder, in *binaryInput, keepUnrecognized bool) error
 }
 
 type typedField[T, Builder, V any] struct {
@@ -75,9 +76,13 @@ func (f *typedField[T, Builder, V]) decodeEntry(
 	builder Builder,
 	in *binaryInput,
 	keepUnrecognized bool,
-) {
-	v, _ := f.adapter.decode(in, keepUnrecognized)
+) error {
+	v, err := f.adapter.decode(in, keepUnrecognized)
+	if err != nil {
+		return err
+	}
 	f.setter(builder, v)
+	return nil
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -444,13 +449,20 @@ func (a *Internal__StructAdapter[T, Builder]) decode(in *binaryInput, keepUnreco
 	if wire == 0 || wire == 246 {
 		return a.defaultInstance, nil
 	}
-	builder := a.newBuilder()
 	var encodedSlotCount int
-	if wire == 250 {
-		encodedSlotCount = int(decodeNumber(in))
-	} else {
+	switch wire {
+	case 247, 248, 249:
 		encodedSlotCount = int(wire) - 246
+	case 250:
+		encodedSlotCount = int(decodeNumber(in))
+	default:
+		return a.defaultInstance, fmt.Errorf("skir: unexpected wire byte %d for struct", wire)
 	}
+	if encodedSlotCount < 0 || encodedSlotCount > len(in.data)-in.offset {
+		in.overflowed = true
+		return a.defaultInstance, fmt.Errorf("skir: invalid struct slot count %d", encodedSlotCount)
+	}
+	builder := a.newBuilder()
 	recognizedCount := len(a.slotToEntry)
 	slotsToFill := encodedSlotCount
 	if slotsToFill > recognizedCount {
@@ -458,9 +470,14 @@ func (a *Internal__StructAdapter[T, Builder]) decode(in *binaryInput, keepUnreco
 	}
 	for i := 0; i < slotsToFill; i++ {
 		if a.slotToEntry[i] != nil {
-			a.slotToEntry[i].decodeEntry(builder, in, keepUnrecognized)
+			if err := a.slotToEntry[i].decodeEntry(builder, in, keepUnrecognized); err != nil {
+				return a.defaultInstance, err
+			}
 		} else {
 			skipValue(in) // removed field
+		}
+		if in.overflowed {
+			return a.defaultInstance, fmt.Errorf("skir: unexpected end of binary input decoding struct")
 		}
 	}
 	if encodedSlotCount > recognizedCount {
@@ -468,15 +485,21 @@ func (a *Internal__StructAdapter[T, Builder]) decode(in *binaryInput, keepUnreco
 			// Capture the raw bytes of the unrecognized slots so they can be
 			// round-tripped back to binary encoding later.
 			start := in.offset
-			for i := recognizedCount; i < encodedSlotCount; i++ {
+			for i := recognizedCount; i < encodedSlotCount && !in.overflowed; i++ {
 				skipValue(in)
+			}
+			if in.overflowed {
+				return a.defaultInstance, fmt.Errorf("skir: unexpected end of binary input skipping unrecognized struct slots")
 			}
 			unrecognizedBytes := make([]byte, in.offset-start)
 			copy(unrecognizedBytes, in.data[start:in.offset])
 			a.setUnrecognized(builder, Internal__NewUnrecognizedFieldsFromBytes(encodedSlotCount, unrecognizedBytes))
 		} else {
-			for i := recognizedCount; i < encodedSlotCount; i++ {
+			for i := recognizedCount; i < encodedSlotCount && !in.overflowed; i++ {
 				skipValue(in)
+			}
+			if in.overflowed {
+				return a.defaultInstance, fmt.Errorf("skir: unexpected end of binary input skipping unrecognized struct slots")
 			}
 		}
 	}
@@ -531,15 +554,24 @@ func skipValue(in *binaryInput) {
 		// Empty array or struct: nothing further to read.
 	case wire == 247, wire == 248, wire == 249:
 		n := int(wire) - 246
-		for i := 0; i < n; i++ {
+		for i := 0; i < n && !in.overflowed; i++ {
 			skipValue(in)
 		}
 	case wire == 250:
 		n := int(decodeNumber(in))
-		for i := 0; i < n; i++ {
+		if n < 0 || n > len(in.data)-in.offset {
+			in.overflowed = true
+			return
+		}
+		for i := 0; i < n && !in.overflowed; i++ {
 			skipValue(in)
 		}
+	case wire == 251, wire == 252, wire == 253, wire == 254:
+		// Enum wrapper variant (1..4): skip the payload value.
+		skipValue(in)
 	case wire == 255:
 		// Optional absent: nothing further to read.
+	default:
+		in.overflowed = true
 	}
 }

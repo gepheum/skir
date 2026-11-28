@@ -1,6 +1,7 @@
 package skir_client
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/valyala/fastjson"
@@ -62,7 +63,16 @@ func (s Serializer[T]) ToBytes(v T) []byte {
 func (s Serializer[T]) FromBytes(b []byte, opts ...KeepUnrecognizedValues) (T, error) {
 	if len(b) >= 4 && string(b[:4]) == "skir" {
 		in := newBinaryInput(b[4:], len(opts) > 0)
-		return s.adapter.decode(&in, len(opts) > 0)
+		v, err := s.adapter.decode(&in, len(opts) > 0)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		if in.overflowed {
+			var zero T
+			return zero, fmt.Errorf("skir: unexpected end of binary input")
+		}
+		return v, nil
 	}
 	// No "skir" prefix: treat the payload as a UTF-8 JSON string.
 	return s.FromJson(string(b), opts...)

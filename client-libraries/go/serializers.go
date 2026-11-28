@@ -2,6 +2,7 @@ package skir_client
 
 import (
 	"encoding/base64"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -162,7 +163,14 @@ func (a *boolAdapter) encode(input bool, out *binaryOutput) {
 }
 
 func (a *boolAdapter) decode(in *binaryInput, _ bool) (bool, error) {
-	return in.readUint8() != 0, nil
+	wire := in.readUint8()
+	if wire == 240 {
+		return in.readFloat32() != 0, nil
+	}
+	if wire == 241 {
+		return in.readFloat64() != 0, nil
+	}
+	return decodeNumberBody(wire, in) != 0, nil
 }
 
 func (a *boolAdapter) typeDescriptor() TypeDescriptor {
@@ -524,11 +532,15 @@ func (a *float32Adapter) encode(input float32, out *binaryOutput) {
 }
 
 // decode reads the wire byte and, if wire == 240, returns the exact float32.
+// If wire == 241 (float64), converts the float64 to float32 without truncating to integer.
 // For any integer wire the int64 body is converted to float32.
 func (a *float32Adapter) decode(in *binaryInput, _ bool) (float32, error) {
 	wire := in.readUint8()
 	if wire == 240 {
 		return in.readFloat32(), nil
+	}
+	if wire == 241 {
+		return float32(in.readFloat64()), nil
 	}
 	return float32(decodeNumberBody(wire, in)), nil
 }
@@ -589,6 +601,9 @@ func (a *float64Adapter) decode(in *binaryInput, _ bool) (float64, error) {
 	wire := in.readUint8()
 	if wire == 241 {
 		return in.readFloat64(), nil
+	}
+	if wire == 240 {
+		return float64(in.readFloat32()), nil
 	}
 	return float64(decodeNumberBody(wire, in)), nil
 }
@@ -795,8 +810,18 @@ func (a *stringAdapter) decode(in *binaryInput, _ bool) (string, error) {
 	if wire == 0 || wire == 242 {
 		return "", nil
 	}
+	if wire != 243 {
+		return "", fmt.Errorf("skir: unexpected wire byte %d for string", wire)
+	}
 	n := decodeNumber(in)
-	return in.readString(int(n)), nil
+	s := in.readString(int(n))
+	if in.overflowed {
+		return "", fmt.Errorf("skir: unexpected end of input reading string of length %d", n)
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, string(utf8.RuneError))
+	}
+	return s, nil
 }
 
 func (a *stringAdapter) typeDescriptor() TypeDescriptor { return StringDescriptor }
@@ -875,8 +900,15 @@ func (a *bytesAdapter) decode(in *binaryInput, _ bool) (Bytes, error) {
 	if wire == 0 || wire == 244 {
 		return Bytes{}, nil
 	}
+	if wire != 245 {
+		return Bytes{}, fmt.Errorf("skir: unexpected wire byte %d for bytes", wire)
+	}
 	n := decodeNumber(in)
-	return in.sliceBytes(int(n)), nil
+	b := in.readBytes(int(n))
+	if in.overflowed {
+		return Bytes{}, fmt.Errorf("skir: unexpected end of input reading bytes of length %d", n)
+	}
+	return BytesFromSlice(b), nil
 }
 
 func (a *bytesAdapter) typeDescriptor() TypeDescriptor { return BytesDescriptor }
@@ -986,14 +1018,18 @@ func (a *arrayAdapter[E]) decode(in *binaryInput, keepUnrecognizedValues bool) (
 		return Array[E]{}, nil
 	}
 	var n int
-	if wire == 250 {
-		n = int(decodeNumber(in))
-	} else {
+	switch wire {
+	case 247, 248, 249:
 		n = int(wire) - 246
+	case 250:
+		n = int(decodeNumber(in))
+	default:
+		return Array[E]{}, fmt.Errorf("skir: unexpected wire byte %d for array", wire)
 	}
 	// Guard against corrupted length causing huge allocations.
-	if n < 0 || n > len(in.data) {
-		return Array[E]{}, nil
+	if n < 0 || n > len(in.data)-in.offset {
+		in.overflowed = true
+		return Array[E]{}, fmt.Errorf("skir: invalid array length %d", n)
 	}
 	s := make([]E, n)
 	var err error

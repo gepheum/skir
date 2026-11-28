@@ -1367,3 +1367,220 @@ func TestStringSerializer_TypeDescriptor(t *testing.T) {
 		t.Errorf("PrimitiveType = %v, want PrimitiveTypeString", pd.PrimitiveType())
 	}
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Binary wire-tag validation, overflow detection, and schema-evolution tests
+// ─────────────────────────────────────────────────────────────────────────────
+
+func TestBoolSerializer_FromBytes_multiByteNumericWires(t *testing.T) {
+	s := BoolSerializer()
+	cases := []struct {
+		name string
+		b    []byte
+		want bool
+	}{
+		{"wire232_nonzero", Int32Serializer().ToBytes(1000), true},
+		{"wire233_nonzero", Int32Serializer().ToBytes(100000), true},
+		{"wire234_nonzero", Hash64Serializer().ToBytes(1 << 40), true},
+		{"wire235_negative", Int32Serializer().ToBytes(-5), true},
+		{"wire236_negative", Int32Serializer().ToBytes(-1000), true},
+		{"wire237_negative", Int32Serializer().ToBytes(-100000), true},
+		{"wire238_nonzero", Int64Serializer().ToBytes(1 << 40), true},
+		{"wire239_timestamp", TimestampSerializer().ToBytes(time.UnixMilli(12345).UTC()), true},
+		{"wire240_float32_nonzero", Float32Serializer().ToBytes(2.5), true},
+		{"wire240_float32_zero_bits", []byte("skir\xf0\x00\x00\x00\x00"), false},
+		{"wire241_float64_nonzero", Float64Serializer().ToBytes(0.25), true},
+		{"wire241_float64_zero_bits", []byte("skir\xf1\x00\x00\x00\x00\x00\x00\x00\x00"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mustFromBytes(t, s, tc.b)
+			if got != tc.want {
+				t.Errorf("BoolSerializer.FromBytes(%x) = %v, want %v", tc.b, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFloat32AndFloat64_CrossEvolutionPreservesFraction(t *testing.T) {
+	// Evolving float64 -> float32 must preserve fractional part (not truncate via int64).
+	f64Bytes := Float64Serializer().ToBytes(2.5)
+	got32 := mustFromBytes(t, Float32Serializer(), f64Bytes)
+	if got32 != 2.5 {
+		t.Errorf("Float32Serializer.FromBytes(float64(2.5)) = %v, want 2.5", got32)
+	}
+
+	// Evolving float32 -> float64 must preserve fractional part.
+	f32Bytes := Float32Serializer().ToBytes(2.5)
+	got64 := mustFromBytes(t, Float64Serializer(), f32Bytes)
+	if got64 != 2.5 {
+		t.Errorf("Float64Serializer.FromBytes(float32(2.5)) = %v, want 2.5", got64)
+	}
+
+	// Non-finite float64 -> float32 and float32 -> float64
+	inf64Bytes := Float64Serializer().ToBytes(math.Inf(1))
+	gotInf32 := mustFromBytes(t, Float32Serializer(), inf64Bytes)
+	if !math.IsInf(float64(gotInf32), 1) {
+		t.Errorf("Float32Serializer.FromBytes(float64(+Inf)) = %v, want +Inf", gotInf32)
+	}
+
+	inf32Bytes := Float32Serializer().ToBytes(float32(math.Inf(-1)))
+	gotInf64 := mustFromBytes(t, Float64Serializer(), inf32Bytes)
+	if !math.IsInf(gotInf64, -1) {
+		t.Errorf("Float64Serializer.FromBytes(float32(-Inf)) = %v, want -Inf", gotInf64)
+	}
+}
+
+func TestBinaryDecode_TruncatedAndNegativeLengthPayloadsReturnError(t *testing.T) {
+	// Empty payload after "skir" prefix
+	if _, err := Int32Serializer().FromBytes([]byte("skir")); err == nil {
+		t.Error("expected error for empty binary payload after 'skir'")
+	}
+	// Truncated uint16 (wire 232 with only 1 byte)
+	if _, err := Int32Serializer().FromBytes([]byte("skir\xe8\x01")); err == nil {
+		t.Error("expected error for truncated wire 232")
+	}
+	// Truncated uint32 (wire 233 with only 2 bytes)
+	if _, err := Int32Serializer().FromBytes([]byte("skir\xe9\x01\x02")); err == nil {
+		t.Error("expected error for truncated wire 233")
+	}
+	// Truncated uint64 (wire 234 with only 4 bytes)
+	if _, err := Hash64Serializer().FromBytes([]byte("skir\xea\x01\x02\x03\x04")); err == nil {
+		t.Error("expected error for truncated wire 234")
+	}
+	// Truncated float32 (wire 240 with only 2 bytes)
+	if _, err := Float32Serializer().FromBytes([]byte("skir\xf0\x01\x02")); err == nil {
+		t.Error("expected error for truncated wire 240")
+	}
+	// Truncated float64 (wire 241 with only 4 bytes)
+	if _, err := Float64Serializer().FromBytes([]byte("skir\xf1\x01\x02\x03\x04")); err == nil {
+		t.Error("expected error for truncated wire 241")
+	}
+	// String with negative length (wire 243 followed by wire 235 + 255 = -1)
+	// Must return an error and MUST NOT panic with slice bounds out of range!
+	if _, err := StringSerializer().FromBytes([]byte("skir\xf3\xeb\xffabcdef")); err == nil {
+		t.Error("expected error for string with negative length")
+	}
+	// String with length exceeding buffer (wire 243 followed by length 10, only 2 bytes available)
+	if _, err := StringSerializer().FromBytes([]byte("skir\xf3\x0aab")); err == nil {
+		t.Error("expected error for truncated string payload")
+	}
+	// String with invalid wire tag (wire 244 is bytes, not string)
+	if _, err := StringSerializer().FromBytes([]byte("skir\xf4")); err == nil {
+		t.Error("expected error for string with wire 244")
+	}
+	// String with invalid UTF-8 in binary stream is sanitized to U+FFFD
+	gotInvalidUtf8 := mustFromBytes(t, StringSerializer(), []byte("skir\xf3\x02\xc3z"))
+	if gotInvalidUtf8 != "\uFFFDz" {
+		t.Errorf("StringSerializer.FromBytes(invalid UTF-8) = %q, want %q", gotInvalidUtf8, "\uFFFDz")
+	}
+	// Bytes with negative length (wire 245 followed by wire 235 + 255 = -1)
+	if _, err := BytesSerializer().FromBytes([]byte("skir\xf5\xeb\xffabcdef")); err == nil {
+		t.Error("expected error for bytes with negative length")
+	}
+	// Bytes with length exceeding buffer
+	if _, err := BytesSerializer().FromBytes([]byte("skir\xf5\x0aab")); err == nil {
+		t.Error("expected error for truncated bytes payload")
+	}
+	// Bytes with invalid wire tag (wire 242 is string, not bytes)
+	if _, err := BytesSerializer().FromBytes([]byte("skir\xf2")); err == nil {
+		t.Error("expected error for bytes with wire 242")
+	}
+	// Array with invalid wire tag (wire 242)
+	arrSer := ArraySerializer(Int32Serializer())
+	if _, err := arrSer.FromBytes([]byte("skir\xf2")); err == nil {
+		t.Error("expected error for array with wire 242")
+	}
+	// Array with negative count (wire 250 followed by -1)
+	if _, err := arrSer.FromBytes([]byte("skir\xfa\xeb\xff")); err == nil {
+		t.Error("expected error for array with negative count")
+	}
+	// Array with count exceeding remaining bytes
+	if _, err := arrSer.FromBytes([]byte("skir\xf9\x01")); err == nil {
+		t.Error("expected error for truncated array elements")
+	}
+}
+
+func TestStructAndEnumAdapter_BinaryValidationAndEvolution(t *testing.T) {
+	// Build a 2-field test struct adapter: field 0 is bool, field 1 is int32.
+	type pair struct {
+		b            bool
+		n            int32
+		unrecognized *Internal__UnrecognizedFields
+	}
+	type pairBuilder struct {
+		p pair
+	}
+	defaultPair := pair{}
+	sa := Internal__NewStructAdapter[pair, *pairBuilder](
+		defaultPair,
+		func(p pair) bool { return !p.b && p.n == 0 && p.unrecognized == nil },
+		func() *pairBuilder { return &pairBuilder{} },
+		func(b *pairBuilder) pair { return b.p },
+		"test.skir", "Pair", "",
+		func(p pair) *Internal__UnrecognizedFields { return p.unrecognized },
+		func(b *pairBuilder, u *Internal__UnrecognizedFields) { b.p.unrecognized = u },
+	)
+	Internal__AddField(
+		sa, "b", 0, BoolSerializer(), "",
+		func(p pair) bool { return p.b },
+		func(b *pairBuilder, v bool) { b.p.b = v },
+	)
+	Internal__AddField(
+		sa, "n", 1, Int32Serializer(), "",
+		func(p pair) int32 { return p.n },
+		func(b *pairBuilder, v int32) { b.p.n = v },
+	)
+	sa.Finalize()
+	structSer := sa.Serializer()
+
+	// 1. Evolving field 0 from a multi-byte int32 (1000, wire 232 + 2 bytes) to bool
+	// must consume all 3 bytes of field 0 so field 1 (42) decodes intact!
+	evolvedBytes := []byte("skir\xf8\xe8\xe8\x03\x2a")
+	gotPair := mustFromBytes(t, structSer, evolvedBytes)
+	if !gotPair.b || gotPair.n != 42 {
+		t.Errorf("evolved Pair = %+v, want {b:true, n:42}", gotPair)
+	}
+
+	// 2. Invalid struct wire tag (e.g. wire 255 or wire 242) must return an error.
+	if _, err := structSer.FromBytes([]byte("skir\xff")); err == nil {
+		t.Error("expected error for struct with wire 255")
+	}
+	if _, err := structSer.FromBytes([]byte("skir\xf2")); err == nil {
+		t.Error("expected error for struct with wire 242")
+	}
+	// 3. Negative slot count (wire 250 + -1) must return an error.
+	if _, err := structSer.FromBytes([]byte("skir\xfa\xeb\xff")); err == nil {
+		t.Error("expected error for struct with negative slot count")
+	}
+	// 4. Truncated struct slots (wire 248 says 2 slots, only 1 byte present) must return an error.
+	if _, err := structSer.FromBytes([]byte("skir\xf8\x01")); err == nil {
+		t.Error("expected error for truncated struct slots")
+	}
+	// 5. Unrecognized slot containing an enum wrapper variant (wire 251 + payload) skipped cleanly.
+	withUnrecWrapper := []byte("skir\xf9\x01\x2a\xfb\x07")
+	gotDropped := mustFromBytes(t, structSer, withUnrecWrapper)
+	if !gotDropped.b || gotDropped.n != 42 {
+		t.Errorf("Pair with dropped unrecognized enum wrapper = %+v, want {b:true, n:42}", gotDropped)
+	}
+	gotKept, err := structSer.FromBytes(withUnrecWrapper, KeepUnrecognizedValues{})
+	if err != nil {
+		t.Fatalf("FromBytes(KeepUnrecognizedValues): %v", err)
+	}
+	roundTripped := structSer.ToBytes(gotKept)
+	if string(roundTripped) != string(withUnrecWrapper) {
+		t.Errorf("round-tripped unrecognized bytes = %x, want %x", roundTripped, withUnrecWrapper)
+	}
+
+	// 6. Enum invalid wire tag (wire 242, 246, 255) and truncated wrapper payload must return an error.
+	enumSer := newTestColorEnumAdapter().Serializer()
+	for _, badWire := range []byte{242, 244, 246, 249, 250, 255} {
+		if _, err := enumSer.FromBytes([]byte{'s', 'k', 'i', 'r', badWire}); err == nil {
+			t.Errorf("expected error for enum with invalid wire byte %d", badWire)
+		}
+	}
+	// Wire 251 (wrapper variant 1) with missing payload
+	if _, err := enumSer.FromBytes([]byte("skir\xfb")); err == nil {
+		t.Error("expected error for enum wrapper variant with missing payload")
+	}
+}

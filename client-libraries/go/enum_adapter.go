@@ -34,7 +34,7 @@ type enumVariantEntry[T any] interface {
 	wrapFromJson(v *fastjson.Value, keepUnrecognized bool) (T, error)
 	// wrapDecode decodes the value part of a wrapper variant from binary.
 	// Must not be called on non-wrapper variants.
-	wrapDecode(in *binaryInput, keepUnrecognized bool) T
+	wrapDecode(in *binaryInput, keepUnrecognized bool) (T, error)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -90,7 +90,7 @@ func (e *enumUnknownEntry[T]) wrapFromJson(_ *fastjson.Value, _ bool) (T, error)
 	panic("skir_client: wrapFromJson called on UNKNOWN variant")
 }
 
-func (e *enumUnknownEntry[T]) wrapDecode(_ *binaryInput, _ bool) T {
+func (e *enumUnknownEntry[T]) wrapDecode(_ *binaryInput, _ bool) (T, error) {
 	panic("skir_client: wrapDecode called on UNKNOWN variant")
 }
 
@@ -129,7 +129,7 @@ func (e *enumConstantEntry[T]) wrapFromJson(_ *fastjson.Value, _ bool) (T, error
 	panic("skir_client: wrapFromJson called on constant variant " + e.varName)
 }
 
-func (e *enumConstantEntry[T]) wrapDecode(_ *binaryInput, _ bool) T {
+func (e *enumConstantEntry[T]) wrapDecode(_ *binaryInput, _ bool) (T, error) {
 	panic("skir_client: wrapDecode called on constant variant " + e.varName)
 }
 
@@ -199,9 +199,13 @@ func (e *enumWrapperEntry[T, V]) wrapFromJson(v *fastjson.Value, keepUnrecognize
 	return e.wrap(value), nil
 }
 
-func (e *enumWrapperEntry[T, V]) wrapDecode(in *binaryInput, keepUnrecognized bool) T {
-	value, _ := e.adapter.decode(in, keepUnrecognized)
-	return e.wrap(value)
+func (e *enumWrapperEntry[T, V]) wrapDecode(in *binaryInput, keepUnrecognized bool) (T, error) {
+	value, err := e.adapter.decode(in, keepUnrecognized)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return e.wrap(value), nil
 }
 
 func (e *enumWrapperEntry[T, V]) wrapDefault() (T, error) {
@@ -523,10 +527,16 @@ func (a *Internal__EnumAdapter[T]) decode(in *binaryInput, keepUnrecognized bool
 
 	// Wrapper variant path: decode the variant number.
 	var number int
-	if wire == 248 {
+	switch wire {
+	case 248:
 		number = int(decodeNumber(in))
-	} else {
+	case 251, 252, 253, 254:
 		number = int(wire) - 250
+	default:
+		return unknown, fmt.Errorf("skir: unexpected wire byte %d for enum", wire)
+	}
+	if in.overflowed {
+		return unknown, fmt.Errorf("skir: unexpected end of binary input decoding enum")
 	}
 
 	entry := a.numberToEntry[number]
@@ -534,21 +544,33 @@ func (a *Internal__EnumAdapter[T]) decode(in *binaryInput, keepUnrecognized bool
 		// Unrecognized wrapper variant.
 		if keepUnrecognized {
 			allBytes := readUnrecognizedWrapperBytes(number, wire, in)
+			if in.overflowed {
+				return unknown, fmt.Errorf("skir: unexpected end of binary input skipping unrecognized enum variant")
+			}
 			return a.unknownEntry.wrapUnrecognized(Internal__NewUnrecognizedVariantFromBytes(allBytes)), nil
 		}
 		skipValue(in)
+		if in.overflowed {
+			return unknown, fmt.Errorf("skir: unexpected end of binary input skipping unrecognized enum variant")
+		}
 		return unknown, nil
 	}
 	if entry.anyEntryIsRemoved() {
 		skipValue(in)
+		if in.overflowed {
+			return unknown, fmt.Errorf("skir: unexpected end of binary input skipping removed enum variant")
+		}
 		return unknown, nil
 	}
 	varEntry := entry.(enumVariantEntry[T])
 	if !varEntry.variantEntryIsWrapper() {
 		skipValue(in)
+		if in.overflowed {
+			return unknown, fmt.Errorf("skir: unexpected end of binary input skipping enum variant payload")
+		}
 		return varEntry.variantEntryConstant(), nil
 	}
-	return varEntry.wrapDecode(in, keepUnrecognized), nil
+	return varEntry.wrapDecode(in, keepUnrecognized)
 }
 
 func readUnrecognizedWrapperBytes(number int, wire uint8, in *binaryInput) []byte {
@@ -561,6 +583,9 @@ func readUnrecognizedWrapperBytes(number int, wire uint8, in *binaryInput) []byt
 	}
 	start := in.offset
 	skipValue(in)
+	if in.overflowed {
+		return nil
+	}
 	valueBytes := make([]byte, in.offset-start)
 	copy(valueBytes, in.data[start:in.offset])
 	return append(header.out.Bytes(), valueBytes...)

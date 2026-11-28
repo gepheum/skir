@@ -187,7 +187,7 @@ func (in *binaryInput) readFloat64() float64 {
 // readBytes reads n raw bytes and returns them as a []byte slice backed by the
 // input buffer (no copy).
 func (in *binaryInput) readBytes(n int) []byte {
-	if in.offset+n > len(in.data) {
+	if n < 0 || n > len(in.data)-in.offset {
 		in.overflowed = true
 		return nil
 	}
@@ -198,7 +198,7 @@ func (in *binaryInput) readBytes(n int) []byte {
 
 // readString reads n bytes and returns them as a string (no copy).
 func (in *binaryInput) readString(n int) string {
-	if in.offset+n > len(in.data) {
+	if n < 0 || n > len(in.data)-in.offset {
 		in.overflowed = true
 		return ""
 	}
