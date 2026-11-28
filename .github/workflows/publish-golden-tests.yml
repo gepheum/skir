@@ -3,9 +3,10 @@ name: "Publish Golden Tests (Mirror skir-golden-tests)"
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag to push to gepheum/skir-golden-tests"
+      release_version:
+        description: "Release tag to push to gepheum/skir-golden-tests (or 'patch' to auto-increment the latest tag)"
         required: true
+        default: "patch"
         type: string
 
 jobs:
@@ -16,17 +17,30 @@ jobs:
       - name: Sync golden-tests to gepheum/skir-golden-tests
         env:
           MIRROR_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-golden-tests.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' golden-tests/ /tmp/mirror/
+          rsync -a --delete --exclude='.git' --exclude='.DS_Store' golden-tests/ /tmp/mirror/
           cd /tmp/mirror
+          if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
+            LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              RELEASE_VERSION="v1.0.0"
+            else
+              BASE="${LATEST_TAG%.*}"
+              PATCH="${LATEST_TAG##*.}"
+              RELEASE_VERSION="${BASE}.$((PATCH + 1))"
+            fi
+          elif [[ "${RELEASE_VERSION}" != v* ]]; then
+            RELEASE_VERSION="v${RELEASE_VERSION}"
+          fi
+          echo "Publishing tag ${RELEASE_VERSION}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Sync golden-tests ${TAG} from gepheum/skir monorepo"
+            git commit -m "Sync golden-tests ${RELEASE_VERSION} from gepheum/skir monorepo"
           fi
-          git tag -f "${TAG}"
+          git tag -f "${RELEASE_VERSION}"
           git push origin HEAD:main --tags -f

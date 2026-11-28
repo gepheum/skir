@@ -3,9 +3,10 @@ name: "Publish Client: Swift (Mirror skir-swift-client)"
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag to push to gepheum/skir-swift-client (e.g. v1.0.5)"
+      release_version:
+        description: "Release tag to push to gepheum/skir-swift-client (or 'patch' to auto-increment the latest tag)"
         required: true
+        default: "patch"
         type: string
 
 jobs:
@@ -16,17 +17,30 @@ jobs:
       - name: Sync client-libraries/swift to gepheum/skir-swift-client
         env:
           MIRROR_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-swift-client.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' client-libraries/swift/ /tmp/mirror/
+          rsync -a --delete --exclude='.git' --exclude='.build' --exclude='.DS_Store' client-libraries/swift/ /tmp/mirror/
           cd /tmp/mirror
+          if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
+            LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              RELEASE_VERSION="v0.1.0"
+            else
+              BASE="${LATEST_TAG%.*}"
+              PATCH="${LATEST_TAG##*.}"
+              RELEASE_VERSION="${BASE}.$((PATCH + 1))"
+            fi
+          elif [[ "${RELEASE_VERSION}" != v* ]]; then
+            RELEASE_VERSION="v${RELEASE_VERSION}"
+          fi
+          echo "Publishing tag ${RELEASE_VERSION}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Sync Swift client ${TAG} from gepheum/skir monorepo"
+            git commit -m "Sync Swift client ${RELEASE_VERSION} from gepheum/skir monorepo"
           fi
-          git tag -f "${TAG}"
+          git tag -f "${RELEASE_VERSION}"
           git push origin HEAD:main --tags -f
