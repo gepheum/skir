@@ -1286,6 +1286,27 @@ module Binary = struct
     done;
     !res
 
+  let float_to_int32_clamped f =
+    if Float.is_nan f then 0l
+    else if f >= 2147483647.0 then Int32.max_int
+    else if f <= -2147483648.0 then Int32.min_int
+    else Int32.of_float f
+
+  let float_to_int64_clamped f =
+    if Float.is_nan f then 0L
+    else if f >= 9223372036854775807.0 then Int64.max_int
+    else if f <= -9223372036854775808.0 then Int64.min_int
+    else Int64.of_float f
+
+  let float_to_uint64_clamped f =
+    if Float.is_nan f || f <= 0.0 then 0L
+    else if f >= 18446744073709551615.0 then -1L
+    else if f < 9223372036854775808.0 then Int64.of_float f
+    else
+      Int64.add
+        (Int64.of_float (f -. 9223372036854775808.0))
+        Int64.min_int
+
   let decode_number_body wire st =
     match wire with
     | w when w >= 0 && w <= 231 -> Int64.of_int w
@@ -1299,16 +1320,43 @@ module Binary = struct
     | 240 ->
       let u = read_u32_as_int64 st in
       let f = Int32.float_of_bits (Int64.to_int32 u) in
-      Int64.of_float f
+      float_to_int64_clamped f
     | 241 ->
       let bits = read_i64 st in
       let d = Int64.float_of_bits bits in
-      Int64.of_float d
-    | _ -> 0L
+      float_to_int64_clamped d
+    | _ ->
+      raise (Decode_error (Printf.sprintf "expected number; wire: %d" wire))
 
   let decode_number st =
     let wire = read_byte st in
     decode_number_body wire st
+
+  let decode_int32 st =
+    let wire = read_byte st in
+    match wire with
+    | 240 ->
+      let u = read_u32_as_int64 st in
+      let f = Int32.float_of_bits (Int64.to_int32 u) in
+      float_to_int32_clamped f
+    | 241 ->
+      let bits = read_i64 st in
+      let d = Int64.float_of_bits bits in
+      float_to_int32_clamped d
+    | _ -> Int64.to_int32 (decode_number_body wire st)
+
+  let decode_uint64 st =
+    let wire = read_byte st in
+    match wire with
+    | 240 ->
+      let u = read_u32_as_int64 st in
+      let f = Int32.float_of_bits (Int64.to_int32 u) in
+      float_to_uint64_clamped f
+    | 241 ->
+      let bits = read_i64 st in
+      let d = Int64.float_of_bits bits in
+      float_to_uint64_clamped d
+    | _ -> decode_number_body wire st
 
   let uint64_to_float (u : int64) =
     if Int64.compare u 0L >= 0 then Int64.to_float u
@@ -1333,7 +1381,8 @@ module Binary = struct
     | 241 ->
       let bits = read_i64 st in
       Int64.float_of_bits bits
-    | _ -> 0.0
+    | _ ->
+      raise (Decode_error (Printf.sprintf "expected float; wire: %d" wire))
 
   let decode_float st =
     let wire = read_byte st in
@@ -1554,7 +1603,7 @@ let bool_serializer =
             | Json.Null -> Ok false
             | _ -> Ok false);
         encode = (fun b buf -> Binary.write_byte buf (if b then 1 else 0));
-        decode = (fun st _ -> Binary.read_byte st <> 0);
+        decode = (fun st _ -> Binary.decode_number st <> 0L);
         type_signature =
           (fun () -> Type_descriptor.Primitive Type_descriptor.Bool);
         type_descriptor =
@@ -1581,7 +1630,7 @@ let int32_serializer =
             | Json.Bool b -> Ok (if b then 1l else 0l)
             | _ -> Ok 0l);
         encode = (fun v buf -> Binary.encode_int32 v buf);
-        decode = (fun st _ -> Int64.to_int32 (Binary.decode_number st));
+        decode = (fun st _ -> Binary.decode_int32 st);
         type_signature =
           (fun () -> Type_descriptor.Primitive Type_descriptor.Int32);
         type_descriptor =
@@ -1647,7 +1696,7 @@ let hash64_serializer =
             | Json.Bool b -> Ok (if b then 1L else 0L)
             | _ -> Ok 0L);
         encode = (fun v buf -> Binary.encode_hash64 v buf);
-        decode = (fun st _ -> Binary.decode_number st);
+        decode = (fun st _ -> Binary.decode_uint64 st);
         type_signature =
           (fun () -> Type_descriptor.Primitive Type_descriptor.Hash64);
         type_descriptor =
@@ -1812,10 +1861,14 @@ let string_serializer =
           (fun st _ ->
             let wire = Binary.read_byte st in
             if wire = 0 || wire = 242 then ""
-            else
+            else if wire = 243 then
               let len = Int64.to_int (Binary.decode_number st) in
               let raw = Binary.read_bytes st len in
-              scrub_utf8 raw);
+              scrub_utf8 raw
+            else
+              raise
+                (Binary.Decode_error
+                   (Printf.sprintf "expected string; wire: %d" wire)));
         type_signature =
           (fun () -> Type_descriptor.Primitive Type_descriptor.String);
         type_descriptor =
@@ -1855,9 +1908,13 @@ let bytes_serializer =
           (fun st _ ->
             let wire = Binary.read_byte st in
             if wire = 0 || wire = 244 then ""
-            else
+            else if wire = 245 then
               let len = Int64.to_int (Binary.decode_number st) in
-              Binary.read_bytes st len);
+              Binary.read_bytes st len
+            else
+              raise
+                (Binary.Decode_error
+                   (Printf.sprintf "expected bytes; wire: %d" wire)));
         type_signature =
           (fun () -> Type_descriptor.Primitive Type_descriptor.Bytes);
         type_descriptor =
@@ -1981,7 +2038,7 @@ let list_serializer_impl (item_ser : 'a serializer) (key_extractor : string) :
             if n <= 3 then Binary.write_byte buf (246 + n)
             else (
               Binary.write_byte buf 250;
-              Binary.encode_int32 (Int32.of_int n) buf);
+              Binary.encode_length buf n);
             List.iter (fun x -> item.encode x buf) xs);
         decode =
           (fun st policy ->
@@ -1991,7 +2048,10 @@ let list_serializer_impl (item_ser : 'a serializer) (key_extractor : string) :
               let n =
                 if wire = 250 then Int64.to_int (Binary.decode_number st)
                 else if wire >= 247 && wire <= 249 then wire - 246
-                else 0
+                else
+                  raise
+                    (Binary.Decode_error
+                       (Printf.sprintf "expected list; wire: %d" wire))
               in
               let acc = ref [] in
               for _ = 1 to n do
@@ -2287,7 +2347,7 @@ module Internal = struct
               if total_slots <= 3 then Binary.write_byte buf (246 + total_slots)
               else (
                 Binary.write_byte buf 250;
-                Binary.encode_int32 (Int32.of_int total_slots) buf);
+                Binary.encode_length buf total_slots);
               let rec_count = Array.length sa.sa_slot_to_entry in
               let limit = min total_slots rec_count in
               for i = 0 to limit - 1 do
@@ -2303,7 +2363,11 @@ module Internal = struct
               else
                 let slot_count =
                   if wire = 250 then Int64.to_int (Binary.decode_number st)
-                  else wire - 246
+                  else if wire >= 247 && wire <= 249 then wire - 246
+                  else
+                    raise
+                      (Binary.Decode_error
+                         (Printf.sprintf "expected struct; wire: %d" wire))
                 in
                 let m = sa.sa_new_mutable () in
                 let rec_count = Array.length sa.sa_slot_to_entry in
@@ -2685,7 +2749,7 @@ module Internal = struct
                           uv_number = num;
                         }
                     else ea.ea_default
-              else
+              else if wire = 248 || (wire >= 251 && wire <= 254) then
                 let num =
                   if wire = 248 then Int64.to_int (Binary.decode_number st)
                   else wire - 250
@@ -2716,7 +2780,11 @@ module Internal = struct
                         uv_format = Unrecognized_bytes captured;
                         uv_number = num;
                       }
-                  else ea.ea_default);
+                  else ea.ea_default
+              else
+                raise
+                  (Binary.Decode_error
+                     (Printf.sprintf "expected enum; wire: %d" wire)));
           type_signature =
             (fun () -> Type_descriptor.Record ea.ea_record_id);
           type_descriptor =
@@ -2991,14 +3059,26 @@ module Service_client = struct
       Printf.sprintf "%s:%Ld::%s" m.name m.number req_json
     in
     try
-      let entry = Unix.gethostbyname client.host in
-      if Array.length entry.Unix.h_addr_list = 0 then
-        Error ("DNS lookup failed for " ^ client.host)
-      else
-        let addr =
-          Unix.ADDR_INET (entry.Unix.h_addr_list.(0), client.port)
+      let addr_infos =
+        Unix.getaddrinfo client.host
+          (Int.to_string client.port)
+          [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+      in
+      match addr_infos with
+      | [] -> Error ("DNS lookup failed for " ^ client.host)
+      | _ ->
+        let rec connect_any = function
+          | [] -> Error ("Could not connect to " ^ client.host)
+          | [ ai ] ->
+            (try Ok (Unix.open_connection ai.Unix.ai_addr)
+             with exn -> Error (Printexc.to_string exn))
+          | ai :: rest ->
+            (try Ok (Unix.open_connection ai.Unix.ai_addr)
+             with _ -> connect_any rest)
         in
-        let ic, oc = Unix.open_connection addr in
+        (match connect_any addr_infos with
+        | Error e -> Error e
+        | Ok (ic, oc) ->
         let cleanup () =
           (try Unix.shutdown_connection ic with _ -> ());
           (try close_in_noerr ic with _ -> ());
@@ -3024,59 +3104,58 @@ module Service_client = struct
           output_string oc (Buffer.contents hdr_buf);
           flush oc;
 
-          let resp_buf = Buffer.create 1024 in
+          let status_line = String.trim (input_line ic) in
+          let status_code =
+            match String.split_on_char ' ' status_line with
+            | _ :: code_s :: _ -> (
+              match int_of_string_opt code_s with Some c -> c | None -> 0)
+            | _ -> 0
+          in
+          let content_length = ref None in
           (try
              while true do
-               let line = input_line ic in
-               Buffer.add_string resp_buf line;
-               Buffer.add_char resp_buf '\n'
+               let line = String.trim (input_line ic) in
+               if line = "" then raise Exit;
+               match String.index_opt line ':' with
+               | None -> ()
+               | Some idx ->
+                 let k =
+                   String.lowercase_ascii (String.trim (String.sub line 0 idx))
+                 in
+                 let v =
+                   String.trim
+                     (String.sub line (idx + 1) (String.length line - idx - 1))
+                 in
+                 if k = "content-length" then
+                   content_length := int_of_string_opt v
              done
-           with End_of_file -> ());
-          cleanup ();
-          let raw_resp = Buffer.contents resp_buf in
-          (* Split headers and body at first \r\n\r\n or \n\n *)
-          let rec find_body_start i =
-            if i + 3 < String.length raw_resp
-               && String.unsafe_get raw_resp i = '\r'
-               && String.unsafe_get raw_resp (i + 1) = '\n'
-               && String.unsafe_get raw_resp (i + 2) = '\r'
-               && String.unsafe_get raw_resp (i + 3) = '\n'
-            then Some (i, i + 4)
-            else if
-              i + 1 < String.length raw_resp
-              && String.unsafe_get raw_resp i = '\n'
-              && String.unsafe_get raw_resp (i + 1) = '\n'
-            then Some (i, i + 2)
-            else if i + 1 < String.length raw_resp then find_body_start (i + 1)
-            else None
+           with Exit | End_of_file -> ());
+
+          let resp_body =
+            match !content_length with
+            | Some n when n >= 0 -> really_input_string ic n
+            | _ ->
+              let resp_buf = Buffer.create 1024 in
+              let chunk = Bytes.create 4096 in
+              let rec read_all () =
+                let n = input ic chunk 0 4096 in
+                if n > 0 then (
+                  Buffer.add_subbytes resp_buf chunk 0 n;
+                  read_all ())
+              in
+              read_all ();
+              Buffer.contents resp_buf
           in
-          match find_body_start 0 with
-          | None -> Error "malformed HTTP response"
-          | Some (hdr_end, body_start) ->
-            let hdr_part = String.sub raw_resp 0 hdr_end in
-            let resp_body =
-              String.sub raw_resp body_start (String.length raw_resp - body_start)
-            in
-            let status_line =
-              match String.index_opt hdr_part '\n' with
-              | None -> hdr_part
-              | Some idx -> String.sub hdr_part 0 idx
-            in
-            let status_code =
-              match String.split_on_char ' ' (String.trim status_line) with
-              | _ :: code_s :: _ -> (
-                match int_of_string_opt code_s with Some c -> c | None -> 0)
-              | _ -> 0
-            in
-            if status_code >= 200 && status_code < 300 then
-              from_json_code ~unrecognized_values:Keep m.response_serializer
-                resp_body
-            else
-              Error
-                (Printf.sprintf "HTTP status %d: %s" status_code
-                   (String.trim resp_body))
+          cleanup ();
+          if status_code >= 200 && status_code < 300 then
+            from_json_code ~unrecognized_values:Keep m.response_serializer
+              resp_body
+          else
+            Error
+              (Printf.sprintf "HTTP status %d: %s" status_code
+                 (String.trim resp_body))
         with exn ->
           cleanup ();
-          Error (Printexc.to_string exn)
+          Error (Printexc.to_string exn))
     with exn -> Error (Printexc.to_string exn)
 end
