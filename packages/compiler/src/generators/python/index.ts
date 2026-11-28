@@ -263,14 +263,8 @@ class PythonModuleCodeGenerator {
     }
     this.pushLine();
     for (const field of struct.record.fields) {
-      const fieldType = field.type!;
-      const { isRecursive } = field;
-      const mutableType = typeSpeller.getPyType(fieldType, "mutable");
-      const hasMutableGetter =
-        typeSpeller
-          .getPyType(fieldType, "maybe-mutable", !!isRecursive)
-          .toString() !== mutableType.toString();
-      if (!hasMutableGetter) continue;
+      if (!this.hasMutableGetter(field)) continue;
+      const mutableType = typeSpeller.getPyType(field.type!, "mutable");
       this.pushLine("@property");
       this.pushLine(`def mutable_${field.name.text}(self) -> ${mutableType}:`);
       this.pushDocstring([
@@ -584,14 +578,8 @@ class PythonModuleCodeGenerator {
         for (const field of fields) {
           const fieldName = field.name.text;
           const fieldType = field.type!;
-          const { doc: fieldDoc, isRecursive } = field;
-          const hasMutableGetter =
-            typeSpeller
-              .getPyType(fieldType, "mutable", !!isRecursive)
-              .toString() !==
-            typeSpeller
-              .getPyType(fieldType, "maybe-mutable", !!isRecursive)
-              .toString();
+          const { doc: fieldDoc } = field;
+          const hasMutableGetter = this.hasMutableGetter(field);
           this.pushLine("    _spec.Field(");
           this.pushLine(`     name="${fieldName}",`);
           this.pushLine(`     number=${field.number},`);
@@ -747,6 +735,21 @@ class PythonModuleCodeGenerator {
 
   private dedent(): void {
     this.indent = this.indent.substring(0, this.indent.length - 4);
+  }
+
+  private hasMutableGetter(field: Field): boolean {
+    if (field.isRecursive) {
+      return false;
+    }
+    const fieldType = field.type!;
+    if (fieldType.kind === "array") {
+      return true;
+    }
+    if (fieldType.kind === "record") {
+      const { record } = this.typeSpeller.recordMap.get(fieldType.key)!;
+      return record.recordType === "struct";
+    }
+    return false;
   }
 
   private buildStructClassDocstring(doc: Doc, className: string): string {

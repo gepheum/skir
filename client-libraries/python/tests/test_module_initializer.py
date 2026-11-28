@@ -50,7 +50,6 @@ class ModuleInitializerTestCase(unittest.TestCase):
                             name="c",
                             number=2,
                             type=_spec.OptionalType("my/module.skir:Point"),
-                            has_mutable_getter=True,
                         ),
                     ),
                 ),

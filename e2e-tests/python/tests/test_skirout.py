@@ -57,6 +57,11 @@ class SkiroutTestCase(unittest.TestCase):
     def test_struct_with_name_conflicts(self):
         t = True_.partial(self=())
         self.assertEqual(t.self, ())
+        mut_t = t.to_mutable()
+        self.assertFalse(hasattr(mut_t, "mutable_self"))
+        self.assertFalse(hasattr(mut_t, "mutable_to_frozen"))
+        self.assertFalse(hasattr(mut_t, "mutable_to_mutable"))
+        self.assertFalse(hasattr(mut_t, "mutable_and"))
 
     def test_keyed_arrays(self):
         items = Items.partial(
