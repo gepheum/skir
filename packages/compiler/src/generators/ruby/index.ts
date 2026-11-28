@@ -539,7 +539,7 @@ class RubyModuleCodeGenerator {
   }
 
   private writeInitModuleCall(): void {
-    const { inModule, typeSpeller } = this;
+    const { inModule } = this;
     this.pushLine();
     this.pushLine("Skir::Internal.init_module(");
     this.indent += INDENT_UNIT;

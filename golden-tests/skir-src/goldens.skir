@@ -2622,4 +2622,25 @@ const UNIT_TESTS: [UnitTest] = [
       },
     },
   },
+  {
+    test_number: 1101,
+    assertion: {
+      kind: "reserialize_value",
+      value: {|
+        value: {
+          kind: "bool_optional",
+          value: false,
+        },
+        expected_dense_json: [
+          "0",
+        ],
+        expected_readable_json: [
+          "false",
+        ],
+        expected_bytes: [
+          "hex:736b697200",
+        ],
+      |},
+    },
+  },
 ];
