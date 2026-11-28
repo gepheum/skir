@@ -98,3 +98,72 @@ test "generated_enum_roundtrip_smoke" {
     Err(_) => panic()
   }
 }
+
+///|
+test "generated_mutually_recursive_type_descriptors" {
+  let rec_a_td = @structs.RecA::serializer().type_descriptor()
+  assert_eq(rec_a_td.records.length(), 2)
+  for r in rec_a_td.records.iter() {
+    match r {
+      Struct(sd) =>
+        if sd.record_id == "structs.skir:RecA" ||
+          sd.record_id == "structs.skir:RecB" {
+          assert_eq(sd.fields.length(), 2)
+        } else {
+          panic()
+        }
+      Enum(_) => panic()
+    }
+  }
+
+  let pair_td = @enums.JsonValue_Pair::serializer().type_descriptor()
+  assert_eq(pair_td.records.length(), 2)
+  for r in pair_td.records.iter() {
+    match r {
+      Struct(sd) => {
+        assert_eq(sd.record_id, "enums.skir:JsonValue.Pair")
+        assert_eq(sd.fields.length(), 2)
+      }
+      Enum(ed) => {
+        assert_eq(ed.record_id, "enums.skir:JsonValue")
+        assert_eq(ed.variants.length(), 6)
+      }
+    }
+  }
+
+  let string_eq_td = @goldens.Assertion_StringEqual::serializer().type_descriptor()
+  let mut found_string_expr = false
+  for r in string_eq_td.records.iter() {
+    match r {
+      Enum(ed) =>
+        if ed.record_id ==
+          "@gepheum/skir-golden-tests/goldens.skir:StringExpression" {
+          found_string_expr = true
+          assert_eq(ed.variants.length(), 3)
+        }
+      Struct(_) => ()
+    }
+  }
+  assert_eq(found_string_expr, true)
+
+  // Invalid wire tags for struct and enum should return Err, not desync or misread
+  match
+    @structs.Point::serializer().from_bytes([115, 107, 105, 114, 255]) {
+    Ok(_) => panic()
+    Err(_) => ()
+  }
+  match
+    @enums.Status::serializer().from_bytes([115, 107, 105, 114, 242]) {
+    Ok(_) => panic()
+    Err(_) => ()
+  }
+  // JSON payload passed to from_bytes should fall back to JSON decoding
+  match
+    @structs.Point::serializer().from_bytes([91, 49, 44, 50, 93]) {
+    Ok(pt) => {
+      assert_eq(pt.x, 1)
+      assert_eq(pt.y, 2)
+    }
+    Err(_) => panic()
+  }
+}

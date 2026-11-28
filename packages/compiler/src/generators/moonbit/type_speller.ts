@@ -21,11 +21,7 @@ export class TypeSpeller {
     switch (type.kind) {
       case "record": {
         const recordLocation = this.recordMap.get(type.key)!;
-        const typeName = getTypeName(recordLocation);
-        if (recordLocation.modulePath === this.inModule.path) {
-          return typeName;
-        }
-        return `@${modulePathToAlias(recordLocation.modulePath)}.${typeName}`;
+        return this.getMoonbitRecordType(recordLocation);
       }
       case "array": {
         const maybeWrapperType = this.getMoonbitKeyedArrayWrapperType(type);
@@ -63,6 +59,14 @@ export class TypeSpeller {
         }
       }
     }
+  }
+
+  getMoonbitRecordType(recordLocation: RecordLocation): string {
+    const typeName = getTypeName(recordLocation);
+    if (recordLocation.modulePath === this.inModule.path) {
+      return typeName;
+    }
+    return `@${modulePathToAlias(recordLocation.modulePath)}.${typeName}`;
   }
 
   getMoonbitFieldType(field: Field): string {
@@ -179,7 +183,7 @@ export class TypeSpeller {
     return field.type;
   }
 
-  private getMoonbitKeyedArrayWrapperType(type: ArrayType): string | null {
+  getMoonbitKeyedArrayWrapperType(type: ArrayType): string | null {
     if (!type.key || type.item.kind !== "record") {
       return null;
     }

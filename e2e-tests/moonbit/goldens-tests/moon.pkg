@@ -4,7 +4,9 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/core/immut/vector" @immut_vector,
   "gepheum/skir-client" @client,
+  "skir/e2e-tests/skirout/enums",
   "skir/e2e-tests/skirout/full_name",
   "skir/e2e-tests/skirout/methods",
+  "skir/e2e-tests/skirout/structs",
   "skir/e2e-tests/skirout/@gepheum/skir-golden-tests/goldens",
 }

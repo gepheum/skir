@@ -49,13 +49,11 @@ pub fn[T, Mutable, V] Internal_StructAdapter::add_field(
   doc : String,
 ) -> Unit {
   let serializer = serializer.adapter
-  let field_td = (serializer.type_descriptor)()
   let entry : StructFieldEntry[T, Mutable] = {
     number,
     name,
     doc,
-    field_type: field_td.root_type,
-    field_records: field_td.records,
+    type_descriptor: serializer.type_descriptor,
     is_field_default: fn(input : T) { (serializer.is_default)(getter(input)) },
     field_to_dense_json: fn(input : T, out : StringBuilder) {
       (serializer.to_dense_json)(getter(input), out)
@@ -155,8 +153,7 @@ priv struct StructFieldEntry[T, Mutable] {
   number : Int32
   name : String
   doc : String
-  field_type : TypeSignature
-  field_records : @immut_vector.Vector[RecordDescriptor]
+  type_descriptor : (@hashmap.HashMap[String, Bool]) -> TypeDescriptor
   is_field_default : (T) -> Bool
   field_to_dense_json : (T, StringBuilder) -> Unit
   field_to_readable_json : (T) -> Json
@@ -480,15 +477,17 @@ pub fn[T, Mutable] Internal_StructAdapter::serializer(
 
           let slot_count = if wire == 250 {
             match decode_number_with_tail(cur) {
-              Ok((n, tail)) if n >= 0 => {
+              Ok((n, tail)) if n >= 0L => {
                 cur = tail
                 n.to_int()
               }
               Ok(_) => return Err("unexpected negative struct slot count")
               Err(e) => return Err(e)
             }
-          } else {
+          } else if wire >= 247 && wire <= 249 {
             wire - 246
+          } else {
+            return Err("unexpected wire byte for struct")
           }
 
           let value = (self.new_mutable)()
@@ -547,18 +546,29 @@ pub fn[T, Mutable] Internal_StructAdapter::serializer(
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(visited) {
+      let record_id = self.full_record_id()
+      if visited.contains(record_id) {
+        return {
+          root_type: TypeSignature::Record(record_id),
+          records: @immut_vector.Vector::new(),
+        }
+      }
+      let next_visited = visited.copy()
+      next_visited.set(record_id, true)
       let fields : Array[StructField] = []
+      let child_records_list : Array[@immut_vector.Vector[RecordDescriptor]] = []
       for e in self.ordered_entries {
+        let field_td = (e.type_descriptor)(next_visited)
         fields.push({
           name: e.name,
           number: e.number,
-          field_type: e.field_type,
+          field_type: field_td.root_type,
           doc: e.doc,
         })
+        child_records_list.push(field_td.records)
       }
       let records : Array[RecordDescriptor] = []
-      let record_id = self.full_record_id()
       records.push(
         RecordDescriptor::Struct({
           record_id,
@@ -569,8 +579,8 @@ pub fn[T, Mutable] Internal_StructAdapter::serializer(
           fields: @immut_vector.Vector::from_array(fields),
         }),
       )
-      for e in self.ordered_entries {
-        struct_append_unique_records(records, e.field_records)
+      for child_records in child_records_list {
+        struct_append_unique_records(records, child_records)
       }
       {
         root_type: TypeSignature::Record(record_id),

@@ -11,7 +11,7 @@ pub struct Internal_EnumAdapter[T] {
   priv removed_numbers : Array[Int32]
   priv name_to_kind_ordinal : @hashmap.HashMap[String, Int32]
   priv kind_ordinal_to_entry : Array[EnumVariantEntry[T]?]
-  priv desc_variants : Array[EnumVariant]
+  priv ordered_entries : Array[EnumVariantEntry[T]]
 }
 
 ///|
@@ -36,7 +36,7 @@ pub fn[T] Internal_EnumAdapter::new(
     removed_numbers: [],
     name_to_kind_ordinal: @hashmap.HashMap([], capacity=16),
     kind_ordinal_to_entry: [None],
-    desc_variants: [],
+    ordered_entries: [],
   }
 }
 
@@ -77,11 +77,15 @@ pub fn[T] Internal_EnumAdapter::add_constant_variant(
     wrap_decode: fn(_input, _policy) {
       Err("variant '" + name + "' is a constant, not a wrapper")
     },
-    descriptor_variant: EnumVariant::Constant({ name, number, doc, }),
-    child_records: @immut_vector.Vector::new(),
+    descriptor_variant: fn(_visited) {
+      (
+        EnumVariant::Constant({ name, number, doc, }),
+        @immut_vector.Vector::new(),
+      )
+    },
   }
   self.set_kind_ordinal_entry(kind_ordinal, entry)
-  self.desc_variants.push(entry.descriptor_variant)
+  self.ordered_entries.push(entry)
 }
 
 ///|
@@ -98,7 +102,6 @@ pub fn[T, V] Internal_EnumAdapter::add_wrapper_variant(
   let serializer = serializer.adapter
   self.number_to_entry.set(number, EnumAnyEntry::Wrapper(kind_ordinal))
   self.name_to_kind_ordinal.set(name, kind_ordinal)
-  let variant_td = (serializer.type_descriptor)()
 
   let entry : EnumVariantEntry[T] = {
     constant: fn() { None },
@@ -147,17 +150,22 @@ pub fn[T, V] Internal_EnumAdapter::add_wrapper_variant(
         Err(e) => Err(e)
       }
     },
-    descriptor_variant: EnumVariant::Wrapper({
-      name,
-      number,
-      variant_type: variant_td.root_type,
-      doc,
-    }),
-    child_records: variant_td.records,
+    descriptor_variant: fn(visited) {
+      let variant_td = (serializer.type_descriptor)(visited)
+      (
+        EnumVariant::Wrapper({
+          name,
+          number,
+          variant_type: variant_td.root_type,
+          doc,
+        }),
+        variant_td.records,
+      )
+    },
   }
 
   self.set_kind_ordinal_entry(kind_ordinal, entry)
-  self.desc_variants.push(entry.descriptor_variant)
+  self.ordered_entries.push(entry)
 }
 
 ///|
@@ -196,8 +204,10 @@ priv struct EnumVariantEntry[T] {
     (T, InputStream),
     String,
   ]
-  descriptor_variant : EnumVariant
-  child_records : @immut_vector.Vector[RecordDescriptor]
+  descriptor_variant : (@hashmap.HashMap[String, Bool]) -> (
+    EnumVariant,
+    @immut_vector.Vector[RecordDescriptor],
+  )
 }
 
 ///|
@@ -560,8 +570,10 @@ pub fn[T] Internal_EnumAdapter::serializer(
                 }
                 Err(e) => return Err(e)
               }
-            } else {
+            } else if wire >= 251 && wire <= 254 {
               number = wire - 250
+            } else {
+              return Err("unexpected wire byte for enum")
             }
 
             match self.number_to_entry.get(number) {
@@ -618,9 +630,26 @@ pub fn[T] Internal_EnumAdapter::serializer(
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
-      let records : Array[RecordDescriptor] = []
+    type_descriptor: fn(visited) {
       let record_id = self.full_record_id()
+      if visited.contains(record_id) {
+        return {
+          root_type: TypeSignature::Record(record_id),
+          records: @immut_vector.Vector::new(),
+        }
+      }
+      let next_visited = visited.copy()
+      next_visited.set(record_id, true)
+      let variants : Array[EnumVariant] = []
+      let child_records_list : Array[@immut_vector.Vector[RecordDescriptor]] = []
+      for entry in self.ordered_entries {
+        let (variant_desc, child_records) = (entry.descriptor_variant)(
+          next_visited,
+        )
+        variants.push(variant_desc)
+        child_records_list.push(child_records)
+      }
+      let records : Array[RecordDescriptor] = []
       records.push(
         RecordDescriptor::Enum({
           record_id,
@@ -628,15 +657,11 @@ pub fn[T] Internal_EnumAdapter::serializer(
           removed_numbers: @immut_vector.Vector::from_array(
             self.removed_numbers,
           ),
-          variants: @immut_vector.Vector::from_array(self.desc_variants),
+          variants: @immut_vector.Vector::from_array(variants),
         }),
       )
-      for entry_opt in self.kind_ordinal_to_entry {
-        match entry_opt {
-          Some(entry) =>
-            enum_append_unique_records(records, entry.child_records)
-          None => ()
-        }
+      for child_records in child_records_list {
+        enum_append_unique_records(records, child_records)
       }
       {
         root_type: TypeSignature::Record(record_id),

@@ -30,7 +30,7 @@ pub fn bool_serializer() -> Serializer[Bool] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Bool),
         records: @immut_vector.Vector::new(),
@@ -218,7 +218,7 @@ pub fn string_serializer() -> Serializer[String] {
             242 => Ok(("", rest))
             243 =>
               match decode_number_with_tail(rest) {
-                Ok((length, tail)) =>
+                Ok((length, tail)) if length >= 0L =>
                   match read_n_bytes(tail, length.to_int()) {
                     Ok((bytes, next)) =>
                       Ok((@utf8.decode(bytes[:]), next)) catch {
@@ -226,6 +226,7 @@ pub fn string_serializer() -> Serializer[String] {
                       }
                     Err(e) => Err(e)
                   }
+                Ok(_) => Err("negative string length")
                 Err(e) => Err(e)
               }
             _ => Err("expected string")
@@ -233,7 +234,7 @@ pub fn string_serializer() -> Serializer[String] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::String),
         records: @immut_vector.Vector::new(),
@@ -306,11 +307,12 @@ pub fn bytes_serializer() -> Serializer[Bytes] {
             244 => Ok((Default::default(), rest))
             245 =>
               match decode_number_with_tail(rest) {
-                Ok((length, tail)) =>
+                Ok((length, tail)) if length >= 0L =>
                   match read_n_bytes(tail, length.to_int()) {
                     Ok((bytes, next)) => Ok((bytes, next))
                     Err(e) => Err(e)
                   }
+                Ok(_) => Err("negative bytes length")
                 Err(e) => Err(e)
               }
             _ => Err("expected bytes")
@@ -318,7 +320,7 @@ pub fn bytes_serializer() -> Serializer[Bytes] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Bytes),
         records: @immut_vector.Vector::new(),
@@ -736,7 +738,7 @@ pub fn int32_serializer() -> Serializer[Int32] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Int32),
         records: @immut_vector.Vector::new(),
@@ -787,7 +789,7 @@ pub fn int64_serializer() -> Serializer[Int64] {
     decode: fn(input : InputStream, _policy : UnrecognizedValues) {
       decode_number_with_tail(input)
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Int64),
         records: @immut_vector.Vector::new(),
@@ -843,7 +845,7 @@ pub fn hash64_serializer() -> Serializer[UInt64] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Hash64),
         records: @immut_vector.Vector::new(),
@@ -894,7 +896,7 @@ pub fn float32_serializer() -> Serializer[Float] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Float32),
         records: @immut_vector.Vector::new(),
@@ -935,7 +937,7 @@ pub fn float64_serializer() -> Serializer[Double] {
     decode: fn(input : InputStream, _policy : UnrecognizedValues) {
       decode_number_as_double_with_tail(input)
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Float64),
         records: @immut_vector.Vector::new(),
@@ -995,7 +997,7 @@ pub fn timestamp_serializer() -> Serializer[Timestamp] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
+    type_descriptor: fn(_visited) {
       {
         root_type: TypeSignature::Primitive(PrimitiveType::Timestamp),
         records: @immut_vector.Vector::new(),
@@ -1057,8 +1059,8 @@ pub fn[T] optional_serializer(other : Serializer[T]) -> Serializer[T?] {
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
-      let inner = (other.type_descriptor)()
+    type_descriptor: fn(visited) {
+      let inner = (other.type_descriptor)(visited)
       {
         root_type: TypeSignature::Optional(inner.root_type),
         records: inner.records,
@@ -1123,7 +1125,7 @@ pub fn[T] recursive_serializer(
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() { (other.type_descriptor)() },
+    type_descriptor: fn(visited) { (other.type_descriptor)(visited) },
   })
 }
 
@@ -1203,10 +1205,11 @@ fn[T] vector_serializer_impl(
           let mut cur = rest
           let n = if wire == 250 {
             match decode_number_with_tail(cur) {
-              Ok((n64, next)) => {
+              Ok((n64, next)) if n64 >= 0L => {
                 cur = next
                 n64.to_int()
               }
+              Ok(_) => return Err("negative array length")
               Err(e) => return Err(e)
             }
           } else if wire >= 247 && wire <= 249 {
@@ -1229,8 +1232,8 @@ fn[T] vector_serializer_impl(
         Err(e) => Err(e)
       }
     },
-    type_descriptor: fn() {
-      let item_td = (item_serializer.type_descriptor)()
+    type_descriptor: fn(visited) {
+      let item_td = (item_serializer.type_descriptor)(visited)
       {
         root_type: TypeSignature::Array({
           item_type: item_td.root_type,
@@ -1813,5 +1816,33 @@ test "recursive_binary_round_trip" {
       expect_ok_recursive_int(s.from_bytes(s.to_bytes(v))),
       v,
     )
+  }
+}
+
+///|
+test "from_bytes_json_fallback_and_negative_length_rejection" {
+  // "42" as UTF-8 bytes
+  let json_bytes = [52, 50]
+  assert_eq(expect_ok_int(int32_serializer().from_bytes(json_bytes)), 42)
+
+  // Invalid negative length in string (wire 243 followed by wire 235, 255 -> -1)
+  match string_serializer().from_bytes([115, 107, 105, 114, 243, 235, 255]) {
+    Ok(_) => panic()
+    Err(_) => ()
+  }
+
+  // Invalid negative length in bytes (wire 245 followed by wire 235, 255 -> -1)
+  match bytes_serializer().from_bytes([115, 107, 105, 114, 245, 235, 255]) {
+    Ok(_) => panic()
+    Err(_) => ()
+  }
+
+  // Invalid negative length in vector (wire 250 followed by wire 235, 255 -> -1)
+  match
+    vector_serializer(int32_serializer()).from_bytes([
+      115, 107, 105, 114, 250, 235, 255,
+    ]) {
+    Ok(_) => panic()
+    Err(_) => ()
   }
 }

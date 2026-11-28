@@ -2,6 +2,7 @@
 
 import {
   convertCase,
+  unquoteAndUnescape,
   type CodeGenerator,
   type Constant,
   type Doc,
@@ -10,6 +11,8 @@ import {
   type Module,
   type RecordKey,
   type RecordLocation,
+  type ResolvedType,
+  type Value,
 } from "skir-internal";
 import { z } from "zod";
 import {
@@ -131,17 +134,205 @@ class MoonbitSourceFileGenerator {
     out.push(commentify(docToCommentText(constant.doc)));
     const moonbitName = `${convertCase(constant.name.text, "lower_underscore")}_const`;
     const moonbitType = this.typeSpeller.getMoonbitType(constant.type);
-    const serializerExpr = this.typeSpeller.getMoonbitSerializerExpr(
-      constant.type,
-    );
-    const jsonLiteral = this.toMoonbitStringLiteral(
-      JSON.stringify(constant.valueAsDenseJson),
-    );
-    out.push(`pub let ${moonbitName} : ${moonbitType} =\n`);
-    out.push(`  match ${serializerExpr}.from_json_code(${jsonLiteral}) {\n`);
-    out.push("    Ok(value) => value\n");
-    out.push("    Err(_) => panic()\n");
-    out.push("  }\n\n");
+    const constExpr = this.valueToMoonbitExpr(constant.value, constant.type);
+    out.push(`pub let ${moonbitName} : ${moonbitType} = ${constExpr}\n\n`);
+  }
+
+  private valueToMoonbitExpr(value: Value, type: ResolvedType): string {
+    switch (type.kind) {
+      case "optional": {
+        if (value.kind === "literal" && value.token.text === "null") {
+          return "None";
+        }
+        return `Some(${this.valueToMoonbitExpr(value, type.other)})`;
+      }
+      case "array": {
+        if (value.kind !== "array") {
+          throw new Error("Expected array value");
+        }
+        const items = value.items.map((item) =>
+          this.valueToMoonbitExpr(item, type.item),
+        );
+        const maybeWrapperType =
+          this.typeSpeller.getMoonbitKeyedArrayWrapperType(type);
+        if (maybeWrapperType) {
+          if (items.length === 0) {
+            return `${maybeWrapperType}::empty()`;
+          }
+          return `${maybeWrapperType}::from_array([\n${items.join(",\n")}\n])`;
+        }
+        if (items.length === 0) {
+          return "@client.ImmutVector::new()";
+        }
+        return `@client.ImmutVector::from_array([\n${items.join(",\n")}\n])`;
+      }
+      case "primitive": {
+        if (value.kind !== "literal") {
+          throw new Error("Expected literal value");
+        }
+        return this.primitiveToMoonbitExpr(value.token.text, type.primitive);
+      }
+      case "record": {
+        const recordLoc = this.typeSpeller.recordMap.get(type.key)!;
+        if (recordLoc.record.recordType === "struct") {
+          return this.structValueToMoonbitExpr(value, recordLoc);
+        } else {
+          return this.enumValueToMoonbitExpr(value, recordLoc);
+        }
+      }
+    }
+  }
+
+  private primitiveToMoonbitExpr(tokenText: string, primitive: string): string {
+    switch (primitive) {
+      case "bool":
+        return tokenText === "true" ? "true" : "false";
+      case "int32":
+        return tokenText;
+      case "int64":
+        return `${tokenText}L`;
+      case "hash64":
+        return `${tokenText}UL`;
+      case "float32": {
+        if (tokenText.startsWith('"') || tokenText.startsWith("'")) {
+          const special = unquoteAndUnescape(tokenText);
+          switch (special) {
+            case "Infinity":
+              return "@client.NativeFloat::from_double(1.0 / 0.0)";
+            case "-Infinity":
+              return "@client.NativeFloat::from_double(-1.0 / 0.0)";
+            default:
+              return "@client.NativeFloat::from_double(0.0 / 0.0)";
+          }
+        }
+        if (
+          !tokenText.includes(".") &&
+          !tokenText.toLowerCase().includes("e")
+        ) {
+          return `${tokenText}.0`;
+        }
+        return tokenText;
+      }
+      case "float64": {
+        if (tokenText.startsWith('"') || tokenText.startsWith("'")) {
+          const special = unquoteAndUnescape(tokenText);
+          switch (special) {
+            case "Infinity":
+              return "(1.0 / 0.0)";
+            case "-Infinity":
+              return "(-1.0 / 0.0)";
+            default:
+              return "(0.0 / 0.0)";
+          }
+        }
+        if (
+          !tokenText.includes(".") &&
+          !tokenText.toLowerCase().includes("e")
+        ) {
+          return `${tokenText}.0`;
+        }
+        return tokenText;
+      }
+      case "string": {
+        const unescaped = unquoteAndUnescape(tokenText);
+        return this.toMoonbitStringLiteral(unescaped);
+      }
+      case "bytes": {
+        const raw = unquoteAndUnescape(tokenText);
+        const hex = raw.startsWith("hex:") ? raw.slice(4) : raw;
+        if (hex.length === 0) {
+          return "Default::default()";
+        }
+        const bytes: string[] = [];
+        for (let i = 0; i < hex.length; i += 2) {
+          bytes.push(`(0x${hex.slice(i, i + 2)}).to_byte()`);
+        }
+        return `@client.NativeBytes::from_array([${bytes.join(", ")}])`;
+      }
+      case "timestamp": {
+        const isoString = unquoteAndUnescape(tokenText);
+        const ms = new Date(isoString).getTime();
+        if (Number.isNaN(ms)) {
+          throw new Error(`Cannot parse timestamp: ${tokenText}`);
+        }
+        return `@client.Timestamp::from_unix_millis(${ms}L)`;
+      }
+      default:
+        throw new Error(`Unknown primitive type: ${primitive}`);
+    }
+  }
+
+  private structValueToMoonbitExpr(
+    value: Value,
+    record: RecordLocation,
+  ): string {
+    if (value.kind !== "object") {
+      throw new Error("Expected object for struct");
+    }
+    const structType = this.typeSpeller.getMoonbitRecordType(record);
+    const fields = record.record.fields;
+    if (fields.length === 0) {
+      return `${structType}::new()`;
+    }
+    const args: string[] = [];
+    for (const field of fields) {
+      if (!field.type) continue;
+      const fieldName = toStructFieldName(field.name.text);
+      const entry = value.entries[field.name.text];
+      if (field.isRecursive === "hard") {
+        if (entry) {
+          const innerExpr = this.valueToMoonbitExpr(entry.value, field.type);
+          args.push(`${fieldName}=@client.Recursive::Some(${innerExpr})`);
+        } else {
+          args.push(`${fieldName}=@client.Recursive::Default`);
+        }
+      } else {
+        if (entry) {
+          args.push(
+            `${fieldName}=${this.valueToMoonbitExpr(entry.value, field.type)}`,
+          );
+        } else {
+          args.push(
+            `${fieldName}=${this.typeSpeller.getMoonbitFieldDefault(field)}`,
+          );
+        }
+      }
+    }
+    return `${structType}::new(\n${args.join(",\n")}\n)`;
+  }
+
+  private enumValueToMoonbitExpr(value: Value, record: RecordLocation): string {
+    const enumType = this.typeSpeller.getMoonbitRecordType(record);
+    if (value.kind === "literal") {
+      const valueType = value.type;
+      if (!valueType || valueType.kind !== "enum") {
+        return `${enumType}::unknown()`;
+      }
+      const methodName = getEnumFactoryMethodName(valueType.variant);
+      return `${enumType}::${methodName}()`;
+    } else if (value.kind === "object") {
+      const kindEntry = value.entries["kind"];
+      if (!kindEntry || kindEntry.value.kind !== "literal") {
+        throw new Error("Expected 'kind' entry in enum object value");
+      }
+      const variantName = unquoteAndUnescape(kindEntry.value.token.text);
+      const payloadEntry = value.entries["value"];
+      if (!payloadEntry) {
+        throw new Error("Expected 'value' entry in enum wrapper variant");
+      }
+      const variantDecl = record.record.nameToDeclaration[variantName];
+      if (!variantDecl || variantDecl.kind !== "field" || !variantDecl.type) {
+        throw new Error(`Wrapper variant field not found: ${variantName}`);
+      }
+      const methodName = getEnumFactoryMethodName(variantDecl);
+      const payloadExpr = this.valueToMoonbitExpr(
+        payloadEntry.value,
+        variantDecl.type,
+      );
+      return `${enumType}::${methodName}(${payloadExpr})`;
+    } else {
+      throw new Error(`Unexpected value kind for enum: ${value.kind}`);
+    }
   }
 
   private writeStruct(record: RecordLocation, out: string[]): void {

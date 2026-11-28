@@ -102,14 +102,24 @@ pub fn[T] Serializer::from_bytes(
         Ok((value, _tail)) => Ok(value)
         Err(e) => Err(e)
       }
-    _ => Err("invalid binary payload")
+    _ => {
+      let raw : Array[Byte] = []
+      for b in bytes {
+        raw.push(b.to_byte())
+      }
+      let code = @utf8.decode(Bytes::from_array(raw)[:]) catch {
+        _ => return Err("invalid binary payload")
+      }
+      self.from_json_code(code, unrecognized_values~)
+    }
   }
 }
 
 ///|
 /// Returns the type descriptor describing the schema of `T`.
 pub fn[T] Serializer::type_descriptor(self : Serializer[T]) -> TypeDescriptor {
-  (self.adapter.type_descriptor)()
+  let visited = @hashmap.HashMap([], capacity=16)
+  (self.adapter.type_descriptor)(visited)
 }
 
 ///|
@@ -129,7 +139,7 @@ struct TypeAdapter[T] {
   from_json : (Json, UnrecognizedValues) -> Result[T, String]
   encode : (T, OutputStream) -> OutputStream
   decode : (InputStream, UnrecognizedValues) -> Result[(T, InputStream), String]
-  type_descriptor : () -> TypeDescriptor
+  type_descriptor : (@hashmap.HashMap[String, Bool]) -> TypeDescriptor
 }
 
 ///|
