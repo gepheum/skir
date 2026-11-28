@@ -19,7 +19,7 @@ include(FetchContent)
 FetchContent_Declare(
   skir-client
   GIT_REPOSITORY https://github.com/gepheum/skir-cc-gen.git
-  GIT_TAG        v1.0.16
+  GIT_TAG        v1.0.17
   SOURCE_SUBDIR  client
 )
 
