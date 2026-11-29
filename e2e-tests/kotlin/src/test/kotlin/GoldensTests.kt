@@ -968,4 +968,17 @@ class GoldensTests {
             EnumB.typeDescriptor.variants.map { it.number },
         )
     }
+
+    @org.junit.jupiter.api.Test
+    fun testLoneSurrogatesSanitizedToReplacementCharInBinary() {
+        val strSer = build.skir.Serializers.string
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "736b6972f30561efbfbd62",
+            strSer.toBytes("a\uD800b").hex(),
+        )
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "a\uFFFDb",
+            strSer.fromBytes(strSer.toBytes("a\uD800b")),
+        )
+    }
 }

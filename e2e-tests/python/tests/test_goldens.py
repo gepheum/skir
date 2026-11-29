@@ -64,6 +64,11 @@ class GoldensTestCase(unittest.TestCase):
             EnumA.A,
         )
 
+    def test_lone_surrogates_sanitized_to_replacement_char_in_binary(self):
+        str_ser = skir.primitive_serializer("string")
+        self.assertEqual(str_ser.to_bytes("a\ud800b"), b"skir\xf3\x05a\xef\xbf\xbdb")
+        self.assertEqual(str_ser.from_bytes(str_ser.to_bytes("a\ud800b")), "a\ufffdb")
+
 
 def verify_assertion(assertion: Assertion):
     if assertion.union.kind == "bytes_equal":

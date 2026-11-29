@@ -552,6 +552,38 @@ private object StringSerializer : build.skir.PrimitiveSerializer<String>() {
         return value.isEmpty()
     }
 
+    private fun sanitizeForUtf8(input: String): String {
+        var out: StringBuilder? = null
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch.isHighSurrogate()) {
+                if (i + 1 < input.length && input[i + 1].isLowSurrogate()) {
+                    out?.append(ch)?.append(input[i + 1])
+                    i += 2
+                    continue
+                }
+                if (out == null) {
+                    out = StringBuilder(input.length).append(input, 0, i)
+                }
+                out.append('\uFFFD')
+                i++
+                continue
+            }
+            if (ch.isLowSurrogate()) {
+                if (out == null) {
+                    out = StringBuilder(input.length).append(input, 0, i)
+                }
+                out.append('\uFFFD')
+                i++
+                continue
+            }
+            out?.append(ch)
+            i++
+        }
+        return out?.toString() ?: input
+    }
+
     override fun encode(
         input: String,
         buffer: Buffer,
@@ -560,7 +592,7 @@ private object StringSerializer : build.skir.PrimitiveSerializer<String>() {
             buffer.writeByte(242)
         } else {
             buffer.writeByte(243)
-            val bytes = input.toByteArray(Charsets.UTF_8)
+            val bytes = sanitizeForUtf8(input).toByteArray(Charsets.UTF_8)
             val length = bytes.size
             encodeLengthPrefix(length, buffer)
             buffer.write(bytes)

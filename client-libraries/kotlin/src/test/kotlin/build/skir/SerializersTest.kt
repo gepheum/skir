@@ -234,12 +234,16 @@ class SerializersTest {
         val invalidBytes = "736b6972f302ff7a".decodeHex()
         assertThat(build.skir.Serializers.string.fromBytes(invalidBytes.toByteArray())).isEqualTo("�z")
 
-        // Lone surrogates are sanitized during UTF-8 encoding.
+        // Lone surrogates are sanitized to U+FFFD during UTF-8 and JSON encoding.
+        // Lone surrogates are sanitized to U+FFFD during UTF-8 encoding.
         val restored =
             build.skir.Serializers.string.fromBytes(
                 build.skir.Serializers.string.toBytes("\uD800z").toByteArray(),
             )
-        assertThat(restored).isEqualTo("?z")
+        assertThat(restored).isEqualTo("\uFFFDz")
+        assertThat(build.skir.Serializers.string.toJsonCode("\uD800z")).isEqualTo("\"\uFFFDz\"")
+        assertThat(build.skir.Serializers.string.toJsonCode("\uDC00z", JsonFlavor.READABLE)).isEqualTo("\"\uFFFDz\"")
+        assertThat(build.skir.Serializers.string.toJsonCode("🚀")).isEqualTo("\"🚀\"")
     }
 
     @Test

@@ -391,6 +391,14 @@ def _timestamp_from_json(json: Any) -> Timestamp:
 TIMESTAMP_ADAPTER: Final[TypeAdapter[Timestamp]] = _TimestampAdapter()
 
 
+def _sanitize_str_for_utf8(s: str) -> str:
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in s)
+
+
 class _StringAdapter(AbstractPrimitiveAdapter[str]):
     def default_expr(self) -> ExprLike:
         return '""'
@@ -418,7 +426,7 @@ class _StringAdapter(AbstractPrimitiveAdapter[str]):
             buffer.append(242)
         else:
             buffer.append(243)
-            bytes_data = value.encode("utf-8", errors="replace")
+            bytes_data = _sanitize_str_for_utf8(value).encode("utf-8")
             length = len(bytes_data)
             encode_length_prefix(length, buffer)
             buffer.extend(bytes_data)
