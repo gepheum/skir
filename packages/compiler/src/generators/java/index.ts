@@ -82,13 +82,13 @@ class JavaCodeGenerator implements CodeGenerator<Config> {
 type JavaSourceFileTarget =
   | Record
   | {
-    kind: "methods";
-    methods: readonly Method[];
-  }
+      kind: "methods";
+      methods: readonly Method[];
+    }
   | {
-    kind: "constants";
-    constants: readonly Constant[];
-  };
+      kind: "constants";
+      constants: readonly Constant[];
+    };
 
 // Generates the code for one Java file.
 class JavaSourceFileGenerator {
