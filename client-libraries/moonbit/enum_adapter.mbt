@@ -102,11 +102,24 @@ pub fn[T, V] Internal_EnumAdapter::add_wrapper_variant(
   let serializer = serializer.adapter
   self.number_to_entry.set(number, EnumAnyEntry::Wrapper(kind_ordinal))
   self.name_to_kind_ordinal.set(name, kind_ordinal)
+  let upper = name.to_upper()
+  if upper != name {
+    self.name_to_kind_ordinal.set(upper, kind_ordinal)
+  }
+  let lower = name.to_lower()
+  if lower != name {
+    self.name_to_kind_ordinal.set(lower, kind_ordinal)
+  }
 
   let entry : EnumVariantEntry[T] = {
     constant: fn() { None },
     wrapper_default: fn() {
-      match (serializer.from_json)(parse_json("0"), UnrecognizedValues::Drop) {
+      let default_json = match
+        (serializer.type_descriptor)(@hashmap.HashMap([], capacity=0)).root_type {
+        TypeSignature::Optional(_) => Json::null()
+        _ => Json::number(0.0)
+      }
+      match (serializer.from_json)(default_json, UnrecognizedValues::Drop) {
         Ok(v) => wrap(v)
         Err(_) => self.default_value
       }
@@ -468,7 +481,7 @@ pub fn[T] Internal_EnumAdapter::serializer(
                       match value_json_opt {
                         Some(value_json) =>
                           (e.wrap_from_json)(value_json, policy)
-                        None => (e.wrap_from_json)(parse_json("null"), policy)
+                        None => Ok((e.wrapper_default)())
                       }
                   }
                 None => Ok(self.default_value)

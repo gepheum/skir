@@ -643,3 +643,48 @@ func TestGoldens(t *testing.T) {
 		})
 	}
 }
+
+func TestCorruptedBinaryAndTrailingBytesRejected(t *testing.T) {
+	if _, err := skir_client.Int32Serializer().FromBytes([]byte("skir\xf5")); err == nil {
+		t.Errorf("expected error for invalid number wire tag 245, got nil")
+	}
+	if _, err := skir_client.Int32Serializer().FromBytes([]byte("skir\x01\x99")); err == nil {
+		t.Errorf("expected error for trailing bytes in binary input, got nil")
+	}
+}
+
+func TestEnumReadableJsonEvolutionAndZeroNumber(t *testing.T) {
+	ser := goldens.EnumB_serializer()
+	for _, input := range []string{`"b"`, `"B"`, `{"kind": "b"}`} {
+		v, err := ser.FromJson(input)
+		if err != nil {
+			t.Fatalf("FromJson(%s) failed: %v", input, err)
+		}
+		if !v.IsBWrapper() || v.UnwrapB() != "" {
+			t.Errorf("FromJson(%s) = %v, want wrapper b(\"\")", input, v)
+		}
+	}
+	zeroVal, err := ser.FromJson("0", skir_client.KeepUnrecognizedValues{})
+	if err != nil {
+		t.Fatalf("FromJson(0) failed: %v", err)
+	}
+	if !zeroVal.IsUnknown() {
+		t.Errorf("expected Unknown for 0, got %v", zeroVal)
+	}
+}
+
+func TestSearchByKeyReturnsFirstMatchOnDuplicateKeys(t *testing.T) {
+	item1 := goldens.KeyedArrays_Item_builder().
+		SetSubItem(goldens.KeyedArrays_SubItem_builder().SetWeekday(goldens.KeyedArrays_Weekday_mondayConst()).Build()).
+		Build()
+	item2 := goldens.KeyedArrays_Item_builder().
+		SetSubItem(goldens.KeyedArrays_SubItem_builder().SetWeekday(goldens.KeyedArrays_Weekday_mondayConst()).Build()).
+		Build()
+	ka := goldens.KeyedArrays_builder().
+		SetItems([]goldens.KeyedArrays_Item{item1, item2}).
+		Build()
+	found := ka.Items_SearchBySubItemWeekdayKind(goldens.KeyedArrays_Weekday_kind_mondayConst)
+	if !found.IsPresent() || found.Get() != item1 {
+		t.Errorf("expected first matching item, got %v", found)
+	}
+}

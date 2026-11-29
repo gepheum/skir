@@ -306,6 +306,29 @@ class CsharpSourceFileGenerator {
       ` public override string ToString() => Serializer.ToJson(this, readable: true);`,
     );
     this.lines.push("");
+    const eqExpr =
+      fieldDefaults.length > 0
+        ? fieldDefaults
+            .map(
+              (f) =>
+                `global::SkirClient.Internal.StructEquality.Equals(this.${f.propertyName}, other.${f.propertyName})`,
+            )
+            .join(" &&\n   ")
+        : "true";
+    this.lines.push(` public bool Equals(${name} other) =>`);
+    this.lines.push(`   ${eqExpr};`);
+    this.lines.push("");
+    this.lines.push(" public override int GetHashCode()");
+    this.lines.push(" {");
+    this.lines.push("   var hc = new global::System.HashCode();");
+    for (const f of fieldDefaults) {
+      this.lines.push(
+        `   hc.Add(global::SkirClient.Internal.StructEquality.GetHashCode(this.${f.propertyName}));`,
+      );
+    }
+    this.lines.push("   return hc.ToHashCode();");
+    this.lines.push(" }");
+    this.lines.push("");
     const defaultInit =
       fieldDefaults.length > 0
         ? `new() { ${fieldDefaults.map((f) => `${f.propertyName} = ${f.defaultExpr}`).join(", ")} }`

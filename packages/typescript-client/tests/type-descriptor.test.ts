@@ -485,4 +485,34 @@ describe("record serializers", () => {
       }
     });
   }
+
+  it("preserves nested record qualifiedName when parent record is not in records", () => {
+    const descriptor = skir.parseTypeDescriptorFromJson({
+      type: { kind: "record", value: "enums.skir:Status.Error" },
+      records: [{ kind: "struct", id: "enums.skir:Status.Error", fields: [] }],
+    });
+    assert.equal(descriptor.asJson().records[0]?.id, "enums.skir:Status.Error");
+  });
+
+  it("encodes 3-byte UTF-8 character across 128-byte OutputStream buffer boundary without hanging", () => {
+    const strSer = skir.primitiveSerializer("string");
+    // 4-byte "skir" + 4-byte length prefix (243, 232, len, 0) + 118 ASCII bytes = 126 bytes (2 bytes left in 128-byte buffer)
+    const str = "a".repeat(118) + "\u20AC";
+    const bytes = strSer.toBytes(str);
+    assert.equal(strSer.fromBytes(bytes.toBuffer()), str);
+  });
+
+  it("drops unrecognized enum values when serializing to readable JSON", () => {
+    assert.equal(
+      emptyEnum.toJson(emptyEnum.fromJson("future_name", keep), "readable"),
+      "unknown",
+    );
+    assert.equal(
+      emptyEnum.toJson(
+        emptyEnum.fromJson({ kind: "future", value: [1] }, keep),
+        "readable",
+      ),
+      "unknown",
+    );
+  });
 });

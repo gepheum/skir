@@ -197,7 +197,11 @@ pub fn wrapper_variant(
     },
     wrap_default: fn() {
       let ta = serializer_fn().internal_adapter
-      case ta.decode(<<0>>, type_adapter.Drop) {
+      let default_bits = case ta.type_descriptor(set.new()).type_sig {
+        type_descriptor.Optional(_) -> <<255>>
+        _ -> <<0>>
+      }
+      case ta.decode(default_bits, type_adapter.Drop) {
         Ok(#(v, _)) -> option.Some(wrap(v))
         Error(_) -> option.None
       }
@@ -507,11 +511,7 @@ fn enum_decode_json(
                   case v.constant {
                     option.Some(c) -> Ok(c)
                     option.None ->
-                      Error(
-                        "variant '"
-                        <> s
-                        <> "' is a wrapper variant; expected a constant",
-                      )
+                      Ok(option.unwrap(v.wrap_default(), unknown_default))
                   }
               }
             Error(_) ->
@@ -778,9 +778,7 @@ fn enum_decode_binary(
                 rest,
                 keep,
               )
-            _ ->
-              // Unknown wire byte (242..247, 249, 250, 255): return Unknown.
-              Ok(#(unknown_default, rest))
+            _ -> Error("invalid enum wire tag: " <> int.to_string(wire))
           }
       }
     _ -> Error("unexpected end of input decoding enum")

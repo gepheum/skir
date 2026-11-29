@@ -619,4 +619,34 @@ public sealed class GoldensTests
     {
         public GoldenAssertionException(string message) : base(message) { }
     }
+
+    [Fact]
+    public void DefaultTimestampAndStructEquality_WorksCorrectly()
+    {
+        Assert.Equal("[]", Skirout_User.User.Serializer.ToJson(Skirout_User.User.Default));
+        Assert.Equal("{}", Skirout_User.User.Serializer.ToJson(Skirout_User.User.Default, readable: true));
+
+        var p1 = Point.Serializer.FromJson("[0,10,0,0,20,0,0,999]", keepUnrecognizedValues: true);
+        var p2 = Point.Serializer.FromJson("[0,10,0,0,20]", keepUnrecognizedValues: false);
+        Assert.Equal(p1, p2);
+        Assert.Equal(p1.GetHashCode(), p2.GetHashCode());
+    }
+
+    [Fact]
+    public void UnrecognizedEnumInStructFieldAndNestedDefaultStruct_PreservedOnRoundTrip()
+    {
+        var sub = KeyedArrays_SubItem.Serializer.FromJson("[99]", keepUnrecognizedValues: true);
+        Assert.Equal("[99]", KeyedArrays_SubItem.Serializer.ToJson(sub));
+
+        var pt = Point.Serializer.FromJson("[0,0,0,0,0,0,[0,0,0,0,2]]", keepUnrecognizedValues: true);
+        Assert.Equal("[0,0,0,0,0,0,[0,0,0,0,2]]", Point.Serializer.ToJson(pt));
+    }
+
+    [Fact]
+    public void TrailingBytesAndDefaultImmutableArray_HandledCorrectly()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            Serializers.Int32.FromBytes(new byte[] { (byte)'s', (byte)'k', (byte)'i', (byte)'r', 1, 2 }));
+        Assert.Equal("[]", Serializers.Array(Serializers.Int32).ToJson(default));
+    }
 }

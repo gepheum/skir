@@ -88,7 +88,10 @@ public sealed class Serializer<T>
             bytes[2] == 'i' && bytes[3] == 'r')
         {
             int offset = 4;
-            return _adapter.Decode(bytes, ref offset, keepUnrecognizedValues);
+            T result = _adapter.Decode(bytes, ref offset, keepUnrecognizedValues);
+            if (offset != bytes.Length)
+                throw new InvalidOperationException("Unexpected trailing bytes in binary input");
+            return result;
         }
         // No magic prefix - treat payload as UTF-8 JSON.
         return FromJson(

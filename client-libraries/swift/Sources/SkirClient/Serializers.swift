@@ -145,7 +145,7 @@ private func clampRoundedInt64(_ value: Double) -> Int64 {
   return Int64(rounded)
 }
 
-private func clampTruncatingInt32(_ value: Double) -> Int32 {
+internal func clampTruncatingInt32(_ value: Double) -> Int32 {
   if value.isNaN {
     return 0
   }
@@ -475,7 +475,14 @@ struct BoolAdapter: TypeAdapter {
   }
 
   func decode(_ input: inout [UInt8], keepUnrecognizedValues _: Bool) throws -> Bool {
-    try decodeNumber(&input) != 0
+    let wire = try readU8(&input)
+    if wire == 240 {
+      return try readFloat32(&input) != 0
+    }
+    if wire == 241 {
+      return try readFloat64(&input) != 0
+    }
+    return try decodeNumberBody(wire, input: &input) != 0
   }
 
   func typeDescriptor() -> Reflection.TypeDescriptor {
@@ -641,8 +648,14 @@ struct Float32Adapter: TypeAdapter {
 
   func decode(_ input: inout [UInt8], keepUnrecognizedValues _: Bool) throws -> Float {
     let wire = try readU8(&input)
+    if wire == 234 {
+      return Float(try readU64(&input))
+    }
     if wire == 240 {
       return try readFloat32(&input)
+    }
+    if wire == 241 {
+      return Float(try readFloat64(&input))
     }
     return Float(try decodeNumberBody(wire, input: &input))
   }
@@ -686,6 +699,12 @@ struct Float64Adapter: TypeAdapter {
 
   func decode(_ input: inout [UInt8], keepUnrecognizedValues _: Bool) throws -> Double {
     let wire = try readU8(&input)
+    if wire == 234 {
+      return Double(try readU64(&input))
+    }
+    if wire == 240 {
+      return Double(try readFloat32(&input))
+    }
     if wire == 241 {
       return try readFloat64(&input)
     }

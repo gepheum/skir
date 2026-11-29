@@ -153,7 +153,7 @@ export class OutputStream implements BinaryForm {
       result += encodeResult.written;
       string = string.substring(encodeResult.read);
       if (string) {
-        dataView = this.reserve(string.length * 2);
+        dataView = this.reserve(Math.max(string.length * 2, 3));
       }
     }
     return result;

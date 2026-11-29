@@ -127,6 +127,9 @@ fun decodeUnused(buffer: BufferedSource): Long {
         11, 13 -> { // string, bytes
             val (length, lengthByteCount) = decodeNumberAndCountBytes(buffer)
             val lengthLong = length.toLong()
+            if (lengthLong < 0L) {
+                throw IllegalArgumentException("Negative length in decodeUnused: $lengthLong")
+            }
             buffer.skip(lengthLong)
             return 1 + lengthByteCount + lengthLong
         }
@@ -142,15 +145,20 @@ fun decodeUnused(buffer: BufferedSource): Long {
         18 -> { // array length==N
             val (length, lengthByteCount) = decodeNumberAndCountBytes(buffer)
             val lengthLong = length.toLong()
+            if (lengthLong < 0L) {
+                throw IllegalArgumentException("Negative array length in decodeUnused: $lengthLong")
+            }
             var result = 1L + lengthByteCount
             for (i in 0L until lengthLong) {
                 result += decodeUnused(buffer)
             }
             return result
         }
-        else -> {
-            // 10, 12
+        10, 12, 14, 23 -> {
             return 1
+        }
+        else -> {
+            throw IllegalArgumentException("Invalid wire tag in decodeUnused: $wire")
         }
     }
 }

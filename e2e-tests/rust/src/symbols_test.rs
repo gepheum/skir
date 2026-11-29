@@ -107,4 +107,91 @@ mod tests {
         let from_bytes = ser.from_bytes(&bytes, UnrecognizedValues::Drop).unwrap();
         assert_eq!(from_bytes, container);
     }
+
+    #[test]
+    fn unrecognized_nested_arrays_in_dense_json_are_not_flattened() {
+        let ser = crate::skirout::base::structs::Point::serializer();
+        let parsed = ser
+            .from_json("[10,20,[20,30],[]]", UnrecognizedValues::Keep)
+            .unwrap();
+        assert_eq!(
+            ser.to_json(&parsed, JsonFlavor::Dense),
+            "[10,20,[20,30],[]]"
+        );
+    }
+
+    #[test]
+    fn cross_width_float_and_bool_binary_decode() {
+        let f32_ser = crate::skir_client::Serializer::float32();
+        let f64_ser = crate::skir_client::Serializer::float64();
+        let bool_ser = crate::skir_client::Serializer::bool();
+
+        let f64_bytes = f64_ser.to_bytes(&2.5_f64);
+        assert_eq!(
+            f32_ser
+                .from_bytes(&f64_bytes, UnrecognizedValues::Drop)
+                .unwrap(),
+            2.5_f32
+        );
+
+        let f32_bytes = f32_ser.to_bytes(&2.5_f32);
+        assert_eq!(
+            f64_ser
+                .from_bytes(&f32_bytes, UnrecognizedValues::Drop)
+                .unwrap(),
+            2.5_f64
+        );
+
+        let half_f32_bytes = f32_ser.to_bytes(&0.5_f32);
+        assert!(
+            bool_ser
+                .from_bytes(&half_f32_bytes, UnrecognizedValues::Drop)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn negative_year_timestamp_iso8601_has_four_digit_year() {
+        use std::time::{Duration, SystemTime};
+        let ts_ser = crate::skir_client::Serializer::timestamp();
+        // Year -0001 (before 0000-01-01T00:00:00Z = -62167219200000 ms)
+        let neg_year_time = SystemTime::UNIX_EPOCH - Duration::from_millis(62_167_305_600_000);
+        let readable = ts_ser.to_json(&neg_year_time, JsonFlavor::Readable);
+        assert!(
+            readable.contains("\"-0001-"),
+            "expected 4-digit negative year in {readable}"
+        );
+    }
+
+    #[test]
+    fn enum_readable_json_schema_evolution_and_zero_number() {
+        let ser = JsonValue::serializer();
+        assert_eq!(
+            ser.from_json("\"boolean\"", UnrecognizedValues::Drop)
+                .unwrap(),
+            JsonValue::Boolean(false)
+        );
+        assert_eq!(
+            ser.from_json("\"BOOLEAN\"", UnrecognizedValues::Drop)
+                .unwrap(),
+            JsonValue::Boolean(false)
+        );
+        assert_eq!(
+            ser.from_json("{\"kind\": \"boolean\"}", UnrecognizedValues::Drop)
+                .unwrap(),
+            JsonValue::Boolean(false)
+        );
+        assert_eq!(
+            ser.from_json(
+                "{\"kind\": \"null\", \"value\": 123}",
+                UnrecognizedValues::Drop
+            )
+            .unwrap(),
+            JsonValue::Null
+        );
+        assert_eq!(
+            ser.from_json("0", UnrecognizedValues::Keep).unwrap(),
+            JsonValue::Unknown(None)
+        );
+    }
 }

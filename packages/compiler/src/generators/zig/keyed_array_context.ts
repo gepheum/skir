@@ -27,7 +27,14 @@ export interface KeySpec {
 export class KeyedArrayContext {
   constructor(skirModules: readonly Module[]) {
     const processType = (type: ResolvedType | undefined): void => {
-      if (type?.kind !== "array" || !type.key) return;
+      if (!type) return;
+      if (type.kind === "optional") {
+        processType(type.other);
+        return;
+      }
+      if (type.kind !== "array") return;
+      processType(type.item);
+      if (!type.key) return;
       if (!keyTypeIsSupported(type.key.keyType)) return;
       if (type.item.kind !== "record") {
         throw new TypeError("Expected keyed array item type to be a record");

@@ -19,6 +19,7 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
         void Encode(T value, List<byte> output);
         T WrapFromJson(JsonElement json, bool keep);
         T DecodeWrap(byte[] data, ref int offset, bool keep);
+        T WrapDefault();
     }
 
     private sealed class ConstantEntry(string name, int number, string doc, T instance) : IVariantEntry
@@ -45,6 +46,8 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
 
         public T DecodeWrap(byte[] data, ref int offset, bool keep) =>
             throw new InvalidOperationException($"Variant '{name}' is a constant, not a wrapper.");
+
+        public T WrapDefault() => instance;
     }
 
     private sealed class WrapperEntry<V>(
@@ -103,6 +106,13 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
 
         public T DecodeWrap(byte[] data, ref int offset, bool keep) =>
             wrap(adapter.Decode(data, ref offset, keep));
+
+        public T WrapDefault()
+        {
+            byte[] defaultBytes = adapter.TypeDescriptor is OptionalDescriptor ? [255] : [0];
+            int offset = 0;
+            return wrap(adapter.Decode(defaultBytes, ref offset, false));
+        }
     }
 
     // ---- entry lookup bookkeeping ------------------------------------------
@@ -207,7 +217,7 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
 
     public Serializer<T> ToSerializer() => new(this);
 
-    public bool IsDefault(T value) => _getKindOrdinal(value) == 0;
+    public bool IsDefault(T value) => _getKindOrdinal(value) == 0 && _getUnrecognized(value) == null;
 
     public void ToJson(T value, string? eolIndent, StringBuilder output) =>
         ToJsonImpl(value, eolIndent, output);
@@ -249,11 +259,9 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
         sb.Append('0');
     }
 
-    private T UnknownFromJson(int number) =>
-        _wrapUnrecognized(UnrecognizedVariant<T>.FromJson(number, Array.Empty<byte>()));
+    private T UnknownFromJson(int number) => _default;
 
-    private T UnknownFromBytes(int number) =>
-        _wrapUnrecognized(UnrecognizedVariant<T>.FromBytes(number, Array.Empty<byte>()));
+    private T UnknownFromBytes(int number) => _default;
 
     private T FromJsonImpl(JsonElement json, bool keep)
     {
@@ -272,14 +280,12 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                 {
                     string s = json.GetString()!;
                     if (!_nameToKindOrdinal.TryGetValue(s, out int ko))
-                        return UnknownFromJson(0);
-                    if (ko == 0) return UnknownFromJson(0);
+                        return _default;
+                    if (ko == 0) return _default;
                     if (ko < _kindOrdinalToEntry.Count && _kindOrdinalToEntry[ko] is IVariantEntry entry)
                     {
                         if (entry.Constant is T c) return c;
-                        // Constant-context for a wrapper: return default payload wrapped
-                        var defaultJson = JsonDocument.Parse("0").RootElement;
-                        try { return entry.WrapFromJson(defaultJson, false); } catch { return _default; }
+                        return entry.WrapDefault();
                     }
                     return _default;
                 }
@@ -295,15 +301,14 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                         ? kp.GetString()! : "";
                     var valJson = json.TryGetProperty("value", out var vp) ? vp : default;
                     if (!_nameToKindOrdinal.TryGetValue(kindName, out int ko))
-                        return UnknownFromJson(0);
-                    if (ko == 0) return UnknownFromJson(0);
+                        return _default;
+                    if (ko == 0) return _default;
                     if (ko < _kindOrdinalToEntry.Count && _kindOrdinalToEntry[ko] is IVariantEntry entry)
                     {
                         if (entry.Constant is T c) return c;
                         if (valJson.ValueKind != JsonValueKind.Undefined)
                             return entry.WrapFromJson(valJson, keep);
-                        var defaultJson = JsonDocument.Parse("0").RootElement;
-                        try { return entry.WrapFromJson(defaultJson, false); } catch { return _default; }
+                        return entry.WrapDefault();
                     }
                     return _default;
                 }
@@ -314,6 +319,7 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
 
     private T ResolveConstantLookup(int number, bool keep, JsonElement rawJson)
     {
+        if (number == 0) return _default;
         if (!_numberToEntry.TryGetValue(number, out var ae))
         {
             if (keep)
@@ -321,22 +327,21 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                 byte[] bytes = Encoding.UTF8.GetBytes(rawJson.GetRawText());
                 return _wrapUnrecognized(UnrecognizedVariant<T>.FromJson(number, bytes));
             }
-            return UnknownFromJson(number);
+            return _default;
         }
         if (ae.Kind == EntryKind.Removed) return _default;
         var ko = ae.KindOrdinal;
         if (ko < _kindOrdinalToEntry.Count && _kindOrdinalToEntry[ko] is IVariantEntry entry)
         {
             if (entry.Constant is T c) return c;
-            // Wrapper encountered in constant context: return its default payload
-            var defaultJson = JsonDocument.Parse("0").RootElement;
-            try { return entry.WrapFromJson(defaultJson, false); } catch { return _default; }
+            return entry.WrapDefault();
         }
         return _default;
     }
 
     private T ResolveWrapperFromJson(int number, JsonElement payloadJson, bool keep, JsonElement rawJson)
     {
+        if (number == 0) return _default;
         if (!_numberToEntry.TryGetValue(number, out var ae))
         {
             if (keep)
@@ -344,7 +349,7 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                 byte[] bytes = Encoding.UTF8.GetBytes(rawJson.GetRawText());
                 return _wrapUnrecognized(UnrecognizedVariant<T>.FromJson(number, bytes));
             }
-            return UnknownFromJson(number);
+            return _default;
         }
         if (ae.Kind == EntryKind.Removed) return _default;
         var ko = ae.KindOrdinal;
@@ -443,6 +448,7 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
 
     private T ResolveConstantFromBytes(int number, bool keep)
     {
+        if (number == 0) return _default;
         if (!_numberToEntry.TryGetValue(number, out var ae))
         {
             if (keep)
@@ -451,16 +457,14 @@ public sealed class EnumAdapter<T> : ITypeAdapter<T> where T : class
                 Serializers.EncodeUint32_((uint)number, buf);
                 return _wrapUnrecognized(UnrecognizedVariant<T>.FromBytes(number, [.. buf]));
             }
-            return UnknownFromBytes(number);
+            return _default;
         }
         if (ae.Kind == EntryKind.Removed) return _default;
         var ko = ae.KindOrdinal;
         if (ko < _kindOrdinalToEntry.Count && _kindOrdinalToEntry[ko] is IVariantEntry entry)
         {
             if (entry.Constant is T c) return c;
-            // Wrapper in constant context (no payload bytes available): produce wrapper with default payload.
-            var zeroJson = JsonDocument.Parse("0").RootElement;
-            try { return entry.WrapFromJson(zeroJson, false); } catch { return _default; }
+            return entry.WrapDefault();
         }
         return _default;
     }

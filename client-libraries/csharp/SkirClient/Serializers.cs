@@ -887,19 +887,22 @@ file sealed class ArrayAdapter_<T>(Serializer<T> inner, string keyExtractor = ""
 {
     private readonly ITypeAdapter<T> _inner = inner.Adapter;
 
-    public bool IsDefault(ImmutableArray<T> v) => v.Length == 0;
+    public bool IsDefault(ImmutableArray<T> v) => v.IsDefaultOrEmpty;
 
     public void ToJson(ImmutableArray<T> v, string? eolIndent, StringBuilder sb)
     {
         sb.Append('[');
-        for (int i = 0; i < v.Length; i++)
+        if (!v.IsDefaultOrEmpty)
         {
-            if (i > 0) sb.Append(',');
-            string? childIndent = eolIndent != null ? eolIndent + "  " : null;
-            if (childIndent != null) sb.Append(childIndent);
-            _inner.ToJson(v[i], childIndent, sb);
+            for (int i = 0; i < v.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                string? childIndent = eolIndent != null ? eolIndent + "  " : null;
+                if (childIndent != null) sb.Append(childIndent);
+                _inner.ToJson(v[i], childIndent, sb);
+            }
+            if (eolIndent != null) sb.Append(eolIndent);
         }
-        if (eolIndent != null && v.Length > 0) sb.Append(eolIndent);
         sb.Append(']');
     }
 
@@ -913,8 +916,8 @@ file sealed class ArrayAdapter_<T>(Serializer<T> inner, string keyExtractor = ""
 
     public void Encode(ImmutableArray<T> v, List<byte> output)
     {
+        if (v.IsDefaultOrEmpty) { output.Add(246); return; }
         int n = v.Length;
-        if (n == 0) { output.Add(246); return; }
         if (n <= 3) output.Add((byte)(246 + n));
         else { output.Add(250); BinaryUtils.EncodeUint32((uint)n, output); }
         foreach (var item in v) _inner.Encode(item, output);

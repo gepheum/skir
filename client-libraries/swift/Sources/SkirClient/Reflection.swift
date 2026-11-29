@@ -691,15 +691,15 @@ public enum Reflection {
       ((value["removed_numbers"] as? [Any]) ?? []).compactMap { raw in
         switch raw {
         case let int as Int:
-          return Int32(int)
+          return Int32(exactly: int)
         case let int32 as Int32:
           return int32
         case let int64 as Int64:
-          return Int32(int64)
+          return Int32(exactly: int64)
         case let double as Double:
-          return Int32(double)
+          return Int32(exactly: double)
         case let number as NSNumber:
-          return number.int32Value
+          return Int32(exactly: number.int64Value)
         default:
           return nil
         }
@@ -773,15 +773,15 @@ public enum Reflection {
     let raw = value[key]
     switch raw {
     case let int as Int:
-      return Int32(int)
+      return Int32(exactly: int) ?? 0
     case let int32 as Int32:
       return int32
     case let int64 as Int64:
-      return Int32(int64)
+      return Int32(exactly: int64) ?? 0
     case let double as Double:
-      return Int32(double)
+      return Int32(exactly: double) ?? 0
     case let number as NSNumber:
-      return number.int32Value
+      return Int32(exactly: number.int64Value) ?? 0
     default:
       return 0
     }

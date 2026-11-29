@@ -14,6 +14,7 @@ const std = @import("std");
 pub fn KeyedArray(comptime Spec: type) type {
     const T = Spec.Value;
     const K = Spec.Key;
+    const MapType = if (K == []const u8) std.StringHashMap(*T) else std.AutoHashMap(K, *T);
 
     return struct {
         const Self = @This();
@@ -26,7 +27,7 @@ pub fn KeyedArray(comptime Spec: type) type {
         values: []T,
         allocator: std.mem.Allocator,
 
-        key_index: ?std.AutoHashMap(K, *T) = null,
+        key_index: ?MapType = null,
         mutex: std.Thread.Mutex = .{},
 
         /// Creates a `KeyedArray` that wraps the given slice.
@@ -68,11 +69,14 @@ pub fn KeyedArray(comptime Spec: type) type {
         fn ensureIndexed(self: *Self) !void {
             if (self.key_index != null) return;
 
-            var map = std.AutoHashMap(K, *T).init(self.allocator);
+            var map = MapType.init(self.allocator);
             errdefer map.deinit();
 
             for (self.values) |*value| {
-                try map.put(Spec.getKey(value.*), value);
+                const gop = try map.getOrPut(Spec.getKey(value.*));
+                if (!gop.found_existing) {
+                    gop.value_ptr.* = value;
+                }
             }
 
             self.key_index = map;

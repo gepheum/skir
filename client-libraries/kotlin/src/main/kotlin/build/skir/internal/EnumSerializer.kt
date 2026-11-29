@@ -332,6 +332,7 @@ class EnumSerializer<Enum : Any> private constructor(
 
     fun finalizeEnum() {
         checkNotFinalized()
+        mutableVariants.sortBy { it.number }
         addVariantImpl(unknown)
         finalized = true
     }
@@ -415,18 +416,22 @@ class EnumSerializer<Enum : Any> private constructor(
                 }
             }
             is JsonObject -> {
-                val name = json["kind"]!!.jsonPrimitive.content
-                val value = json["value"]!!
+                val name = json["kind"]?.jsonPrimitive?.content ?: return unknown.constant
                 return when (val variant = nameToVariant[name]) {
-                    is UnknownVariant<Enum>, is ConstantVariant<Enum> -> throw IllegalArgumentException(
-                        "$name refers to a constant variant",
-                    )
-                    is WrapperVariant<Enum, *> ->
-                        WrapperVariant.wrapFromJson(
-                            variant,
-                            value,
-                            keepUnrecognizedValues = keepUnrecognizedValues,
-                        )
+                    is UnknownVariant<Enum> -> unknown.constant
+                    is ConstantVariant<Enum> -> variant.constant
+                    is WrapperVariant<Enum, *> -> {
+                        val value = json["value"]
+                        if (value != null) {
+                            WrapperVariant.wrapFromJson(
+                                variant,
+                                value,
+                                keepUnrecognizedValues = keepUnrecognizedValues,
+                            )
+                        } else {
+                            WrapperVariant.wrapDefault(variant)
+                        }
+                    }
                     null -> unknown.constant
                 }
             }
@@ -445,7 +450,7 @@ class EnumSerializer<Enum : Any> private constructor(
         buffer: BufferedSource,
         keepUnrecognizedValues: Boolean,
     ): Enum {
-        val wire = buffer.buffer.readByte().toInt() and 0xFF
+        val wire = buffer.readByte().toInt() and 0xFF
         if (wire < 242) {
             // A number: rewind
             val number = decodeNumberPastWire(buffer, wire).toInt()
@@ -465,7 +470,12 @@ class EnumSerializer<Enum : Any> private constructor(
                 }
             }
         } else {
-            val number = if (wire == 248) decodeNumber(buffer).toInt() else wire - 250
+            val number =
+                when (wire) {
+                    248 -> decodeNumber(buffer).toInt()
+                    in 251..254 -> wire - 250
+                    else -> throw IllegalArgumentException("Expected: enum; wire: $wire")
+                }
             return when (val variant = numberToVariant[number]) {
                 is RemovedNumber -> {
                     decodeUnused(buffer)

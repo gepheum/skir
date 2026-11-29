@@ -205,8 +205,8 @@ class _Hash64Serializer extends _PrimitiveSerializer<BigInt> {
       }
     }
     // Else
-    if (input < BigInt.zero) {
-      return "0";
+    if (input <= BigInt.zero) {
+      return 0;
     } else if (input <= maxHash64) {
       return input.toString();
     } else {
@@ -367,21 +367,24 @@ class _StringSerializer extends _PrimitiveSerializer<String> {
       return '';
     } else if (wire == 243) {
       final length = stream.decodeNumber().toInt();
+      if (length < 0) {
+        throw RangeError('Negative string length: $length');
+      }
       final bytes = stream.readBytes(length);
-      return utf8.decode(bytes);
+      return utf8.decode(bytes, allowMalformed: true);
     } else {
       throw ArgumentError('Unexpected wire type for string: $wire');
     }
   }
 
   @override
-  dynamic toJson(String input, bool readableFlavor) => input;
+  dynamic toJson(String input, bool readableFlavor) => _sanitizeForUtf8(input);
 
   @override
   String fromJson(dynamic json, bool keepUnrecognizedValues) {
-    if (json is String) return json;
+    if (json is String) return _sanitizeForUtf8(json);
     if (json is num && json == 0) return '';
-    return json.toString();
+    return _sanitizeForUtf8(json.toString());
   }
 
   @override

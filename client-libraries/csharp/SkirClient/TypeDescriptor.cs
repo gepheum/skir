@@ -425,7 +425,12 @@ public sealed class EnumDescriptor : TypeDescriptor
 /// </summary>
 internal static class TypeDescriptorJson
 {
-    private static readonly JsonSerializerOptions IndentedOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions IndentedOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        NewLine = "\n",
+    };
 
     // ── Serialization ─────────────────────────────────────────────────────────
 

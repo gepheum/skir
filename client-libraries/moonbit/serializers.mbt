@@ -12,7 +12,7 @@ pub fn bool_serializer() -> Serializer[Bool] {
       match json {
         Json::True => Ok(true)
         Json::False => Ok(false)
-        Json::Number(n, ..) => Ok(n.to_int() != 0)
+        Json::Number(n, ..) => Ok(n != 0.0)
         Json::String(s) => Ok(s != "0")
         _ => Ok(false)
       }
@@ -25,8 +25,8 @@ pub fn bool_serializer() -> Serializer[Bool] {
       }
     },
     decode: fn(input : InputStream, _policy : UnrecognizedValues) {
-      match input.read_int() {
-        Ok((b, tail)) => Ok((b != 0, tail))
+      match decode_number_as_double_with_tail(input) {
+        Ok((v, tail)) => Ok((v != 0.0, tail))
         Err(e) => Err(e)
       }
     },

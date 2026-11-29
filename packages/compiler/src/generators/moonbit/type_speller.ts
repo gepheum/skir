@@ -145,6 +145,12 @@ export class TypeSpeller {
       }
       case "array": {
         const itemSerializer = this.getMoonbitSerializerExpr(type.item);
+        if (type.key) {
+          const keyExtractor = type.key.path
+            .map((part) => part.name.text)
+            .join(".");
+          return `@client.keyed_vector_serializer(${itemSerializer}, ${JSON.stringify(keyExtractor)})`;
+        }
         return `@client.vector_serializer(${itemSerializer})`;
       }
       case "optional": {

@@ -82,7 +82,12 @@ const BoolAdapter = struct {
     }
 
     pub fn decode(_: Self, _: std.mem.Allocator, input: *[]const u8, _: bool) anyerror!bool {
-        return (try decodeNumber(input)) != 0;
+        const wire = try readU8(input);
+        return switch (wire) {
+            240 => @as(f32, @bitCast(try readU32Le(input))) != 0.0,
+            241 => @as(f64, @bitCast(try readU64Le(input))) != 0.0,
+            else => (try decodeNumberBody(wire, input)) != 0,
+        };
     }
 
     pub fn typeDescriptor(_: Self) *const TypeDescriptor {
@@ -542,11 +547,12 @@ const Float32Adapter = struct {
 
     pub fn decode(_: Self, _: std.mem.Allocator, input: *[]const u8, _: bool) anyerror!f32 {
         const wire = try readU8(input);
-        if (wire == 240) {
-            return @bitCast(try readU32Le(input));
-        } else {
-            return @floatFromInt(try decodeNumberBody(wire, input));
-        }
+        return switch (wire) {
+            234 => @floatFromInt(try readU64Le(input)),
+            240 => @bitCast(try readU32Le(input)),
+            241 => @floatCast(@as(f64, @bitCast(try readU64Le(input)))),
+            else => @floatFromInt(try decodeNumberBody(wire, input)),
+        };
     }
 
     pub fn typeDescriptor(_: Self) *const TypeDescriptor {
@@ -607,11 +613,12 @@ const Float64Adapter = struct {
 
     pub fn decode(_: Self, _: std.mem.Allocator, input: *[]const u8, _: bool) anyerror!f64 {
         const wire = try readU8(input);
-        if (wire == 241) {
-            return @bitCast(try readU64Le(input));
-        } else {
-            return @floatFromInt(try decodeNumberBody(wire, input));
-        }
+        return switch (wire) {
+            234 => @floatFromInt(try readU64Le(input)),
+            240 => @floatCast(@as(f32, @bitCast(try readU32Le(input)))),
+            241 => @bitCast(try readU64Le(input)),
+            else => @floatFromInt(try decodeNumberBody(wire, input)),
+        };
     }
 
     pub fn typeDescriptor(_: Self) *const TypeDescriptor {
@@ -755,7 +762,31 @@ const StringAdapter = struct {
         if (input.len < n) return error.UnexpectedEndOfInput;
         const raw = input.*[0..n];
         input.* = input.*[n..];
-        return allocator.dupe(u8, raw);
+        if (std.unicode.utf8ValidateSlice(raw)) {
+            return allocator.dupe(u8, raw);
+        }
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        var i: usize = 0;
+        while (i < raw.len) {
+            const seq_len = std.unicode.utf8ByteSequenceLength(raw[i]) catch {
+                try out.appendSlice(allocator, "\xef\xbf\xbd");
+                i += 1;
+                continue;
+            };
+            if (i + seq_len > raw.len) {
+                try out.appendSlice(allocator, "\xef\xbf\xbd");
+                break;
+            }
+            _ = std.unicode.utf8Decode(raw[i .. i + seq_len]) catch {
+                try out.appendSlice(allocator, "\xef\xbf\xbd");
+                i += 1;
+                continue;
+            };
+            try out.appendSlice(allocator, raw[i .. i + seq_len]);
+            i += seq_len;
+        }
+        return out.toOwnedSlice(allocator);
     }
 
     pub fn typeDescriptor(_: Self) *const TypeDescriptor {

@@ -70,7 +70,10 @@ class _IterableSerializer<E, Collection extends Iterable<E>>
       length = wire - 246;
     } else if (wire == 250) {
       length = stream.decodeNumber().toInt();
-      if (length <= 0) {
+      if (length < 0 || length > stream.bytes.length - stream.position) {
+        throw RangeError('Invalid list length: $length');
+      }
+      if (length == 0) {
         return emptyCollection;
       }
     } else {

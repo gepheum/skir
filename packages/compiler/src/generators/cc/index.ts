@@ -387,15 +387,14 @@ class CcLibFilesGenerator {
       source.internalMain.push(
         `bool ${adapterName}::IsDefault(const type& input) {`,
       );
-      const expression = fields.length
-        ? fields
-            .map((f) => {
-              const fieldName = maybeEscapeLowerCaseName(f.name.text);
-              return `::skir_internal::IsDefault(input.${fieldName})`;
-            })
-            .join("\n      && ")
-        : "true";
-      source.internalMain.push(`  return ${expression};`);
+      const checks = [
+        "input._unrecognized.data == nullptr",
+        ...fields.map((f) => {
+          const fieldName = maybeEscapeLowerCaseName(f.name.text);
+          return `::skir_internal::IsDefault(input.${fieldName})`;
+        }),
+      ];
+      source.internalMain.push(`  return ${checks.join("\n      && ")};`);
       source.internalMain.push("}");
       source.internalMain.push("");
     }
@@ -1542,17 +1541,24 @@ class CcLibFilesGenerator {
       source.internalMain.push("      }");
       for (const variant of wrapperVariants) {
         const { variantName, typeAlias } = variant;
-        source.internalMain.push(
-          `      if (tokenizer.state().string_value == ${toCStringLiteral(
-            variantName,
-          )}) {`,
-        );
+        const names = new Set([
+          variantName,
+          variantName.toUpperCase(),
+          variantName.toLowerCase(),
+        ]);
+        const cond = [...names]
+          .map(
+            (n) => `tokenizer.state().string_value == ${toCStringLiteral(n)}`,
+          )
+          .join(" || ");
+        source.internalMain.push(`      if (${cond}) {`);
         source.internalMain.push(`        type::${typeAlias} wrapper;`);
         source.internalMain.push("        out = std::move(wrapper);");
         source.internalMain.push("        tokenizer.Next();");
         source.internalMain.push("        break;");
         source.internalMain.push("      }");
       }
+      source.internalMain.push("      tokenizer.Next();");
       source.internalMain.push("      break;");
       source.internalMain.push("    }");
       source.internalMain.push("    case JsonTokenType::kLeftSquareBracket: {");
@@ -1601,13 +1607,35 @@ class CcLibFilesGenerator {
       source.internalMain.push("      break;");
       source.internalMain.push("    }");
       source.internalMain.push("    case JsonTokenType::kLeftCurlyBracket: {");
+      const indent = "              ";
       const parserExpr =
         "(new EnumJsonObjectParser<type>())" +
+        constVariants
+          .filter((variant) => variant.variantNumber !== 0)
+          .flatMap((variant) => {
+            const { variantName, identifier } = variant;
+            const names = new Set([
+              variantName,
+              variantName.toUpperCase(),
+              variantName.toLowerCase(),
+            ]);
+            return [...names].map(
+              (n) =>
+                `\n${indent}->AddConstVariant("${n}", type::${identifier})`,
+            );
+          })
+          .join("") +
         wrapperVariants
-          .map((variant) => {
+          .flatMap((variant) => {
             const { variantName, typeAlias } = variant;
-            const indent = "              ";
-            return `\n${indent}->AddVariant<type::${typeAlias}>("${variantName}")`;
+            const names = new Set([
+              variantName,
+              variantName.toUpperCase(),
+              variantName.toLowerCase(),
+            ]);
+            return [...names].map(
+              (n) => `\n${indent}->AddVariant<type::${typeAlias}>("${n}")`,
+            );
           })
           .join("");
       source.internalMain.push("      static const auto* kParser =");

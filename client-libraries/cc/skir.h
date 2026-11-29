@@ -1219,8 +1219,10 @@ struct ByteSource {
   }
 
   bool TryAdvance(size_t n) {
-    if ((pos += n) <= end)
+    if (n <= num_bytes_left()) {
+      pos += n;
       return true;
+    }
     RaiseError();
     return false;
   }
@@ -2207,6 +2209,10 @@ public:
     variants_[name] = std::make_unique<VariantImpl<T, WrapperType>>();
   }
 
+  template <typename T> void AddConstVariant(const std::string &name, T value) {
+    variants_[name] = std::make_unique<ConstVariantImpl<T>>(value);
+  }
+
   template <typename T, typename ValueType>
   void AddVariantAsVariant(const std::string &name) {
     variants_[name] = std::make_unique<VariantAsVariantImpl<T, ValueType>>();
@@ -2219,6 +2225,7 @@ private:
     virtual ~Variant() = default;
     virtual void Parse(JsonTokenizer &tokenizer,
                        void *absl_nonnull out) const = 0;
+    virtual void OnKindMatch(void *absl_nonnull out) const {}
   };
   absl::flat_hash_map<std::string, std::unique_ptr<Variant>> variants_;
 
@@ -2230,6 +2237,22 @@ private:
       ::skir_internal::Parse(tokenizer, wrapper.value);
       *static_cast<T *>(out) = std::move(wrapper);
     }
+    void OnKindMatch(void *absl_nonnull out) const override {
+      *static_cast<T *>(out) = WrapperType{};
+    }
+  };
+
+  template <typename T> struct ConstVariantImpl : public Variant {
+    explicit ConstVariantImpl(T value) : value_(value) {}
+    void Parse(JsonTokenizer &tokenizer,
+               void *absl_nonnull out) const override {
+      SkipValue(tokenizer);
+      *static_cast<T *>(out) = value_;
+    }
+    void OnKindMatch(void *absl_nonnull out) const override {
+      *static_cast<T *>(out) = value_;
+    }
+    T value_;
   };
 
   template <typename T, typename ValueType>
@@ -2248,6 +2271,12 @@ public:
   template <typename WrapperType>
   EnumJsonObjectParser *absl_nonnull AddVariant(const std::string &name) {
     impl_.AddVariant<T, WrapperType>(name);
+    return this;
+  }
+
+  EnumJsonObjectParser *absl_nonnull AddConstVariant(const std::string &name,
+                                                     T value) {
+    impl_.AddConstVariant<T>(name, value);
     return this;
   }
 

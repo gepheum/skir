@@ -201,18 +201,15 @@ class _EnumSerializerImpl<E> extends ReflectiveEnumDescriptor<E>
     numberToVariant[variant.number] = variant;
     ordinalToVariant[ordinal] = variant;
     nameToVariant[variant.name] = variant;
-    // Register case aliases for constants and UNKNOWN so that both UPPER_CASE
+    // Register case aliases for variants and UNKNOWN so that both UPPER_CASE
     // and lower_case names are accepted when parsing readable JSON.
-    if (variant is _EnumConstantVariant<E> ||
-        variant is _EnumUnknownVariant<E>) {
-      {
-        final nameUpper = variant.name.toUpperCase();
-        if (nameUpper != variant.name) nameToVariant[nameUpper] = variant;
-      }
-      {
-        final nameLower = variant.name.toLowerCase();
-        if (nameLower != variant.name) nameToVariant[nameLower] = variant;
-      }
+    {
+      final nameUpper = variant.name.toUpperCase();
+      if (nameUpper != variant.name) nameToVariant[nameUpper] = variant;
+    }
+    {
+      final nameLower = variant.name.toLowerCase();
+      if (nameLower != variant.name) nameToVariant[nameLower] = variant;
     }
   }
 
@@ -291,10 +288,16 @@ class _EnumSerializerImpl<E> extends ReflectiveEnumDescriptor<E>
       }
     } else if (json is Map<String, dynamic>) {
       final name = json['kind'] as String?;
-      if (name != null && json.containsKey('value')) {
+      if (name != null) {
         final variant = nameToVariant[name];
-        if (variant is _WrapperVariant<E, E, dynamic>) {
-          return variant.wrapFromJson(json['value'], keepUnrecognizedValues);
+        if (variant is _EnumConstantVariant<E>) {
+          return variant.constant;
+        } else if (variant is _WrapperVariant<E, E, dynamic>) {
+          if (json.containsKey('value')) {
+            return variant.wrapFromJson(json['value'], keepUnrecognizedValues);
+          } else {
+            return variant.wrapDefault();
+          }
         }
       }
     }

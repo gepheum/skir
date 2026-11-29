@@ -49,6 +49,54 @@ void main() {
         }
       });
     }
+
+    test(
+        "rejects negative and overflowing lengths in binary decoders and decodeUnused",
+        () {
+      expect(
+        () => skir.Serializers.string.fromBytes(
+          Uint8List.fromList([115, 107, 105, 114, 243, 235, 255]),
+        ),
+        throwsA(anything),
+      );
+      expect(
+        () => skir.Serializers.iterable(skir.Serializers.int32).fromBytes(
+          Uint8List.fromList([115, 107, 105, 114, 250, 235, 255]),
+        ),
+        throwsA(anything),
+      );
+      expect(
+        () => Point.serializer.fromBytes(
+          Uint8List.fromList([115, 107, 105, 114, 1]),
+        ),
+        throwsA(anything),
+      );
+      expect(
+        () => Point.serializer.fromBytes(
+          Uint8List.fromList(
+            [115, 107, 105, 114, 250, 8, 0, 0, 0, 0, 0, 0, 0, 243, 235, 255],
+          ),
+          keepUnrecognizedValues: true,
+        ),
+        throwsA(anything),
+      );
+    });
+
+    test(
+        "fromBytes UTF-8 JSON fallback, negative hash64 toJson, and invalid UTF-8 string decode",
+        () {
+      // UTF-8 bytes of '"Foôbar"'
+      final utf8JsonBytes = Uint8List.fromList(
+        [34, 70, 111, 195, 180, 98, 97, 114, 34],
+      );
+      expect(
+          skir.Serializers.string.fromBytes(utf8JsonBytes), equals("Foôbar"));
+      expect(skir.Serializers.hash64.toJson(BigInt.from(-5)), equals(0));
+      final badUtf8 = skir.Serializers.string.fromBytes(
+        Uint8List.fromList([115, 107, 105, 114, 243, 3, 97, 255, 98]),
+      );
+      expect(badUtf8, equals("a\uFFFDb"));
+    });
   });
 }
 

@@ -100,7 +100,7 @@ class Serializer<T> {
       return result;
     } else {
       // Fallback to JSON if no "skir" header
-      final jsonCode = String.fromCharCodes(bytes);
+      final jsonCode = utf8.decode(bytes);
       return fromJsonCode(
         jsonCode,
         keepUnrecognizedValues: keepUnrecognizedValues,

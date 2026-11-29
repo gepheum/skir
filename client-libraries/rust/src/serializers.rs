@@ -288,7 +288,12 @@ impl TypeAdapter<bool> for BoolAdapter {
     }
 
     fn decode(&self, input: &mut &[u8], _keep_unrecognized_values: bool) -> Result<bool, String> {
-        decode_number(input).map(|n| n != 0)
+        let wire = read_u8(input)?;
+        match wire {
+            240 => Ok(read_f32(input)? != 0.0),
+            241 => Ok(read_f64(input)? != 0.0),
+            _ => decode_number_body(wire, input).map(|n| n != 0),
+        }
     }
 
     fn type_descriptor(&self) -> TypeDescriptor {
@@ -555,10 +560,11 @@ impl TypeAdapter<f32> for Float32Adapter {
 
     fn decode(&self, input: &mut &[u8], _keep_unrecognized_values: bool) -> Result<f32, String> {
         let wire = read_u8(input)?;
-        if wire == 240 {
-            read_f32(input)
-        } else {
-            decode_number_body(wire, input).map(|n| n as f32)
+        match wire {
+            234 => read_u64(input).map(|u| u as f32),
+            240 => read_f32(input),
+            241 => read_f64(input).map(|f| f as f32),
+            _ => decode_number_body(wire, input).map(|n| n as f32),
         }
     }
 
@@ -617,10 +623,11 @@ impl TypeAdapter<f64> for Float64Adapter {
 
     fn decode(&self, input: &mut &[u8], _keep_unrecognized_values: bool) -> Result<f64, String> {
         let wire = read_u8(input)?;
-        if wire == 241 {
-            read_f64(input)
-        } else {
-            decode_number_body(wire, input).map(|n| n as f64)
+        match wire {
+            234 => read_u64(input).map(|u| u as f64),
+            240 => read_f32(input).map(|f| f as f64),
+            241 => read_f64(input),
+            _ => decode_number_body(wire, input).map(|n| n as f64),
         }
     }
 
@@ -685,10 +692,17 @@ fn millis_to_iso8601(ms: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
 
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        y, m, d, h, mi, s, millis_part
-    )
+    if y < 0 {
+        format!(
+            "-{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+            -y, m, d, h, mi, s, millis_part
+        )
+    } else {
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+            y, m, d, h, mi, s, millis_part
+        )
+    }
 }
 
 // =============================================================================

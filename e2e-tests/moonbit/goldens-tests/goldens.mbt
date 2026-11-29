@@ -950,3 +950,28 @@ test "goldens_assertions" {
     panic()
   }
 }
+
+///|
+test "negative_year_timestamp_and_enum_readable_json" {
+  let iso = @client.Timestamp::from_unix_millis(-62167305600000L).to_iso8601()
+  if !iso.has_prefix("-0001-") {
+    panic()
+  }
+  match @goldens.EnumB::serializer().from_json_code("{\"kind\": \"b\"}") {
+    Ok(v) => if v != @goldens.EnumB::b("") { panic() }
+    Err(_) => panic()
+  }
+  match @goldens.EnumB::serializer().from_json_code("\"B\"") {
+    Ok(v) => if v != @goldens.EnumB::b("") { panic() }
+    Err(_) => panic()
+  }
+  match @client.bool_serializer().from_json_code("0.5") {
+    Ok(true) => ()
+    _ => panic()
+  }
+  let half_bytes = @client.float32_serializer().to_bytes(0.5)
+  match @client.bool_serializer().from_bytes(half_bytes) {
+    Ok(true) => ()
+    _ => panic()
+  }
+}

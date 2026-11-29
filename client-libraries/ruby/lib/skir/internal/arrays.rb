@@ -145,9 +145,11 @@ module Skir
         def decode(stream)
           wire = stream.read_wire
           return empty_instance if wire == 0 || wire == 246
+          raise ArgumentError, "Expected array wire tag, got #{wire}" unless wire >= 247 && wire <= 250
 
-          len = wire == 250 ? Binary.decode_int64(stream) : (wire - 246)
+          len = wire == 250 ? Binary.decode_uint32(stream) : (wire - 246)
           return empty_instance if len <= 0
+          raise EOFError, "Array length #{len} exceeds remaining bytes" if len > stream.buffer.bytesize - stream.position
 
           mapped = Array.new(len) { @item_adapter.decode(stream) }
           if @key_fn.nil?

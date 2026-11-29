@@ -234,6 +234,20 @@ const UNIT_TESTS: [UnitTest] = [
               value: 2.5,
             },
           },
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float32",
+              value: 0.5,
+            },
+          },
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float64",
+              value: 0.5,
+            },
+          },
         ],
         expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"primitive\",\n    \"value\": \"bool\"\n  },\n  \"records\": []\n}",
       |},
@@ -662,6 +676,15 @@ const UNIT_TESTS: [UnitTest] = [
         expected_bytes: [
           "hex:736b6972ee380ee8f5ce000000",
         ],
+        alternative_bytes: [
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float64",
+              value: 888888888888.0,
+            },
+          },
+        ],
         expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"primitive\",\n    \"value\": \"int64\"\n  },\n  \"records\": []\n}",
       |},
     },
@@ -816,6 +839,22 @@ const UNIT_TESTS: [UnitTest] = [
         expected_bytes: [
           "hex:736b6972e8ff00",
         ],
+        alternative_bytes: [
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float32",
+              value: 255.0,
+            },
+          },
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float64",
+              value: 255.0,
+            },
+          },
+        ],
         expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"primitive\",\n    \"value\": \"hash64\"\n  },\n  \"records\": []\n}",
       |},
     },
@@ -901,6 +940,15 @@ const UNIT_TESTS: [UnitTest] = [
         expected_bytes: [
           "hex:736b6972f000002040",
         ],
+        alternative_bytes: [
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float64",
+              value: 2.5,
+            },
+          },
+        ],
         expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"primitive\",\n    \"value\": \"float32\"\n  },\n  \"records\": []\n}",
       |},
     },
@@ -922,6 +970,15 @@ const UNIT_TESTS: [UnitTest] = [
         ],
         expected_bytes: [
           "hex:736b6972f10000000000000440",
+        ],
+        alternative_bytes: [
+          {
+            kind: "to_bytes",
+            value: {
+              kind: "float32",
+              value: 2.5,
+            },
+          },
         ],
         expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"primitive\",\n    \"value\": \"float64\"\n  },\n  \"records\": []\n}",
       |},
@@ -2709,6 +2766,157 @@ const UNIT_TESTS: [UnitTest] = [
         expected: {
           kind: "literal",
           value: "[0,10,0,0,20,0,[255,128]]",
+        },
+      },
+    },
+  },
+  {
+    test_number: 1105,
+    assertion: {
+      kind: "reserialize_value",
+      value: {|
+        value: {
+          kind: "timestamp",
+          value: "1970-01-01T00:00:01.000Z",
+        },
+        expected_dense_json: [
+          "1000",
+        ],
+        expected_readable_json: [
+          '{\n  "unix_millis": 1000,\n  "formatted": "1970-01-01T00:00:01.000Z"\n}',
+          '{\n  "unix_millis": 1000,\n  "formatted": "1970-01-01T00:00:01Z"\n}',
+        ],
+        expected_bytes: [
+          "hex:736b6972efe803000000000000",
+        ],
+      |},
+    },
+  },
+  {
+    test_number: 1106,
+    assertion: {
+      kind: "string_equal",
+      value: {
+        actual: {
+          kind: "to_dense_json",
+          value: {
+            kind: "point_from_json_keep_unrecognized",
+            value: {
+              kind: "literal",
+              value: "[0,10,0,0,20,0,0,[20,30]]",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "[0,10,0,0,20,0,[],[20,30]]",
+        },
+      },
+    },
+  },
+  {
+    test_number: 1107,
+    assertion: {
+      kind: "string_equal",
+      value: {
+        actual: {
+          kind: "to_dense_json",
+          value: {
+            kind: "point_from_json_keep_unrecognized",
+            value: {
+              kind: "literal",
+              value: "[0,0,0,0,0,0,[0,0,0,0,2]]",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "[0,0,0,0,0,0,[0,0,0,0,2]]",
+        },
+      },
+    },
+  },
+  {
+    test_number: 1108,
+    assertion: {
+      kind: "bytes_equal",
+      value: {
+        actual: {
+          kind: "to_bytes",
+          value: {
+            kind: "point_from_bytes_keep_unrecognized",
+            value: {
+              kind: "literal",
+              value: "hex:736b6972fa07000000000000fa050000000002",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "hex:736b6972fa07000000000000fa050000000002",
+        },
+      },
+    },
+  },
+  {
+    test_number: 1109,
+    assertion: {
+      kind: "enum_b_from_json_is_wrapper_b",
+      value: {
+        actual: {
+          kind: "literal",
+          value: "\"b\"",
+        },
+        expected: "",
+        keep_unrecognized: true,
+      },
+    },
+  },
+  {
+    test_number: 1110,
+    assertion: {
+      kind: "enum_b_from_json_is_wrapper_b",
+      value: {
+        actual: {
+          kind: "literal",
+          value: "{\"kind\": \"b\"}",
+        },
+        expected: "",
+        keep_unrecognized: false,
+      },
+    },
+  },
+  {
+    test_number: 1111,
+    assertion: {
+      kind: "enum_a_from_json_is_constant",
+      value: {
+        actual: {
+          kind: "literal",
+          value: "{\"kind\": \"a\", \"value\": \"foo\"}",
+        },
+        keep_unrecognized: true,
+      },
+    },
+  },
+  {
+    test_number: 1112,
+    assertion: {
+      kind: "string_equal",
+      value: {
+        actual: {
+          kind: "to_readable_json",
+          value: {
+            kind: "enum_a_from_json_keep_unrecognized",
+            value: {
+              kind: "literal",
+              value: "\"unrecognized_variant_name\"",
+            },
+          },
+        },
+        expected: {
+          kind: "literal",
+          value: "\"unknown\"",
         },
       },
     },

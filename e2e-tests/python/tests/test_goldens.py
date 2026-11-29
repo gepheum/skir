@@ -47,6 +47,23 @@ class GoldensTestCase(unittest.TestCase):
                 e.add_context(f"While evaluating test #{unit_test.test_number}")
                 raise
 
+    def test_unrecognized_enum_in_struct_field_is_preserved(self):
+        sub = KeyedArrays.SubItem.serializer.from_json_code(
+            "[99]", keep_unrecognized_values=True
+        )
+        self.assertEqual(KeyedArrays.SubItem.serializer.to_json_code(sub), "[99]")
+
+    def test_enum_readable_json_evolution_and_omitted_value(self):
+        self.assertEqual(EnumB.serializer.from_json_code('"b"'), EnumB.wrap_b(""))
+        self.assertEqual(EnumB.serializer.from_json_code('"B"'), EnumB.wrap_b(""))
+        self.assertEqual(
+            EnumB.serializer.from_json_code('{"kind": "b"}'), EnumB.wrap_b("")
+        )
+        self.assertEqual(
+            EnumA.serializer.from_json_code('{"kind": "a", "value": "foo"}'),
+            EnumA.A,
+        )
+
 
 def verify_assertion(assertion: Assertion):
     if assertion.union.kind == "bytes_equal":

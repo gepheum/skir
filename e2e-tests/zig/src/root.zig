@@ -267,3 +267,72 @@ test "bug 8: timestamp readable JSON omits formatted string for dates outside 00
     defer alloc.free(max_json);
     try std.testing.expectEqualStrings("{\n  \"unix_millis\": 8640000000000000\n}", max_json);
 }
+
+test "typeDescriptorFromJson rejects malformed JSON types without panicking" {
+    const alloc = std.testing.allocator;
+    try std.testing.expectError(error.InvalidTypeDescriptor, skir_client.typeDescriptorFromJson(alloc, "123"));
+    try std.testing.expectError(error.InvalidTypeDescriptor, skir_client.typeDescriptorFromJson(alloc, "{\"type\": 123, \"records\": 456}"));
+    try std.testing.expectError(
+        error.InvalidTypeDescriptor,
+        skir_client.typeDescriptorFromJson(
+            alloc,
+            "{\"type\":{\"kind\":\"record\",\"value\":\"foo.skir:Bar\"},\"records\":[{\"kind\":\"struct\",\"id\":\"foo.skir:Bar\",\"removed_numbers\":[9999999999999]}]}",
+        ),
+    );
+}
+
+test "StructAdapter, EnumAdapter, and Serializer reject invalid wire tags and trailing bytes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    try std.testing.expectError(error.InvalidWireType, structs.Point.serializer().deserialize(alloc, "skir\x01", .{}));
+    try std.testing.expectError(error.InvalidWireType, skirout_enums.Weekday.serializer().deserialize(alloc, "skir\xff", .{}));
+    try std.testing.expectError(error.UnexpectedTrailingBytes, skir_client.int32Serializer().deserialize(alloc, "skir\x01\x02", .{}));
+}
+
+test "cross-width float and bool binary decode and invalid UTF-8 scrubbing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const f64_bytes = try skir_client.float64Serializer().serialize(alloc, 2.5, .{ .format = .binary });
+    const f32_val = try skir_client.float32Serializer().deserialize(alloc, f64_bytes, .{});
+    try std.testing.expectEqual(@as(f32, 2.5), f32_val);
+
+    const f32_bytes = try skir_client.float32Serializer().serialize(alloc, 2.5, .{ .format = .binary });
+    const f64_val = try skir_client.float64Serializer().deserialize(alloc, f32_bytes, .{});
+    try std.testing.expectEqual(@as(f64, 2.5), f64_val);
+
+    const half_bytes = try skir_client.float32Serializer().serialize(alloc, 0.5, .{ .format = .binary });
+    const bool_val = try skir_client.boolSerializer().deserialize(alloc, half_bytes, .{});
+    try std.testing.expect(bool_val);
+
+    const bad_utf8 = try skir_client.stringSerializer().deserialize(alloc, "skir\xf3\x03a\xffb", .{});
+    try std.testing.expectEqualStrings("a\xef\xbf\xbdb", bad_utf8);
+}
+
+test "KeyedArray supports string keys and keeps first match on duplicate keys" {
+    const alloc = std.testing.allocator;
+    const Item = struct {
+        id: []const u8,
+        val: i32,
+    };
+    const Spec = struct {
+        pub const Value = Item;
+        pub const Key = []const u8;
+        pub const default_value = Item{ .id = "", .val = 0 };
+        pub const key_extractor = "id";
+        pub fn getKey(item: Item) []const u8 {
+            return item.id;
+        }
+    };
+    var items = [_]Item{
+        .{ .id = "dup", .val = 10 },
+        .{ .id = "dup", .val = 20 },
+    };
+    var ka = skir_client.KeyedArray(Spec).init(alloc, &items);
+    defer ka.deinit();
+    const found = (try ka.findByKey("dup")).?;
+    try std.testing.expectEqual(@as(i32, 10), found.val);
+}

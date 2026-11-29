@@ -145,7 +145,7 @@ private object BoolSerializer : build.skir.PrimitiveSerializer<Boolean>() {
         buffer: BufferedSource,
         keepUnrecognizedValues: Boolean,
     ): Boolean {
-        return decodeNumber(buffer).toInt() != 0
+        return decodeNumber(buffer).toDouble() != 0.0
     }
 
     override fun appendString(
@@ -574,11 +574,15 @@ private object StringSerializer : build.skir.PrimitiveSerializer<String>() {
         val wire = buffer.readByte().toInt() and 0xFF
         return if (wire == 0 || wire == 242) {
             ""
-        } else {
-            // Should be wire 243
-            val length = decodeNumber(buffer)
-            val bytes = buffer.readByteArray(length.toLong())
+        } else if (wire == 243) {
+            val length = decodeNumber(buffer).toLong()
+            if (length < 0L) {
+                throw IllegalArgumentException("Negative string length: $length")
+            }
+            val bytes = buffer.readByteArray(length)
             String(bytes, Charsets.UTF_8)
+        } else {
+            throw IllegalArgumentException("Expected: string; wire: $wire")
         }
     }
 
@@ -674,10 +678,14 @@ private object BytesSerializer : build.skir.PrimitiveSerializer<ByteString>() {
         val wire = buffer.readByte().toInt() and 0xFF
         return if (wire == 0 || wire == 244) {
             ByteString.EMPTY
+        } else if (wire == 245) {
+            val length = decodeNumber(buffer).toLong()
+            if (length < 0L) {
+                throw IllegalArgumentException("Negative bytes length: $length")
+            }
+            buffer.readByteString(length)
         } else {
-            // Should be wire 245
-            val length = decodeNumber(buffer)
-            buffer.readByteString(length.toLong())
+            throw IllegalArgumentException("Expected: bytes; wire: $wire")
         }
     }
 

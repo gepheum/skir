@@ -420,4 +420,34 @@ final class GeneratedGoldensTests: XCTestCase {
       "test \(testNum): large array byte prefix mismatch"
     )
   }
+
+  func testUnrecognizedEnumInStructFieldAndOutOfRangeJsonNumbers() throws {
+    let sub = try G.KeyedArrays.SubItem.serializer.fromJson(
+      "[99]", keepUnrecognized: true)
+    XCTAssertEqual(G.KeyedArrays.SubItem.serializer.toJson(sub), "[99]")
+
+    let outOfRangeEnum = try G.EnumA.serializer.fromJson(
+      "9999999999999", keepUnrecognized: false)
+    if case .unknown = outOfRangeEnum {
+      // expected
+    } else {
+      XCTFail("Expected .unknown, got \(outOfRangeEnum)")
+    }
+
+    let tdJson =
+      "{\"type\":{\"kind\":\"record\",\"value\":\"foo.skir:Bar\"},\"records\":[{\"kind\":\"struct\",\"id\":\"foo.skir:Bar\",\"fields\":[{\"name\":\"x\",\"number\":9999999999999,\"type\":{\"kind\":\"primitive\",\"value\":\"int32\"}}],\"removed_numbers\":[9999999999999]}]}"
+    let td = try Reflection.TypeDescriptor.parseFromJson(tdJson)
+    XCTAssertTrue(td.asJson().contains("foo.skir:Bar"))
+  }
+
+  func testCrossWidthFloatAndBoolDecode() throws {
+    let f64Bytes = Serializers.float64.toBytes(2.5)
+    XCTAssertEqual(try Serializers.float32.fromBytes(f64Bytes), 2.5)
+
+    let f32Bytes = Serializers.float32.toBytes(2.5)
+    XCTAssertEqual(try Serializers.float64.fromBytes(f32Bytes), 2.5)
+
+    let halfBytes = Serializers.float32.toBytes(0.5)
+    XCTAssertTrue(try Serializers.bool.fromBytes(halfBytes))
+  }
 }

@@ -515,7 +515,7 @@ class StructDescriptor internal constructor(
             struct: Frozen,
             transformer: ReflectiveTransformer,
         ): Frozen {
-            val mutable = newMutable()
+            val mutable = newMutable(struct)
             for (field in fields) {
                 field.copy(struct, mutable, transformer)
             }

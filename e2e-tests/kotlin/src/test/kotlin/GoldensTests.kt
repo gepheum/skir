@@ -898,4 +898,74 @@ class GoldensTests {
             throw AssertionError(message = "Failed to deserialize ${bytes.hex()}: $e")
         }
     }
+
+    @org.junit.jupiter.api.Test
+    fun testInvalidWireTagsAndNegativeLengthsRejected() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            Point.serializer.fromBytes("skir\u0001".toByteArray(Charsets.ISO_8859_1))
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            EnumA.serializer.fromBytes("skir\u00ff".toByteArray(Charsets.ISO_8859_1))
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            Serializers.string.fromBytes("skir\u00f3\u00eb\u00ff".toByteArray(Charsets.ISO_8859_1))
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            Serializers.bytes.fromBytes("skir\u00f5\u00eb\u00ff".toByteArray(Charsets.ISO_8859_1))
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            Serializers.list(Serializers.int32).fromBytes("skir\u00fa\u00eb\u00ff".toByteArray(Charsets.ISO_8859_1))
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            Point.serializer.fromBytes(
+                "skir\u00fa\u0008\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00f3\u00eb\u00ff"
+                    .toByteArray(Charsets.ISO_8859_1),
+                UnrecognizedValuesPolicy.KEEP,
+            )
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    fun testJsonObjectKeyEscapingAndHardRecursiveUnrecognizedPreservation() {
+        val pt =
+            Point.serializer.fromJsonCode(
+                "[0,10,0,0,20,0,0,{\"a\\\"b\\nc\":1}]",
+                UnrecognizedValuesPolicy.KEEP,
+            )
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "[0,10,0,0,20,0,[],{\"a\\\"b\\nc\":1}]",
+            Point.serializer.toJsonCode(pt),
+        )
+
+        val rec =
+            RecStruct.serializer.fromJsonCode(
+                "[[[],0,99],1]",
+                UnrecognizedValuesPolicy.KEEP,
+            )
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "[[[],0,99],1]",
+            RecStruct.serializer.toJsonCode(rec),
+        )
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "[[[],0,99],1]",
+            RecStruct.serializer.toJsonCode(rec.toMutable().toFrozen()),
+        )
+        val mapped =
+            RecStruct.typeDescriptor.mapFields(
+                rec,
+                build.skir.reflection.ReflectiveTransformer.Identity,
+            )
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "[[[],0,99],1]",
+            RecStruct.serializer.toJsonCode(mapped),
+        )
+    }
+
+    @org.junit.jupiter.api.Test
+    fun testEnumVariantsSortedByNumberInTypeDescriptor() {
+        org.junit.jupiter.api.Assertions.assertEquals(
+            listOf(1, 2),
+            EnumB.typeDescriptor.variants.map { it.number },
+        )
+    }
 }

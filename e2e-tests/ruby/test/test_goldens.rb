@@ -589,4 +589,37 @@ class GoldensTest < Minitest::Test
   rescue StandardError => e
     raise GoldenAssertionError.new(message: "Failed to deserialize #{data.unpack1('H*')}: #{e}")
   end
+
+  def test_corrupted_wire_tags_and_lengths_raise_errors
+    arr_ser = Skir.array_serializer(Skir.primitive_serializer(:int32))
+    assert_raises(EOFError) do
+      arr_ser.from_bytes("skir\xfa\xe9\xff\xff\xff\x7f".b)
+    end
+    assert_raises(ArgumentError) do
+      arr_ser.from_bytes("skir\x01".b)
+    end
+    assert_raises(ArgumentError) do
+      Point.serializer.from_bytes("skir\x01".b)
+    end
+    assert_raises(ArgumentError) do
+      MyEnum.serializer.from_bytes("skir\xff".b)
+    end
+  end
+
+  def test_timestamp_and_enum_readable_json_edge_cases
+    ts_ser = Skir.primitive_serializer(:timestamp)
+    assert_equal Time.at(1).utc, ts_ser.from_json({ "unix_millis" => "1000" })
+    assert_equal Time.at(0).utc, ts_ser.from_json(Float::NAN)
+    assert_equal Time.at(0).utc, ts_ser.from_json(Float::INFINITY)
+
+    omitted_val = MyEnum.serializer.from_json({ "kind" => "color" })
+    assert_equal MyEnum::Kind::COLOR, omitted_val.kind
+    assert_equal Color::DEFAULT, omitted_val.as_color
+
+    from_str = MyEnum.serializer.from_json("color")
+    assert_equal MyEnum::Kind::COLOR, from_str.kind
+
+    from_obj_const = MyEnum.serializer.from_json({ "kind" => "ok", "value" => 123 })
+    assert_equal MyEnum::OK, from_obj_const
+  end
 end

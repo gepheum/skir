@@ -45,6 +45,7 @@ abstract class AbstractRecordSerializer<T, F> extends AbstractSerializer<T> {
   name = "";
   modulePath = "";
   parentType: StructDescriptor | EnumDescriptor | undefined;
+  explicitQualifiedName?: string;
   doc = "";
   removedNumbers = new Set<number>();
   initialized?: true;
@@ -56,10 +57,12 @@ abstract class AbstractRecordSerializer<T, F> extends AbstractSerializer<T> {
     doc: string,
     fieldsOrVariants: readonly F[],
     removedNumbers: readonly number[],
+    explicitQualifiedName?: string,
   ): void {
     this.name = name;
     this.modulePath = modulePath;
     this.parentType = parentType;
+    this.explicitQualifiedName = explicitQualifiedName;
     this.doc = doc;
     this.removedNumbers = new Set(removedNumbers);
     this.registerFieldsOrVariants(fieldsOrVariants);
@@ -68,6 +71,9 @@ abstract class AbstractRecordSerializer<T, F> extends AbstractSerializer<T> {
   }
 
   get qualifiedName(): string {
+    if (this.explicitQualifiedName) {
+      return this.explicitQualifiedName;
+    }
     const { name, parentType } = this;
     return parentType ? `${parentType.qualifiedName}.${name}` : name;
   }
@@ -509,6 +515,7 @@ export class EnumSerializerImpl<T = unknown>
       UnrecognizedEnum | undefined;
     const kind = (input as AnyRecord).kind as string;
     if (
+      flavor !== "readable" &&
       kind === "UNKNOWN" &&
       unrecognized?.token === this.token &&
       unrecognized.json !== undefined
@@ -558,13 +565,13 @@ export class EnumSerializerImpl<T = unknown>
       return variant.constant;
     }
     let variantKey: number | string;
-    let valueAsJson: Json;
+    let valueAsJson: Json | undefined;
     if (json instanceof Array) {
       variantKey = json[0] as number;
       valueAsJson = json[1]!;
     } else if (json instanceof Object) {
       variantKey = json["kind"] as string;
-      valueAsJson = json["value"]!;
+      valueAsJson = json["value"];
     } else {
       throw TypeError();
     }
@@ -584,7 +591,11 @@ export class EnumSerializerImpl<T = unknown>
       // A wrapper variant became a constant variant.
       return variant.constant;
     }
-    return variant.wrap(serializer.fromJson(valueAsJson, keep));
+    return variant.wrap(
+      valueAsJson === undefined
+        ? serializer.defaultValue
+        : serializer.fromJson(valueAsJson, keep),
+    );
   }
 
   encode(input: T, stream: OutputStream): void {

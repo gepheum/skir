@@ -85,7 +85,7 @@ pub fn Timestamp::to_iso8601(self : Timestamp) -> String {
   let y_str = if y_final >= 0L {
     zero_pad(y_final.to_int(), 4)
   } else {
-    y_final.to_string()
+    "-" + zero_pad((-y_final).to_int(), 4)
   }
 
   y_str +

@@ -384,17 +384,21 @@ module Skir
           when Integer
             TimestampAdapter.unix_millis_to_time(json)
           when Float
-            TimestampAdapter.unix_millis_to_time(json.to_i)
+            return EPOCH unless json.finite?
+            TimestampAdapter.unix_millis_to_time(json.round)
           when String
             ms =
               begin
                 Integer(json)
               rescue ArgumentError
-                Float(json).to_i
+                f = Float(json)
+                f.finite? ? f.round : 0
               end
             TimestampAdapter.unix_millis_to_time(ms)
           when Hash
-            TimestampAdapter.unix_millis_to_time(json["unix_millis"] || 0)
+            raw_ms = json["unix_millis"]
+            return EPOCH if raw_ms.nil?
+            from_json(raw_ms, keep_unrecognized)
           else
             raise TypeError, "Cannot parse Time from #{json.class}"
           end

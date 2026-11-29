@@ -56,8 +56,21 @@ fn bool_adapter() -> type_adapter.TypeAdapter(Bool) {
     },
     decode: fn(bits, _) {
       case bits {
-        <<b, rest:bits>> -> Ok(#(b != 0, rest))
-        _ -> Error("expected at least 1 byte for bool")
+        <<240, rest:bits>> ->
+          case decode_utils.decode_float32_bytes(rest) {
+            Ok(#(f, rest2)) -> Ok(#(f != 0.0, rest2))
+            Error(e) -> Error(e)
+          }
+        <<241, rest:bits>> ->
+          case decode_utils.decode_float64_bytes(rest) {
+            Ok(#(f, rest2)) -> Ok(#(f != 0.0, rest2))
+            Error(e) -> Error(e)
+          }
+        _ ->
+          case decode_number(bits) {
+            Ok(#(n, rest)) -> Ok(#(n != 0, rest))
+            Error(e) -> Error(e)
+          }
       }
     },
     type_descriptor: fn(_visited) {
@@ -374,6 +387,7 @@ fn float32_adapter() -> type_adapter.TypeAdapter(Float) {
     decode: fn(bits, _) {
       case bits {
         <<240, rest:bits>> -> decode_utils.decode_float32_bytes(rest)
+        <<241, rest:bits>> -> decode_utils.decode_float64_bytes(rest)
         _ ->
           case decode_number(bits) {
             Ok(#(n, rest)) -> Ok(#(int.to_float(n), rest))
@@ -421,6 +435,7 @@ fn float64_adapter() -> type_adapter.TypeAdapter(Float) {
     },
     decode: fn(bits, _) {
       case bits {
+        <<240, rest:bits>> -> decode_utils.decode_float32_bytes(rest)
         <<241, rest:bits>> -> decode_utils.decode_float64_bytes(rest)
         _ ->
           case decode_number(bits) {
@@ -908,12 +923,11 @@ fn is_digit_string(s: String) -> Bool {
   }
 }
 
-// Encodes unix milliseconds. Values in i32 range reuse i32 encoding;
-// others use wire 239 (decoded identically to wire 238, 64-bit signed LE).
+// Encodes unix milliseconds. Zero uses wire 0; all non-zero values use wire 239 (64-bit signed LE).
 fn encode_timestamp(ms: Int) -> BitArray {
   let ms = clamp_timestamp_millis(ms)
-  case ms >= -2_147_483_648 && ms <= 2_147_483_647 {
-    True -> encode_i32(ms)
+  case ms == 0 {
+    True -> <<0>>
     False -> {
       let u = int.bitwise_and(ms, 0xFFFF_FFFF_FFFF_FFFF)
       <<239, u:size(64)-little>>

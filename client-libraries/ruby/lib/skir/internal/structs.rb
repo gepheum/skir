@@ -413,9 +413,11 @@ module Skir
         def struct_decode(stream)
           wire = stream.read_wire
           return default_value if wire == 0 || wire == 246
+          raise ArgumentError, "Expected struct wire tag, got #{wire}" unless wire >= 247 && wire <= 250
 
-          array_len = wire == 250 ? Binary.decode_int64(stream) : (wire - 246)
+          array_len = wire == 250 ? Binary.decode_uint32(stream) : (wire - 246)
           return default_value if array_len <= 0
+          raise EOFError, "Struct slot count #{array_len} exceeds remaining bytes" if array_len > stream.buffer.bytesize - stream.position
 
           ret = @gen_class.allocate
           last_number = -1

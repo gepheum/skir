@@ -316,12 +316,15 @@ pub mod internal {
                         }
                     }
                     // Append the stored unrecognized JSON. values is a JSON array string
-                    // like "[1,\"foo\"]". We strip the surrounding brackets and append.
-                    let extra_json = std::str::from_utf8(&u.values).unwrap_or("[]");
-                    // Strip outer '[' and ']', then append each element.
-                    let inner = extra_json.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+                    // like "[1,\"foo\"]". We strip the single outer '[' and ']' pair.
+                    let extra_json = std::str::from_utf8(&u.values).unwrap_or("[]").trim();
+                    let inner = extra_json
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .unwrap_or(extra_json)
+                        .trim();
                     if !inner.is_empty() {
-                        if recognized_count > 0 || !inner.is_empty() {
+                        if recognized_count > 0 {
                             out.push(',');
                         }
                         out.push_str(inner);

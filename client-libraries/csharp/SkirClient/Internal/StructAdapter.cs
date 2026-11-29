@@ -3,6 +3,51 @@ using System.Text.Json;
 
 namespace SkirClient.Internal;
 
+public static class StructEquality
+{
+    public static bool Equals<T>(T a, T b) => EqualityComparer<T>.Default.Equals(a, b);
+
+    public static bool Equals<T>(System.Collections.Immutable.ImmutableArray<T> a, System.Collections.Immutable.ImmutableArray<T> b)
+    {
+        if (a.IsDefault && b.IsDefault) return true;
+        if (a.IsDefault) return b.Length == 0;
+        if (b.IsDefault) return a.Length == 0;
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+            if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) return false;
+        return true;
+    }
+
+    public static bool Equals<T>(System.Collections.Immutable.ImmutableArray<System.Collections.Immutable.ImmutableArray<T>> a, System.Collections.Immutable.ImmutableArray<System.Collections.Immutable.ImmutableArray<T>> b)
+    {
+        if (a.IsDefault && b.IsDefault) return true;
+        if (a.IsDefault) return b.Length == 0;
+        if (b.IsDefault) return a.Length == 0;
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+            if (!Equals(a[i], b[i])) return false;
+        return true;
+    }
+
+    public static int GetHashCode<T>(T v) => v is null ? 0 : EqualityComparer<T>.Default.GetHashCode(v);
+
+    public static int GetHashCode<T>(System.Collections.Immutable.ImmutableArray<T> a)
+    {
+        if (a.IsDefaultOrEmpty) return 0;
+        var hc = new HashCode();
+        foreach (var item in a) hc.Add(item);
+        return hc.ToHashCode();
+    }
+
+    public static int GetHashCode<T>(System.Collections.Immutable.ImmutableArray<System.Collections.Immutable.ImmutableArray<T>> a)
+    {
+        if (a.IsDefaultOrEmpty) return 0;
+        var hc = new HashCode();
+        foreach (var item in a) hc.Add(GetHashCode(item));
+        return hc.ToHashCode();
+    }
+}
+
 public sealed class StructAdapter<T, TBuilder> : ITypeAdapter<T>
 {
     // ---- per-field type-erased interface ------------------------------------
@@ -116,6 +161,7 @@ public sealed class StructAdapter<T, TBuilder> : ITypeAdapter<T>
 
     public bool IsDefault(T value)
     {
+        if (_getUnrecognized(value) != null) return false;
         foreach (var f in _orderedFields)
             if (!f.IsDefault(value)) return false;
         return true;

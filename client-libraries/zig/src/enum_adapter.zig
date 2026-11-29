@@ -659,7 +659,7 @@ pub fn EnumAdapter(comptime T: type) type {
             } else if (wire >= 251 and wire <= 254)
                 @as(i32, wire) - 250
             else
-                return T.unknown;
+                return error.InvalidWireType;
 
             if (self.number_to_entry.get(wrapper_number)) |any| {
                 return switch (any) {

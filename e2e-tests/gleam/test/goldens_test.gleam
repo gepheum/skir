@@ -1058,3 +1058,30 @@ pub fn run_golden_tests_test() {
     }
   }
 }
+
+pub fn timestamp_within_i32_range_encodes_with_wire_239_test() {
+  let assert Ok(ts) =
+    skir_client_.from_json_code(skir_client_.timestamp_serializer(), "1000")
+  let bytes = skir_client_.to_bytes(skir_client_.timestamp_serializer(), ts)
+  bytes |> should.equal(<<"skir", 239, 232, 3, 0, 0, 0, 0, 0, 0>>)
+}
+
+pub fn enum_decode_rejects_invalid_wire_tag_test() {
+  let res =
+    skir_client_.from_bytes(goldens.enum_a_serializer(), <<"skir", 255>>)
+  should.be_error(res)
+}
+
+pub fn cross_width_float_and_bool_decode_test() {
+  let f64_bytes = skir_client_.to_bytes(skir_client_.float64_serializer(), 2.5)
+  skir_client_.from_bytes(skir_client_.float32_serializer(), f64_bytes)
+  |> should.equal(Ok(2.5))
+
+  let f32_bytes = skir_client_.to_bytes(skir_client_.float32_serializer(), 2.5)
+  skir_client_.from_bytes(skir_client_.float64_serializer(), f32_bytes)
+  |> should.equal(Ok(2.5))
+
+  let half_bytes = skir_client_.to_bytes(skir_client_.float32_serializer(), 0.5)
+  skir_client_.from_bytes(skir_client_.bool_serializer(), half_bytes)
+  |> should.equal(Ok(True))
+}

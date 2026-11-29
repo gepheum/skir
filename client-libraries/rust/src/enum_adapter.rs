@@ -314,6 +314,14 @@ pub mod internal {
                 .insert(number, AnyEntry::Wrapper(kind_ordinal));
             b.name_to_kind_ordinal
                 .insert(name.to_string(), kind_ordinal);
+            let name_upper = name.to_uppercase();
+            if name_upper != name {
+                b.name_to_kind_ordinal.insert(name_upper, kind_ordinal);
+            }
+            let name_lower = name.to_lowercase();
+            if name_lower != name {
+                b.name_to_kind_ordinal.insert(name_lower, kind_ordinal);
+            }
             b.set_kind_ordinal_entry(kind_ordinal, entry);
             b.desc_variants
                 .push(EnumVariant::Wrapper(EnumWrapperVariant::new(
@@ -433,10 +441,7 @@ pub mod internal {
                     Some(&ko) => {
                         if let Some(Some(entry)) = state.kind_ordinal_to_entry.get(ko) {
                             match entry.constant() {
-                                None => Err(format!(
-                                    "variant '{}' is a wrapper, expected a constant",
-                                    s
-                                )),
+                                None => Ok(entry.wrap_default().unwrap_or_default()),
                                 Some(v) => Ok(v),
                             }
                         } else {
@@ -476,15 +481,18 @@ pub mod internal {
                 }
                 serde_json::Value::Object(obj) => {
                     let name = obj.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-                    let val_json = obj.get("value").unwrap_or(&serde_json::Value::Null);
                     match state.name_to_kind_ordinal.get(name) {
                         None => Ok(T::default()),
                         Some(&ko) => {
                             if let Some(Some(entry)) = state.kind_ordinal_to_entry.get(ko) {
-                                if entry.constant().is_some() {
-                                    return Ok(entry.constant().unwrap_or_default());
+                                if let Some(c) = entry.constant() {
+                                    return Ok(c);
                                 }
-                                entry.wrap_from_json(val_json, keep)
+                                if let Some(val_json) = obj.get("value") {
+                                    entry.wrap_from_json(val_json, keep)
+                                } else {
+                                    Ok(entry.wrap_default().unwrap_or_default())
+                                }
                             } else {
                                 Ok(T::default())
                             }
@@ -504,6 +512,9 @@ pub mod internal {
             keep: bool,
             raw_json: Option<&serde_json::Value>,
         ) -> T {
+            if number == 0 {
+                return T::default();
+            }
             let state = self.state();
             match state.number_to_entry.get(&number) {
                 None => {

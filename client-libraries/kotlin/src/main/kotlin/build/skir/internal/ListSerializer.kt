@@ -64,7 +64,11 @@ private abstract class AbstractListSerializer<E, L : List<E>>(
         val size =
             when (wire) {
                 250 -> {
-                    decodeNumber(buffer).toInt()
+                    val n = decodeNumber(buffer).toInt()
+                    if (n < 0) {
+                        throw IllegalArgumentException("Negative list size: $n")
+                    }
+                    n
                 }
                 in 247..249 -> {
                     wire - 246

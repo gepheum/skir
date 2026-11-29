@@ -754,4 +754,51 @@ TEST(SkirlibTest, SkirService) {
   }
 }
 
+TEST(skiroutTest, EnumReadableJsonUnrecognizedStringAndEvolution) {
+  {
+    const auto parsed =
+        skir::Parse<skirout_enums::JsonValue>("\"unrecognized_variant\"");
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(*parsed, skirout_enums::JsonValue::kUnknown);
+  }
+  {
+    const auto parsed = skir::Parse<skirout_enums::JsonValue>("\"boolean\"");
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(*parsed, skirout_enums::JsonValue::wrap_boolean(false));
+  }
+  {
+    const auto parsed = skir::Parse<skirout_enums::JsonValue>("\"BOOLEAN\"");
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(*parsed, skirout_enums::JsonValue::wrap_boolean(false));
+  }
+  {
+    const auto parsed =
+        skir::Parse<skirout_enums::JsonValue>("{\"kind\": \"boolean\"}");
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(*parsed, skirout_enums::JsonValue::wrap_boolean(false));
+  }
+  {
+    const auto parsed = skir::Parse<skirout_enums::JsonValue>(
+        "{\"kind\": \"null\", \"value\": 123}");
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(*parsed, skirout_enums::JsonValue::kNull);
+  }
+}
+
+TEST(skiroutTest, UnrecognizedDenseJsonWithObjectAndNestedDefaultStruct) {
+  {
+    const auto parsed = skir::Parse<skirout_structs::Point>(
+        "[10,20,{\"a\":1}]", skir::UnrecognizedValuesPolicy::kKeep);
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(parsed->x, 10);
+    EXPECT_THAT(parsed->y, 20);
+  }
+  {
+    const auto parsed = skir::Parse<skirout_structs::Triangle>(
+        "[[0,0,99]]", skir::UnrecognizedValuesPolicy::kKeep);
+    ASSERT_THAT(parsed.ok(), IsTrue());
+    EXPECT_THAT(skir::ToDenseJson(*parsed), "[[0,0,99]]");
+  }
+}
+
 } // namespace

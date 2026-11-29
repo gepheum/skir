@@ -108,6 +108,9 @@ class _ByteStream {
       case 13: // string, bytes
         {
           final length = decodeNumber().toInt();
+          if (length < 0 || length > bytes.length - position) {
+            throw RangeError('Invalid length in decodeUnused: $length');
+          }
           position += length;
           break;
         }
@@ -130,11 +133,21 @@ class _ByteStream {
       case 18: // array length==N
         {
           final length = decodeNumber().toInt();
+          if (length < 0 || length > bytes.length - position) {
+            throw RangeError('Invalid array length in decodeUnused: $length');
+          }
           for (int i = 0; i < length; ++i) {
             decodeUnused();
           }
           break;
         }
+      case 10:
+      case 12:
+      case 14:
+      case 23:
+        break;
+      default:
+        throw FormatException('Invalid wire tag in decodeUnused: $wire');
     }
   }
 }

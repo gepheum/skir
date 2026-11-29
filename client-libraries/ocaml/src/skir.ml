@@ -178,18 +178,24 @@ module Json = struct
           let cp1 = parse_hex4 s !i in
           i := !i + 4;
           if
-            cp1 >= 0xD800 && cp1 <= 0xDBFF && !i + 6 <= len
-            && String.unsafe_get s !i = '\\'
-            && String.unsafe_get s (!i + 1) = 'u'
-          then (
-            let cp2 = parse_hex4 s (!i + 2) in
-            if cp2 >= 0xDC00 && cp2 <= 0xDFFF then (
-              i := !i + 6;
-              let full_cp =
-                0x10000 + (((cp1 - 0xD800) lsl 10) lor (cp2 - 0xDC00))
-              in
-              add_utf8_scalar buf full_cp)
-            else add_utf8_scalar buf 0xFFFD)
+            cp1 >= 0xD800 && cp1 <= 0xDBFF
+          then
+            if
+              !i + 6 <= len
+              && String.unsafe_get s !i = '\\'
+              && String.unsafe_get s (!i + 1) = 'u'
+            then (
+              let cp2 = parse_hex4 s (!i + 2) in
+              if cp2 >= 0xDC00 && cp2 <= 0xDFFF then (
+                i := !i + 6;
+                let full_cp =
+                  0x10000 + (((cp1 - 0xD800) lsl 10) lor (cp2 - 0xDC00))
+                in
+                add_utf8_scalar buf full_cp)
+              else add_utf8_scalar buf 0xFFFD)
+            else add_utf8_scalar buf 0xFFFD
+          else if cp1 >= 0xDC00 && cp1 <= 0xDFFF then
+            add_utf8_scalar buf 0xFFFD
           else add_utf8_scalar buf cp1
         | _ -> raise (Parse_error "invalid escape character in JSON string"))
       | c -> Buffer.add_char buf c
@@ -443,7 +449,7 @@ module Timestamp = struct
     let y_final = if m <= 2 then Int64.add y 1L else y in
     let y_str =
       if Int64.compare y_final 0L >= 0 then zero_pad (Int64.to_int y_final) 4
-      else Int64.to_string y_final
+      else "-" ^ zero_pad (Int64.to_int (Int64.neg y_final)) 4
     in
     Printf.sprintf "%s-%s-%sT%s:%s:%s.%sZ" y_str (zero_pad m 2) (zero_pad d 2)
       (zero_pad h 2) (zero_pad mi 2) (zero_pad s 2) (zero_pad millis_part 3)
@@ -1399,6 +1405,7 @@ module Binary = struct
     | 235 -> ignore (read_bytes st 1)
     | 243 | 245 ->
       let n = Int64.to_int (decode_number st) in
+      if n < 0 then raise (Decode_error "negative length");
       ignore (read_bytes st n)
     | 247 | 248 | 249 ->
       let count = wire - 246 in
@@ -1407,6 +1414,8 @@ module Binary = struct
       done
     | 250 ->
       let count = Int64.to_int (decode_number st) in
+      if count < 0 || count > String.length st.data - st.pos then
+        raise (Decode_error "invalid array length");
       for _ = 1 to count do
         skip_value st
       done
@@ -1462,10 +1471,14 @@ let to_bytes ser v =
 
 let from_bytes ?(unrecognized_values = Drop) ser bytes =
   if String.length bytes < 4 || String.sub bytes 0 4 <> "skir" then
-    Error "invalid binary header: missing 'skir' magic"
+    from_json_code ~unrecognized_values ser bytes
   else
     let st = Binary.make_stream bytes 4 in
-    try Ok (ser.adapter.decode st unrecognized_values)
+    try
+      let v = ser.adapter.decode st unrecognized_values in
+      if st.pos <> String.length st.data then
+        Error "binary decode error: unexpected trailing bytes"
+      else Ok v
     with Binary.Decode_error msg -> Error ("binary decode error: " ^ msg)
 
 let type_descriptor ser = ser.adapter.type_descriptor ()
@@ -1603,7 +1616,7 @@ let bool_serializer =
             | Json.Null -> Ok false
             | _ -> Ok false);
         encode = (fun b buf -> Binary.write_byte buf (if b then 1 else 0));
-        decode = (fun st _ -> Binary.decode_number st <> 0L);
+        decode = (fun st _ -> Binary.decode_float st <> 0.0);
         type_signature =
           (fun () -> Type_descriptor.Primitive Type_descriptor.Bool);
         type_descriptor =
@@ -1841,16 +1854,17 @@ let string_serializer =
     adapter =
       {
         is_default = (fun s -> s = "");
-        to_dense_json = (fun s -> Json.String s);
-        to_readable_json = (fun s -> Json.String s);
+        to_dense_json = (fun s -> Json.String (scrub_utf8 s));
+        to_readable_json = (fun s -> Json.String (scrub_utf8 s));
         from_json =
           (fun json _ ->
             match json with
-            | Json.String s -> Ok s
+            | Json.String s -> Ok (scrub_utf8 s)
             | Json.Number "0" | Json.Number "0.0" | Json.Null -> Ok ""
             | _ -> Ok "");
         encode =
           (fun s buf ->
+            let s = scrub_utf8 s in
             let len = String.length s in
             if len = 0 then Binary.write_byte buf 242
             else (
@@ -2053,6 +2067,8 @@ let list_serializer_impl (item_ser : 'a serializer) (key_extractor : string) :
                     (Binary.Decode_error
                        (Printf.sprintf "expected list; wire: %d" wire))
               in
+              if n < 0 || n > String.length st.data - st.pos then
+                raise (Binary.Decode_error "invalid list length");
               let acc = ref [] in
               for _ = 1 to n do
                 acc := item.decode st policy :: !acc
@@ -2369,6 +2385,8 @@ module Internal = struct
                       (Binary.Decode_error
                          (Printf.sprintf "expected struct; wire: %d" wire))
                 in
+                if slot_count < 0 || slot_count > String.length st.data - st.pos then
+                  raise (Binary.Decode_error "invalid struct slot count");
                 let m = sa.sa_new_mutable () in
                 let rec_count = Array.length sa.sa_slot_to_entry in
                 let slots_to_fill = min slot_count rec_count in
@@ -2502,6 +2520,10 @@ module Internal = struct
     let ser = serializer.adapter in
     Hashtbl.replace ea.ea_number_to_entry number (Enum_wrapper kind_ordinal);
     Hashtbl.replace ea.ea_name_to_ordinal name kind_ordinal;
+    Hashtbl.replace ea.ea_name_to_ordinal (String.uppercase_ascii name)
+      kind_ordinal;
+    Hashtbl.replace ea.ea_name_to_ordinal (String.lowercase_ascii name)
+      kind_ordinal;
     let entry =
       {
         ev_name = name;
@@ -2511,7 +2533,12 @@ module Internal = struct
         ev_constant_val = None;
         ev_wrapper_default =
           (fun () ->
-            match ser.from_json (Json.Number "0") Drop with
+            let default_json =
+              match ser.type_signature () with
+              | Type_descriptor.Optional _ -> Json.Null
+              | _ -> Json.Number "0"
+            in
+            match ser.from_json default_json Drop with
             | Ok v -> wrap v
             | Error _ -> ea.ea_default);
         ev_to_dense_json =
@@ -2694,17 +2721,15 @@ module Internal = struct
                   | Some (Json.String s) -> s
                   | _ -> ""
                 in
-                let val_json =
-                  match List.assoc_opt "value" fields with
-                  | Some v -> v
-                  | None -> Json.Null
-                in
                 match Hashtbl.find_opt ea.ea_name_to_ordinal name with
                 | Some 0 | None -> Ok ea.ea_default
                 | Some ko -> (
                   match get_enum_entry ea ko with
                   | Some { ev_constant_val = Some v; _ } -> Ok v
-                  | Some e -> e.ev_from_json val_json policy
+                  | Some e -> (
+                    match List.assoc_opt "value" fields with
+                    | Some val_json -> e.ev_from_json val_json policy
+                    | None -> Ok (e.ev_wrapper_default ()))
                   | None -> Ok ea.ea_default))
               | _ -> Ok ea.ea_default);
           encode =

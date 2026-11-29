@@ -323,7 +323,7 @@ class ScalaSourceFileGenerator {
         const type = typeSpeller.getScalaType(field.type!, "frozen");
         const defaultExpr = this.getDefaultExpression(field.type!);
         this.push(
-          `private val ${withColon("__" + fieldName)} ${type} =\nif (_${fieldName} == null || _${fieldName} == ${defaultExpr}) null else _${fieldName}\n`,
+          `private val ${withColon("__" + fieldName)} ${type} =\nif (_${fieldName} == null || (_${fieldName}._unrecognizedFields == null && _${fieldName} == ${defaultExpr})) null else _${fieldName}\n`,
           `override def ${withColon(fieldName)} ${type} =\nif (this.__${fieldName} != null) this.__${fieldName} else ${defaultExpr}\n`,
         );
       }
@@ -332,13 +332,15 @@ class ScalaSourceFileGenerator {
     this.push(
       `override def toFrozen(): ${qualifiedName} = this\n\n`,
       "/** Returns a mutable shallow copy of this instance. */\n",
-      `def toMutable(): ${qualifiedName}.Mutable =\nnew ${qualifiedName}.Mutable(\n`,
+      `def toMutable(): ${qualifiedName}.Mutable = {\nval _m = new ${qualifiedName}.Mutable(\n`,
     );
     for (const field of fields) {
       const fieldName = namer.structFieldToScalaName(field);
       this.push(`${fieldName} = this.${fieldName},\n`);
     }
-    this.push(")\n\n");
+    this.push(")\n");
+    this.push("_m._unrecognizedFields = this._unrecognizedFields\n");
+    this.push("_m\n}\n\n");
 
     if (fields.length > 0) {
       this.push(

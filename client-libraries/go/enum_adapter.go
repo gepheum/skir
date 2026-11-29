@@ -354,6 +354,18 @@ func Internal__AddWrapperVariant[T, V any](
 	}
 	a.numberToEntry[number] = e
 	a.nameToVariantEntry[name] = e
+	{
+		upper := strings.ToUpper(name)
+		if upper != name {
+			a.nameToVariantEntry[upper] = e
+		}
+	}
+	{
+		lower := strings.ToLower(name)
+		if lower != name {
+			a.nameToVariantEntry[lower] = e
+		}
+	}
 	a.kindOrdinalToEntry[kindOrdinal] = e
 	a.descVariants = append(a.descVariants, &EnumWrapperVariant{
 		name:        name,
@@ -426,7 +438,8 @@ func (a *Internal__EnumAdapter[T]) fromJson(v fastjson.Value, keepUnrecognized b
 			return unknown, nil
 		}
 		if entry.variantEntryIsWrapper() {
-			return unknown, fmt.Errorf("skir: enum name %q refers to a wrapper variant in primitive context", name)
+			wrapperEntry := entry.(interface{ wrapDefault() (T, error) })
+			return wrapperEntry.wrapDefault()
 		}
 		return entry.variantEntryConstant(), nil
 
@@ -462,8 +475,7 @@ func (a *Internal__EnumAdapter[T]) fromJson(v fastjson.Value, keepUnrecognized b
 			return unknown, err
 		}
 		kindVal := obj.Get("kind")
-		valueVal := obj.Get("value")
-		if kindVal == nil || valueVal == nil {
+		if kindVal == nil {
 			return unknown, nil
 		}
 		name := string(kindVal.GetStringBytes())
@@ -473,6 +485,11 @@ func (a *Internal__EnumAdapter[T]) fromJson(v fastjson.Value, keepUnrecognized b
 		}
 		if !entry.variantEntryIsWrapper() {
 			return entry.variantEntryConstant(), nil
+		}
+		valueVal := obj.Get("value")
+		if valueVal == nil {
+			wrapperEntry := entry.(interface{ wrapDefault() (T, error) })
+			return wrapperEntry.wrapDefault()
 		}
 		return entry.wrapFromJson(valueVal, keepUnrecognized)
 	}
@@ -484,6 +501,9 @@ func (a *Internal__EnumAdapter[T]) fromJson(v fastjson.Value, keepUnrecognized b
 // raw is the original JSON value; it may be nil (binary path).
 func (a *Internal__EnumAdapter[T]) resolveConstantLookup(number int, keepUnrecognized bool, raw *fastjson.Value) (T, error) {
 	unknown := a.unknownEntry.inst
+	if number == 0 {
+		return unknown, nil
+	}
 	entry := a.numberToEntry[number]
 	if entry == nil {
 		if keepUnrecognized {

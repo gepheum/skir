@@ -210,8 +210,7 @@ const footerLinks = {
               <br />
               No manual reruns: watch mode refreshes generated code on every change.
               <br />
-              Zero-install compiler (<code class="skir-inline-code">npx</code>), easy to integrate
-              into any workflow.
+              Zero-install compiler, easy to integrate into any workflow.
             </p>
           </div>
 

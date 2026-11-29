@@ -20,13 +20,11 @@ private fun formatDenseJson(
             val iterator = element.iterator()
             if (iterator.hasNext()) {
                 val first = iterator.next()
-                // In practice there can't be special characters in our keys so we don't
-                // need to escape.
-                out.append("{\"").append(first.key).append("\":")
+                out.append('{').append(JsonPrimitive(first.key)).append(':')
                 formatDenseJson(first.value, out)
                 while (iterator.hasNext()) {
                     val next = iterator.next()
-                    out.append(",\"").append(next.key).append("\":")
+                    out.append(',').append(JsonPrimitive(next.key)).append(':')
                     formatDenseJson(next.value, out)
                 }
                 out.append('}')
@@ -72,12 +70,12 @@ private fun formatReadableJson(
                 val newIndent = indent + INDENT_UNIT
                 out.append("{\n").append(newIndent)
                 val first = iterator.next()
-                out.append('\"').append(first.key).append("\": ")
+                out.append(JsonPrimitive(first.key)).append(": ")
                 formatReadableJson(first.value, newIndent, out)
                 while (iterator.hasNext()) {
                     out.append(",\n").append(newIndent)
                     val entry = iterator.next()
-                    out.append('\"').append(entry.key).append("\": ")
+                    out.append(JsonPrimitive(entry.key)).append(": ")
                     formatReadableJson(entry.value, newIndent, out)
                 }
                 out.append('\n').append(indent).append('}')

@@ -518,4 +518,26 @@ let () =
         failwith
           (Printf.sprintf "Golden test #%ld failed:\n%s" ut.test_number msg))
     unit_tests;
+  (* Verify from_bytes falls back to JSON when "skir" prefix is absent *)
+  assert (Skir.from_bytes Skir.int32_serializer "42" = Ok 42l);
+  (* Verify negative-year ISO-8601 zero-pads to 4 digits *)
+  let neg_iso =
+    Skir.Timestamp.to_iso8601
+      (Skir.Timestamp.from_unix_millis (-62167305600000L))
+  in
+  assert (starts_with neg_iso "-0001-");
+  (* Verify unpaired UTF-16 surrogates in JSON strings are replaced with U+FFFD *)
+  assert (
+    Skir.from_json_code Skir.string_serializer "\"\\uD800x\""
+    = Ok "\xef\xbf\xbdx");
+  assert (
+    Skir.from_json_code Skir.string_serializer "\"\\uDC00\""
+    = Ok "\xef\xbf\xbd");
+  (* Verify negative lengths and trailing bytes are rejected *)
+  assert (
+    Result.is_error
+      (Skir.from_bytes
+         (Skir.list_serializer Skir.int32_serializer)
+         "skir\xfa\xeb\xff"));
+  assert (Result.is_error (Skir.from_bytes Skir.int32_serializer "skir\x01\x02"));
   Printf.printf "All %d OCaml golden tests passed!\n" (List.length unit_tests)

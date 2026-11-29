@@ -82,13 +82,13 @@ class JavaCodeGenerator implements CodeGenerator<Config> {
 type JavaSourceFileTarget =
   | Record
   | {
-      kind: "methods";
-      methods: readonly Method[];
-    }
+    kind: "methods";
+    methods: readonly Method[];
+  }
   | {
-      kind: "constants";
-      constants: readonly Constant[];
-    };
+    kind: "constants";
+    constants: readonly Constant[];
+  };
 
 // Generates the code for one Java file.
 class JavaSourceFileGenerator {
@@ -187,7 +187,7 @@ class JavaSourceFileGenerator {
       this.push(`private final ${type} ${fieldName};\n`);
     }
     const unrecognizedFieldsType = `build.skir.internal.UnrecognizedFields<${className}>`;
-    this.push(`private final ${unrecognizedFieldsType} _u;\n\n`);
+    this.push(`final ${unrecognizedFieldsType} _u;\n\n`);
 
     // Constructor
     this.push(`private ${className}(\n`);
@@ -202,7 +202,7 @@ class JavaSourceFileGenerator {
       if (field.isRecursive === "hard") {
         const defaultExpr = this.getDefaultExpression(field.type!);
         this.push(
-          `this.${fieldName} = (${fieldName} == null || ${fieldName}.equals(${defaultExpr})) ? null : ${fieldName};\n`,
+          `this.${fieldName} = (${fieldName} == null || (${fieldName}._u == null && ${fieldName}.equals(${defaultExpr}))) ? null : ${fieldName};\n`,
         );
       } else {
         this.push(`this.${fieldName} = ${fieldName};\n`);

@@ -403,8 +403,18 @@ class _StructSerializerImpl<Frozen, Mutable>
       return defaultInstance;
     }
     final mutable = newMutableFn(null);
-    final encodedSlotCount =
-        wire == 250 ? stream.decodeNumber().toInt() : wire - 246;
+    final int encodedSlotCount;
+    if (wire == 250) {
+      encodedSlotCount = stream.decodeNumber().toInt();
+      if (encodedSlotCount < 0 ||
+          encodedSlotCount > stream.bytes.length - stream.position) {
+        throw RangeError('Invalid struct slot count: $encodedSlotCount');
+      }
+    } else if (247 <= wire && wire <= 249) {
+      encodedSlotCount = wire - 246;
+    } else {
+      throw FormatException('Expected: struct; wire: $wire');
+    }
 
     // Do not read more slots than the number of recognized slots
     for (int i = 0; i < encodedSlotCount && i < _slotCountInclRemoved; i++) {

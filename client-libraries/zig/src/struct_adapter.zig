@@ -401,7 +401,7 @@ pub fn StructAdapter(comptime T: type) type {
             else if (wire >= 247 and wire <= 249)
                 @intCast(wire - 246)
             else
-                return T.default;
+                return error.InvalidWireType;
             if (encoded_slot_count > input.*.len) return error.UnexpectedEndOfInput;
 
             var t = T.default;

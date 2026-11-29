@@ -209,6 +209,7 @@ func decodeNumberBody(wire uint8, in *binaryInput) int64 {
 	case wire == 241:
 		return int64(math.Trunc(in.readFloat64()))
 	default:
+		in.overflowed = true
 		return 0
 	}
 }

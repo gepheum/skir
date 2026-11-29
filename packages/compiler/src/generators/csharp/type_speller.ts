@@ -131,7 +131,7 @@ export class TypeSpeller {
           case "float64":
             return "0.0";
           case "timestamp":
-            return "default(global::System.DateTimeOffset)";
+            return "global::System.DateTimeOffset.UnixEpoch";
           case "string":
             return '""';
           case "bytes":

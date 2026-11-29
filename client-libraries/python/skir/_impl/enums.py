@@ -287,7 +287,7 @@ def _make_unrecognized_class(base_class: type) -> type:
         __slots__ = ("_dj", "_bytes")
 
         kind: Final[str] = "UNKNOWN"
-        _number: Final[int] = 0
+        _number: Final[int] = -1
         # dense JSON
         _dj: list[Any] | int
         _bytes: bytes
@@ -590,16 +590,37 @@ def _make_from_json_fn(
         append_number_branches(wrapper_variant_numbers, "    ")
 
     # READABLE FORMAT
-    if len(constant_variants) == 1:
-        builder.append_ln("  elif json == 'UNKNOWN' or json == 'unknown':")
-        builder.append_ln("    return ", unknown_constant_local)
-    else:
-        builder.append_ln("  if isinstance(json, str):")
+    builder.append_ln("  elif isinstance(json, str):")
+    if len(constant_variants) > 1:
         builder.append_ln("    try:")
         builder.append_ln("      return ", key_to_constant_local, "[json]")
         builder.append_ln("    except:")
+        for _i, _wv in enumerate(sorted_wrapper_variants):
+            _if_kw = "if" if _i == 0 else "elif"
+            _dcls_l = Expr.local("dcls?", _wv.value_class)
+            _dval = _wv.value_type.to_frozen_expr(_wv.value_type.default_expr())
+            _names = {_wv.spec.name, _wv.spec.name.upper(), _wv.spec.name.lower()}
+            builder.append_ln(f"      {_if_kw} json in {tuple(sorted(_names))}:")
+            builder.append_ln("        ret = ", _dcls_l, "()")
+            builder.append_ln(
+                "        ", obj_setattr_local, '(ret, "value", ', _dval, ")"
+            )
+            builder.append_ln("        return ret")
         # In readable mode, drop unrecognized values and use UNKNOWN instead.
         builder.append_ln("      return ", unknown_constant_local)
+    else:
+        for _i, _wv in enumerate(sorted_wrapper_variants):
+            _if_kw = "if" if _i == 0 else "elif"
+            _dcls_l = Expr.local("dcls?", _wv.value_class)
+            _dval = _wv.value_type.to_frozen_expr(_wv.value_type.default_expr())
+            _names = {_wv.spec.name, _wv.spec.name.upper(), _wv.spec.name.lower()}
+            builder.append_ln(f"    {_if_kw} json in {tuple(sorted(_names))}:")
+            builder.append_ln("      ret = ", _dcls_l, "()")
+            builder.append_ln(
+                "      ", obj_setattr_local, '(ret, "value", ', _dval, ")"
+            )
+            builder.append_ln("      return ret")
+        builder.append_ln("    return ", unknown_constant_local)
 
     def append_name_branches(names: Sequence[str], indent: str) -> None:
         if len(names) == 1:
@@ -609,9 +630,17 @@ def _make_from_json_fn(
             value_expr = variant.value_type.from_json_expr(
                 "json['value']", "keep_unrecognized_values"
             )
+            default_val = variant.value_type.to_frozen_expr(
+                variant.value_type.default_expr()
+            )
             builder.append_ln(f"{indent}ret = ", value_class_local, "()")
+            builder.append_ln(f"{indent}if 'value' in json:")
             builder.append_ln(
-                indent, obj_setattr_local, '(ret, "value", ', value_expr, ")"
+                indent, "  ", obj_setattr_local, '(ret, "value", ', value_expr, ")"
+            )
+            builder.append_ln(f"{indent}else:")
+            builder.append_ln(
+                indent, "  ", obj_setattr_local, '(ret, "value", ', default_val, ")"
             )
             builder.append_ln(f"{indent}return ret")
         else:
@@ -625,10 +654,15 @@ def _make_from_json_fn(
             append_name_branches(names[mid_index:], indented)
 
     builder.append_ln("  elif isinstance(json, dict):")
+    builder.append_ln("    kind = json.get('kind')")
+    if len(constant_variants) > 1:
+        builder.append_ln(
+            "    if isinstance(kind, str) and kind in ", key_to_constant_local, ":"
+        )
+        builder.append_ln("      return ", key_to_constant_local, "[kind]")
     if not wrapper_variants:
         builder.append_ln("    return ", unknown_constant_local)
     else:
-        builder.append_ln("    kind = json['kind']")
         builder.append_ln(f"    if kind not in {wrapper_variant_names}:")
         builder.append_ln("      return ", unknown_constant_local)
         builder.append_ln("    else:")

@@ -307,7 +307,7 @@ class KotlinSourceFileGenerator {
         const fieldName = namer.structFieldToKotlinName(field);
         const defaultExpr = this.getDefaultExpression(field.type!);
         this.push(
-          `private val __${fieldName} = if (_${fieldName} == null || _${fieldName} == ${defaultExpr}) null else _${fieldName};\n`,
+          `private val __${fieldName} = if (_${fieldName} == null || (_${fieldName}._unrecognizedFields == null && _${fieldName} == ${defaultExpr})) null else _${fieldName};\n`,
           `override val ${fieldName} get() = __${fieldName} ?: ${defaultExpr};\n`,
         );
       }
@@ -343,6 +343,7 @@ class KotlinSourceFileGenerator {
       const fieldName = namer.structFieldToKotlinName(field);
       this.push(`${fieldName} = this.${fieldName},\n`);
     }
+    this.push("_unrecognizedFields = this._unrecognizedFields,\n");
     this.push(");\n\n");
 
     if (fields.length) {

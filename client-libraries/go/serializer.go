@@ -72,6 +72,10 @@ func (s Serializer[T]) FromBytes(b []byte, opts ...KeepUnrecognizedValues) (T, e
 			var zero T
 			return zero, fmt.Errorf("skir: unexpected end of binary input")
 		}
+		if in.offset != len(in.data) {
+			var zero T
+			return zero, fmt.Errorf("skir: unexpected trailing bytes in binary input")
+		}
 		return v, nil
 	}
 	// No "skir" prefix: treat the payload as a UTF-8 JSON string.

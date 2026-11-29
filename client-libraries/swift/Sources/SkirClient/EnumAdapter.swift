@@ -55,7 +55,13 @@ extension Internal {
     func number() -> Int32 { variantNumber }
     func constant() -> T? { nil }
     func wrapperDefault() -> T {
-      let inner = try! adapter.fromJson(0, keepUnrecognizedValues: false)
+      let defaultJson: Any
+      if case .optional = adapter.typeDescriptor() {
+        defaultJson = NSNull()
+      } else {
+        defaultJson = 0
+      }
+      let inner = try! adapter.fromJson(defaultJson, keepUnrecognizedValues: false)
       return wrap(inner)
     }
 
@@ -191,6 +197,14 @@ extension Internal {
       defer { lock.unlock() }
       numberToEntry[number] = .wrapper(kindOrdinal)
       nameToKindOrdinal[name] = kindOrdinal
+      do {
+        let nameUpper = name.uppercased()
+        if nameUpper != name { nameToKindOrdinal[nameUpper] = kindOrdinal }
+      }
+      do {
+        let nameLower = name.lowercased()
+        if nameLower != name { nameToKindOrdinal[nameLower] = kindOrdinal }
+      }
       let entry = WrapperEntry<T, V>(
         variantNumber: number,
         variantName: name,
@@ -246,7 +260,7 @@ extension Internal {
     // MARK: - TypeAdapter Implementation
 
     public func isDefault(_ input: T) -> Bool {
-      getKindOrdinal(input) == 0
+      getKindOrdinal(input) == 0 && getUnrecognized(input).value == nil
     }
 
     public func toJson(_ input: T, eolIndent: String?, out: inout String) {
@@ -281,19 +295,14 @@ extension Internal {
     }
 
     public func fromJson(_ json: Any, keepUnrecognizedValues: Bool) throws -> T {
-      if let num = json as? NSNumber {
-        if let i64 = num as? Int64 {
-          return resolveConstantLookup(
-            Int32(i64), keepUnrecognized: keepUnrecognizedValues, rawJson: json)
-        } else {
-          let i = num.intValue
-          return resolveConstantLookup(
-            Int32(i), keepUnrecognized: keepUnrecognizedValues, rawJson: json)
-        }
-      }
       if let bool = json as? Bool {
         let num: Int32 = bool ? 1 : 0
         return resolveConstantLookup(num, keepUnrecognized: keepUnrecognizedValues, rawJson: json)
+      }
+      if let num = json as? NSNumber {
+        let clamped = clampTruncatingInt32(num.doubleValue)
+        return resolveConstantLookup(
+          clamped, keepUnrecognized: keepUnrecognizedValues, rawJson: json)
       }
       if let str = json as? String {
         if let ko = nameToKindOrdinal[str] {
@@ -333,13 +342,15 @@ extension Internal {
       }
       if let obj = json as? [String: Any] {
         let name = (obj["kind"] as? String) ?? ""
-        let valueJson = obj["value"] ?? NSNull()
         if let ko = nameToKindOrdinal[name] {
           if ko < kindOrdinalToEntry.count, let entry = kindOrdinalToEntry[ko] {
             if let constant = entry.constant() {
               return constant
             }
-            return try entry.wrapFromJson(valueJson, keepUnrecognized: keepUnrecognizedValues)
+            if let valueJson = obj["value"] {
+              return try entry.wrapFromJson(valueJson, keepUnrecognized: keepUnrecognizedValues)
+            }
+            return entry.wrapperDefault()
           }
         }
         return defaultValue
@@ -348,6 +359,9 @@ extension Internal {
     }
 
     private func resolveConstantLookup(_ number: Int32, keepUnrecognized: Bool, rawJson: Any) -> T {
+      if number == 0 {
+        return defaultValue
+      }
       switch numberToEntry[number] {
       case nil:
         if keepUnrecognized {

@@ -244,15 +244,31 @@ module Skir
 
             instantiate_unrecognized(Structs::UnrecognizedFields.deep_copy(json), "\x00".b)
           when String
-            @key_to_constant[json] || unknown
+            const_val = @key_to_constant[json]
+            return const_val unless const_val.nil?
+
+            rwv = @name_to_wrapper[json]
+            if rwv
+              dval = rwv.value_type.to_frozen(rwv.value_type.default_value)
+              return instantiate_wrapper(rwv, dval)
+            end
+            unknown
           when Hash
             kind = json["kind"]
             return unknown unless kind.is_a?(String)
 
+            const_val = @key_to_constant[kind]
+            return const_val unless const_val.nil?
+
             rwv = @name_to_wrapper[kind]
             return unknown if rwv.nil?
 
-            val = rwv.value_type.from_json(json["value"], keep_unrecognized)
+            val =
+              if json.key?("value")
+                rwv.value_type.from_json(json["value"], keep_unrecognized)
+              else
+                rwv.value_type.to_frozen(rwv.value_type.default_value)
+              end
             instantiate_wrapper(rwv, val)
           else
             raise TypeError, "Cannot parse Enum from #{json.class}"
@@ -289,8 +305,9 @@ module Skir
             return instantiate_unrecognized(0, raw_bytes.b.freeze)
           end
 
+          raise ArgumentError, "Expected enum wire tag, got #{wire}" unless wire == 248 || (wire >= 251 && wire <= 254)
           stream.position += 1
-          number = wire == 248 ? Binary.decode_int64(stream) : (wire - 250)
+          number = wire == 248 ? Binary.decode_uint32(stream) : (wire - 250)
           rwv = @number_to_wrapper[number]
           if rwv
             val = rwv.value_type.decode(stream)

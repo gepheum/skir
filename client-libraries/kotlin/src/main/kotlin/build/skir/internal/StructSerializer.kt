@@ -311,10 +311,16 @@ class StructSerializer<Frozen : Any, Mutable : Any>(
         }
         val mutable = newMutableFn(null)
         val encodedSlotCount =
-            if (wire == 250) {
-                decodeNumber(buffer).toInt()
-            } else {
-                wire - 246
+            when (wire) {
+                250 -> {
+                    val n = decodeNumber(buffer).toInt()
+                    if (n < 0) {
+                        throw IllegalArgumentException("Invalid struct slot count: $n")
+                    }
+                    n
+                }
+                in 247..249 -> wire - 246
+                else -> throw IllegalArgumentException("Expected: struct; wire: $wire")
             }
         // Do not read more slots than the number of recognized slots.
         for (i in 0 until encodedSlotCount.coerceAtMost(slotCountInclRemoved)) {

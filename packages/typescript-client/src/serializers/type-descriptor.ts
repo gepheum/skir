@@ -507,7 +507,15 @@ export function parseTypeDescriptorFromJson(json: Json): TypeDescriptor {
         }
         const s = serializer as StructSerializerImpl<Json>;
         initOps.push(() =>
-          s.init(name, module, parentType, doc, fields, removed_numbers ?? []),
+          s.init(
+            name,
+            module,
+            parentType,
+            doc,
+            fields,
+            removed_numbers ?? [],
+            qualifiedName,
+          ),
         );
         break;
       }
@@ -539,6 +547,7 @@ export function parseTypeDescriptorFromJson(json: Json): TypeDescriptor {
             doc,
             variants,
             removed_numbers ?? [],
+            qualifiedName,
           ),
         );
         break;

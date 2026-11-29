@@ -325,7 +325,7 @@ class GoSourceFileGenerator {
       const indexingAccess = `${rawFieldAccess}_indexed`;
       this.push(
         commentify([
-          `${searchMethodName} returns the last element in ${fieldName} whose key equals k.`,
+          `${searchMethodName} returns the first element in ${fieldName} whose key equals k.`,
           "Returns an absent Optional if no such element exists.",
         ]),
       );
@@ -337,7 +337,10 @@ class GoSourceFileGenerator {
       this.push("if m == nil {\n");
       this.push(`newMap := make(${mapType}, ${rawFieldAccess}.Len())\n`);
       this.push(`for _, e := range ${rawFieldAccess}.All() {\n`);
-      this.push(`newMap[${itemToComparableExpr}] = e\n`);
+      this.push(`key := ${itemToComparableExpr}\n`);
+      this.push(`if _, exists := newMap[key]; !exists {\n`);
+      this.push(`newMap[key] = e\n`);
+      this.push(`}\n`);
       this.push("}\n");
       this.push("indexingPtr.Store(&newMap)\n");
       this.push("m = &newMap\n");

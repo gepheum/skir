@@ -152,7 +152,9 @@ pub fn Serializer(comptime T: type) type {
         }) !T {
             if (input.len >= 4 and std.mem.eql(u8, input[0..4], "skir")) {
                 var rest: []const u8 = input[4..];
-                return self._vtable.decodeFn(allocator, &rest, opts.keepUnrecognizedValues);
+                const v = try self._vtable.decodeFn(allocator, &rest, opts.keepUnrecognizedValues);
+                if (rest.len != 0) return error.UnexpectedTrailingBytes;
+                return v;
             } else {
                 const parsed = try std.json.parseFromSlice(std.json.Value, allocator, input, .{});
                 defer parsed.deinit();

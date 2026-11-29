@@ -793,6 +793,10 @@ class PythonModuleCodeGenerator {
       this.pushLine(`     name="${variant.name.text}",`);
       this.pushLine(`     number=${variant.number},`);
       this.pushLine(`     type=${this.typeToSpec(variant.type!)},`);
+      const variantDoc = variant.doc;
+      if (variantDoc.text) {
+        this.pushLine(`     doc=${JSON.stringify(variantDoc.text)},`);
+      }
       this.pushLine("    ),");
     }
   }
