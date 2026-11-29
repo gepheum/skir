@@ -911,9 +911,9 @@ dependencies = [
 
 [[package]]
 name = "skir-client"
-version = "0.1.6"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fe97a98d20bcc9d7c180eebb39aebaaa7ba6e943750896f2331b5f5ecaa3b1d"
+checksum = "73850a43dd50774d6a90b20237c29fda65cea1b60e4d11bd9154263f40f46b22"
 dependencies = [
  "anyhow",
  "reqwest",

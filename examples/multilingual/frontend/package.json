@@ -10,7 +10,7 @@
     "format:check": "prettier \"src/**/*.{cjs,html,js,json,md,ts}\" --ignore-path ./.prettierignore --check"
   },
   "dependencies": {
-    "skir-client": "^1.0.19"
+    "skir-client": "^1.0.24"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

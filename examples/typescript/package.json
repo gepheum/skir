@@ -24,7 +24,7 @@
   "dependencies": {
     "@types/express": "^5.0.1",
     "express": "^5.1.0",
-    "skir-client": "^1.0.19"
+    "skir-client": "^1.0.24"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -34,7 +34,7 @@
     "mocha": "^11.7.5",
     "prettier": "^3.2.4",
     "prettier-plugin-organize-imports": "^4.2.0",
-    "skir": "^1.2.12",
+    "skir": "^1.2.35",
     "skir-typescript-gen": "^1.0.11",
     "ts-node": "^10.9.2",
     "tsx": "^4.21.0",

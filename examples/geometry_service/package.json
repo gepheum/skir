@@ -31,13 +31,13 @@
     "@types/express": "^5.0.1",
     "express": "^5.1.0",
     "open": "^10.0.0",
-    "skir-client": "^1.0.19"
+    "skir-client": "^1.0.24"
   },
   "devDependencies": {
     "@types/node": "^20.6.0",
     "prettier": "^3.2.4",
     "prettier-plugin-organize-imports": "^4.2.0",
-    "skir": "^1.2.12",
+    "skir": "^1.2.35",
     "skir-typescript-gen": "^1.0.11",
     "typescript": "^5.3.3"
   }
