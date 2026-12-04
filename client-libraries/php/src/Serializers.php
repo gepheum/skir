@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace SkirClient;
 
+use SkirClient\Internal\BinaryCodec;
+use SkirClient\Internal\BinaryReader;
+use SkirClient\Internal\SerializerImpl;
+use SkirClient\Internal\TypeSignature;
+
 final class Serializers
 {
-    public const int MIN_SAFE_JS_INT = -9_007_199_254_740_991;
-    public const int MAX_SAFE_JS_INT = 9_007_199_254_740_991;
+    private const int MIN_SAFE_JS_INT = -9_007_199_254_740_991;
+    private const int MAX_SAFE_JS_INT = 9_007_199_254_740_991;
 
     /** @var ?Serializer<bool> */
     private static ?Serializer $boolSer = null;
@@ -36,12 +41,14 @@ final class Serializers
     /** @var ?Serializer<ByteString> */
     private static ?Serializer $bytesSer = null;
 
+    private function __construct() {}
+
     /**
      * @return Serializer<bool>
      */
     public static function bool(): Serializer
     {
-        return self::$boolSer ??= new Serializer(
+        return self::$boolSer ??= new SerializerImpl(
             defaultFn: static fn(): bool => false,
             isDefaultFn: static fn(bool $v): bool => !$v,
             toJsonFn: static fn(bool $v, bool $readable): bool|int => $readable ? $v : ($v ? 1 : 0),
@@ -80,7 +87,7 @@ final class Serializers
      */
     public static function int32(): Serializer
     {
-        return self::$int32Ser ??= new Serializer(
+        return self::$int32Ser ??= new SerializerImpl(
             defaultFn: static fn(): int => 0,
             isDefaultFn: static fn(int $v): bool => $v === 0,
             toJsonFn: static fn(int $v, bool $readable): int => BinaryCodec::clampInt32($v),
@@ -104,7 +111,7 @@ final class Serializers
      */
     public static function int64(): Serializer
     {
-        return self::$int64Ser ??= new Serializer(
+        return self::$int64Ser ??= new SerializerImpl(
             defaultFn: static fn(): int => 0,
             isDefaultFn: static fn(int $v): bool => $v === 0,
             toJsonFn: static fn(int $v, bool $readable): int|string => ($v >= self::MIN_SAFE_JS_INT && $v <= self::MAX_SAFE_JS_INT)
@@ -130,7 +137,7 @@ final class Serializers
      */
     public static function hash64(): Serializer
     {
-        return self::$hash64Ser ??= new Serializer(
+        return self::$hash64Ser ??= new SerializerImpl(
             defaultFn: static fn(): string => '0',
             isDefaultFn: static function (string $v): bool {
                 [$dec] = BinaryCodec::parseUint64($v);
@@ -164,7 +171,7 @@ final class Serializers
      */
     public static function float32(): Serializer
     {
-        return self::$float32Ser ??= new Serializer(
+        return self::$float32Ser ??= new SerializerImpl(
             defaultFn: static fn(): float => 0.0,
             isDefaultFn: static fn(float $v): bool => $v == 0.0,
             toJsonFn: static function (float $v, bool $readable): float|int|string {
@@ -204,7 +211,7 @@ final class Serializers
      */
     public static function float64(): Serializer
     {
-        return self::$float64Ser ??= new Serializer(
+        return self::$float64Ser ??= new SerializerImpl(
             defaultFn: static fn(): float => 0.0,
             isDefaultFn: static fn(float $v): bool => $v == 0.0,
             toJsonFn: static function (float $v, bool $readable): float|int|string {
@@ -239,7 +246,7 @@ final class Serializers
      */
     public static function timestamp(): Serializer
     {
-        return self::$timestampSer ??= new Serializer(
+        return self::$timestampSer ??= new SerializerImpl(
             defaultFn: static fn(): Timestamp => Timestamp::unixEpoch(),
             isDefaultFn: static fn(Timestamp $v): bool => $v->unixMillis === 0,
             toJsonFn: static function (Timestamp $v, bool $readable): int|array {
@@ -276,18 +283,7 @@ final class Serializers
                     $buf .= "\xEF" . \pack('P', $v->unixMillis);
                 }
             },
-            decodeFn: static function (BinaryReader $r, bool $keep): Timestamp {
-                $wire = $r->readU8();
-                if ($wire === 240) {
-                    $f = BinaryCodec::unpackF32Le($r->readBytes(4));
-                    return Timestamp::fromUnixMillis(BinaryCodec::floatToInt64Clamped($f));
-                }
-                if ($wire === 241) {
-                    $d = BinaryCodec::unpackF64Le($r->readBytes(8));
-                    return Timestamp::fromUnixMillis(BinaryCodec::floatToInt64Clamped($d));
-                }
-                return Timestamp::fromUnixMillis(BinaryCodec::decodeNumberBody($wire, $r));
-            },
+            decodeFn: static fn(BinaryReader $r, bool $keep): Timestamp => Timestamp::fromUnixMillis(BinaryCodec::decodeNumber($r)),
             typeSigFn: static fn(): TypeSignature => TypeSignature::primitive('timestamp'),
             collectRecordsFn: static function (array &$visited, array &$records): void {},
         );
@@ -298,10 +294,10 @@ final class Serializers
      */
     public static function string(): Serializer
     {
-        return self::$stringSer ??= new Serializer(
+        return self::$stringSer ??= new SerializerImpl(
             defaultFn: static fn(): string => '',
             isDefaultFn: static fn(string $v): bool => $v === '',
-            toJsonFn: static fn(string $v, bool $readable): string => $v,
+            toJsonFn: static fn(string $v, bool $readable): string => BinaryCodec::scrubUtf8($v),
             fromJsonFn: static function (mixed $j, bool $keep): string {
                 if (\is_string($j)) {
                     return $j;
@@ -330,7 +326,7 @@ final class Serializers
                 if ($len < 0 || $len > $r->remaining()) {
                     throw new \InvalidArgumentException("Invalid string length: {$len}");
                 }
-                return $r->readBytes($len);
+                return BinaryCodec::scrubUtf8($r->readBytes($len));
             },
             typeSigFn: static fn(): TypeSignature => TypeSignature::primitive('string'),
             collectRecordsFn: static function (array &$visited, array &$records): void {},
@@ -342,7 +338,7 @@ final class Serializers
      */
     public static function bytes(): Serializer
     {
-        return self::$bytesSer ??= new Serializer(
+        return self::$bytesSer ??= new SerializerImpl(
             defaultFn: static fn(): ByteString => ByteString::empty(),
             isDefaultFn: static fn(ByteString $v): bool => $v->isEmpty(),
             toJsonFn: static fn(ByteString $v, bool $readable): string => $readable
@@ -363,7 +359,7 @@ final class Serializers
                 } else {
                     $buf .= "\xF5";
                     BinaryCodec::encodeLength($v->length(), $buf);
-                    $buf .= $v->bytes;
+                    $buf .= $v->toBytes();
                 }
             },
             decodeFn: static function (BinaryReader $r, bool $keep): ByteString {
@@ -392,32 +388,30 @@ final class Serializers
      */
     public static function optional(Serializer $other): Serializer
     {
-        /** @var Serializer<?T> */
-        return new Serializer(
+        $otherImpl = SerializerImpl::of($other);
+        /** @var SerializerImpl<?T> */
+        return new SerializerImpl(
             defaultFn: static fn(): mixed => null,
             isDefaultFn: static fn(mixed $v): bool => $v === null,
-            toJsonFn: static fn(mixed $v, bool $readable): mixed => $v === null ? null : $other->toJson($v, $readable),
-            fromJsonFn: static fn(mixed $j, bool $keep): mixed => $j === null ? null : $other->fromJson($j, $keep),
-            encodeFn: static function (mixed $v, string &$buf) use ($other): void {
+            toJsonFn: static fn(mixed $v, bool $readable): mixed => $v === null ? null : $otherImpl->toJson($v, $readable),
+            fromJsonFn: static fn(mixed $j, bool $keep): mixed => $j === null ? null : $otherImpl->fromJson($j, $keep),
+            encodeFn: static function (mixed $v, string &$buf) use ($otherImpl): void {
                 if ($v === null) {
                     $buf .= "\xFF";
                 } else {
-                    $other->encode($v, $buf);
+                    $otherImpl->encode($v, $buf);
                 }
             },
-            decodeFn: static function (BinaryReader $r, bool $keep) use ($other): mixed {
-                if ($r->remaining() <= 0) {
-                    throw new \InvalidArgumentException('Unexpected EOF in optional decode');
-                }
-                if (\ord($r->data[$r->pos]) === 255) {
-                    $r->pos += 1;
+            decodeFn: static function (BinaryReader $r, bool $keep) use ($otherImpl): mixed {
+                if ($r->peekU8() === 255) {
+                    $r->advance(1);
                     return null;
                 }
-                return $other->decode($r, $keep);
+                return $otherImpl->decode($r, $keep);
             },
-            typeSigFn: static fn(): TypeSignature => TypeSignature::optional($other->typeSignature()),
-            collectRecordsFn: static function (array &$visited, array &$records) use ($other): void {
-                $other->collectRecords($visited, $records);
+            typeSigFn: static fn(): TypeSignature => TypeSignature::optional($otherImpl->typeSignature()),
+            collectRecordsFn: static function (array &$visited, array &$records) use ($otherImpl): void {
+                $otherImpl->collectRecords($visited, $records);
             },
         );
     }
@@ -427,142 +421,8 @@ final class Serializers
      * @param Serializer<T> $item
      * @return Serializer<list<T>>
      */
-    public static function array(Serializer $item, string $keyExtractor = ''): Serializer
+    public static function array(Serializer $item): Serializer
     {
-        /** @var Serializer<list<T>> */
-        return new Serializer(
-            defaultFn: static fn(): array => [],
-            isDefaultFn: static fn(array $v): bool => $v === [],
-            toJsonFn: static function (array $v, bool $readable) use ($item): array {
-                $res = [];
-                foreach ($v as $el) {
-                    $res[] = $item->toJson($el, $readable);
-                }
-                return $res;
-            },
-            fromJsonFn: static function (mixed $j, bool $keep) use ($item): array {
-                if (!\is_array($j)) {
-                    return [];
-                }
-                $res = [];
-                foreach ($j as $el) {
-                    $res[] = $item->fromJson($el, $keep);
-                }
-                return $res;
-            },
-            encodeFn: static function (array $v, string &$buf) use ($item): void {
-                $n = \count($v);
-                if ($n <= 3) {
-                    $buf .= \chr(246 + $n);
-                } else {
-                    $buf .= "\xFA";
-                    BinaryCodec::encodeLength($n, $buf);
-                }
-                foreach ($v as $el) {
-                    $item->encode($el, $buf);
-                }
-            },
-            decodeFn: static function (BinaryReader $r, bool $keep) use ($item): array {
-                $wire = $r->readU8();
-                if ($wire === 0 || $wire === 246) {
-                    return [];
-                }
-                if ($wire >= 247 && $wire <= 249) {
-                    $count = $wire - 246;
-                } elseif ($wire === 250) {
-                    $count = BinaryCodec::decodeNumber($r);
-                } else {
-                    throw new \InvalidArgumentException("Expected array wire; got {$wire}");
-                }
-                if ($count < 0 || $count > $r->remaining()) {
-                    throw new \InvalidArgumentException("Invalid array count: {$count}");
-                }
-                $res = [];
-                for ($i = 0; $i < $count; $i++) {
-                    $res[] = $item->decode($r, $keep);
-                }
-                return $res;
-            },
-            typeSigFn: static fn(): TypeSignature => TypeSignature::array($item->typeSignature(), $keyExtractor),
-            collectRecordsFn: static function (array &$visited, array &$records) use ($item): void {
-                $item->collectRecords($visited, $records);
-            },
-        );
-    }
-
-    /**
-     * @template T
-     * @template K
-     * @param Serializer<T> $item
-     * @param \Closure(T): K $keyFn
-     * @param ?T $defaultItem
-     * @return Serializer<KeyedItems<T, K>>
-     */
-    public static function keyedArray(Serializer $item, string $keyExtractor, \Closure $keyFn, mixed $defaultItem = null): Serializer
-    {
-        $def = $defaultItem ?? $item->defaultValue();
-        /** @var Serializer<KeyedItems<T, K>> */
-        return new Serializer(
-            defaultFn: static fn(): KeyedItems => KeyedItems::empty(),
-            isDefaultFn: static fn(KeyedItems $v): bool => $v->isEmpty(),
-            toJsonFn: static function (KeyedItems $v, bool $readable) use ($item): array {
-                $res = [];
-                foreach ($v->toArray() as $el) {
-                    $res[] = $item->toJson($el, $readable);
-                }
-                return $res;
-            },
-            fromJsonFn: static function (mixed $j, bool $keep) use ($item, $keyFn, $def): KeyedItems {
-                if (!\is_array($j) || $j === []) {
-                    return KeyedItems::empty();
-                }
-                $res = [];
-                foreach ($j as $el) {
-                    $res[] = $item->fromJson($el, $keep);
-                }
-                return new KeyedItems($res, $keyFn, $def);
-            },
-            encodeFn: static function (KeyedItems $v, string &$buf) use ($item): void {
-                $arr = $v->toArray();
-                $n = \count($arr);
-                if ($n <= 3) {
-                    $buf .= \chr(246 + $n);
-                } else {
-                    $buf .= "\xFA";
-                    BinaryCodec::encodeLength($n, $buf);
-                }
-                foreach ($arr as $el) {
-                    $item->encode($el, $buf);
-                }
-            },
-            decodeFn: static function (BinaryReader $r, bool $keep) use ($item, $keyFn, $def): KeyedItems {
-                $wire = $r->readU8();
-                if ($wire === 0 || $wire === 246) {
-                    return KeyedItems::empty();
-                }
-                if ($wire >= 247 && $wire <= 249) {
-                    $count = $wire - 246;
-                } elseif ($wire === 250) {
-                    $count = BinaryCodec::decodeNumber($r);
-                } else {
-                    throw new \InvalidArgumentException("Expected array wire; got {$wire}");
-                }
-                if ($count < 0 || $count > $r->remaining()) {
-                    throw new \InvalidArgumentException("Invalid array count: {$count}");
-                }
-                if ($count === 0) {
-                    return KeyedItems::empty();
-                }
-                $res = [];
-                for ($i = 0; $i < $count; $i++) {
-                    $res[] = $item->decode($r, $keep);
-                }
-                return new KeyedItems($res, $keyFn, $def);
-            },
-            typeSigFn: static fn(): TypeSignature => TypeSignature::array($item->typeSignature(), $keyExtractor),
-            collectRecordsFn: static function (array &$visited, array &$records) use ($item): void {
-                $item->collectRecords($visited, $records);
-            },
-        );
+        return SerializerImpl::array($item);
     }
 }

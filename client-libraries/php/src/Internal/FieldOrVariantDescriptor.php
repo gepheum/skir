@@ -2,15 +2,18 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
 
+/**
+ * @internal
+ */
 final readonly class FieldOrVariantDescriptor
 {
-    public function __construct(
-        public string $name,
-        public int $number,
-        public ?TypeSignature $type = null,
-        public string $doc = '',
+    private function __construct(
+        private string $name,
+        private int $number,
+        private ?TypeSignature $type = null,
+        private string $doc = '',
     ) {}
 
     public static function structField(

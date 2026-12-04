@@ -16,9 +16,4 @@ final class ServiceError extends \RuntimeException
         parent::__construct($message, $statusCode);
         $this->statusCode = $statusCode;
     }
-
-    public function toRawResponse(): RawResponse
-    {
-        return RawResponse::serverError($this->getMessage(), $this->statusCode);
-    }
 }

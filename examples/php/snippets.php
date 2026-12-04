@@ -8,7 +8,6 @@ declare(strict_types=1);
 //   php snippets.php
 
 require_once __DIR__ . '/vendor/autoload.php';
-require_once __DIR__ . '/skirout/user.php';
 
 use SkirClient\ByteString;
 use SkirClient\Serializers;
@@ -52,7 +51,7 @@ function runSnippets(): void
                 picture: '🐘',
             ),
         ],
-        subscriptionStatus: SubscriptionStatus::free(),
+        subscriptionStatus: SubscriptionStatus::caseFree(),
         // foo: 'bar',
         // ^ Does not typecheck: 'foo' is not a field of User
     );
@@ -86,20 +85,20 @@ function runSnippets(): void
     // ENUM CLASSES
     // =========================================================================
 
-    $johnStatus = SubscriptionStatus::free();
-    $janeStatus = SubscriptionStatus::premium();
-    $jolyStatus = SubscriptionStatus::unknown();
+    $johnStatus = SubscriptionStatus::caseFree();
+    $janeStatus = SubscriptionStatus::casePremium();
+    $jolyStatus = SubscriptionStatus::caseUnknown();
 
-    // Use wrap*(...) for wrapper variants.
+    // Pass the wrapped payload to case*(...) for wrapper variants.
     $trialStart = Timestamp::fromUnixSeconds(1_744_974_198);
-    $roniStatus = SubscriptionStatus::wrapTrial(
+    $roniStatus = SubscriptionStatus::caseTrial(
         new SubscriptionStatus_Trial(
             startTime: $trialStart,
         ),
     );
 
     // If the wrapped value is a struct, you can use create*(...) instead of
-    // wrap*(new Struct(...)).
+    // case*(new Struct(...)).
     assertTrue(
         $roniStatus == SubscriptionStatus::createTrial(
             startTime: $trialStart,
@@ -115,7 +114,7 @@ function runSnippets(): void
     assertTrue($johnStatus->isFree());
     assertTrue($janeStatus->isPremium());
     assertTrue($jolyStatus->isUnknown());
-    assertTrue($roniStatus->kind === SubscriptionStatus_Kind::TrialWrapper);
+    assertTrue($roniStatus->kind === SubscriptionStatus_Kind::Trial);
     assertTrue($roniStatus->asTrial()->startTime->equals($trialStart));
 
     // Exhaustive pattern matching on the generated native PHP enum `SubscriptionStatus_Kind`.
@@ -124,7 +123,7 @@ function runSnippets(): void
         SubscriptionStatus_Kind::Unknown => 'Unknown subscription status',
         SubscriptionStatus_Kind::Free => 'Free user',
         SubscriptionStatus_Kind::Premium => 'Premium user',
-        SubscriptionStatus_Kind::TrialWrapper => 'On trial since ' . $status->asTrial()->startTime,
+        SubscriptionStatus_Kind::Trial => 'On trial since ' . $status->asTrial()->startTime,
     };
 
     assertTrue($getSubscriptionInfoText($johnStatus) === 'Free user');
@@ -190,14 +189,16 @@ function runSnippets(): void
 
     $userRegistry = new UserRegistry(users: [$john, $jane, $evilJane]);
 
-    // '$userRegistry->users' is an instance of \SkirClient\KeyedItems<User, int>
-    // with O(1) key lookup (last duplicate wins).
-    assertTrue($userRegistry->users->find(42) == $john);
-    assertTrue($userRegistry->users->find(43) == $evilJane);
-    assertTrue($userRegistry->users->find(100) === null);
+    // searchUsers() returns the user with the given key (specified in the .skir
+    // file). In this example, the key is the user id.
+    // The first lookup runs in O(N) time, and the following lookups run in O(1)
+    // time.
+    assertTrue($userRegistry->searchUsers(42) === $john);
+    assertTrue($userRegistry->searchUsers(100) === null);
 
-    assertTrue($userRegistry->users->findOrDefault(42)->name === 'John Doe');
-    assertTrue($userRegistry->users->findOrDefault(100)->name === '');
+    // If multiple elements have the same key, the search method returns the last
+    // one. Duplicates are allowed but generally discouraged.
+    assertTrue($userRegistry->searchUsers(43) === $evilJane);
 
     // =========================================================================
     // CONSTANTS & REFLECTION

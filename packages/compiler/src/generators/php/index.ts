@@ -15,7 +15,6 @@ import {
   modulePathToPhpNamespace,
   modulePathToPhpPath,
   toConstantMethodName,
-  toEnumConstMethodName,
   toEnumVariantPascal,
   toMethodFunctionName,
   toStructPropertyName,
@@ -44,6 +43,10 @@ class PhpCodeGenerator implements CodeGenerator<Config> {
         code: new PhpModuleGenerator(module, recordMap, config).generate(),
       });
     }
+    outputFiles.push({
+      path: "autoload.php",
+      code: generateAutoload(input.modules, config),
+    });
     return { files: outputFiles };
   }
 }
@@ -167,76 +170,68 @@ class PhpModuleGenerator {
       }
     }
     this.push(
-      "private readonly \\SkirClient\\UnrecognizedData $_unrecognized;\n\n",
+      "private \\SkirClient\\Internal\\UnrecognizedData $_unrecognized;\n\n",
     );
 
     // Public constructor (all fields required!)
-    if (fields.length > 0) {
+    if (fields.length === 0) {
+      this.push(
+        "public function __construct()\n{\n",
+        "$this->_unrecognized = \\SkirClient\\Internal\\UnrecognizedData::none();\n",
+        "}\n\n",
+      );
+    } else {
       const paramDocs: string[] = [];
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        const docType = this.typeSpeller.getPhpDocType(field.type!, true);
+        const docType = this.typeSpeller.getPhpDocType(field.type!);
         if (field.isRecursive === "hard") {
           paramDocs.push(`@param ?${docType} $${prop}`);
         } else {
           paramDocs.push(`@param ${docType} $${prop}`);
         }
       }
-      paramDocs.push("@param ?\\SkirClient\\UnrecognizedData $_unrecognized");
-      this.push(formatPhpDoc(paramDocs));
-    }
-    this.push("public function __construct(\n");
-    for (const field of fields) {
-      const prop = toStructPropertyName(field.name.text);
-      const phpType = this.typeSpeller.getPhpType(field.type!, true);
-      if (field.isRecursive === "hard") {
-        this.push(`?${phpType} $${prop},\n`);
-      } else {
-        this.push(`${phpType} $${prop},\n`);
+      this.push(formatPhpDoc(paramDocs), "public function __construct(\n");
+      for (const field of fields) {
+        const prop = toStructPropertyName(field.name.text);
+        const phpType = this.typeSpeller.getPhpType(field.type!);
+        if (field.isRecursive === "hard") {
+          this.push(`?${phpType} $${prop},\n`);
+        } else {
+          this.push(`${phpType} $${prop},\n`);
+        }
       }
-    }
-    this.push(
-      "?\\SkirClient\\UnrecognizedData $_unrecognized = null,\n",
-      ") {\n",
-    );
-    for (const field of fields) {
-      const prop = toStructPropertyName(field.name.text);
-      if (field.isRecursive === "hard") {
-        const cls = this.typeSpeller.getPhpType(field.type!);
-        this.push(
-          `$this->_rec_${prop} = ($${prop} === null || (${cls}::serializer())->isDefault($${prop})) ? null : $${prop};\n`,
-        );
-      } else if (field.type!.kind === "array" && field.type!.key) {
-        const keySpecExpr = this.typeSpeller.getKeyedArrayKeySpecExpression(
-          field.type!,
-        );
-        this.push(
-          `$this->${prop} = $${prop} instanceof \\SkirClient\\KeyedItems ? $${prop} : ($${prop} === [] ? \\SkirClient\\KeyedItems::empty() : new \\SkirClient\\KeyedItems($${prop}, (${keySpecExpr})[0], (${keySpecExpr})[1]));\n`,
-        );
-      } else if (field.type!.kind === "array") {
-        this.push(`$this->${prop} = $${prop};\n`);
-      } else if (
-        field.type!.kind === "primitive" &&
-        field.type!.primitive === "int32"
-      ) {
-        this.push(
-          `$this->${prop} = \\SkirClient\\BinaryCodec::clampInt32($${prop});\n`,
-        );
-      } else if (
-        field.type!.kind === "primitive" &&
-        field.type!.primitive === "float32"
-      ) {
-        this.push(
-          `$this->${prop} = \\SkirClient\\BinaryCodec::roundFloat32($${prop});\n`,
-        );
-      } else {
-        this.push(`$this->${prop} = $${prop};\n`);
+      this.push(") {\n");
+      for (const field of fields) {
+        const prop = toStructPropertyName(field.name.text);
+        if (field.isRecursive === "hard") {
+          const cls = this.typeSpeller.getPhpType(field.type!);
+          this.push(
+            `$this->_rec_${prop} = ($${prop} === null || \\SkirClient\\Internal\\SerializerImpl::isDefault(${cls}::serializer(), $${prop})) ? null : $${prop};\n`,
+          );
+        } else if (
+          field.type!.kind === "primitive" &&
+          field.type!.primitive === "int32"
+        ) {
+          this.push(
+            `$this->${prop} = \\SkirClient\\Internal\\BinaryCodec::clampInt32($${prop});\n`,
+          );
+        } else if (
+          field.type!.kind === "primitive" &&
+          field.type!.primitive === "float32"
+        ) {
+          this.push(
+            `$this->${prop} = \\SkirClient\\Internal\\BinaryCodec::roundFloat32($${prop});\n`,
+          );
+        } else {
+          this.push(`$this->${prop} = $${prop};\n`);
+        }
       }
+      this.push(
+        "$this->_unrecognized = \\SkirClient\\Internal\\UnrecognizedData::none();\n",
+        "}\n\n",
+      );
     }
-    this.push(
-      "$this->_unrecognized = $_unrecognized ?? \\SkirClient\\UnrecognizedData::none();\n",
-      "}\n\n",
-    );
 
     // partial(...)
     if (fields.length === 0) {
@@ -249,13 +244,13 @@ class PhpModuleGenerator {
       const paramDocs: string[] = [];
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        const docType = this.typeSpeller.getPhpDocType(field.type!, true);
+        const docType = this.typeSpeller.getPhpDocType(field.type!);
         paramDocs.push(`@param ?(${docType}) $${prop}`);
       }
       this.push(formatPhpDoc(paramDocs), "public static function partial(\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        const phpType = this.typeSpeller.getPhpType(field.type!, true);
+        const phpType = this.typeSpeller.getPhpType(field.type!);
         const nullableType = phpType.startsWith("?")
           ? phpType
           : phpType.includes("|")
@@ -297,21 +292,21 @@ class PhpModuleGenerator {
       const paramDocs: string[] = [];
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        const docType = this.typeSpeller.getPhpDocType(field.type!, true);
+        const docType = this.typeSpeller.getPhpDocType(field.type!);
         paramDocs.push(`@param ${docType}|\\SkirClient\\Keep $${prop}`);
       }
       this.push(formatPhpDoc(paramDocs), "public function replace(\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        const phpType = this.typeSpeller.getPhpType(field.type!, true);
+        const phpType = this.typeSpeller.getPhpType(field.type!);
         const cleanType = phpType.startsWith("?")
           ? `${phpType.slice(1)}|null`
           : phpType;
         this.push(
-          `${cleanType}|\\SkirClient\\Keep $${prop} = new \\SkirClient\\Keep(),\n`,
+          `${cleanType}|\\SkirClient\\Keep $${prop} = \\SkirClient\\Keep::Instance,\n`,
         );
       }
-      this.push("): self {\n", "return new self(\n");
+      this.push("): self {\n", "$copy = new self(\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
         const curExpr =
@@ -319,10 +314,86 @@ class PhpModuleGenerator {
             ? `$this->_rec_${prop}`
             : `$this->${prop}`;
         this.push(
-          `${prop}: $${prop} instanceof \\SkirClient\\Keep ? ${curExpr} : $${prop},\n`,
+          `${prop}: $${prop} === \\SkirClient\\Keep::Instance ? ${curExpr} : $${prop},\n`,
         );
       }
-      this.push("_unrecognized: $this->_unrecognized,\n", ");\n", "}\n\n");
+      this.push(
+        ");\n",
+        "$copy->_unrecognized = $this->_unrecognized;\n",
+        "return $copy;\n",
+        "}\n\n",
+      );
+    }
+
+    // search<Field>(...) for keyed array fields
+    for (const field of fields) {
+      if (field.type!.kind !== "array" || !field.type!.key) {
+        continue;
+      }
+      const arrayType = field.type!;
+      const key = arrayType.key!;
+      const prop = toStructPropertyName(field.name.text);
+      const searchMethodName = `search${convertCase(field.name.text, "UpperCamel")}`;
+      let paramName = key.path
+        .map((token, i) =>
+          convertCase(token.name.text, i === 0 ? "lowerCamel" : "UpperCamel"),
+        )
+        .join("");
+      if (paramName === "this") {
+        paramName = "this_";
+      }
+      const keyPhpType = this.typeSpeller.getPhpType(key.keyType, true);
+      const keyDocType = this.typeSpeller.getPhpDocType(key.keyType, true);
+      const itemPhpType = this.typeSpeller.getPhpType(arrayType.item);
+      const itemDocType = this.typeSpeller.getPhpDocType(arrayType.item);
+      const itemKeyExpr = this.typeSpeller.getKeyChainExpression(
+        arrayType,
+        "$_v",
+      );
+      const docKeyExpr = this.typeSpeller.getKeyChainExpression(
+        arrayType,
+        "$v",
+      );
+      const itemHashExpr = this.typeSpeller.toHashKeyExpression(
+        key.keyType,
+        itemKeyExpr,
+      );
+      const lookupHashExpr = this.typeSpeller.toHashKeyExpression(
+        key.keyType,
+        `$${paramName}`,
+      );
+      const searchDocLines = [
+        `Searches \`$${prop}\` for an item matching the given key.`,
+        `The key of an item \`$v\` is \`${docKeyExpr}\`.`,
+        "If multiple items share the same key, the last occurrence is returned.",
+        "Returns `null` if no item matches.",
+      ];
+      if (keyDocType !== keyPhpType) {
+        searchDocLines.push(`@param ${keyDocType} $${paramName}`);
+      }
+      if (itemDocType !== itemPhpType) {
+        searchDocLines.push(`@return ?(${itemDocType})`);
+      }
+      this.push(
+        formatPhpDoc(searchDocLines),
+        `public function ${searchMethodName}(${keyPhpType} $${paramName}): ?${itemPhpType}\n{\n`,
+        `if ($this->${prop} === []) {\n`,
+        "return null;\n",
+        "}\n",
+        `/** @var ?\\WeakMap<self, array<int|string, ${itemDocType}>> $_cache */\n`,
+        "static $_cache = null;\n",
+        "$_cache ??= new \\WeakMap();\n",
+        "$_idx = $_cache[$this] ?? null;\n",
+        "if ($_idx === null) {\n",
+        "$_idx = [];\n",
+        `foreach ($this->${prop} as $_v) {\n`,
+        `$_idx[${itemHashExpr}] = $_v;\n`,
+        "}\n",
+        "$_cache[$this] = $_idx;\n",
+        "}\n",
+        `return $_idx[${lookupHashExpr}] ?? null;\n`,
+        "}\n\n",
+      );
     }
 
     // __toString()
@@ -341,15 +412,19 @@ class PhpModuleGenerator {
       "if (self::$_serializerInstance !== null) {\n",
       "return self::$_serializerInstance;\n",
       "}\n",
-      "$impl = new \\SkirClient\\StructSerializer(\n",
+      "$impl = new \\SkirClient\\Internal\\StructSerializer(\n",
       `recordId: ${toPhpStringLiteral(recordId)},\n`,
       `doc: ${toPhpStringLiteral(rec.record.doc.text)},\n`,
       "defaultFn: self::default(...),\n",
-      "getUnrecognizedFn: static fn(self $v): \\SkirClient\\UnrecognizedData => $v->_unrecognized,\n",
+      "getUnrecognizedFn: static fn(self $v): \\SkirClient\\Internal\\UnrecognizedData => $v->_unrecognized,\n",
     );
     if (fields.length === 0) {
       this.push(
-        "constructFn: /** @param array<int, mixed> $s */ static fn(array $s, \\SkirClient\\UnrecognizedData $u): self => new self(_unrecognized: $u),\n",
+        "constructFn: /** @param array<int, mixed> $s */ static function (array $s, \\SkirClient\\Internal\\UnrecognizedData $u): self {\n",
+        "$inst = new self();\n",
+        "$inst->_unrecognized = $u;\n",
+        "return $inst;\n",
+        "},\n",
       );
     } else {
       const shapeEntries = fields
@@ -361,15 +436,20 @@ class PhpModuleGenerator {
         })
         .join(", ");
       this.push(
-        "constructFn: /** @param array<int, mixed> $s */ static function (array $s, \\SkirClient\\UnrecognizedData $u): self {\n",
+        "constructFn: /** @param array<int, mixed> $s */ static function (array $s, \\SkirClient\\Internal\\UnrecognizedData $u): self {\n",
         `/** @var array{${shapeEntries}} $s */\n`,
-        "return new self(\n",
+        "$inst = new self(\n",
       );
       for (const f of fields) {
         const prop = toStructPropertyName(f.name.text);
         this.push(`${prop}: $s[${f.number}],\n`);
       }
-      this.push("_unrecognized: $u,\n", ");\n", "},\n");
+      this.push(
+        ");\n",
+        "$inst->_unrecognized = $u;\n",
+        "return $inst;\n",
+        "},\n",
+      );
     }
     if (removedNumbers.length > 0) {
       this.push(`removedNumbers: [${removedNumbers.join(", ")}],\n`);
@@ -411,12 +491,7 @@ class PhpModuleGenerator {
     );
     for (const v of variants) {
       const caseName = toEnumVariantPascal(v.name.text);
-      const caseSuffix = v.type
-        ? `${caseName}Wrapper`
-        : caseName === "Unknown"
-          ? "UnknownConst"
-          : caseName;
-      this.push(`case ${caseSuffix} = ${toPhpStringLiteral(v.name.text)};\n`);
+      this.push(`case ${caseName} = ${toPhpStringLiteral(v.name.text)};\n`);
     }
     this.push("}\n\n");
 
@@ -427,23 +502,20 @@ class PhpModuleGenerator {
     this.push(
       `final class ${className} implements \\Stringable\n{\n`,
       `public readonly ${kindEnumName} $kind;\n`,
-      "public readonly mixed $value;\n",
-      "private readonly \\SkirClient\\UnrecognizedData $_unrecognized;\n\n",
+      "private readonly mixed $_value;\n",
+      "private readonly \\SkirClient\\Internal\\UnrecognizedData $_unrecognized;\n\n",
       "private function __construct(\n",
       `${kindEnumName} $kind,\n`,
-      "mixed $value = null,\n",
-      "?\\SkirClient\\UnrecognizedData $_unrecognized = null,\n",
+      "mixed $_value = null,\n",
+      "?\\SkirClient\\Internal\\UnrecognizedData $_unrecognized = null,\n",
       ") {\n",
       "$this->kind = $kind;\n",
-      "$this->value = $value;\n",
-      "$this->_unrecognized = $_unrecognized ?? \\SkirClient\\UnrecognizedData::none();\n",
+      "$this->_value = $_value;\n",
+      "$this->_unrecognized = $_unrecognized ?? \\SkirClient\\Internal\\UnrecognizedData::none();\n",
       "}\n\n",
       "private static ?self $_unknownInstance = null;\n\n",
-      "public static function unknown(): self\n{\n",
+      "public static function caseUnknown(): self\n{\n",
       `return self::$_unknownInstance ??= new self(${kindEnumName}::Unknown);\n`,
-      "}\n\n",
-      "public static function default(): self\n{\n",
-      "return self::unknown();\n",
       "}\n\n",
       "public function isUnknown(): bool\n{\n",
       variants.length === 0
@@ -455,64 +527,38 @@ class PhpModuleGenerator {
     // Variant constructors, is*, and as* methods
     for (const v of variants) {
       const caseName = toEnumVariantPascal(v.name.text);
-      const caseSuffix = v.type
-        ? `${caseName}Wrapper`
-        : caseName === "Unknown"
-          ? "UnknownConst"
-          : caseName;
       const vPascal = convertCase(v.name.text, "UpperCamel");
       if (!v.type) {
-        const methodName = toEnumConstMethodName(v.name.text);
         this.push(
-          `public static function ${methodName}(): self\n{\n`,
+          `public static function case${vPascal}(): self\n{\n`,
           "static $inst = null;\n",
-          `return $inst ??= new self(${kindEnumName}::${caseSuffix});\n`,
+          `return $inst ??= new self(${kindEnumName}::${caseName});\n`,
           "}\n\n",
-        );
-
-        const isName =
-          vPascal === "Unknown" ? "isUnknownConst" : `is${vPascal}`;
-        this.push(
-          `public function ${isName}(): bool\n{\n`,
-          `return $this->kind === ${kindEnumName}::${caseSuffix};\n`,
+          `public function is${vPascal}(): bool\n{\n`,
+          `return $this->kind === ${kindEnumName}::${caseName};\n`,
           "}\n\n",
         );
       } else {
-        const phpType = this.typeSpeller.getPhpType(v.type, true);
-        const retPhpType = this.typeSpeller.getPhpType(v.type, false);
-        const docType = this.typeSpeller.getPhpDocType(v.type, true);
-        const retDocType = this.typeSpeller.getPhpDocType(v.type, false);
+        const phpType = this.typeSpeller.getPhpType(v.type);
+        const docType = this.typeSpeller.getPhpDocType(v.type);
 
         this.push(
           formatPhpDoc([`@param ${docType} $value`]),
-          `public static function wrap${vPascal}(${phpType} $value): self\n{\n`,
+          `public static function case${vPascal}(${phpType} $value): self\n{\n`,
         );
-        if (v.type.kind === "array" && v.type.key) {
-          const keySpecExpr = this.typeSpeller.getKeyedArrayKeySpecExpression(
-            v.type,
-          );
+        if (v.type.kind === "primitive" && v.type.primitive === "int32") {
           this.push(
-            `$norm = $value instanceof \\SkirClient\\KeyedItems ? $value : ($value === [] ? \\SkirClient\\KeyedItems::empty() : new \\SkirClient\\KeyedItems($value, (${keySpecExpr})[0], (${keySpecExpr})[1]));\n`,
-            `return new self(${kindEnumName}::${caseSuffix}, $norm);\n`,
-          );
-        } else if (
-          v.type.kind === "primitive" &&
-          v.type.primitive === "int32"
-        ) {
-          this.push(
-            `return new self(${kindEnumName}::${caseSuffix}, \\SkirClient\\BinaryCodec::clampInt32($value));\n`,
+            `return new self(${kindEnumName}::${caseName}, \\SkirClient\\Internal\\BinaryCodec::clampInt32($value));\n`,
           );
         } else if (
           v.type.kind === "primitive" &&
           v.type.primitive === "float32"
         ) {
           this.push(
-            `return new self(${kindEnumName}::${caseSuffix}, \\SkirClient\\BinaryCodec::roundFloat32($value));\n`,
+            `return new self(${kindEnumName}::${caseName}, \\SkirClient\\Internal\\BinaryCodec::roundFloat32($value));\n`,
           );
         } else {
-          this.push(
-            `return new self(${kindEnumName}::${caseSuffix}, $value);\n`,
-          );
+          this.push(`return new self(${kindEnumName}::${caseName}, $value);\n`);
         }
         this.push("}\n\n");
 
@@ -525,17 +571,14 @@ class PhpModuleGenerator {
             if (pFields.length === 0) {
               this.push(
                 `public static function create${vPascal}(): self\n{\n`,
-                `return self::wrap${vPascal}(new ${pClass}());\n`,
+                `return self::case${vPascal}(new ${pClass}());\n`,
                 "}\n\n",
               );
             } else {
               const pDocs: string[] = [];
               for (const pf of pFields) {
                 const pfProp = toStructPropertyName(pf.name.text);
-                const pfDocType = this.typeSpeller.getPhpDocType(
-                  pf.type!,
-                  true,
-                );
+                const pfDocType = this.typeSpeller.getPhpDocType(pf.type!);
                 pDocs.push(
                   pf.isRecursive === "hard"
                     ? `@param ?${pfDocType} $${pfProp}`
@@ -548,7 +591,7 @@ class PhpModuleGenerator {
               );
               for (const pf of pFields) {
                 const pfProp = toStructPropertyName(pf.name.text);
-                const pfPhpType = this.typeSpeller.getPhpType(pf.type!, true);
+                const pfPhpType = this.typeSpeller.getPhpType(pf.type!);
                 if (pf.isRecursive === "hard") {
                   this.push(`?${pfPhpType} $${pfProp},\n`);
                 } else {
@@ -563,26 +606,24 @@ class PhpModuleGenerator {
                 .join(", ");
               this.push(
                 "): self {\n",
-                `return self::wrap${vPascal}(new ${pClass}(${argList}));\n`,
+                `return self::case${vPascal}(new ${pClass}(${argList}));\n`,
                 "}\n\n",
               );
             }
           }
         }
 
-        const isName =
-          vPascal === "Unknown" ? "isUnknownWrapper" : `is${vPascal}`;
         this.push(
-          `public function ${isName}(): bool\n{\n`,
-          `return $this->kind === ${kindEnumName}::${caseSuffix};\n`,
+          `public function is${vPascal}(): bool\n{\n`,
+          `return $this->kind === ${kindEnumName}::${caseName};\n`,
           "}\n\n",
-          formatPhpDoc([`@return ${retDocType}`]),
-          `public function as${vPascal}(): ${retPhpType}\n{\n`,
-          `if ($this->kind !== ${kindEnumName}::${caseSuffix}) {\n`,
-          `throw new \\LogicException("Expected variant ${caseSuffix}; got " . $this->kind->name);\n`,
+          formatPhpDoc([`@return ${docType}`]),
+          `public function as${vPascal}(): ${phpType}\n{\n`,
+          `if ($this->kind !== ${kindEnumName}::${caseName}) {\n`,
+          `throw new \\LogicException("Expected variant ${caseName}; got " . $this->kind->name);\n`,
           "}\n",
-          `/** @var ${retDocType} $val */\n`,
-          "$val = $this->value;\n",
+          `/** @var ${docType} $val */\n`,
+          "$val = $this->_value;\n",
           "return $val;\n",
           "}\n\n",
         );
@@ -605,39 +646,33 @@ class PhpModuleGenerator {
       "if (self::$_serializerInstance !== null) {\n",
       "return self::$_serializerInstance;\n",
       "}\n",
-      "$impl = new \\SkirClient\\EnumSerializer(\n",
+      "$impl = new \\SkirClient\\Internal\\EnumSerializer(\n",
       `recordId: ${toPhpStringLiteral(recordId)},\n`,
       `doc: ${toPhpStringLiteral(rec.record.doc.text)},\n`,
-      "unknownInstance: self::unknown(),\n",
+      "unknownInstance: self::caseUnknown(),\n",
       "getKindValueFn: static fn(self $v): string => $v->kind->value,\n",
-      "getValueFn: static fn(self $v): mixed => $v->value,\n",
-      "getUnrecognizedFn: static fn(self $v): \\SkirClient\\UnrecognizedData => $v->_unrecognized,\n",
-      `wrapUnrecognizedFn: static fn(\\SkirClient\\UnrecognizedData $u): self => new self(${kindEnumName}::Unknown, null, $u),\n`,
+      "getValueFn: static fn(self $v): mixed => $v->_value,\n",
+      "getUnrecognizedFn: static fn(self $v): \\SkirClient\\Internal\\UnrecognizedData => $v->_unrecognized,\n",
+      `wrapUnrecognizedFn: static fn(\\SkirClient\\Internal\\UnrecognizedData $u): self => new self(${kindEnumName}::Unknown, null, $u),\n`,
     );
     if (removedNumbers.length > 0) {
       this.push(`removedNumbers: [${removedNumbers.join(", ")}],\n`);
     }
     this.push(");\n", "self::$_serializerInstance = $impl->toSerializer();\n");
     for (const v of variants) {
+      const vPascal = convertCase(v.name.text, "UpperCamel");
       if (!v.type) {
-        const methodName = toEnumConstMethodName(v.name.text);
         this.push(
-          `$impl->addConstantVariant(${v.number}, ${toPhpStringLiteral(v.name.text)}, ${toPhpStringLiteral(v.doc.text)}, self::${methodName}());\n`,
+          `$impl->addConstantVariant(${v.number}, ${toPhpStringLiteral(v.name.text)}, ${toPhpStringLiteral(v.doc.text)}, self::case${vPascal}());\n`,
         );
       } else {
-        const vPascal = convertCase(v.name.text, "UpperCamel");
         const serExpr = this.typeSpeller.getSerializerExpression(v.type);
         this.push(
-          `$impl->addWrapperVariant(${v.number}, ${toPhpStringLiteral(v.name.text)}, ${serExpr}, ${toPhpStringLiteral(v.doc.text)}, self::wrap${vPascal}(...));\n`,
+          `$impl->addWrapperVariant(${v.number}, ${toPhpStringLiteral(v.name.text)}, ${serExpr}, ${toPhpStringLiteral(v.doc.text)}, self::case${vPascal}(...));\n`,
         );
       }
     }
-    this.push(
-      "$impl->finalize();\n",
-      "return self::$_serializerInstance;\n",
-      "}\n",
-      "}\n\n",
-    );
+    this.push("return self::$_serializerInstance;\n", "}\n", "}\n\n");
   }
 
   private writeMethodsClass(methods: readonly Method[]): void {
@@ -709,6 +744,58 @@ class PhpModuleGenerator {
     }
     this.push("}\n\n");
   }
+}
+
+function generateAutoload(modules: readonly Module[], config: Config): string {
+  const entries: Array<[string, string]> = [];
+  for (const m of modules) {
+    const ns = modulePathToPhpNamespace(m.path, config.namespacePrefix);
+    const relPath = `/${modulePathToPhpPath(m.path)}`;
+    const moduleRecords = m.records.filter((r) => r.modulePath === m.path);
+    for (const rec of moduleRecords) {
+      const className = getClassName(rec);
+      entries.push([`${ns}\\${className}`, relPath]);
+      if (rec.record.recordType === "enum") {
+        entries.push([`${ns}\\${className}_Kind`, relPath]);
+      }
+    }
+    if (m.methods.length > 0) {
+      entries.push([`${ns}\\Methods`, relPath]);
+    }
+    if (m.constants.length > 0) {
+      entries.push([`${ns}\\Consts`, relPath]);
+    }
+  }
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  let code =
+    "<?php\n\n" +
+    "declare(strict_types=1);\n\n" +
+    "//  ______                        _               _  _  _\n" +
+    "//  |  _  \\                      | |             | |(_)| |\n" +
+    "//  | | | |  ___    _ __    ___  | |_    ___   __| | _ | |_\n" +
+    "//  | | | | / _ \\  | '_ \\  / _ \\ | __|  / _ \\ / _` || || __|\n" +
+    "//  | |/ / | (_) | | | | || (_) || |_  |  __/| (_| || || |_\n" +
+    "//  |___/   \\___/  |_| |_| \\___/  \\__|  \\___| \\__,_||_| \\__|\n" +
+    "//\n" +
+    "// Generated by skir-php-gen\n" +
+    "// Home: https://skir.build/docs/php\n" +
+    "//\n" +
+    "// Do not edit this file manually.\n\n" +
+    "\\spl_autoload_register(static function (string $class): void {\n" +
+    "/** @var array<string, string> $map */\n" +
+    "static $map = [\n";
+  for (const [fqcn, rel] of entries) {
+    code += `${toPhpStringLiteral(fqcn)} => ${toPhpStringLiteral(rel)},\n`;
+  }
+  code +=
+    "];\n" +
+    "$rel = $map[$class] ?? null;\n" +
+    "if ($rel !== null) {\n" +
+    "require_once __DIR__ . $rel;\n" +
+    "}\n" +
+    "});\n";
+  return joinLinesAndFixFormatting(code);
 }
 
 function joinLinesAndFixFormatting(code: string): string {

@@ -10,8 +10,8 @@ namespace SkirClient;
  */
 final class Timestamp implements \Stringable
 {
-    public const int MIN_UNIX_MILLIS = -8_640_000_000_000_000;
-    public const int MAX_UNIX_MILLIS = 8_640_000_000_000_000;
+    private const int MIN_UNIX_MILLIS = -8_640_000_000_000_000;
+    private const int MAX_UNIX_MILLIS = 8_640_000_000_000_000;
 
     private static ?self $epoch = null;
 

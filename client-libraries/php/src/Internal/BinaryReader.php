@@ -2,24 +2,40 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
 
+/**
+ * @internal
+ */
 final class BinaryReader
 {
-    public int $pos;
+    private int $pos;
     private readonly int $len;
 
     public function __construct(
-        public readonly string $data,
+        private readonly string $data,
         int $pos = 0,
     ) {
         $this->pos = $pos;
         $this->len = \strlen($data);
     }
 
+    public function position(): int
+    {
+        return $this->pos;
+    }
+
     public function remaining(): int
     {
         return $this->len - $this->pos;
+    }
+
+    public function peekU8(): int
+    {
+        if ($this->pos >= $this->len) {
+            throw new \InvalidArgumentException('Unexpected EOF in Skir binary stream');
+        }
+        return \ord($this->data[$this->pos]);
     }
 
     public function readU8(): int
@@ -48,5 +64,10 @@ final class BinaryReader
             throw new \InvalidArgumentException('Unexpected EOF in Skir binary stream');
         }
         $this->pos += $count;
+    }
+
+    public function sliceFrom(int $startPos): string
+    {
+        return \substr($this->data, $startPos, $this->pos - $startPos);
     }
 }

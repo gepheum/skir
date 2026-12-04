@@ -20,6 +20,5 @@ jobs:
       - run: composer install
       - run: npx skir format --ci
       - run: npx skir gen
-      - run: composer dump-autoload
       - run: vendor/bin/phpstan analyse --memory-limit=1G
       - run: php snippets.php

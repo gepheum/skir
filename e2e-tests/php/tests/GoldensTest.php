@@ -76,17 +76,17 @@ final class GoldensTest extends TestCase
     private function verifyAssertion(Assertion $assertion): void
     {
         match ($assertion->kind) {
-            Assertion_Kind::BytesEqualWrapper => $this->verifyBytesEqual($assertion),
-            Assertion_Kind::BytesInWrapper => $this->verifyBytesIn($assertion),
-            Assertion_Kind::StringEqualWrapper => $this->verifyStringEqual($assertion),
-            Assertion_Kind::StringInWrapper => $this->verifyStringIn($assertion),
-            Assertion_Kind::ReserializeValueWrapper => $this->reserializeValueAndVerify($assertion->asReserializeValue()),
-            Assertion_Kind::ReserializeLargeStringWrapper => $this->reserializeLargeStringAndVerify($assertion->asReserializeLargeString()),
-            Assertion_Kind::ReserializeLargeArrayWrapper => $this->reserializeLargeArrayAndVerify($assertion->asReserializeLargeArray()),
-            Assertion_Kind::EnumAFromJsonIsConstantWrapper => $this->verifyEnumAFromJsonIsConstant($assertion),
-            Assertion_Kind::EnumAFromBytesIsConstantWrapper => $this->verifyEnumAFromBytesIsConstant($assertion),
-            Assertion_Kind::EnumBFromJsonIsWrapperBWrapper => $this->verifyEnumBFromJsonIsWrapperB($assertion),
-            Assertion_Kind::EnumBFromBytesIsWrapperBWrapper => $this->verifyEnumBFromBytesIsWrapperB($assertion),
+            Assertion_Kind::BytesEqual => $this->verifyBytesEqual($assertion),
+            Assertion_Kind::BytesIn => $this->verifyBytesIn($assertion),
+            Assertion_Kind::StringEqual => $this->verifyStringEqual($assertion),
+            Assertion_Kind::StringIn => $this->verifyStringIn($assertion),
+            Assertion_Kind::ReserializeValue => $this->reserializeValueAndVerify($assertion->asReserializeValue()),
+            Assertion_Kind::ReserializeLargeString => $this->reserializeLargeStringAndVerify($assertion->asReserializeLargeString()),
+            Assertion_Kind::ReserializeLargeArray => $this->reserializeLargeArrayAndVerify($assertion->asReserializeLargeArray()),
+            Assertion_Kind::EnumAFromJsonIsConstant => $this->verifyEnumAFromJsonIsConstant($assertion),
+            Assertion_Kind::EnumAFromBytesIsConstant => $this->verifyEnumAFromBytesIsConstant($assertion),
+            Assertion_Kind::EnumBFromJsonIsWrapperB => $this->verifyEnumBFromJsonIsWrapperB($assertion),
+            Assertion_Kind::EnumBFromBytesIsWrapperB => $this->verifyEnumBFromBytesIsWrapperB($assertion),
             Assertion_Kind::Unknown => throw new GoldenAssertionException('Unexpected unknown assertion kind'),
         };
     }
@@ -174,7 +174,7 @@ final class GoldensTest extends TestCase
         $v = $assertion->asEnumBFromJsonIsWrapperB();
         $jsonCode = $this->evaluateString($v->actual);
         $val = EnumB::serializer()->fromJsonCode($jsonCode, keepUnrecognizedValues: $v->keepUnrecognized);
-        if ($val->kind !== EnumB_Kind::BWrapper) {
+        if ($val->kind !== EnumB_Kind::B) {
             throw new GoldenAssertionException(
                 "Expected EnumB from JSON to be wrapper b, but got kind={$val->kind->value}"
             );
@@ -191,7 +191,7 @@ final class GoldensTest extends TestCase
         $v = $assertion->asEnumBFromBytesIsWrapperB();
         $bytes = $this->evaluateBytes($v->actual);
         $val = EnumB::serializer()->fromBytes($bytes->toBytes(), keepUnrecognizedValues: $v->keepUnrecognized);
-        if ($val->kind !== EnumB_Kind::BWrapper) {
+        if ($val->kind !== EnumB_Kind::B) {
             throw new GoldenAssertionException(
                 "Expected EnumB from bytes to be wrapper b, but got kind={$val->kind->value}"
             );
@@ -207,27 +207,27 @@ final class GoldensTest extends TestCase
     {
         $typedValues = [
             $inputValue->value,
-            TypedValue::wrapRoundTripDenseJson($inputValue->value),
-            TypedValue::wrapRoundTripReadableJson($inputValue->value),
-            TypedValue::wrapRoundTripBytes($inputValue->value),
+            TypedValue::caseRoundTripDenseJson($inputValue->value),
+            TypedValue::caseRoundTripReadableJson($inputValue->value),
+            TypedValue::caseRoundTripBytes($inputValue->value),
         ];
         foreach ($typedValues as $tvInput) {
             try {
                 $this->verifyAssertion(
                     Assertion::createBytesIn(
-                        actual: BytesExpression::wrapToBytes($tvInput),
+                        actual: BytesExpression::caseToBytes($tvInput),
                         expected: $inputValue->expectedBytes,
                     )
                 );
                 $this->verifyAssertion(
                     Assertion::createStringIn(
-                        actual: StringExpression::wrapToDenseJson($tvInput),
+                        actual: StringExpression::caseToDenseJson($tvInput),
                         expected: $inputValue->expectedDenseJson,
                     )
                 );
                 $this->verifyAssertion(
                     Assertion::createStringIn(
-                        actual: StringExpression::wrapToReadableJson($tvInput),
+                        actual: StringExpression::caseToReadableJson($tvInput),
                         expected: $inputValue->expectedReadableJson,
                     )
                 );
@@ -259,7 +259,7 @@ final class GoldensTest extends TestCase
                 );
                 $this->verifyAssertion(
                     Assertion::createStringIn(
-                        actual: StringExpression::wrapLiteral($roundTripJson),
+                        actual: StringExpression::caseLiteral($roundTripJson),
                         expected: $inputValue->expectedDenseJson,
                     )
                 );
@@ -277,7 +277,7 @@ final class GoldensTest extends TestCase
                 );
                 $this->verifyAssertion(
                     Assertion::createStringIn(
-                        actual: StringExpression::wrapLiteral($roundTripJson),
+                        actual: StringExpression::caseLiteral($roundTripJson),
                         expected: $inputValue->expectedDenseJson,
                     )
                 );
@@ -295,7 +295,7 @@ final class GoldensTest extends TestCase
                 );
                 $this->verifyAssertion(
                     Assertion::createBytesIn(
-                        actual: BytesExpression::wrapLiteral($roundTripBytes),
+                        actual: BytesExpression::caseLiteral($roundTripBytes),
                         expected: $inputValue->expectedBytes,
                     )
                 );
@@ -312,7 +312,7 @@ final class GoldensTest extends TestCase
                 );
                 $this->verifyAssertion(
                     Assertion::createBytesIn(
-                        actual: BytesExpression::wrapLiteral($roundTripBytes),
+                        actual: BytesExpression::caseLiteral($roundTripBytes),
                         expected: $inputValue->expectedBytes,
                     )
                 );
@@ -326,16 +326,16 @@ final class GoldensTest extends TestCase
             $actual = $typedValue->serializer->typeDescriptor()->asJsonCode();
             $this->verifyAssertion(
                 Assertion::createStringEqual(
-                    actual: StringExpression::wrapLiteral($actual),
-                    expected: StringExpression::wrapLiteral($inputValue->expectedTypeDescriptor),
+                    actual: StringExpression::caseLiteral($actual),
+                    expected: StringExpression::caseLiteral($inputValue->expectedTypeDescriptor),
                 )
             );
             $this->verifyAssertion(
                 Assertion::createStringEqual(
-                    actual: StringExpression::wrapLiteral(
+                    actual: StringExpression::caseLiteral(
                         TypeDescriptor::fromJsonCode($actual)->asJsonCode()
                     ),
-                    expected: StringExpression::wrapLiteral($actual),
+                    expected: StringExpression::caseLiteral($actual),
                 )
             );
         }
@@ -402,8 +402,8 @@ final class GoldensTest extends TestCase
     private function evaluateBytes(BytesExpression $expr): ByteString
     {
         return match ($expr->kind) {
-            BytesExpression_Kind::LiteralWrapper => $expr->asLiteral(),
-            BytesExpression_Kind::ToBytesWrapper => (function () use ($expr): ByteString {
+            BytesExpression_Kind::Literal => $expr->asLiteral(),
+            BytesExpression_Kind::ToBytes => (function () use ($expr): ByteString {
                 $lit = $this->evaluateTypedValue($expr->asToBytes());
                 return $lit->serializer->toBytes($lit->value);
             })(),
@@ -414,12 +414,12 @@ final class GoldensTest extends TestCase
     private function evaluateString(StringExpression $expr): string
     {
         return match ($expr->kind) {
-            StringExpression_Kind::LiteralWrapper => $expr->asLiteral(),
-            StringExpression_Kind::ToDenseJsonWrapper => (function () use ($expr): string {
+            StringExpression_Kind::Literal => $expr->asLiteral(),
+            StringExpression_Kind::ToDenseJson => (function () use ($expr): string {
                 $lit = $this->evaluateTypedValue($expr->asToDenseJson());
                 return $lit->serializer->toJsonCode($lit->value);
             })(),
-            StringExpression_Kind::ToReadableJsonWrapper => (function () use ($expr): string {
+            StringExpression_Kind::ToReadableJson => (function () use ($expr): string {
                 $lit = $this->evaluateTypedValue($expr->asToReadableJson());
                 return $lit->serializer->toJsonCode($lit->value, readable: true);
             })(),
@@ -430,117 +430,117 @@ final class GoldensTest extends TestCase
     private function evaluateTypedValue(TypedValue $literal): EvaluatedTypedValue
     {
         return match ($literal->kind) {
-            TypedValue_Kind::Bool_Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Bool => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::bool();
                 return new EvaluatedTypedValue($literal->asBool(), $s);
             })(),
-            TypedValue_Kind::Int32Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Int32 => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::int32();
                 return new EvaluatedTypedValue($literal->asInt32(), $s);
             })(),
-            TypedValue_Kind::Int64Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Int64 => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::int64();
                 return new EvaluatedTypedValue($literal->asInt64(), $s);
             })(),
-            TypedValue_Kind::Hash64Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Hash64 => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::hash64();
                 return new EvaluatedTypedValue($literal->asHash64(), $s);
             })(),
-            TypedValue_Kind::Float32Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Float32 => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::float32();
                 return new EvaluatedTypedValue($literal->asFloat32(), $s);
             })(),
-            TypedValue_Kind::Float64Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Float64 => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::float64();
                 return new EvaluatedTypedValue($literal->asFloat64(), $s);
             })(),
-            TypedValue_Kind::TimestampWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Timestamp => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::timestamp();
                 return new EvaluatedTypedValue($literal->asTimestamp(), $s);
             })(),
-            TypedValue_Kind::String_Wrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::String => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::string();
                 return new EvaluatedTypedValue($literal->asString(), $s);
             })(),
-            TypedValue_Kind::BytesWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Bytes => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::bytes();
                 return new EvaluatedTypedValue($literal->asBytes(), $s);
             })(),
-            TypedValue_Kind::BoolOptionalWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::BoolOptional => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::optional(Serializers::bool());
                 return new EvaluatedTypedValue($literal->asBoolOptional(), $s);
             })(),
-            TypedValue_Kind::IntsWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Ints => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Serializers::array(Serializers::int32());
                 return new EvaluatedTypedValue($literal->asInts(), $s);
             })(),
-            TypedValue_Kind::PointWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Point => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Point::serializer();
                 return new EvaluatedTypedValue($literal->asPoint(), $s);
             })(),
-            TypedValue_Kind::ColorWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::Color => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Color::serializer();
                 return new EvaluatedTypedValue($literal->asColor(), $s);
             })(),
-            TypedValue_Kind::MyEnumWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::MyEnum => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = MyEnum::serializer();
                 return new EvaluatedTypedValue($literal->asMyEnum(), $s);
             })(),
-            TypedValue_Kind::EnumAWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumA => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumA::serializer();
                 return new EvaluatedTypedValue($literal->asEnumA(), $s);
             })(),
-            TypedValue_Kind::EnumBWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumB => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumB::serializer();
                 return new EvaluatedTypedValue($literal->asEnumB(), $s);
             })(),
-            TypedValue_Kind::KeyedArraysWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::KeyedArrays => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = KeyedArrays::serializer();
                 return new EvaluatedTypedValue($literal->asKeyedArrays(), $s);
             })(),
-            TypedValue_Kind::RecStructWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::RecStruct => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = RecStruct::serializer();
                 return new EvaluatedTypedValue($literal->asRecStruct(), $s);
             })(),
-            TypedValue_Kind::RecEnumWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::RecEnum => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = RecEnum::serializer();
                 return new EvaluatedTypedValue($literal->asRecEnum(), $s);
             })(),
-            TypedValue_Kind::RoundTripDenseJsonWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::RoundTripDenseJson => (function () use ($literal): EvaluatedTypedValue {
                 $other = $this->evaluateTypedValue($literal->asRoundTripDenseJson());
                 $val = $other->serializer->fromJsonCode($other->serializer->toJsonCode($other->value));
                 return new EvaluatedTypedValue($val, $other->serializer);
             })(),
-            TypedValue_Kind::RoundTripReadableJsonWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::RoundTripReadableJson => (function () use ($literal): EvaluatedTypedValue {
                 $other = $this->evaluateTypedValue($literal->asRoundTripReadableJson());
                 $val = $other->serializer->fromJsonCode($other->serializer->toJsonCode($other->value, readable: true));
                 return new EvaluatedTypedValue($val, $other->serializer);
             })(),
-            TypedValue_Kind::RoundTripBytesWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::RoundTripBytes => (function () use ($literal): EvaluatedTypedValue {
                 $other = $this->evaluateTypedValue($literal->asRoundTripBytes());
                 $val = $other->serializer->fromBytes($other->serializer->toBytes($other->value));
                 return new EvaluatedTypedValue($val, $other->serializer);
             })(),
-            TypedValue_Kind::PointFromJsonKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::PointFromJsonKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Point::serializer();
                 return new EvaluatedTypedValue(
@@ -548,7 +548,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::PointFromJsonDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::PointFromJsonDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Point::serializer();
                 return new EvaluatedTypedValue(
@@ -556,7 +556,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::PointFromBytesKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::PointFromBytesKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Point::serializer();
                 return new EvaluatedTypedValue(
@@ -564,7 +564,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::PointFromBytesDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::PointFromBytesDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Point::serializer();
                 return new EvaluatedTypedValue(
@@ -572,7 +572,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::ColorFromJsonKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::ColorFromJsonKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Color::serializer();
                 return new EvaluatedTypedValue(
@@ -580,7 +580,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::ColorFromJsonDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::ColorFromJsonDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Color::serializer();
                 return new EvaluatedTypedValue(
@@ -588,7 +588,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::ColorFromBytesKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::ColorFromBytesKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Color::serializer();
                 return new EvaluatedTypedValue(
@@ -596,7 +596,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::ColorFromBytesDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::ColorFromBytesDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = Color::serializer();
                 return new EvaluatedTypedValue(
@@ -604,7 +604,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::MyEnumFromJsonKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::MyEnumFromJsonKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = MyEnum::serializer();
                 return new EvaluatedTypedValue(
@@ -612,7 +612,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::MyEnumFromJsonDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::MyEnumFromJsonDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = MyEnum::serializer();
                 return new EvaluatedTypedValue(
@@ -620,7 +620,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::MyEnumFromBytesKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::MyEnumFromBytesKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = MyEnum::serializer();
                 return new EvaluatedTypedValue(
@@ -628,7 +628,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::MyEnumFromBytesDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::MyEnumFromBytesDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = MyEnum::serializer();
                 return new EvaluatedTypedValue(
@@ -636,7 +636,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumAFromJsonKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumAFromJsonKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumA::serializer();
                 return new EvaluatedTypedValue(
@@ -644,7 +644,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumAFromJsonDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumAFromJsonDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumA::serializer();
                 return new EvaluatedTypedValue(
@@ -652,7 +652,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumAFromBytesKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumAFromBytesKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumA::serializer();
                 return new EvaluatedTypedValue(
@@ -660,7 +660,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumAFromBytesDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumAFromBytesDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumA::serializer();
                 return new EvaluatedTypedValue(
@@ -668,7 +668,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumBFromJsonKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumBFromJsonKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumB::serializer();
                 return new EvaluatedTypedValue(
@@ -676,7 +676,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumBFromJsonDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumBFromJsonDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumB::serializer();
                 return new EvaluatedTypedValue(
@@ -684,7 +684,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumBFromBytesKeepUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumBFromBytesKeepUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumB::serializer();
                 return new EvaluatedTypedValue(
@@ -692,7 +692,7 @@ final class GoldensTest extends TestCase
                     $s
                 );
             })(),
-            TypedValue_Kind::EnumBFromBytesDropUnrecognizedWrapper => (function () use ($literal): EvaluatedTypedValue {
+            TypedValue_Kind::EnumBFromBytesDropUnrecognized => (function () use ($literal): EvaluatedTypedValue {
                 /** @var Serializer<mixed> $s */
                 $s = EnumB::serializer();
                 return new EvaluatedTypedValue(

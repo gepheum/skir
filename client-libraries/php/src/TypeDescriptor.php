@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace SkirClient;
 
+use SkirClient\Internal\JsonFormatter;
+use SkirClient\Internal\RecordDescriptor;
+use SkirClient\Internal\TypeSignature;
+
 final readonly class TypeDescriptor
 {
     /**
+     * @internal
      * @param list<RecordDescriptor> $records
      */
     public function __construct(
-        public TypeSignature $type,
-        public array $records = [],
+        private TypeSignature $type,
+        private array $records = [],
     ) {}
 
     /**
@@ -37,7 +42,7 @@ final readonly class TypeDescriptor
     /**
      * @param array<string, mixed> $json
      */
-    public static function parseFromJson(array $json): self
+    public static function fromJson(array $json): self
     {
         $typeArr = $json['type'] ?? null;
         if (!\is_array($typeArr)) {
@@ -61,18 +66,13 @@ final readonly class TypeDescriptor
         return new self($type, $records);
     }
 
-    public static function parseFromJsonCode(string $code): self
+    public static function fromJsonCode(string $code): self
     {
         $decoded = \json_decode($code, true, 512, \JSON_THROW_ON_ERROR);
         if (!\is_array($decoded)) {
             throw new \InvalidArgumentException('Expected JSON object for TypeDescriptor');
         }
         /** @var array<string, mixed> $decoded */
-        return self::parseFromJson($decoded);
-    }
-
-    public static function fromJsonCode(string $code): self
-    {
-        return self::parseFromJsonCode($code);
+        return self::fromJson($decoded);
     }
 }

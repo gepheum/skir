@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
+
+use SkirClient\Serializer;
 
 /**
  * Runtime serializer implementation for generated Skir enums.
  *
  * @template T of object
+ * @internal
  */
 final class EnumSerializer
 {
@@ -18,7 +21,7 @@ final class EnumSerializer
      *   name: string,
      *   doc: string,
      *   instance: ?T,
-     *   serializer: ?Serializer<mixed>,
+     *   serializer: ?SerializerImpl<mixed>,
      *   wrapFn: ?\Closure(mixed): T
      * }>
      */
@@ -31,7 +34,7 @@ final class EnumSerializer
      *   name: string,
      *   doc: string,
      *   instance: ?T,
-     *   serializer: ?Serializer<mixed>,
+     *   serializer: ?SerializerImpl<mixed>,
      *   wrapFn: ?\Closure(mixed): T
      * }>
      */
@@ -44,7 +47,7 @@ final class EnumSerializer
      *   name: string,
      *   doc: string,
      *   instance: ?T,
-     *   serializer: ?Serializer<mixed>,
+     *   serializer: ?SerializerImpl<mixed>,
      *   wrapFn: ?\Closure(mixed): T
      * }>
      */
@@ -119,8 +122,8 @@ final class EnumSerializer
         string $doc,
         \Closure $wrapFn,
     ): void {
-        /** @var Serializer<mixed> $erasedSer */
-        $erasedSer = $serializer;
+        /** @var SerializerImpl<mixed> $erasedSer */
+        $erasedSer = SerializerImpl::of($serializer);
         /** @var \Closure(mixed): T $erasedWrap */
         $erasedWrap = $wrapFn;
         $entry = [
@@ -139,15 +142,13 @@ final class EnumSerializer
         $this->variantsByName[\strtoupper($name)] = $entry;
     }
 
-    public function finalize(): void {}
-
     /**
      * @return Serializer<T>
      */
     public function toSerializer(): Serializer
     {
-        /** @var Serializer<T> */
-        return new Serializer(
+        /** @var SerializerImpl<T> */
+        return new SerializerImpl(
             defaultFn: fn(): object => $this->unknownInstance,
             isDefaultFn: $this->isDefault(...),
             toJsonFn: $this->toJson(...),
@@ -175,7 +176,7 @@ final class EnumSerializer
      *   name: string,
      *   doc: string,
      *   instance: ?T,
-     *   serializer: ?Serializer<mixed>,
+     *   serializer: ?SerializerImpl<mixed>,
      *   wrapFn: ?\Closure(mixed): T
      * } $variant
      * @return T
@@ -359,7 +360,7 @@ final class EnumSerializer
      */
     private function decode(BinaryReader $r, bool $keep): object
     {
-        $startPos = $r->pos;
+        $startPos = $r->position();
         $wire = $r->readU8();
 
         if ($wire < 242) {
@@ -375,8 +376,7 @@ final class EnumSerializer
                 return $this->wrapDefaultPayload($entry);
             }
             if ($keep) {
-                $raw = \substr($r->data, $startPos, $r->pos - $startPos);
-                return ($this->wrapUnrecognizedFn)(UnrecognizedData::fromBytesVariant($raw));
+                return ($this->wrapUnrecognizedFn)(UnrecognizedData::fromBytesVariant($r->sliceFrom($startPos)));
             }
             return $this->unknownInstance;
         }
@@ -401,8 +401,7 @@ final class EnumSerializer
             }
             BinaryCodec::skipValue($r);
             if ($keep) {
-                $raw = \substr($r->data, $startPos, $r->pos - $startPos);
-                return ($this->wrapUnrecognizedFn)(UnrecognizedData::fromBytesVariant($raw));
+                return ($this->wrapUnrecognizedFn)(UnrecognizedData::fromBytesVariant($r->sliceFrom($startPos)));
             }
             return $this->unknownInstance;
         }

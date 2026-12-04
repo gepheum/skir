@@ -2,15 +2,18 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
 
+/**
+ * @internal
+ */
 final class BinaryCodec
 {
-    public const int MIN_INT32 = -2_147_483_648;
-    public const int MAX_INT32 = 2_147_483_647;
-    public const int MIN_INT64 = \PHP_INT_MIN;
-    public const int MAX_INT64 = \PHP_INT_MAX;
-    public const string MAX_UINT64_STR = '18446744073709551615';
+    private const int MIN_INT32 = -2_147_483_648;
+    private const int MAX_INT32 = 2_147_483_647;
+    private const int MIN_INT64 = \PHP_INT_MIN;
+    private const int MAX_INT64 = \PHP_INT_MAX;
+    private const string MAX_UINT64_STR = '18446744073709551615';
 
     private const string INVALID_UTF8_REGEX =
         '/(?:[\x00-\x7F]++'
@@ -22,6 +25,8 @@ final class BinaryCodec
         . '|[\xF1-\xF3][\x80-\xBF]{3}'
         . '|\xF4[\x80-\x8F][\x80-\xBF]{2})++(*SKIP)(*FAIL)'
         . '|./s';
+
+    private function __construct() {}
 
     /**
      * Replaces every invalid UTF-8 byte in $s with U+FFFD (\xEF\xBF\xBD) using PCRE2 in C.
@@ -45,67 +50,9 @@ final class BinaryCodec
         return $val;
     }
 
-    public static function floatToInt64Clamped(float $f): int
+    public static function roundFloat32(float $v): float
     {
-        if (\is_nan($f)) {
-            return 0;
-        }
-        if ($f >= 9223372036854775807.0) {
-            return self::MAX_INT64;
-        }
-        if ($f <= -9223372036854775808.0) {
-            return self::MIN_INT64;
-        }
-        return (int) $f;
-    }
-
-    public static function floatToInt32Clamped(float $f): int
-    {
-        if (\is_nan($f)) {
-            return 0;
-        }
-        if ($f >= 2147483647.0) {
-            return self::MAX_INT32;
-        }
-        if ($f <= -2147483648.0) {
-            return self::MIN_INT32;
-        }
-        return (int) $f;
-    }
-
-    public static function floatToUint64StrClamped(float $f): string
-    {
-        if (\is_nan($f) || $f <= 0.0) {
-            return '0';
-        }
-        if ($f >= 18446744073709551615.0) {
-            return self::MAX_UINT64_STR;
-        }
-        if ($f < 9223372036854775807.0) {
-            return (string) ((int) $f);
-        }
-        // For [2^63, 2^64), divide by 2
-        $half = (int) ($f * 0.5);
-        return self::uint64BitsToDecStr($half << 1);
-    }
-
-    /**
-     * Converts a 64-bit PHP integer (interpreted as unsigned 64-bit bits) to a decimal string.
-     */
-    public static function uint64BitsToDecStr(int $bits): string
-    {
-        if ($bits >= 0) {
-            return (string) $bits;
-        }
-        // $bits < 0 means top bit (2^63) is set.
-        // Unsigned value = ($bits & 0x7FFFFFFFFFFFFFFF) + 9223372036854775808
-        $hi = ($bits >> 1) & 0x7FFFFFFFFFFFFFFF;
-        $lo = $bits & 1;
-        // $hi * 2 + $lo using decimal division by 5:
-        // ($hi / 5) * 10 + (($hi % 5) * 2 + $lo)
-        $q = \intdiv($hi, 5);
-        $r = ($hi % 5) * 2 + $lo;
-        return (string) $q . (string) $r;
+        return self::unpackF32Le(\pack('g', $v));
     }
 
     /**
@@ -139,48 +86,6 @@ final class BinaryCodec
             return self::parseUint64DecStr($s);
         }
         return self::parseUint64DecStr($trimmed);
-    }
-
-    /**
-     * @return array{string, int}
-     */
-    public static function parseUint64DecStr(string $s): array
-    {
-        $len = \strlen($s);
-        if ($len === 0 || $s[0] === '-') {
-            return ['0', 0];
-        }
-        $start = $s[0] === '+' ? 1 : 0;
-        $digits = '';
-        for ($i = $start; $i < $len; $i++) {
-            $c = $s[$i];
-            if ($c < '0' || $c > '9') {
-                break;
-            }
-            $digits .= $c;
-        }
-        $digits = \ltrim($digits, '0');
-        if ($digits === '') {
-            return ['0', 0];
-        }
-        if (\strlen($digits) > 20 || (\strlen($digits) === 20 && \strcmp($digits, self::MAX_UINT64_STR) >= 0)) {
-            return [self::MAX_UINT64_STR, -1];
-        }
-        if (\strlen($digits) < 19 || (\strlen($digits) === 19 && \strcmp($digits, '9223372036854775807') <= 0)) {
-            $val = (int) $digits;
-            return [(string) $val, $val];
-        }
-        // Value is in [9223372036854775808, 18446744073709551615]
-        // Split into prefix (all but last digit) and last digit
-        $prefix = (int) \substr($digits, 0, -1);
-        $last = \ord($digits[\strlen($digits) - 1]) - 48;
-        // Compute ($prefix * 10 + $last) mod 2^64 via 32-bit limbs
-        $lo32 = ($prefix & 0xFFFFFFFF) * 10 + $last;
-        $hi32 = (($prefix >> 32) & 0xFFFFFFFF) * 10 + ($lo32 >> 32);
-        $lo32 &= 0xFFFFFFFF;
-        $hi32 &= 0xFFFFFFFF;
-        $bits = ($hi32 << 32) | $lo32;
-        return [$digits, $bits];
     }
 
     public static function parseInt64(int|float|string|bool $input): int
@@ -321,46 +226,6 @@ final class BinaryCodec
         }
     }
 
-    public static function unpackU16Le(string $bytes): int
-    {
-        $arr = \unpack('v', $bytes);
-        \assert(\is_array($arr));
-        return (int) $arr[1];
-    }
-
-    public static function unpackU32Le(string $bytes): int
-    {
-        $arr = \unpack('V', $bytes);
-        \assert(\is_array($arr));
-        return (int) $arr[1];
-    }
-
-    public static function unpackU64Le(string $bytes): int
-    {
-        $arr = \unpack('P', $bytes);
-        \assert(\is_array($arr));
-        return (int) $arr[1];
-    }
-
-    public static function unpackF32Le(string $bytes): float
-    {
-        $arr = \unpack('g', $bytes);
-        \assert(\is_array($arr));
-        return (float) $arr[1];
-    }
-
-    public static function unpackF64Le(string $bytes): float
-    {
-        $arr = \unpack('e', $bytes);
-        \assert(\is_array($arr));
-        return (float) $arr[1];
-    }
-
-    public static function roundFloat32(float $v): float
-    {
-        return self::unpackF32Le(\pack('g', $v));
-    }
-
     public static function encodeFloat32(float $val, string &$buf): void
     {
         if ($val == 0.0) {
@@ -484,6 +349,135 @@ final class BinaryCodec
             251, 252, 253, 254 => self::skipValue($r),
             default => throw new \InvalidArgumentException("Unknown wire tag in skipValue: {$wire}"),
         };
+    }
+
+    private static function floatToInt64Clamped(float $f): int
+    {
+        if (\is_nan($f)) {
+            return 0;
+        }
+        if ($f >= 9223372036854775807.0) {
+            return self::MAX_INT64;
+        }
+        if ($f <= -9223372036854775808.0) {
+            return self::MIN_INT64;
+        }
+        return (int) $f;
+    }
+
+    private static function floatToInt32Clamped(float $f): int
+    {
+        if (\is_nan($f)) {
+            return 0;
+        }
+        if ($f >= 2147483647.0) {
+            return self::MAX_INT32;
+        }
+        if ($f <= -2147483648.0) {
+            return self::MIN_INT32;
+        }
+        return (int) $f;
+    }
+
+    private static function floatToUint64StrClamped(float $f): string
+    {
+        if (\is_nan($f) || $f <= 0.0) {
+            return '0';
+        }
+        if ($f >= 18446744073709551615.0) {
+            return self::MAX_UINT64_STR;
+        }
+        if ($f < 9223372036854775807.0) {
+            return (string) ((int) $f);
+        }
+        $half = (int) ($f * 0.5);
+        return self::uint64BitsToDecStr($half << 1);
+    }
+
+    private static function uint64BitsToDecStr(int $bits): string
+    {
+        if ($bits >= 0) {
+            return (string) $bits;
+        }
+        $hi = ($bits >> 1) & 0x7FFFFFFFFFFFFFFF;
+        $lo = $bits & 1;
+        $q = \intdiv($hi, 5);
+        $r = ($hi % 5) * 2 + $lo;
+        return (string) $q . (string) $r;
+    }
+
+    /**
+     * @return array{string, int}
+     */
+    private static function parseUint64DecStr(string $s): array
+    {
+        $len = \strlen($s);
+        if ($len === 0 || $s[0] === '-') {
+            return ['0', 0];
+        }
+        $start = $s[0] === '+' ? 1 : 0;
+        $digits = '';
+        for ($i = $start; $i < $len; $i++) {
+            $c = $s[$i];
+            if ($c < '0' || $c > '9') {
+                break;
+            }
+            $digits .= $c;
+        }
+        $digits = \ltrim($digits, '0');
+        if ($digits === '') {
+            return ['0', 0];
+        }
+        if (\strlen($digits) > 20 || (\strlen($digits) === 20 && \strcmp($digits, self::MAX_UINT64_STR) >= 0)) {
+            return [self::MAX_UINT64_STR, -1];
+        }
+        if (\strlen($digits) < 19 || (\strlen($digits) === 19 && \strcmp($digits, '9223372036854775807') <= 0)) {
+            $val = (int) $digits;
+            return [(string) $val, $val];
+        }
+        $prefix = (int) \substr($digits, 0, -1);
+        $last = \ord($digits[\strlen($digits) - 1]) - 48;
+        $lo32 = ($prefix & 0xFFFFFFFF) * 10 + $last;
+        $hi32 = (($prefix >> 32) & 0xFFFFFFFF) * 10 + ($lo32 >> 32);
+        $lo32 &= 0xFFFFFFFF;
+        $hi32 &= 0xFFFFFFFF;
+        $bits = ($hi32 << 32) | $lo32;
+        return [$digits, $bits];
+    }
+
+    private static function unpackU16Le(string $bytes): int
+    {
+        $arr = \unpack('v', $bytes);
+        \assert(\is_array($arr));
+        return (int) $arr[1];
+    }
+
+    private static function unpackU32Le(string $bytes): int
+    {
+        $arr = \unpack('V', $bytes);
+        \assert(\is_array($arr));
+        return (int) $arr[1];
+    }
+
+    private static function unpackU64Le(string $bytes): int
+    {
+        $arr = \unpack('P', $bytes);
+        \assert(\is_array($arr));
+        return (int) $arr[1];
+    }
+
+    private static function unpackF32Le(string $bytes): float
+    {
+        $arr = \unpack('g', $bytes);
+        \assert(\is_array($arr));
+        return (float) $arr[1];
+    }
+
+    private static function unpackF64Le(string $bytes): float
+    {
+        $arr = \unpack('e', $bytes);
+        \assert(\is_array($arr));
+        return (float) $arr[1];
     }
 
     private static function signExtend32(int $u32): int

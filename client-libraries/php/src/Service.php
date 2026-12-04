@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SkirClient;
 
+use SkirClient\Internal\JsonFormatter;
+
 /**
  * SkirRPC server dispatcher.
  *
@@ -77,16 +79,16 @@ final class Service
             try {
                 $parsed = \json_decode($requestBody, false, 512, \JSON_BIGINT_AS_STRING | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR);
             } catch (\JsonException) {
-                return RawResponse::badRequest('bad request: invalid JSON');
+                return self::badRequest('bad request: invalid JSON');
             }
             if (!($parsed instanceof \stdClass)) {
-                return RawResponse::badRequest('bad request: expected JSON object');
+                return self::badRequest('bad request: expected JSON object');
             }
             if (!\property_exists($parsed, 'request')) {
-                return RawResponse::badRequest("bad request: missing 'request' field in JSON object");
+                return self::badRequest("bad request: missing 'request' field in JSON object");
             }
             if (!\property_exists($parsed, 'method')) {
-                return RawResponse::badRequest("bad request: missing 'method' field in JSON object");
+                return self::badRequest("bad request: missing 'method' field in JSON object");
             }
             $reqJson = $parsed->request;
             $readable = true;
@@ -97,12 +99,12 @@ final class Service
                 $methodNum = $mVal;
                 $methodName = '?' . (string) $mVal;
             } else {
-                return RawResponse::badRequest("bad request: 'method' field must be a string or an integer");
+                return self::badRequest("bad request: 'method' field must be a string or an integer");
             }
         } else {
             $parts = \explode(':', $requestBody, 4);
             if (\count($parts) < 4) {
-                return RawResponse::badRequest('bad request: invalid request format');
+                return self::badRequest('bad request: invalid request format');
             }
             [$methodName, $numStr, $fmtStr, $reqCode] = $parts;
             if ($numStr === '') {
@@ -110,14 +112,14 @@ final class Service
             } else {
                 $methodNum = self::tryParseExactInt($numStr);
                 if ($methodNum === null) {
-                    return RawResponse::badRequest('bad request: method number is not an integer');
+                    return self::badRequest('bad request: method number is not an integer');
                 }
             }
             $readable = $fmtStr === 'readable';
             try {
                 $reqJson = \json_decode($reqCode, false, 512, \JSON_BIGINT_AS_STRING | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR);
             } catch (\JsonException) {
-                return RawResponse::badRequest("bad request: can't parse request JSON");
+                return self::badRequest("bad request: can't parse request JSON");
             }
         }
 
@@ -139,29 +141,29 @@ final class Service
         }
 
         if ($foundEntry === null) {
-            return RawResponse::notFound("method not found: {$methodName}");
+            return self::notFound("method not found: {$methodName}");
         }
 
         $method = $foundEntry['method'];
         try {
             $reqObj = $method->requestSerializer->fromJson($reqJson, $this->keepUnrecognizedValues);
         } catch (\Throwable) {
-            return RawResponse::badRequest("bad request: can't deserialize request");
+            return self::badRequest("bad request: can't deserialize request");
         }
 
         try {
             $respObj = ($foundEntry['handler'])($reqObj, $requestMeta);
         } catch (ServiceError $e) {
-            return $e->toRawResponse();
+            return self::serverError($e->getMessage(), $e->statusCode);
         } catch (\Throwable $e) {
             $msg = $this->canSendUnknownErrorMessage
                 ? ('server error: ' . $e->getMessage())
                 : 'server error';
-            return RawResponse::serverError($msg, 500);
+            return self::serverError($msg, 500);
         }
 
         $respJson = $method->responseSerializer->toJsonCode($respObj, $readable);
-        return RawResponse::okJson($respJson);
+        return self::okJson($respJson);
     }
 
     private function serveStudio(): RawResponse
@@ -170,7 +172,7 @@ final class Service
         $html = '<!DOCTYPE html><html><head><meta charset="utf-8" /><title>RPC Studio</title>'
             . '<script src="' . $url . '"></script></head>'
             . '<body style="margin: 0; padding: 0;"><skir-studio-app></skir-studio-app></body></html>';
-        return RawResponse::okHtml($html);
+        return self::okHtml($html);
     }
 
     private function serveList(): RawResponse
@@ -190,7 +192,32 @@ final class Service
             $methodList[] = $item;
         }
         $json = JsonFormatter::format(['methods' => $methodList], pretty: true);
-        return RawResponse::okJson($json);
+        return self::okJson($json);
+    }
+
+    private static function okJson(string $data): RawResponse
+    {
+        return new RawResponse($data, 200, 'application/json');
+    }
+
+    private static function okHtml(string $data): RawResponse
+    {
+        return new RawResponse($data, 200, 'text/html; charset=utf-8');
+    }
+
+    private static function badRequest(string $data): RawResponse
+    {
+        return new RawResponse($data, 400, 'text/plain; charset=utf-8');
+    }
+
+    private static function notFound(string $data): RawResponse
+    {
+        return new RawResponse($data, 404, 'text/plain; charset=utf-8');
+    }
+
+    private static function serverError(string $data, int $statusCode = 500): RawResponse
+    {
+        return new RawResponse($data, $statusCode, 'text/plain; charset=utf-8');
     }
 
     private static function tryParseExactInt(string $s): ?int

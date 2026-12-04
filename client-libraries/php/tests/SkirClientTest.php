@@ -5,28 +5,27 @@ declare(strict_types=1);
 namespace SkirClient\Tests;
 
 use PHPUnit\Framework\TestCase;
-use SkirClient\BinaryCodec;
 use SkirClient\ByteString;
-use SkirClient\EnumSerializer;
-use SkirClient\KeyedItems;
+use SkirClient\Internal\EnumSerializer;
+use SkirClient\Internal\SerializerImpl;
+use SkirClient\Internal\StructSerializer;
+use SkirClient\Internal\UnrecognizedData;
 use SkirClient\Method;
 use SkirClient\Serializers;
 use SkirClient\Service;
 use SkirClient\ServiceClient;
 use SkirClient\ServiceError;
-use SkirClient\StructSerializer;
 use SkirClient\Timestamp;
 use SkirClient\TypeDescriptor;
-use SkirClient\UnrecognizedData;
 
 final class SkirClientTest extends TestCase
 {
     public function testBoolSerializer(): void
     {
         $ser = Serializers::bool();
-        self::assertFalse($ser->defaultValue());
-        self::assertTrue($ser->isDefault(false));
-        self::assertFalse($ser->isDefault(true));
+        self::assertFalse(SerializerImpl::of($ser)->defaultValue());
+        self::assertTrue(SerializerImpl::isDefault($ser, false));
+        self::assertFalse(SerializerImpl::isDefault($ser, true));
         self::assertSame('1', $ser->toJsonCode(true));
         self::assertSame('0', $ser->toJsonCode(false));
         self::assertSame('true', $ser->toJsonCode(true, readable: true));
@@ -119,6 +118,10 @@ final class SkirClientTest extends TestCase
         self::assertSame("a\u{FFFD}b\u{FFFD}\u{FFFD}c\u{FFFD}\u{FFFD}d\u{FFFD}\u{FFFD}\u{FFFD}e", $decoded);
         self::assertSame(1, \preg_match('//u', $decoded));
 
+        // Invalid UTF-8 bytes in raw binary input must also be scrubbed on decode
+        self::assertSame("\u{FFFD}z", $ser->fromBytes(ByteString::fromHex('736b6972f302ff7a')));
+        self::assertSame("\"\u{FFFD}z\"", $ser->toJsonCode("\xFFz"));
+
         // Large invalid string does not hit PCRE backtrack limit
         $largeInvalid = \str_repeat("hello 🐘\n", 10_000) . "\xFF" . \str_repeat("world\n", 10_000);
         $largeDecoded = $ser->fromBytes($ser->toBytes($largeInvalid));
@@ -152,24 +155,11 @@ final class SkirClientTest extends TestCase
         self::assertSame([1, 2, 3], $arr->fromBytes($arr->toBytes([1, 2, 3])));
     }
 
-    public function testKeyedItems(): void
-    {
-        $items = new KeyedItems(
-            [['id' => 1, 'v' => 'a'], ['id' => 2, 'v' => 'b'], ['id' => 1, 'v' => 'c']],
-            static fn(array $x): int => $x['id'],
-            ['id' => 0, 'v' => 'default'],
-        );
-        self::assertSame(3, \count($items));
-        self::assertSame(['id' => 1, 'v' => 'c'], $items->find(1));
-        self::assertNull($items->find(99));
-        self::assertSame(['id' => 0, 'v' => 'default'], $items->findOrDefault(99));
-    }
-
     public function testTypeDescriptorReflection(): void
     {
         $td = Serializers::array(Serializers::optional(Serializers::int32()))->typeDescriptor();
         $code = $td->asJsonCode();
-        $parsed = TypeDescriptor::parseFromJsonCode($code);
+        $parsed = TypeDescriptor::fromJsonCode($code);
         self::assertSame($code, $parsed->asJsonCode());
     }
 
@@ -263,7 +253,6 @@ final class SkirClientTest extends TestCase
             '',
             static fn(string $msg): \stdClass => (object) ['kind' => 'err', 'value' => $msg, 'u' => UnrecognizedData::none()],
         );
-        $enumImpl->finalize();
 
         self::assertSame('1', $enumSer->toJsonCode($okEnum));
         self::assertSame('"ok"', $enumSer->toJsonCode($okEnum, readable: true));

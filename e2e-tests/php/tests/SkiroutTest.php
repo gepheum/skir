@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SkirE2eTests;
 
 use PHPUnit\Framework\TestCase;
+use SkirClient\ByteString;
 use SkirClient\Service;
 use SkirClient\Timestamp;
 use Skirout\Constants\Consts as ConstantsConsts;
@@ -22,6 +23,7 @@ use Skirout\QuestCollection\QuestCollection;
 use Skirout\Structs\Color;
 use Skirout\Structs\Foo_Bar;
 use Skirout\Structs\Item;
+use Skirout\Structs\Item_User;
 use Skirout\Structs\Items;
 use Skirout\Structs\NameCollision;
 use Skirout\Structs\Point;
@@ -74,7 +76,7 @@ final class SkiroutTest extends TestCase
 
     public function testDeserializeUnknownOnEmptyEnum(): void
     {
-        $this->assertSame(EmptyEnum::unknown(), EmptyEnum::serializer()->fromJsonCode('"UNKNOWN"'));
+        $this->assertSame(EmptyEnum::caseUnknown(), EmptyEnum::serializer()->fromJsonCode('"UNKNOWN"'));
     }
 
     public function testTriangleDefault(): void
@@ -91,26 +93,71 @@ final class SkiroutTest extends TestCase
 
     public function testKeyedArrays(): void
     {
-        $mondayItem = Item::partial(weekday: Weekday::monday(), bool_: true);
-        $tuesdayItem = Item::partial(weekday: Weekday::tuesday(), bool_: true);
-        $items = Items::partial(
-            arrayWithEnumKey: [$mondayItem, $tuesdayItem],
+        $item1 = new Item(
+            bool_: false,
+            string_: 'one',
+            int32: 10,
+            int64: 100,
+            user: new Item_User(id: 'u1'),
+            weekday: Weekday::caseMonday(),
+            bytes: ByteString::fromHex('0102'),
+            timestamp: Timestamp::fromUnixMillis(1000),
         );
-        $this->assertEquals(
-            $tuesdayItem,
-            $items->arrayWithEnumKey->find(Weekday_Kind::Tuesday),
+        $item2 = new Item(
+            bool_: true,
+            string_: 'two',
+            int32: 20,
+            int64: 200,
+            user: new Item_User(id: 'u2'),
+            weekday: Weekday::caseTuesday(),
+            bytes: ByteString::fromHex('0304'),
+            timestamp: Timestamp::fromUnixMillis(2000),
         );
-        $this->assertNull($items->arrayWithEnumKey->find(Weekday_Kind::Wednesday));
+        $item2Dup = $item2->replace(string_: 'two-dup');
+        $arr = [$item1, $item2, $item2Dup];
+
+        $items = new Items(
+            arrayWithBoolKey: $arr,
+            arrayWithStringKey: $arr,
+            arrayWithInt32Key: $arr,
+            arrayWithInt64Key: $arr,
+            arrayWithWrapperKey: $arr,
+            arrayWithEnumKey: $arr,
+            arrayWithBytesKey: $arr,
+            arrayWithTimestampKey: $arr,
+        );
+        $itemsCopy = Items::serializer()->fromBytes(Items::serializer()->toBytes($items));
+
+        $this->assertSame($arr, $items->arrayWithEnumKey);
+        $this->assertSame($item1, $items->searchArrayWithBoolKey(false));
+        $this->assertSame($item2Dup, $items->searchArrayWithBoolKey(true));
+        $this->assertSame($item1, $items->searchArrayWithStringKey('one'));
+        $this->assertNull($items->searchArrayWithStringKey('missing'));
+        $this->assertSame($item2Dup, $items->searchArrayWithInt32Key(20));
+        $this->assertNull($items->searchArrayWithInt32Key(99));
+        $this->assertSame($item2Dup, $items->searchArrayWithInt64Key(200));
+        $this->assertSame($item2Dup, $items->searchArrayWithWrapperKey('u2'));
+        $this->assertNull($items->searchArrayWithWrapperKey('u9'));
+        $this->assertSame($item2Dup, $items->searchArrayWithEnumKey(Weekday_Kind::Tuesday));
+        $this->assertNull($items->searchArrayWithEnumKey(Weekday_Kind::Wednesday));
+        $this->assertSame($item1, $items->searchArrayWithBytesKey(ByteString::fromHex('0102')));
+        $this->assertNull($items->searchArrayWithBytesKey(ByteString::fromHex('ffff')));
+        $this->assertSame($item2Dup, $items->searchArrayWithTimestampKey(Timestamp::fromUnixMillis(2000)));
+        $this->assertNull($items->searchArrayWithTimestampKey(Timestamp::fromUnixMillis(9999)));
+
+        // Calling search*() must not affect struct value equality (`==`)
+        $this->assertEquals($itemsCopy, $items);
+        $this->assertNull(Items::default()->searchArrayWithStringKey('one'));
     }
 
     public function testConstant(): void
     {
-        $expected = JsonValue::wrapArray([
-            JsonValue::wrapBoolean(true),
-            JsonValue::wrapNumber(2.5),
-            JsonValue::wrapString("\n        foo\n        bar"),
-            JsonValue::wrapObject([
-                new JsonValue_Pair(name: 'foo', value: JsonValue::null_()),
+        $expected = JsonValue::caseArray([
+            JsonValue::caseBoolean(true),
+            JsonValue::caseNumber(2.5),
+            JsonValue::caseString("\n        foo\n        bar"),
+            JsonValue::caseObject([
+                new JsonValue_Pair(name: 'foo', value: JsonValue::caseNull()),
             ]),
         ]);
         $this->assertEquals($expected, ConstantsConsts::oneConstant());
@@ -132,7 +179,7 @@ final class SkiroutTest extends TestCase
         $service = new Service();
         $service->addMethod(
             $method,
-            static fn(Point $req, array $meta): JsonValue => JsonValue::wrapString("x={$req->x},y={$req->y}")
+            static fn(Point $req, array $meta): JsonValue => JsonValue::caseString("x={$req->x},y={$req->y}")
         );
         $raw = $service->handleRequest('MyProcedure::: [3,4]', []);
         $this->assertSame(200, $raw->statusCode);
@@ -144,7 +191,7 @@ final class SkiroutTest extends TestCase
         // Compile-time exhaustive match on native PHP enum `EnumWithStructField_Kind`
         return match ($val->kind) {
             EnumWithStructField_Kind::Unknown => 'unknown',
-            EnumWithStructField_Kind::SWrapper => (function () use ($val): string {
+            EnumWithStructField_Kind::S => (function () use ($val): string {
                 $s = $val->asS();
                 return "s:{$s->x},{$s->y}";
             })(),
@@ -153,8 +200,8 @@ final class SkiroutTest extends TestCase
 
     public function testExhaustiveEnumMatch(): void
     {
-        $this->assertSame('unknown', $this->describeEnumWithStructField(EnumWithStructField::unknown()));
-        $this->assertFalse(EnumWithStructField::unknown()->isS());
+        $this->assertSame('unknown', $this->describeEnumWithStructField(EnumWithStructField::caseUnknown()));
+        $this->assertFalse(EnumWithStructField::caseUnknown()->isS());
 
         $sInst = EnumWithStructField::createS(x: 1.5, y: 2.5);
         $this->assertTrue($sInst->isS());
@@ -172,7 +219,7 @@ final class SkiroutTest extends TestCase
 
     public function testExternal(): void
     {
-        $this->assertTrue(QuestCollection::default()->quests->isEmpty());
+        $this->assertSame([], QuestCollection::default()->quests);
         $this->assertSame(0, Quest::default()->questId);
     }
 }

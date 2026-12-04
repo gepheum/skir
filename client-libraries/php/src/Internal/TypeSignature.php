@@ -2,20 +2,23 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
 
+/**
+ * @internal
+ */
 final readonly class TypeSignature
 {
-    public const string KIND_PRIMITIVE = 'primitive';
-    public const string KIND_OPTIONAL = 'optional';
-    public const string KIND_ARRAY = 'array';
-    public const string KIND_RECORD = 'record';
+    private const string KIND_PRIMITIVE = 'primitive';
+    private const string KIND_OPTIONAL = 'optional';
+    private const string KIND_ARRAY = 'array';
+    private const string KIND_RECORD = 'record';
 
     private function __construct(
-        public string $kind,
-        public string $strValue = '',
-        public ?self $childType = null,
-        public string $keyExtractor = '',
+        private string $kind,
+        private string $strValue = '',
+        private ?self $childType = null,
+        private string $keyExtractor = '',
     ) {}
 
     public static function primitive(string $name): self

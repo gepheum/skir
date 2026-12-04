@@ -245,7 +245,6 @@ if should_run "php"; then
   node "$SKIR_CLI" gen -r php
   cd php
   composer install --no-interaction --quiet
-  composer dump-autoload --quiet
   vendor/bin/phpstan analyse --memory-limit=1G
   vendor/bin/phpunit
   cd "$SCRIPT_DIR"

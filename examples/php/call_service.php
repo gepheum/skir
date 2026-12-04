@@ -9,8 +9,6 @@ declare(strict_types=1);
 //   php call_service.php
 
 require_once __DIR__ . '/vendor/autoload.php';
-require_once __DIR__ . '/skirout/service.php';
-require_once __DIR__ . '/skirout/user.php';
 
 use SkirClient\ServiceClient;
 use Skirout\Service\AddUserRequest;

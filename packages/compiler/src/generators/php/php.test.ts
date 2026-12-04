@@ -52,6 +52,9 @@ generators:
           x: int32;
           y: int32;
         }
+        struct Cloud {
+          points: [Point|x];
+        }
         enum Status {
           ok;
           error: string;
@@ -74,20 +77,37 @@ generators:
     };
 
     const output = GENERATOR.generateCode(input);
-    expect(output.files.length).toBe(1);
-    const file = output.files[0]!;
+    expect(output.files.length).toBe(2);
+    const file = output.files.find((f) => f.path === "demo.php")!;
+    const autoloadFile = output.files.find((f) => f.path === "autoload.php")!;
+    expect(
+      autoloadFile.code.includes(
+        '"MyApp\\\\Skirout\\\\Demo\\\\Point" => "/demo.php"',
+      ),
+    ).toBe(true);
+    expect(
+      autoloadFile.code.includes(
+        '"MyApp\\\\Skirout\\\\Demo\\\\Status_Kind" => "/demo.php"',
+      ),
+    ).toBe(true);
     expect(file.path).toBe("demo.php");
     expect(file.code.includes("declare(strict_types=1);")).toBe(true);
     expect(file.code.includes("namespace MyApp\\Skirout\\Demo;")).toBe(true);
     expect(file.code.includes("final class Point")).toBe(true);
-    expect(file.code.includes("new \\SkirClient\\StructSerializer(")).toBe(
-      true,
-    );
+    expect(
+      file.code.includes("public function searchPoints(int $x): ?Point"),
+    ).toBe(true);
+    expect(file.code.includes("KeyedItems")).toBe(false);
+    expect(
+      file.code.includes("new \\SkirClient\\Internal\\StructSerializer("),
+    ).toBe(true);
     expect(file.code.includes("$impl->addField(")).toBe(true);
     expect(file.code.includes("public static function partial(")).toBe(true);
     expect(file.code.includes("enum Status_Kind: string")).toBe(true);
     expect(file.code.includes("final class Status")).toBe(true);
-    expect(file.code.includes("new \\SkirClient\\EnumSerializer(")).toBe(true);
+    expect(
+      file.code.includes("new \\SkirClient\\Internal\\EnumSerializer("),
+    ).toBe(true);
     expect(file.code.includes("$impl->addConstantVariant(")).toBe(true);
     expect(file.code.includes("$impl->addWrapperVariant(")).toBe(true);
     expect(

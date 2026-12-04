@@ -19,8 +19,8 @@
     }
   ],
   "autoload": {
-    "classmap": [
-      "skirout/"
+    "files": [
+      "skirout/autoload.php"
     ]
   },
   "autoload-dev": {

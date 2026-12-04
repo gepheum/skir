@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
+
+use SkirClient\Serializer;
 
 /**
  * Runtime serializer implementation for generated Skir structs.
  *
  * @template T of object
+ * @internal
  */
 final class StructSerializer
 {
@@ -15,7 +18,7 @@ final class StructSerializer
      * @var list<array{
      *   name: string,
      *   number: int,
-     *   serializer: Serializer<mixed>,
+     *   serializer: SerializerImpl<mixed>,
      *   doc: string,
      *   getter: \Closure(T): mixed,
      *   isHardRecursive: bool
@@ -27,7 +30,7 @@ final class StructSerializer
      * @var array<int, array{
      *   name: string,
      *   number: int,
-     *   serializer: Serializer<mixed>,
+     *   serializer: SerializerImpl<mixed>,
      *   doc: string,
      *   getter: \Closure(T): mixed,
      *   isHardRecursive: bool
@@ -41,7 +44,7 @@ final class StructSerializer
      * @var list<array{
      *   name: string,
      *   number: int,
-     *   serializer: Serializer<mixed>,
+     *   serializer: SerializerImpl<mixed>,
      *   doc: string,
      *   getter: \Closure(T): mixed,
      *   isHardRecursive: bool
@@ -55,7 +58,7 @@ final class StructSerializer
      * @var list<array{
      *   name: string,
      *   number: int,
-     *   serializer: Serializer<mixed>,
+     *   serializer: SerializerImpl<mixed>,
      *   doc: string,
      *   getter: \Closure(T): mixed,
      *   isHardRecursive: bool
@@ -101,8 +104,8 @@ final class StructSerializer
         \Closure $getter,
         bool $isHardRecursive = false,
     ): void {
-        /** @var Serializer<mixed> $erasedSer */
-        $erasedSer = $serializer;
+        /** @var SerializerImpl<mixed> $erasedSer */
+        $erasedSer = SerializerImpl::of($serializer);
         /** @var \Closure(T): mixed $erasedGetter */
         $erasedGetter = $getter;
         $entry = [
@@ -143,8 +146,8 @@ final class StructSerializer
      */
     public function toSerializer(): Serializer
     {
-        /** @var Serializer<T> */
-        return new Serializer(
+        /** @var SerializerImpl<T> */
+        return new SerializerImpl(
             defaultFn: $this->defaultFn,
             isDefaultFn: $this->isDefault(...),
             toJsonFn: $this->toJson(...),
@@ -167,7 +170,7 @@ final class StructSerializer
                 if ($val !== null) {
                     return $f['number'] + 1;
                 }
-            } elseif (!$f['serializer']->isDefault($val)) {
+            } elseif (!$f['serializer']->isDefaultValue($val)) {
                 return $f['number'] + 1;
             }
         }
@@ -211,7 +214,7 @@ final class StructSerializer
                     if ($val !== null) {
                         $obj->{$f['name']} = $f['serializer']->toJson($val, true);
                     }
-                } elseif (!$f['serializer']->isDefault($val)) {
+                } elseif (!$f['serializer']->isDefaultValue($val)) {
                     $obj->{$f['name']} = $f['serializer']->toJson($val, true);
                 }
             }
@@ -357,13 +360,12 @@ final class StructSerializer
 
         $unrec = UnrecognizedData::none();
         if ($slotCount > $this->numSlots) {
-            $startPos = $r->pos;
+            $startPos = $r->position();
             for ($i = $this->numSlots; $i < $slotCount; $i++) {
                 BinaryCodec::skipValue($r);
             }
             if ($keep) {
-                $raw = \substr($r->data, $startPos, $r->pos - $startPos);
-                $unrec = UnrecognizedData::fromBytesTail($slotCount, $raw);
+                $unrec = UnrecognizedData::fromBytesTail($slotCount, $r->sliceFrom($startPos));
             }
         }
 

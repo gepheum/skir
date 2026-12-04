@@ -415,7 +415,7 @@ use Skirout\Shapes\Shape;
 use Skirout\Shapes\Shape_Kind;
 
 // Construct a polygon Shape
-$triangle = Shape::wrapPolygon([
+$triangle = Shape::casePolygon([
     new Point(x: 0.0, y: 0.0),
     new Point(x: 10.0, y: 0.0),
     new Point(x: 0.0, y: 10.0),
@@ -429,9 +429,9 @@ $restored = Shape::serializer()->fromJsonCode(
 // Exhaustive match on Shape_Kind
 echo match ($restored->kind) {
     Shape_Kind::Empty => 'empty',
-    Shape_Kind::PolygonWrapper => 'polygon (' . count($restored->asPolygon()) . ' pts)',
-    Shape_Kind::CircleWrapper => 'circle',
-    Shape_Kind::UnionWrapper => 'union',
+    Shape_Kind::Polygon => 'polygon (' . count($restored->asPolygon()) . ' pts)',
+    Shape_Kind::Circle => 'circle',
+    Shape_Kind::Union => 'union',
     Shape_Kind::Unknown => 'unknown',
 } . "\n";
 

@@ -2,10 +2,6 @@
 
 This guide explains how to use Skir in a Ruby project. Targets Ruby 3.1 and higher, with full static type-checking support via [Sorbet](https://sorbet.org) (`# typed: strict`).
 
-::: info Complete example
-Clone **[skir-ruby-example](https://github.com/gepheum/skir-ruby-example)** to get a complete working project you can build and run right away.
-:::
-
 ## Set up
 
 In your `skir.yml` file, add the following snippet under `generators`:
@@ -32,9 +28,11 @@ Or add it to your `Gemfile`:
 gem "skir-client"
 ```
 
+For more information, see this Ruby project [example](https://github.com/gepheum/skir-ruby-example).
+
 ## Generated code guide
 
-The examples below are for the code generated from `user.skir`.
+The examples below are for the code generated from [this](https://github.com/gepheum/skir-ruby-example/blob/main/skir-src/user.skir) `.skir` file.
 
 ### Referring to generated symbols
 

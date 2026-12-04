@@ -90,17 +90,6 @@ const PHP_KEYWORDS = new Set<string>([
   "float",
 ]);
 
-const RESERVED_RECORD_METHODS = new Set<string>([
-  "__construct",
-  "__tostring",
-  "default",
-  "partial",
-  "replace",
-  "serializer",
-  "unknown",
-  "isunknown",
-]);
-
 export function escapePhpTypeIdentifier(name: string): string {
   if (PHP_KEYWORDS.has(name.toLowerCase())) {
     return `${name}_`;
@@ -115,6 +104,9 @@ export function modulePathToPhpPath(modulePath: string): string {
     .split("/")
     .map((p) => p.replace(/-/g, "_").toLowerCase())
     .join("/");
+  if (normalized === "autoload") {
+    return "autoload_.php";
+  }
   return `${normalized}.php`;
 }
 
@@ -181,22 +173,7 @@ export function toStructPropertyName(rawName: string): string {
 
 export function toEnumVariantPascal(rawName: string): string {
   const name = convertCase(rawName, "UpperCamel");
-  return escapePhpTypeIdentifier(name);
-}
-
-export function toEnumConstMethodName(rawName: string): string {
-  let name = convertCase(rawName, "lowerCamel");
-  if (
-    PHP_KEYWORDS.has(name.toLowerCase()) ||
-    RESERVED_RECORD_METHODS.has(name.toLowerCase()) ||
-    name.startsWith("wrap") ||
-    name.startsWith("create") ||
-    name.startsWith("is") ||
-    name.startsWith("as")
-  ) {
-    name = `${name}_`;
-  }
-  return name;
+  return name.toLowerCase() === "class" ? `${name}_` : name;
 }
 
 export function toConstantMethodName(rawName: string): string {

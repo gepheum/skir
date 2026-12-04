@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
 
+/**
+ * @internal
+ */
 final readonly class RecordDescriptor
 {
     /**
@@ -11,11 +14,11 @@ final readonly class RecordDescriptor
      * @param list<int> $removedNumbers
      */
     public function __construct(
-        public bool $isEnum,
-        public string $id,
-        public string $doc,
-        public array $entries,
-        public array $removedNumbers = [],
+        private bool $isEnum,
+        private string $id,
+        private string $doc,
+        private array $entries,
+        private array $removedNumbers = [],
     ) {}
 
     /**

@@ -2,22 +2,24 @@
 
 declare(strict_types=1);
 
-namespace SkirClient;
+namespace SkirClient\Internal;
 
 /**
  * Stores unrecognized trailing fields of a struct or an unrecognized enum variant
  * so it can be re-serialized without data loss when keepUnrecognizedValues is true.
+ *
+ * @internal
  */
 final readonly class UnrecognizedData
 {
-    public const int FORMAT_NONE = 0;
+    private const int FORMAT_NONE = 0;
     public const int FORMAT_DENSE_JSON = 1;
     public const int FORMAT_BYTES = 2;
 
     /**
      * @param list<mixed> $jsonTail
      */
-    public function __construct(
+    private function __construct(
         public int $format = self::FORMAT_NONE,
         public int $totalSlots = 0,
         public array $jsonTail = [],

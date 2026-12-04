@@ -622,7 +622,7 @@ private object StringSerializer : build.skir.PrimitiveSerializer<String>() {
         input: String,
         readableFlavor: Boolean,
     ): JsonElement {
-        return JsonPrimitive(input)
+        return JsonPrimitive(sanitizeForUtf8(input))
     }
 
     override fun fromJson(

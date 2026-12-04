@@ -15,7 +15,6 @@ composer install
 
 # Run Skir-to-PHP codegen
 npx skir gen
-composer dump-autoload
 
 # Run PHPStan static type checker (level 8)
 vendor/bin/phpstan analyse

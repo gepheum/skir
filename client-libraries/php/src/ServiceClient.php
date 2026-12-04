@@ -9,7 +9,7 @@ namespace SkirClient;
  */
 final readonly class ServiceClient
 {
-    public string $serviceUrl;
+    private string $serviceUrl;
 
     public function __construct(string $serviceUrl)
     {

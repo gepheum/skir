@@ -2,10 +2,6 @@
 
 This guide explains how to use Skir in a PHP project. Targets PHP 8.4 and higher, with `declare(strict_types=1);` in every generated file and full static type-checking support via [PHPStan](https://phpstan.org) at **level 8**.
 
-::: info Complete example
-Clone **[skir-php-example](https://github.com/gepheum/skir-php-example)** to get a complete working project you can build and run right away.
-:::
-
 ## Set up
 
 In your `skir.yml` file, add the following snippet under `generators`:
@@ -20,7 +16,7 @@ In your `skir.yml` file, add the following snippet under `generators`:
   #   namespacePrefix: "MyApp\\"
 ```
 
-The generated PHP code has a runtime dependency on the `gepheum/skir-client` Composer package. Add it along with a `classmap` autoloader entry for `skirout/` in your `composer.json`:
+The generated PHP code has a runtime dependency on the `gepheum/skir-client` Composer package, and generates `skirout/autoload.php` to autoload all generated classes. Add both in your `composer.json`:
 
 ```json
 {
@@ -29,21 +25,16 @@ The generated PHP code has a runtime dependency on the `gepheum/skir-client` Com
     "gepheum/skir-client": "^0.1"
   },
   "autoload": {
-    "classmap": ["skirout/"]
+    "files": ["skirout/autoload.php"]
   }
 }
 ```
 
-Whenever you generate or regenerate `.skir` files, refresh Composer's autoloader:
-
-```bash
-npx skir gen
-composer dump-autoload
-```
+For more information, see this PHP project [example](https://github.com/gepheum/skir-php-example).
 
 ## Generated code guide
 
-The examples below are for the code generated from `user.skir`.
+The examples below are for the code generated from [this](https://github.com/gepheum/skir-php-example/blob/main/skir-src/user.skir) `.skir` file.
 
 ### Referring to generated symbols
 
@@ -87,7 +78,7 @@ $john = new User(
             picture: '🐘',
         ),
     ],
-    subscriptionStatus: SubscriptionStatus::free(),
+    subscriptionStatus: SubscriptionStatus::caseFree(),
     // foo: 'bar',
     // ^ Static & runtime error: 'foo' is not a field of User
 );
@@ -144,20 +135,20 @@ enum SubscriptionStatus {
 ```php
 use SkirClient\Timestamp;
 
-$johnStatus = SubscriptionStatus::free();
-$janeStatus = SubscriptionStatus::premium();
-$jolyStatus = SubscriptionStatus::unknown();
+$johnStatus = SubscriptionStatus::caseFree();
+$janeStatus = SubscriptionStatus::casePremium();
+$jolyStatus = SubscriptionStatus::caseUnknown();
 
-// Use wrap*(...) for wrapper variants.
+// Pass the wrapped value to case*(...) for wrapper variants.
 $trialStart = Timestamp::fromUnixSeconds(1_744_974_198);
-$roniStatus = SubscriptionStatus::wrapTrial(
+$roniStatus = SubscriptionStatus::caseTrial(
     new SubscriptionStatus_Trial(
         startTime: $trialStart,
     ),
 );
 
 // If the wrapped value is a struct, you can use create*(...) instead of
-// wrap*(new Struct(...)).
+// case*(new Struct(...)).
 assert(
     $roniStatus == SubscriptionStatus::createTrial(
         startTime: $trialStart,
@@ -167,7 +158,7 @@ assert(
 
 #### Conditions on enums and exhaustive `match`
 
-Every Skir enum `Foo` generates a native PHP 8.1+ backed enum `Foo_Kind: string` (`Unknown`, constant cases like `Free`, and wrapper cases like `TrialWrapper`). Switching on `$status->kind` with PHP's `match` expression gives you **compile-time exhaustiveness checking** in PHPStan (and throws `\UnhandledMatchError` at runtime if a case is ever omitted):
+Every Skir enum `Foo` generates a native PHP backed enum `Foo_Kind: string` (`Unknown` plus a case for each variant such as `Free` and `Trial`). Switching on `$status->kind` with PHP's `match` expression gives you **compile-time exhaustiveness checking** in PHPStan (and throws `\UnhandledMatchError` at runtime if a case is ever omitted):
 
 ```php
 // Check individual variants with is*() and unwrap payloads with as*():
@@ -183,7 +174,7 @@ function getSubscriptionInfoText(SubscriptionStatus $status): string
         SubscriptionStatus_Kind::Unknown => 'Unknown subscription status',
         SubscriptionStatus_Kind::Free => 'Free user',
         SubscriptionStatus_Kind::Premium => 'Premium user',
-        SubscriptionStatus_Kind::TrialWrapper => 'On trial since ' . $status->asTrial()->startTime,
+        SubscriptionStatus_Kind::Trial => 'On trial since ' . $status->asTrial()->startTime,
     };
 }
 ```
@@ -249,15 +240,16 @@ assert(Serializers::array(Serializers::bool())->toJson([true, false]) === [1, 0]
 ```php
 $userRegistry = new UserRegistry(users: [$john, $jane, $evilJane]);
 
-// '$userRegistry->users' is an instance of \SkirClient\KeyedItems<User, int>
-// which lazily builds an O(1) hash index on first lookup (last duplicate wins).
+// searchUsers() returns the user with the given key (specified in the .skir
+// file). In this example, the key is the user id.
+// The first lookup runs in O(N) time, and the following lookups run in O(1)
+// time.
+assert($userRegistry->searchUsers(42) === $john);
+assert($userRegistry->searchUsers(100) === null);
 
-assert($userRegistry->users->find(42) == $john);
-assert($userRegistry->users->find(43) == $evilJane);
-assert($userRegistry->users->find(100) === null);
-
-assert($userRegistry->users->findOrDefault(42)->name === 'John Doe');
-assert($userRegistry->users->findOrDefault(100)->name === '');
+// If multiple elements have the same key, the search method returns the last
+// one. Duplicates are allowed but generally discouraged.
+assert($userRegistry->searchUsers(43) === $evilJane);
 ```
 
 ### Constants

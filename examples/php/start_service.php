@@ -10,8 +10,6 @@ declare(strict_types=1);
 // Run call_service.php to call this service from another process.
 
 require_once __DIR__ . '/vendor/autoload.php';
-require_once __DIR__ . '/skirout/service.php';
-require_once __DIR__ . '/skirout/user.php';
 
 use SkirClient\Service;
 use Skirout\Service\AddUserRequest;

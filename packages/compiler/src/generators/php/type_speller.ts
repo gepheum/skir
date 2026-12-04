@@ -20,7 +20,7 @@ export class TypeSpeller {
   /**
    * Native PHP type hint (for parameters, properties, and return types).
    */
-  getPhpType(type: ResolvedType, forInput = false, isKeyType = false): string {
+  getPhpType(type: ResolvedType, isKeyType = false): string {
     switch (type.kind) {
       case "primitive":
         switch (type.primitive) {
@@ -43,18 +43,13 @@ export class TypeSpeller {
         }
         break;
       case "optional": {
-        const inner = this.getPhpType(type.other, forInput, isKeyType);
+        const inner = this.getPhpType(type.other, isKeyType);
         if (inner.includes("|")) {
           return `${inner}|null`;
         }
         return `?${inner}`;
       }
       case "array":
-        if (type.key) {
-          return forInput
-            ? "array|\\SkirClient\\KeyedItems"
-            : "\\SkirClient\\KeyedItems";
-        }
         return "array";
       case "record": {
         const cls = this.getRecordClass(type.key);
@@ -72,30 +67,20 @@ export class TypeSpeller {
   /**
    * Detailed PHPDoc type annotation for PHPStan level 8.
    */
-  getPhpDocType(
-    type: ResolvedType,
-    forInput = false,
-    isKeyType = false,
-  ): string {
+  getPhpDocType(type: ResolvedType, isKeyType = false): string {
     switch (type.kind) {
       case "primitive":
-        return this.getPhpType(type, forInput, isKeyType);
+        return this.getPhpType(type, isKeyType);
       case "optional": {
-        const inner = this.getPhpDocType(type.other, forInput, isKeyType);
+        const inner = this.getPhpDocType(type.other, isKeyType);
         return `${inner}|null`;
       }
       case "array": {
-        const itemDoc = this.getPhpDocType(type.item, false);
-        if (type.key) {
-          const keyDoc = this.getPhpDocType(type.key.keyType, false, true);
-          return forInput
-            ? `list<${itemDoc}>|\\SkirClient\\KeyedItems<${itemDoc}, ${keyDoc}>`
-            : `\\SkirClient\\KeyedItems<${itemDoc}, ${keyDoc}>`;
-        }
+        const itemDoc = this.getPhpDocType(type.item);
         return `list<${itemDoc}>`;
       }
       case "record":
-        return this.getPhpType(type, forInput, isKeyType);
+        return this.getPhpType(type, isKeyType);
     }
   }
 
@@ -124,15 +109,12 @@ export class TypeSpeller {
       case "optional":
         return "null";
       case "array":
-        if (type.key) {
-          return "\\SkirClient\\KeyedItems::empty()";
-        }
         return "[]";
       case "record": {
         const loc = this.recordMap.get(type.key)!;
         const cls = this.getRecordClass(type.key);
         return loc.record.recordType === "enum"
-          ? `${cls}::unknown()`
+          ? `${cls}::caseUnknown()`
           : `${cls}::default()`;
       }
     }
@@ -150,17 +132,32 @@ export class TypeSpeller {
     return expr;
   }
 
-  getKeyedArrayKeySpecExpression(
-    arrayType: Extract<ResolvedType, { kind: "array" }>,
-  ): string {
-    const key = arrayType.key!;
-    const itemType = this.getPhpType(arrayType.item);
-    const keyType = this.getPhpType(key.keyType, false, true);
-    const keyExpr = this.getKeyChainExpression(arrayType, "$it");
-    const keyChain = key.path.map((n) => n.name.text).join(".");
-    const itemDef = this.getDefaultExpression(arrayType.item);
-    const specKey = `${itemType}|${keyChain}`;
-    return `\\SkirClient\\KeyedItems::keySpec(${JSON.stringify(specKey)}, static fn(${itemType} $it): ${keyType} => ${keyExpr}, ${itemDef})`;
+  toHashKeyExpression(keyType: ResolvedType, expr: string): string {
+    switch (keyType.kind) {
+      case "primitive":
+        switch (keyType.primitive) {
+          case "int32":
+          case "int64":
+          case "hash64":
+          case "string":
+            return expr;
+          case "bool":
+            return `(int) ${expr}`;
+          case "float32":
+          case "float64":
+            return `(\\is_nan(${expr}) ? "NaN" : (${expr} == 0.0 ? "" : \\pack("e", ${expr})))`;
+          case "timestamp":
+            return `${expr}->unixMillis`;
+          case "bytes":
+            return `${expr}->toBytes()`;
+        }
+        break;
+      case "record":
+        return `${expr}->value`;
+      case "optional":
+      case "array":
+        return expr;
+    }
   }
 
   getSerializerExpression(type: ResolvedType): string {
@@ -193,8 +190,7 @@ export class TypeSpeller {
         const itemSer = this.getSerializerExpression(type.item);
         if (type.key) {
           const keyChain = type.key.path.map((n) => n.name.text).join(".");
-          const keySpecExpr = this.getKeyedArrayKeySpecExpression(type);
-          return `\\SkirClient\\Serializers::keyedArray(${itemSer}, ${JSON.stringify(keyChain)}, (${keySpecExpr})[0], (${keySpecExpr})[1])`;
+          return `\\SkirClient\\Internal\\SerializerImpl::array(${itemSer}, ${JSON.stringify(keyChain)})`;
         }
         return `\\SkirClient\\Serializers::array(${itemSer})`;
       }

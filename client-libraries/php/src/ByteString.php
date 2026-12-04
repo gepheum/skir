@@ -11,9 +11,9 @@ final class ByteString implements \Stringable
 {
     private static ?self $empty = null;
 
-    public readonly string $bytes;
+    private readonly string $bytes;
 
-    public function __construct(string $bytes = '')
+    private function __construct(string $bytes)
     {
         $this->bytes = $bytes;
     }
