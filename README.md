@@ -21,7 +21,7 @@ Write once in a `.skir` file - instantly generate clean, idiomatic, and fully ty
 
 ## Features
 
-- 🧩 **One schema, 18 languages, zero headaches** - One YAML config, one command, and watch mode that refreshes generated code on every change.
+- 🧩 **One schema, 19 languages, zero headaches** - One YAML config, one command, and watch mode that refreshes generated code on every change.
 - 🛡️ **End-to-end type safety** - Shared method and type definitions keep client/server contracts aligned before runtime.
 - ⚡ **SkirRPC + Studio** - Lightweight HTTP RPC with a built-in Studio app for browsing and testing methods.
 - 📦 **GitHub imports** - Import types directly from GitHub repositories to share data structures across projects.
@@ -112,6 +112,7 @@ npx skills add gepheum/skir
 | 💜 **Kotlin** | [Documentation](https://skir.build/docs/kotlin) | [Example](https://github.com/gepheum/skir-kotlin-example) |
 | 🌙 **MoonBit** | [Documentation](https://skir.build/docs/moonbit) | [Example](https://github.com/gepheum/skir-moonbit-example) |
 | 🐫 **OCaml** | [Documentation](https://skir.build/docs/ocaml) | [Example](https://github.com/gepheum/skir-ocaml-example) |
+| 🐘 **PHP** | [Documentation](https://skir.build/docs/php) | [Example](https://github.com/gepheum/skir-php-example) |
 | 🐍 **Python** | [Documentation](https://skir.build/docs/python) | [Example](https://github.com/gepheum/skir-python-example) |
 | 💎 **Ruby** | [Documentation](https://skir.build/docs/ruby) | [Example](https://github.com/gepheum/skir-ruby-example) |
 | 🦀 **Rust** | [Documentation](https://skir.build/docs/rust) | [Example](https://github.com/gepheum/skir-rust-example) |

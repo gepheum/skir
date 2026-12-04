@@ -1,0 +1,25 @@
+name: Skir PHP Example CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: bcmath, curl, mbstring
+      - run: composer install
+      - run: npx skir format --ci
+      - run: npx skir gen
+      - run: composer dump-autoload
+      - run: vendor/bin/phpstan analyse --memory-limit=1G
+      - run: php snippets.php

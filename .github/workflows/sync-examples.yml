@@ -20,6 +20,7 @@ on:
           - kotlin
           - moonbit
           - ocaml
+          - php
           - python
           - ruby
           - rust
@@ -55,6 +56,7 @@ jobs:
             "kotlin:gepheum/skir-kotlin-example"
             "moonbit:gepheum/skir-moonbit-example"
             "ocaml:gepheum/skir-ocaml-example"
+            "php:gepheum/skir-php-example"
             "python:gepheum/skir-python-example"
             "ruby:gepheum/skir-ruby-example"
             "rust:gepheum/skir-rust-example"
@@ -85,6 +87,8 @@ jobs:
               --exclude='.git' \
               --exclude='.DS_Store' \
               --exclude='Gemfile.lock' \
+              --exclude='composer.lock' \
+              --exclude='vendor' \
               --exclude='node_modules' \
               --exclude='build' \
               --exclude='_build' \

@@ -1,0 +1,24 @@
+{
+  "name": "gepheum/skir-php-example",
+  "description": "Example project for Skir in PHP",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.4",
+    "gepheum/skir-client": "^0.1"
+  },
+  "require-dev": {
+    "phpstan/phpstan": "^2.1"
+  },
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/gepheum/skir-php-client.git"
+    }
+  ],
+  "autoload": {
+    "classmap": [
+      "skirout/"
+    ]
+  }
+}

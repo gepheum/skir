@@ -3,10 +3,10 @@ set -e
 
 validate_lang() {
   case "$1" in
-    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|python|ruby|rust|scala|swift|typescript|zig) ;;
+    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|ruby|rust|scala|swift|typescript|zig) ;;
     *)
       echo "Unknown language: $1" >&2
-      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, python, ruby, rust, scala, swift, typescript, zig" >&2
+      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, ruby, rust, scala, swift, typescript, zig" >&2
       exit 1
       ;;
   esac
@@ -156,6 +156,11 @@ fi
 if should_run "ocaml"; then
   echo "=== Formatting OCaml E2E tests ==="
   node "$SKIR_CLI" format -r ocaml
+fi
+
+if should_run "php"; then
+  echo "=== Formatting PHP E2E tests ==="
+  node "$SKIR_CLI" format -r php
 fi
 
 if should_run "cc"; then

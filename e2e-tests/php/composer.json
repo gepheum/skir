@@ -1,0 +1,31 @@
+{
+  "name": "gepheum/skir-e2e-tests",
+  "type": "project",
+  "require": {
+    "php": ">=8.4",
+    "gepheum/skir-client": "@dev"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.0 || ^12.0",
+    "phpstan/phpstan": "^2.1"
+  },
+  "repositories": [
+    {
+      "type": "path",
+      "url": "../../client-libraries/php",
+      "options": {
+        "symlink": true
+      }
+    }
+  ],
+  "autoload": {
+    "classmap": [
+      "skirout/"
+    ]
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "SkirE2eTests\\": "tests/"
+    }
+  }
+}

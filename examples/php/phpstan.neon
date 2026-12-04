@@ -1,0 +1,8 @@
+parameters:
+    level: 8
+    phpVersion: 80400
+    paths:
+        - skirout
+        - snippets.php
+        - start_service.php
+        - call_service.php

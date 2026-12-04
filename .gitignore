@@ -135,6 +135,11 @@ compile_commands.json
 **/ruby/vendor/bundle/
 **/ruby/Gemfile.lock
 
+# PHP (Composer / PHPUnit)
+**/php/vendor/
+**/php/composer.lock
+**/php/.phpunit.result.cache
+
 # Skir generated output & external dependencies cache
 skirout/
 skir-external/

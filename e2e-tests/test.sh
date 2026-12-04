@@ -3,10 +3,10 @@ set -e
 
 validate_lang() {
   case "$1" in
-    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|python|ruby|rust|scala|swift|typescript|zig) ;;
+    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|ruby|rust|scala|swift|typescript|zig) ;;
     *)
       echo "Unknown language: $1" >&2
-      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, python, ruby, rust, scala, swift, typescript, zig" >&2
+      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, ruby, rust, scala, swift, typescript, zig" >&2
       exit 1
       ;;
   esac
@@ -233,6 +233,21 @@ if should_run "ocaml"; then
   node "$SKIR_CLI" gen -r ocaml
   cd ocaml
   dune runtest
+  cd "$SCRIPT_DIR"
+fi
+
+# PHP client & E2E tests
+if should_run "php"; then
+  echo "=== Running PHP client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/php" && composer install --no-interaction --quiet && vendor/bin/phpstan analyse --memory-limit=1G && vendor/bin/phpunit)
+  node "$SKIR_CLI" format --ci -r php
+  rm -rf php/skirout
+  node "$SKIR_CLI" gen -r php
+  cd php
+  composer install --no-interaction --quiet
+  composer dump-autoload --quiet
+  vendor/bin/phpstan analyse --memory-limit=1G
+  vendor/bin/phpunit
   cd "$SCRIPT_DIR"
 fi
 

@@ -92,12 +92,12 @@ Before writing a new generator, answer these 9 design questions for the target l
   - **JVM (`client-libraries/kotlin`):** Shared by Kotlin, Java, and Scala. The runtime is written in Kotlin with `@JvmStatic` / `@JvmName` annotations so Java and Scala call it natively.
   - **.NET (`client-libraries/csharp`):** Shared by C# and F#. `Serializers.OptionalCustom` allows F# to use native F# `'T option` (`None` / `Some`) instead of C# `Nullable<T>` while reusing 100% of `SkirClient`.
 - **No (Standalone runtime in `client-libraries/<lang>`):**
-  - TypeScript (`packages/typescript-client`), Python, Ruby, C++, Go, Rust, Dart, Swift, Zig, Gleam, MoonBit, OCaml.
+  - TypeScript (`packages/typescript-client`), Python, PHP, Ruby, C++, Go, Rust, Dart, Swift, Zig, Gleam, MoonBit, OCaml.
 
 ### Q2: How should `.skir` modules map to generated output files?
 - **Pattern A: 1 output file per `.skir` file (`foo/bar.skir` $\rightarrow$ `skirout/foo/bar.<ext>`):**
-  - Used by: TypeScript, Python, Ruby, C++, C#, Dart, Swift, Zig, Gleam, OCaml.
-  - External package modules `@owner/pkg/foo.skir` map to `skirout/@owner/pkg/foo.<ext>` (or `skirout/external/owner/pkg/foo.<ext>` in languages where `@` or `-` is illegal in module paths, like Ruby, Python, Go, OCaml).
+  - Used by: TypeScript, Python, PHP, Ruby, C++, C#, Dart, Swift, Zig, Gleam, OCaml.
+  - External package modules `@owner/pkg/foo.skir` map to `skirout/@owner/pkg/foo.<ext>` (or `skirout/external/owner/pkg/foo.<ext>` in languages where `@` or `-` is illegal in module paths, like Ruby, Python, PHP, Go, OCaml).
 - **Pattern B: 1 single combined output file (`skirout/Skirout.fs`, `skirout/base.rs`, `skirout/skirout.mbt`):**
   - **Why F# uses a single `skirout/Skirout.fs`:** F# requires every `.fs` file to be listed manually in strict dependency order inside `.fsproj` and forbids circular dependencies across files unless combined via `module ... and ...`. Emitting one topologically sorted `skirout/Skirout.fs` lets the user add `<Compile Include="skirout/Skirout.fs" />` to `.fsproj` once and never touch `.fsproj` again when `.skir` files are added or removed.
   - **Why MoonBit uses a single package `skirout/`:** MoonBit compiles all `.mbt` files in a package directory together into one namespace.
@@ -106,49 +106,62 @@ Before writing a new generator, answer these 9 design questions for the target l
 - **True Lexical Nesting (Class/Module inside Class/Module):**
   - Used when the language supports nested types inside classes or companion modules: Java (`User.Pet`), Kotlin (`User.Pet`), Scala (`User.Pet`), C++ (`user::pet`), Python (`User.Pet`), Ruby (`User::Pet`), Swift (`User.Pet`), OCaml (`User.Pet`), Zig (`User.Pet`).
 - **Flattened Top-Level Types (`User_Pet` or `UserPet`):**
-  - Used when the language does not allow nested types inside struct/record types: C# (`User_Pet`), F# (`User_Pet`), Dart (`User_Pet`), Go (`User_Pet`), MoonBit (`User_Pet`), Gleam (`UserPet`).
+  - Used when the language does not allow nested types inside struct/record/class types: C# (`User_Pet`), F# (`User_Pet`), Dart (`User_Pet`), PHP (`User_Pet`), Go (`User_Pet`), MoonBit (`User_Pet`), Gleam (`UserPet`).
   - **Collision Warning for Flattened Names:** If `struct Foo_Bar` exists at top-level and `struct Foo { struct Bar }` is nested, or if an enum `Status` has a nested struct `Trial` (`StatusTrial`) AND a variant constructor `StatusTrial(StatusTrial)`, you **must** deterministically disambiguate collisions!
-    - Example (C#/F#): Escape literal underscores in `.skir` record names before joining with `_`, or track used type names in breadth-first depth order (shallowest first) and suffix collisions (e.g., Gleam appends `"X"` to colliding variant constructors: `SubscriptionStatusTrial` for the struct, `SubscriptionStatusTrialX(SubscriptionStatusTrial)` for the variant constructor).
+    - Example (C#/F#/PHP): Escape literal underscores or colliding names (such as a struct `Kind` nested inside an `enum` when `<EnumName>_Kind` is generated) when joining with `_`, or track used type names in breadth-first depth order (shallowest first) and suffix collisions (e.g., Gleam appends `"X"` to colliding variant constructors: `SubscriptionStatusTrial` for the struct, `SubscriptionStatusTrialX(SubscriptionStatusTrial)` for the variant constructor).
 
-### Q4: How should `struct`s be represented (Immutability, Construction, Partial Initialization, and Copying)?
+### Q4: How should `struct`s be represented (Immutability, Mandatory All-Fields Construction, Partial Initialization, and Copying)?
 Every generated Skir struct must support:
 1. **Deep immutability** (or value semantics where `let`/`const` bindings cannot be mutated).
-2. **A default instance** (`User.DEFAULT` / `User.default` / `User.defaultInstance` / `user_default`) with all fields initialized to their Skir defaults.
-3. **Full construction** and **partial construction** (omitted fields default to their Skir defaults).
-4. **Non-destructive copying / updating** (creating a modified copy from an existing instance).
+2. **Mandatory all-fields construction by default (CRITICAL SKIR PRINCIPLE):**
+   - **Across all languages, the default/primary way of constructing a Skir struct MUST require every field to be explicitly specified at compile time** (e.g., `new User(userId: ..., name: ..., ...)` / `User(user_id=..., name=..., ...)` with required parameters and no defaults in Python, PHP, Ruby, Dart, Kotlin, Swift; `required` properties on `readonly record struct` in C#; native record literal `{ user_id = ...; name = ... }` in Rust, Zig, OCaml, F#, Gleam; `User.create({...})` in TypeScript; step-builder in Java).
+   - **Why:** When a developer adds a new field to a `.skir` struct, the compiler / static type checker in every target language should immediately flag call sites that construct that struct so the developer doesn't accidentally forget to populate the new field.
+   - **Never** make the primary constructor `User(...)` silently default omitted fields!
+3. **Explicit partial construction** (`User.partial(...)` / `User::partial(...)` / `User.partialBuilder()` / `User.create<"partial">({...})` / `User.Default with { ... }` / `User.make ?field ()`) where omitted fields are initialized to their Skir defaults.
+4. **A default instance** (`User.DEFAULT` / `User::default()` / `User.defaultInstance` / `user_default`) with all fields initialized to their Skir defaults.
+5. **Non-destructive copying / updating** (creating a modified copy from an existing instance, e.g. `replace(...)`, `copy_with(...)`, `copy(...)`, or `with`).
 
 How existing languages achieve this idiomatically:
-- **Languages with built-in record copy / `with` expressions & optional/default arguments:**
-  - **C#:** `public readonly record struct User` with `public required T Field { get; init; }` + `User.Default`. Partial init and updates both use C#'s native `with` expression: `User.Default with { UserId = 42, Name = "John" }` and `john with { Name = "Jane" }`.
-  - **F#:** Immutable F# record `{ UserId: int64; Name: string; ... }` + `User.Default` + `User.Create(?userId, ?name, ...)` static method with optional parameters defaulting to `Default`, plus native `{ john with Name = "Jane" }`.
-  - **Scala:** `final case class User(userId: Long = 0L, name: String = "", ...)` with default parameters and native `.copy(...)`.
-  - **OCaml:** Immutable record `type t = { user_id : int64; name : string; ... }` + `User.default` + `User.make ?user_id ?name ()` + functional update `{ john with name = "Jane" }`.
-  - **Gleam:** Single-constructor custom type `pub type User { User(user_id: Int, ...) }` + `user_new(...)` + `user_default` + native record update `User(..user_default, name: "John")`.
-  - **Rust / MoonBit / Zig / Swift:** Native `struct` with default constructor/constant and field initializers.
+- **Languages with named/keyword required constructors + explicit `.partial(...)` factory:**
+  - **Python, PHP, Ruby:** `User(user_id=42, name="John", ...)` / `new User(userId: 42, name: 'John', ...)` requires all fields, whereas `User.partial(...)` / `User::partial(...)` makes all fields optional and defaults omitted fields to their Skir defaults, and `replace(...)` creates a modified copy while keeping unspecified fields unchanged.
+- **Languages with built-in record copy / `with` expressions:**
+  - **C#:** `public readonly record struct User` with `public required T Field { get; init; }` (enforcing all fields at compile time on `new User { ... }`) + `User.Default`. Partial init and updates both use C#'s native `with` expression: `User.Default with { UserId = 42, Name = "John" }` and `john with { Name = "Jane" }`.
+  - **F#:** Immutable F# record `{ UserId: int64; Name: string; ... }` (requires all fields) + `User.Default` + `User.Create(?userId, ?name, ...)` static method with optional parameters defaulting to `Default`, plus native `{ john with Name = "Jane" }`.
+  - **OCaml:** Immutable record `type t = { user_id : int64; name : string; ... }` (requires all fields) + `User.default` + `User.make ?user_id ?name ()` + functional update `{ john with name = "Jane" }`.
+  - **Gleam:** Single-constructor custom type `pub type User { User(user_id: Int, ...) }` (requires all fields) + `user_default` + native record update `User(..user_default, name: "John")`.
+  - **Rust / Zig / Swift:** Native `struct` requiring all fields on literal/primary construction, paired with `default` and `partial` / builder helpers.
 - **Languages using a Frozen Class + Mutable Builder Class (`User` + `User.Mutable`):**
   - **Kotlin, Dart, Python, Ruby, C++:**
-    - `User` is deeply immutable (`toMutable()` returns a shallow mutable copy `User.Mutable`).
+    - `User` is deeply immutable (`toMutable()` returns a shallow mutable copy `User.Mutable`), and its primary constructor requires all fields.
     - `User.Mutable` has mutable properties and `mutable<Field>` copy-on-write getters for nested structs/arrays, and `.toFrozen()` returns an immutable `User`.
-    - In Python and Ruby, `User(...)` keyword arguments are all optional and default to the field's default value (`User(user_id=42, name="John")`), while `User.Partial(...)` / partial initialization is supported directly by the constructor.
   - **Java:** Uses a compile-time step builder (`User.builder().setFieldA(...).setFieldB(...).build()`) that enforces setting all fields in alphabetical order at compile time, plus `User.partialBuilder()` where all fields are optional and pre-populated with defaults, and `user.toBuilder()` for modifying an existing instance.
 
-### Q5: How should `enum`s be represented (Pattern Matching, `Kind`, and Type Safety)?
+### Q5: How should `enum`s be represented (Compile-Time Exhaustive Switching, Pattern Matching, `Kind`, and Type Safety)?
 Every Skir enum has:
 - The built-in **`unknown`** variant (field number `0`, default value of the enum).
 - Zero or more **constant variants** (`free;`, `premium;`).
 - Zero or more **wrapper variants** (`trial: Trial;`, `error: string;`) carrying a payload value.
 
+**CRITICAL SKIR PRINCIPLE — Compile-Time Exhaustive Switching on Enums:**
+- **In EVERY language, the generated enum API MUST provide a way to branch on an enum's variants that is exhaustiveness-checked at compile time (or by the language's static type checker)** — i.e., if a new variant is added to the `.skir` enum and the user forgets to handle that case, the code **must fail to build / fail type checking**.
+- Furthermore, the **"Conditions on enums"** section in both `docs/languages/<lang>.md` and `examples/<lang>/snippets.<ext>` **must** showcase this exhaustive switch/pattern-match or visitor pattern!
+
 **Two Proven Representations:**
 1. **Native Algebraic Data Types (ADTs) / Sealed Class Hierarchies (Preferred whenever the language supports them!):**
-   - **Rust, OCaml, Gleam, MoonBit, F#, Scala 3, Swift:** Native `enum` / discriminated union / variant type with an `Unknown(UnrecognizedVariant)` case, constant cases, and payload-carrying wrapper cases. Exhaustive pattern matching is checked directly by the host compiler!
-   - **Kotlin & Dart:** `sealed interface` / `sealed class` hierarchy where each wrapper variant is a final subclass (`SubscriptionStatus.TrialWrapper(val value: Trial)` / `SubscriptionStatus_trialWrapper(this.value)`) and constant variants are singleton instances, paired with a `Kind` enum so users can either `switch`/`when` on the sealed type (with smart casting / pattern destructuring) or `switch` on `.kind`.
-2. **Single Sealed Class + `Kind` Enum + `wrap_*` / `as_*` + `Visitor` (For languages without native ADTs):**
-   - **Java, C#, C++, Go, TypeScript, Python, Ruby:**
+   - **Rust, Zig, OCaml, Gleam, MoonBit, F#, Scala 3, Swift:** Native `enum` / tagged union / discriminated union / variant type with an `Unknown` case, constant cases, and payload-carrying wrapper cases. Exhaustive pattern matching (`match` / `switch`) is checked directly by the host compiler!
+   - **Kotlin & Dart:** `sealed interface` / `sealed class` hierarchy where each wrapper variant is a final subclass (`SubscriptionStatus.TrialWrapper(val value: Trial)` / `SubscriptionStatus_trialWrapper(this.value)`) and constant variants are singleton instances, paired with a `Kind` enum so users can either exhaustively `switch`/`when` on the sealed type (with smart casting / pattern destructuring) or exhaustively `switch`/`when` on `.kind`.
+2. **Single Final/Sealed Class + `Kind` Enum + `wrap_*` / `as_*` (+ `Visitor` where needed) (For languages without native ADTs):**
+   - **Java, C#, C++, Go, PHP, TypeScript, Python, Ruby:**
+   - **How Exhaustiveness is Enforced in Each of These Languages:**
+     - **PHP (8.1+ enum + PHPStan):** Generates a native backed PHP enum `<EnumName>_Kind: string` (`Unknown`, constant cases, and `*Wrapper` cases) so `match ($status->kind) { ... }` is exhaustiveness-checked statically by PHPStan (and throws `\UnhandledMatchError` at runtime if a case is omitted).
+     - **Java, C#, Go, C++:** Generate a **`<EnumName>Visitor` interface** (`onUnknown()`, `on<Const>()`, `on<Wrapper>(payload)`) and an **`accept(visitor)` method** (in addition to a `Kind` enum for `switch (status.kind())`). Because every variant is a required method on the `Visitor` interface, forgetting any variant is a guaranteed compile-time error! (Java 21+ switch expressions on `status.kind()` are also checked for exhaustiveness by `javac`.)
+     - **TypeScript & Python:** Expose a discriminated `.union` property (`{ kind: 'FREE' } | { kind: 'trial', value: Trial } | ...`) so `switch (status.union.kind)` (or `if/elif` in Python) narrows the type of `status.union.value` and enables compile-time exhaustiveness checking via `const _: never = status.union.kind` (TypeScript) or `_: Never = status.union.kind` (Python pyright/mypy).
+     - **Ruby (with Sorbet):** `Kind` is a `T::Enum` (`case status.kind when Kind::UNKNOWN ... else T.absurd(k) end`) and Ruby 3 pattern matching is supported via `deconstruct_keys`.
    - **CRITICAL LESSON ON `Kind` TYPE SAFETY (From Ruby Audit Feedback):**
-     - **Never make `Kind` a raw `string` or `int`!** When Ruby's generator was first created, `SubscriptionStatus::Kind::FREE` was just the plain `String` `"free"`. That was bad for type safety (and Sorbet typing) because any arbitrary string could be passed where a `Kind` was expected.
-     - Even in dynamic languages (or languages with gradual typing like Ruby + Sorbet or Python), `Kind` should be a dedicated typed enum/class (e.g., `T::Enum` or a dedicated frozen class in Ruby; `enum.Enum` in Python; `public enum KindType` in C#; `public enum Kind` in Java), and in statically typed languages it must be a distinct enum type!
+     - **Never make `Kind` a raw `string` or `int` when the language supports a distinct `enum` type!** When Ruby's generator was first created, `SubscriptionStatus::Kind::FREE` was just the plain `String` `"free"`. That was bad for type safety (and Sorbet typing) because any arbitrary string could be passed where a `Kind` was expected.
+     - Even in dynamic languages (or languages with gradual typing like Ruby + Sorbet, PHP + PHPStan, or Python), `Kind` should be a dedicated typed enum/class (e.g., native backed `enum` in PHP; `T::Enum` in Ruby; `Literal[...]` in Python; `public enum KindType` in C#; `public enum Kind` in Java), and in statically typed languages with `enum` types it must be a distinct enum type!
    - **Convenience `create_<variant>` constructors for struct payloads:**
-     - When a wrapper variant wraps a `struct` (e.g., `trial: struct { start_time: timestamp; }`), generate both `wrap_trial(trial_struct)` AND `create_trial(start_time: ...)` (as in Dart, Kotlin, Java, Python, Ruby, TypeScript). Users love `create_trial(...)` because they don't have to import or construct the nested struct type manually.
+     - When a wrapper variant wraps a `struct` (e.g., `trial: struct { start_time: timestamp; }`), generate both `wrap_trial(trial_struct)` AND `create_trial(start_time: ...)` (requiring all fields of the wrapped struct, just like the struct's primary constructor). Users love `create_trial(...)` because they don't have to import or construct the nested struct type manually.
 
 ### Q6: How should Value Equality (`==`) and Hashing (`hashCode`) work?
 Every Skir struct and enum represents a **value**, not an object identity.

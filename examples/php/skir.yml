@@ -1,0 +1,4 @@
+generators:
+  - mod: skir-php-gen
+    outDir: ./skirout
+    config: {}

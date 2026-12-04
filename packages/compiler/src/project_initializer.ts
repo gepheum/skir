@@ -187,6 +187,19 @@ generators:
   #   config: {}
 
   # # --------------------------------------------------------------------------
+  # # PHP code generator
+  # # Home: https://skir.build/docs/php
+  # # To install runtime dependencies: composer require gepheum/skir-client
+  # # --------------------------------------------------------------------------
+  # - mod: skir-php-gen
+  #   outDir: ./skirout
+  #   config: {}
+  #   # Alternatively:
+  #   # outDir: ./src/skirout
+  #   # config:
+  #   #   namespacePrefix: "MyApp\\\\"
+
+  # # --------------------------------------------------------------------------
   # # Python code generator
   # # Home: https://skir.build/docs/python
   # # To install runtime dependencies: pip install skir-client
