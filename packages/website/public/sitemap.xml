@@ -151,6 +151,12 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://skir.build/docs/roc</loc>
+    <lastmod>2026-12-04</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://skir.build/llms.txt</loc>
     <lastmod>2026-02-08</lastmod>
     <changefreq>monthly</changefreq>

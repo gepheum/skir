@@ -1,6 +1,6 @@
 # Skir Documentation
 
-Skir is a declarative language for representing data types, constants, and APIs. Define your schema once in a `.skir` file and generate idiomatic, type-safe code for C#, C++, Dart, Elixir, F#, Gleam, Go, Java, Kotlin, MoonBit, OCaml, PHP, Python, Ruby, Rust, Scala, Swift, TypeScript, and Zig.
+Skir is a declarative language for representing data types, constants, and APIs. Define your schema once in a `.skir` file and generate idiomatic, type-safe code for C#, C++, Dart, Elixir, F#, Gleam, Go, Java, Kotlin, MoonBit, OCaml, PHP, Python, Roc, Ruby, Rust, Scala, Swift, TypeScript, and Zig.
 
 ## Guides
 
@@ -32,6 +32,7 @@ Skir is a declarative language for representing data types, constants, and APIs.
 - **[OCaml](./languages/ocaml.md)**
 - **[PHP](./languages/php.md)**
 - **[Python](./languages/python.md)**
+- **[Roc](./languages/roc.md)**
 - **[Ruby](./languages/ruby.md)**
 - **[Rust](./languages/rust.md)**
 - **[Scala](./languages/scala.md)**

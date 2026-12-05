@@ -22,6 +22,7 @@ on:
           - ocaml
           - php
           - python
+          - roc
           - ruby
           - rust
           - scala
@@ -58,6 +59,7 @@ jobs:
             "ocaml:gepheum/skir-ocaml-example"
             "php:gepheum/skir-php-example"
             "python:gepheum/skir-python-example"
+            "roc:gepheum/skir-roc-example"
             "ruby:gepheum/skir-ruby-example"
             "rust:gepheum/skir-rust-example"
             "scala:gepheum/skir-scala-example"
@@ -101,6 +103,8 @@ jobs:
               --exclude='.mooncakes' \
               --exclude='.venv' \
               --exclude='venv' \
+              --exclude='skirout' \
+              --exclude='skir-external' \
               "examples/${DIR}/" /tmp/example-mirror/
             pushd /tmp/example-mirror >/dev/null
             git add -A

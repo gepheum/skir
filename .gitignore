@@ -140,6 +140,9 @@ compile_commands.json
 **/php/composer.lock
 **/php/.phpunit.result.cache
 
+# Roc
+**/roc/*.tar.zst
+
 # Skir generated output & external dependencies cache
 skirout/
 skir-external/

@@ -1,0 +1,4 @@
+generators:
+  - mod: skir-roc-gen
+    outDir: ./skirout
+    config: {}

@@ -3,10 +3,10 @@ set -e
 
 validate_lang() {
   case "$1" in
-    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|ruby|rust|scala|swift|typescript|zig) ;;
+    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|roc|ruby|rust|scala|swift|typescript|zig) ;;
     *)
       echo "Unknown language: $1" >&2
-      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, ruby, rust, scala, swift, typescript, zig" >&2
+      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, roc, ruby, rust, scala, swift, typescript, zig" >&2
       exit 1
       ;;
   esac
@@ -161,6 +161,14 @@ fi
 if should_run "php"; then
   echo "=== Formatting PHP E2E tests ==="
   node "$SKIR_CLI" format -r php
+fi
+
+if should_run "roc"; then
+  echo "=== Formatting Roc client & E2E tests ==="
+  node "$SKIR_CLI" format -r roc
+  roc fmt roc/main.roc roc/GoldensTest.roc
+  roc fmt "$ROOT_DIR/client-libraries/roc"
+  roc fmt "$ROOT_DIR/examples/roc/snippets.roc" "$ROOT_DIR/examples/roc/start_service.roc" "$ROOT_DIR/examples/roc/call_service.roc"
 fi
 
 if should_run "cc"; then

@@ -3,10 +3,10 @@ set -e
 
 validate_lang() {
   case "$1" in
-    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|ruby|rust|scala|swift|typescript|zig) ;;
+    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|roc|ruby|rust|scala|swift|typescript|zig) ;;
     *)
       echo "Unknown language: $1" >&2
-      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, ruby, rust, scala, swift, typescript, zig" >&2
+      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, roc, ruby, rust, scala, swift, typescript, zig" >&2
       exit 1
       ;;
   esac
@@ -248,6 +248,17 @@ if should_run "php"; then
   vendor/bin/phpstan analyse --memory-limit=1G
   vendor/bin/phpunit
   cd "$SCRIPT_DIR"
+fi
+
+# Roc client & E2E tests
+if should_run "roc"; then
+  echo "=== Running Roc client & E2E tests ==="
+  "$ROOT_DIR/client-libraries/roc/pre_commit.sh"
+  node "$SKIR_CLI" format --ci -r roc
+  rm -rf roc/skirout
+  node "$SKIR_CLI" gen -r roc
+  roc fmt --check roc/main.roc roc/GoldensTest.roc
+  roc test roc/main.roc
 fi
 
 # C++ E2E tests

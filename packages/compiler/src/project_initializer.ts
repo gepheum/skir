@@ -213,6 +213,15 @@ generators:
   #   #   packagePrefix: my.project.
 
   # # --------------------------------------------------------------------------
+  # # Roc code generator
+  # # Home: https://skir.build/docs/roc
+  # # To install runtime dependencies, follow instructions in documentation
+  # # --------------------------------------------------------------------------
+  # - mod: skir-roc-gen
+  #   outDir: ./skirout
+  #   config: {}
+
+  # # --------------------------------------------------------------------------
   # # Ruby code generator
   # # Home: https://skir.build/docs/ruby
   # # To install runtime dependencies: gem install skir-client

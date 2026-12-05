@@ -1,0 +1,33 @@
+name: "CI: Roc"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ci-roc:
+    name: Verify Roc Client & E2E Tests
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Roc 0.1.0
+        run: |
+          mkdir -p "$HOME/.local/roc" "$HOME/.local/bin"
+          curl -fsSL https://github.com/roc-lang/roc/releases/download/0.1.0/roc-linux_x86_64-0.1.0.tar.gz | tar -xz -C "$HOME/.local/roc" --strip-components=1
+          ln -sf "$HOME/.local/roc/roc" "$HOME/.local/bin/roc"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/roc" version
+      - name: Install & build Skir compiler
+        run: |
+          npm ci --legacy-peer-deps
+          npm run build
+      - name: Verify Roc client library & E2E test suite
+        run: |
+          (cd client-libraries/roc && ./pre_commit.sh)
+          (cd e2e-tests/roc && roc fmt --check main.roc GoldensTest.roc)
+          ./e2e-tests/test.sh --lang=roc

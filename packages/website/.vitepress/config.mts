@@ -30,6 +30,7 @@ const docsPagesForLlms = [
   'languages/ocaml.md',
   'languages/php.md',
   'languages/python.md',
+  'languages/roc.md',
   'languages/ruby.md',
   'languages/rust.md',
   'languages/scala.md',
@@ -258,6 +259,7 @@ export default defineConfig({
     languageAlias: {
       gradle: 'groovy',
       moonbit: 'rust',
+      roc: 'rust',
     },
     config(md) {
       const defaultCodeInline = md.renderer.rules.code_inline!
@@ -306,6 +308,7 @@ export default defineConfig({
           { text: 'OCaml', link: '/docs/ocaml' },
           { text: 'PHP', link: '/docs/php' },
           { text: 'Python', link: '/docs/python' },
+          { text: 'Roc', link: '/docs/roc' },
           { text: 'Ruby', link: '/docs/ruby' },
           { text: 'Rust', link: '/docs/rust' },
           { text: 'Scala', link: '/docs/scala' },
@@ -360,6 +363,7 @@ export default defineConfig({
           { text: 'OCaml', link: '/docs/ocaml' },
           { text: 'PHP', link: '/docs/php' },
           { text: 'Python', link: '/docs/python' },
+          { text: 'Roc', link: '/docs/roc' },
           { text: 'Ruby', link: '/docs/ruby' },
           { text: 'Rust', link: '/docs/rust' },
           { text: 'Scala', link: '/docs/scala' },

@@ -27,6 +27,7 @@ Each starter focuses on the same core workflow, implemented in a different langu
 | **OCaml** | Unix sockets | Dune project with native records/ADTs and SkirRPC client/server. | [GitHub](https://github.com/gepheum/skir-ocaml-example) |
 | **PHP** | Built-in HTTP server | Composer project with strict types and PHPStan level 8 static analysis. | [GitHub](https://github.com/gepheum/skir-php-example) |
 | **Python** | Flask / FastAPI / Litestar | Multiple server frameworks included. | [GitHub](https://github.com/gepheum/skir-python-example) |
+| **Roc** | basic-webserver | Roc 0.1.0 project with SQLite persistence and SkirRPC client/server. | [GitHub](https://github.com/gepheum/skir-roc-example) |
 | **Ruby** | WEBrick | Bundler project with Sorbet static type checking. | [GitHub](https://github.com/gepheum/skir-ruby-example) |
 | **Rust** | Axum | Cargo workspace, async Axum server. | [GitHub](https://github.com/gepheum/skir-rust-example) |
 | **Scala** | jdk.httpserver | Gradle build with Scala 3. | [GitHub](https://github.com/gepheum/skir-scala-example) |

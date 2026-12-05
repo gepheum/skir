@@ -1,0 +1,30 @@
+name: Skir Roc Example CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Roc 0.1.0
+        run: |
+          mkdir -p "$HOME/.local/roc" "$HOME/.local/bin"
+          curl -fsSL https://github.com/roc-lang/roc/releases/download/0.1.0/roc-linux_x86_64-0.1.0.tar.gz | tar -xz -C "$HOME/.local/roc" --strip-components=1
+          ln -sf "$HOME/.local/roc/roc" "$HOME/.local/bin/roc"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/roc" version
+
+      - name: Run pre-commit checks
+        run: ./pre_commit.sh
