@@ -1,0 +1,31 @@
+name: "CI: Elixir"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ci-elixir:
+    name: Verify Elixir Client & E2E Tests
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.18"
+      - name: Install Hex and Rebar
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+      - name: Install & build Skir compiler
+        run: |
+          npm ci --legacy-peer-deps
+          npm run build
+      - name: Verify Elixir client & E2E test suite
+        run: ./e2e-tests/test.sh --lang=elixir

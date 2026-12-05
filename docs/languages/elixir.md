@@ -1,32 +1,24 @@
 # Elixir
 
-This guide explains how to use Skir in an Elixir project with the community-maintained [`skir-elixir-gen`](https://github.com/mishmish-dev/skir-elixir-gen) plugin and `skir_elixir_client` runtime.
+This guide explains how to use Skir in an Elixir project. Targets Elixir 1.18+ and Erlang/OTP 27+, running natively on the BEAM.
 
 ## Set up
-
-Requires Elixir 1.18+ and Erlang/OTP 27+. Node.js 20+ is needed for code generation; the generated Elixir code runs natively on the BEAM.
-
-Install the generator alongside the Skir compiler:
-
-```bash
-npm install --save-dev skir skir-elixir-gen
-```
 
 In your `skir.yml` file, add the following snippet under `generators`:
 
 ```yaml
 - mod: skir-elixir-gen
   outDir: ./lib/skirout
-  config:
-    namespace: SkirExample.Protocol
+  config: {}
+  # Or with a custom module namespace prefix (defaults to Skir.Generated):
+  # config:
+  #   namespace: SkirExample.Protocol
 ```
 
-The `namespace` option sets the prefix for generated modules. It defaults to `Skir.Generated` when omitted.
-
-The generated code has a runtime dependency on [`skir_elixir_client`](https://hex.pm/packages/skir_elixir_client). Add it to the dependencies in your `mix.exs`:
+The generated code has a runtime dependency on [`skir_elixir`](https://hex.pm/packages/skir_elixir). Add it to the dependencies in your `mix.exs`:
 
 ```elixir
-{:skir_elixir_client, "~> 0.2.1"}
+{:skir_elixir, "~> 1.0"}
 ```
 
 ```bash
@@ -35,11 +27,11 @@ npx skir gen
 mix compile
 ```
 
-For a complete project with an HTTP service and Elixir and TypeScript clients, see the [Elixir example](https://github.com/mishmish-dev/skir-elixir-example). The example requires Node.js 22+.
+For more information, see this Elixir project [example](https://github.com/gepheum/skir-elixir-example).
 
 ## Generated code guide
 
-The examples below use the code generated from [this `.skir` file](https://github.com/mishmish-dev/skir-elixir-example/blob/main/skir-src/user.skir). Runnable examples are in [`scripts/snippets.exs`](https://github.com/mishmish-dev/skir-elixir-example/blob/main/scripts/snippets.exs).
+The examples below are for the code generated from [this `.skir` file](https://github.com/gepheum/skir-elixir-example/blob/main/skir-src/user.skir). Runnable examples are in [`scripts/snippets.exs`](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/snippets.exs).
 
 ### Referring to generated symbols
 
@@ -56,7 +48,7 @@ alias User.Pet
 
 ### Structs
 
-Skir generates a native Elixir struct for every struct in the `.skir` file. The `new/1` function accepts a keyword list or map; omitted fields use their default values.
+Skir generates a native Elixir struct for every struct in the `.skir` file. Call `new/1` with a keyword list or map specifying all fields, or `partial/1` when you want omitted fields to default to their zero values.
 
 ```elixir
 john =
@@ -71,16 +63,16 @@ john =
 IO.puts(john.name)
 # John Doe
 
-# Every field in default/0 has its zero value.
-%User{user_id: 0, name: "", pets: [], subscription_status: :unknown} = User.default()
-
-# Specify only the fields you need.
-jane = User.new(%{user_id: 43, name: "Jane Doe"})
+# With partial/1, omitted fields default to their zero values.
+jane = User.partial(%{user_id: 43, name: "Jane Doe"})
 "" = jane.quote
 [] = jane.pets
+
+# default/0 returns a struct with every field set to its zero value.
+%User{user_id: 0, name: "", pets: [], subscription_status: :unknown} = User.default()
 ```
 
-Unknown attributes are rejected by `new/1`. Field values are validated during serialization; generated typespecs describe the types for tools such as Dialyzer.
+Unknown keys raise `KeyError` in both `new/1` and `partial/1`, and missing fields in `new/1` raise `ArgumentError`. Field values are validated during serialization; generated typespecs describe the types for tools such as Dialyzer.
 
 #### Creating modified copies
 
@@ -109,7 +101,7 @@ enum SubscriptionStatus {
 }
 ```
 
-Constant variants are atoms; variants carrying a value are tuples. Every enum has an implicit `:unknown` default.
+Constant variants are atoms; variants carrying a value are `{:variant, payload}` tuples. Every enum has an implicit `:unknown` default.
 
 #### Constructing enum values
 
@@ -147,17 +139,19 @@ Generated record modules expose JSON and binary codecs. Non-bang functions retur
 {:ok, john_json} = User.encode_json(john)
 {:ok, ^john} = User.decode_json(john_json)
 
-# Readable JSON uses field names. Use it mainly for debugging.
+# Readable JSON uses 2-space indented objects with field names (for debugging only).
 IO.puts(User.encode_json!(john, format: :readable))
 
 # JSON terms and JSON strings are separate APIs.
 term = User.to_json!(john)
 ^john = User.from_json!(term)
 
-# Skir binary is more compact and compatible with other Skir runtimes.
+# Skir binary is compact and compatible across all Skir runtimes.
 binary = User.encode!(john)
 ^john = User.decode!(binary)
 ```
+
+Pass `unknown_fields: :preserve` to `decode/2`, `decode_json/2`, or `from_json/2` when forwarding trusted data so unrecognized dense-JSON or binary fields survive round-trips in the same format.
 
 #### Primitive serializers
 
@@ -202,7 +196,7 @@ IO.puts(User.encode_json!(tarzan, format: :readable))
 
 ### Keyed arrays
 
-Arrays with a key field generate an index helper returning a map. Duplicate keys raise `ArgumentError`.
+Arrays with a key field generate an `index_<field>/1` helper returning a map. If duplicate keys are present, the last item wins.
 
 ```skir
 struct UserRegistry {
@@ -222,9 +216,9 @@ users_by_id = UserRegistry.index_users(registry)
 
 The example uses Plug with Bandit to serve SkirRPC. Register handlers with the generated method helpers, then mount `Skir.RPC.Plug` in your router. Phoenix applications can also forward requests to this Plug.
 
-**Starting a SkirRPC service on an HTTP server** - full examples in [`rpc.ex`](https://github.com/mishmish-dev/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) and [`router.ex`](https://github.com/mishmish-dev/skir-elixir-example/blob/main/lib/skir_example/router.ex).
+**Starting a SkirRPC service on an HTTP server** - full examples in [`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) and [`router.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/mishmish-dev/skir-elixir-example/blob/main/scripts/call_service.exs).
+**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/call_service.exs).
 
 ```elixir
 alias SkirExample.Protocol.ServiceSkir
@@ -244,14 +238,15 @@ end
 
 ### Reflection
 
-Reflection allows you to inspect a Skir type at runtime. The generated `type/0` function returns the record's public type handle.
+Reflection allows you to inspect, serialize, and parse a Skir `TypeDescriptor` at runtime. The generated `type/0` function returns the record's public type handle.
 
 ```elixir
-descriptor = Skir.RPC.TypeDescriptor.to_map(User.type())
-%{"type" => %{"kind" => "record", "value" => "user.skir:User"}} = descriptor
+descriptor_json = Skir.RPC.TypeDescriptor.to_json(User.type())
+IO.puts(descriptor_json)
 
-# Print the full descriptor as JSON, including referenced records.
-IO.puts(Skir.RPC.TypeDescriptor.to_json(User.type()))
+# Parse a TypeDescriptor back from JSON.
+{:ok, parsed} = Skir.RPC.TypeDescriptor.from_json(descriptor_json)
+^descriptor_json = Skir.RPC.TypeDescriptor.to_json(parsed)
 ```
 
-For the full runtime API, see [HexDocs](https://hexdocs.pm/skir_elixir_client).
+For the full runtime API, see [HexDocs](https://hexdocs.pm/skir_elixir).

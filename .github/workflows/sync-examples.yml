@@ -13,6 +13,7 @@ on:
           - cc
           - csharp
           - dart
+          - elixir
           - fsharp
           - gleam
           - go
@@ -50,6 +51,7 @@ jobs:
             "cc:gepheum/skir-cc-example"
             "csharp:gepheum/skir-csharp-example"
             "dart:gepheum/skir-dart-example"
+            "elixir:gepheum/skir-elixir-example"
             "fsharp:gepheum/skir-fsharp-example"
             "gleam:gepheum/skir-gleam-example"
             "go:gepheum/skir-go-example"
@@ -90,6 +92,8 @@ jobs:
               --exclude='.DS_Store' \
               --exclude='Gemfile.lock' \
               --exclude='composer.lock' \
+              --exclude='mix.lock' \
+              --exclude='deps' \
               --exclude='vendor' \
               --exclude='node_modules' \
               --exclude='build' \

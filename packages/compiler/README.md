@@ -107,4 +107,4 @@ assert move_origin.union.kind == "move"
 | ⚡ **Zig** | [Documentation](https://skir.build/docs/zig) | [Example](https://github.com/gepheum/skir-zig-example) |
 | 🌙 **MoonBit** | [Documentation](https://skir.build/docs/moonbit) | [Example](https://github.com/gepheum/skir-moonbit-example) |
 | 🐘 **PHP** | [Documentation](https://skir.build/docs/php) | [Example](https://github.com/gepheum/skir-php-example) |
-| 💧 **Elixir** (Community) | [Documentation](https://github.com/mishmish-dev/skir-elixir-gen) | [Example](https://github.com/mishmish-dev/skir-elixir-example) |
+| 💧 **Elixir** | [Documentation](https://skir.build/docs/elixir) | [Example](https://github.com/gepheum/skir-elixir-example) |

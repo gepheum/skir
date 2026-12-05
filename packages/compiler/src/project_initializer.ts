@@ -96,14 +96,16 @@ generators:
   #   config: {}
 
   # # --------------------------------------------------------------------------
-  # # Elixir code generator (Community)
-  # # Home: https://github.com/mishmish-dev/skir-elixir-gen
-  # # Add {:skir_elixir_client, "<version spec>"} to your mix.exs dependencies
+  # # Elixir code generator
+  # # Home: https://skir.build/docs/elixir
+  # # Add {:skir_elixir, "~> 1.0"} to your mix.exs dependencies
   # # --------------------------------------------------------------------------
   # - mod: skir-elixir-gen
   #   outDir: ./lib/skirout
-  #   config:
-  #     namespace: MyApp.Protocol
+  #   config: {}
+  #   # Alternatively:
+  #   # config:
+  #   #   namespace: MyApp.Protocol
 
   # # --------------------------------------------------------------------------
   # # F# code generator

@@ -156,7 +156,7 @@ async def main():
 | Rust | [Axum](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs) | [Client](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs) |
 | Gleam | [Wisp](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam) | [Client](https://github.com/gepheum/skir-gleam-example/blob/main/src/call_service.gleam) |
 | Roc | [basic-webserver](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc) | [Client](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc) |
-| Elixir | [Plug + Bandit](https://github.com/mishmish-dev/skir-elixir-example/blob/main/lib/skir_example/router.ex) | [Client](https://github.com/mishmish-dev/skir-elixir-example/blob/main/scripts/call_service.exs) |
+| Elixir | [Plug + Bandit](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex) | [Client](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/call_service.exs) |
 
 ## Why use SkirRPC services?
 

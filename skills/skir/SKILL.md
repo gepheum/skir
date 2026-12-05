@@ -77,7 +77,7 @@ Note: `outDir` can be a single string or an array of strings (all ending with `/
 | MoonBit | `skir-moonbit-gen` | `{}` | `moon add gepheum/skir-client` | `https://skir.build/docs/moonbit.md` |
 | OCaml | `skir-ocaml-gen` | `{}` | `skir_client` (`Skir` module via Dune `(include_subdirs unqualified)`) | `https://skir.build/docs/ocaml.md` |
 | Roc | `skir-roc-gen` | `{}` | `skir` bundle from `https://github.com/gepheum/skir-roc-client/releases` | `https://skir.build/docs/roc.md` |
-| Elixir | `skir-elixir-gen` | `namespace?: string` (default `"Skir.Generated"`) | `{:skir_elixir_client, "~> 0.2.1"}` + `npm i -D skir-elixir-gen` | `https://skir.build/docs/elixir.md` |
+| Elixir | `skir-elixir-gen` | `namespace?: string` (default `"Skir.Generated"`) | `{:skir_elixir, "~> 1.0"}` | `https://skir.build/docs/elixir.md` |
 
 ## `.skir` schema language syntax
 

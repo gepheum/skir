@@ -143,6 +143,12 @@ compile_commands.json
 # Roc
 **/roc/*.tar.zst
 
+# Elixir (Mix)
+**/elixir/_build/
+**/elixir/deps/
+**/elixir/doc/
+**/elixir/mix.lock
+
 # Skir generated output & external dependencies cache
 skirout/
 skir-external/

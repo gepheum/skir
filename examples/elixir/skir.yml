@@ -1,0 +1,5 @@
+generators:
+  - mod: skir-elixir-gen
+    outDir: ./lib/skirout
+    config:
+      namespace: SkirExample.Protocol

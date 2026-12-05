@@ -3,10 +3,10 @@ set -e
 
 validate_lang() {
   case "$1" in
-    cc|csharp|dart|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|roc|ruby|rust|scala|swift|typescript|zig) ;;
+    cc|csharp|dart|elixir|fsharp|gleam|go|java|kotlin|moonbit|ocaml|php|python|roc|ruby|rust|scala|swift|typescript|zig) ;;
     *)
       echo "Unknown language: $1" >&2
-      echo "Supported languages: cc, csharp, dart, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, roc, ruby, rust, scala, swift, typescript, zig" >&2
+      echo "Supported languages: cc, csharp, dart, elixir, fsharp, gleam, go, java, kotlin, moonbit, ocaml, php, python, roc, ruby, rust, scala, swift, typescript, zig" >&2
       exit 1
       ;;
   esac
@@ -259,6 +259,21 @@ if should_run "roc"; then
   node "$SKIR_CLI" gen -r roc
   roc fmt --check roc/main.roc roc/GoldensTest.roc
   roc test roc/main.roc
+fi
+
+# Elixir client & E2E tests
+if should_run "elixir"; then
+  echo "=== Running Elixir client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/elixir" && ./pre_commit.sh)
+  node "$SKIR_CLI" format --ci -r elixir
+  rm -rf elixir/lib/skirout
+  node "$SKIR_CLI" gen -r elixir
+  cd elixir
+  mix deps.get
+  mix format --check-formatted
+  mix compile --warnings-as-errors
+  mix test --warnings-as-errors
+  cd "$SCRIPT_DIR"
 fi
 
 # C++ E2E tests
