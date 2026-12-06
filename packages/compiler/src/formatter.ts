@@ -51,18 +51,19 @@ export function formatModule(args: {
   randomGenerator?: RandomGenerator;
 }): FormattedModule {
   const { modulePath, resolvedModule, randomGenerator = Math.random } = args;
-  let { sourceCode } = args;
+  const originalSourceCode = args.sourceCode;
+  let sourceCode = originalSourceCode;
 
   const makeErroredResult = (
     errors: readonly SkirError[],
   ): FormattedModule => ({
-    newSourceCode: sourceCode,
+    newSourceCode: originalSourceCode,
     textEdits: [],
     errors: errors,
   });
 
   if (resolvedModule) {
-    if (resolvedModule.sourceCode !== sourceCode) {
+    if (resolvedModule.sourceCode !== originalSourceCode) {
       throw new Error(
         "Resolved module's source code does not match the provided source code.",
       );
@@ -80,18 +81,28 @@ export function formatModule(args: {
     return makeErroredResult(module.errors);
   }
 
-  const blocks = getBlocks(moduleTokens.result, module.result);
-  const streamTokens = collectStreamTokens(module.result);
+  const blocks = getBlocks(
+    moduleTokens.result,
+    module.result,
+    originalSourceCode,
+    randomGenerator,
+  );
+  const keywordTokens = collectKeywordTokens(blocks, module.result);
+  const splitMethodParens = collectSplitMethodParens(
+    blocks,
+    module.result,
+    keywordTokens,
+  );
 
   const context: Context = {
     context: null,
     indentStack: [{ indent: "" }],
-    streamTokens: streamTokens,
+    keywordTokens: keywordTokens,
+    splitMethodParens: splitMethodParens,
   };
 
   let newSourceCode = "";
   const textEdits: TextEdit[] = [];
-  let lastNonCommentToken = "";
 
   const appendBlock = (block: Block): void => {
     if (block.kind === "import-block") {
@@ -104,23 +115,19 @@ export function formatModule(args: {
       }
       newSourceCode += block.newBlock;
     } else {
-      const { token } = block;
-      const newToken = normalizeToken(
-        token.text,
-        lastNonCommentToken,
-        randomGenerator,
+      const { token, newText } = block;
+      const oldTokenText = originalSourceCode.slice(
+        token.position,
+        token.position + token.text.length,
       );
-      if (newToken !== token.text) {
+      if (newText !== oldTokenText) {
         textEdits.push({
           oldStart: token.position,
           oldEnd: token.position + token.text.length,
-          newText: newToken,
+          newText: newText,
         });
       }
-      if (!isComment(token)) {
-        lastNonCommentToken = token.text;
-      }
-      newSourceCode += newToken;
+      newSourceCode += newText;
     }
   };
   {
@@ -166,7 +173,7 @@ export function formatModule(args: {
       newSeparator = newSeparator + topOfStack.indent;
     }
 
-    const oldSeparator = sourceCode.slice(
+    const oldSeparator = originalSourceCode.slice(
       getEndPosition(block),
       getStartPosition(next),
     );
@@ -190,10 +197,14 @@ export function formatModule(args: {
   };
 }
 
+const MAX_LINE_LENGTH = 88;
+const EMPTY_TOKEN_SET: ReadonlySet<Token> = new Set<Token>();
+
 type Block =
   | {
       kind: "token";
       token: Token;
+      newText: string;
     }
   | {
       kind: "import-block";
@@ -202,40 +213,60 @@ type Block =
       oldRange: Range;
     };
 
+interface KeywordTokens {
+  readonly streamTokens: ReadonlySet<Token>;
+  readonly constTokens: ReadonlySet<Token>;
+}
+
 function getBlocks(
   moduleTokens: ModuleTokens,
   module: Module,
+  originalSourceCode: string,
+  randomGenerator: RandomGenerator,
 ): readonly Block[] {
-  const blocks = moduleTokens.tokensWithComments.map((t): Block => ({
+  const blocks: Block[] = moduleTokens.tokensWithComments.map((t): Block => ({
     kind: "token",
     token: t,
+    newText: t.text,
   }));
   const { importBlockRange } = module;
-  if (!importBlockRange) {
-    // No import block.
-    return blocks;
-  }
-  const importBlock: Block = {
-    kind: "import-block",
-    newBlock: formatImportBlock(module.pathToImportedNames),
-    oldBlock: module.sourceCode.slice(
-      importBlockRange.start,
-      importBlockRange.end,
-    ),
-    oldRange: importBlockRange,
-  };
-  // Index of the first token in the import block.
-  const importTokenIndex = blocks.findIndex(
-    (t) => t.kind === "token" && t.token.position >= importBlockRange.start,
-  );
-  // Number of tokens in the import block.
-  const importTokenCount = blocks
-    .slice(importTokenIndex)
-    .findIndex(
-      (t) => t.kind === "token" && t.token.position >= importBlockRange.end,
+  if (importBlockRange) {
+    const importBlock: Block = {
+      kind: "import-block",
+      newBlock: formatImportBlock(module.pathToImportedNames),
+      oldBlock: originalSourceCode.slice(
+        importBlockRange.start,
+        importBlockRange.end,
+      ),
+      oldRange: importBlockRange,
+    };
+    // Index of the first token in the import block.
+    const importTokenIndex = blocks.findIndex(
+      (t) => t.kind === "token" && t.token.position >= importBlockRange.start,
     );
-  // Replace the tokens in the import block with a single "import-block" block.
-  blocks.splice(importTokenIndex, importTokenCount, importBlock);
+    // Number of tokens in the import block.
+    const importTokenCount = blocks
+      .slice(importTokenIndex)
+      .findIndex(
+        (t) => t.kind === "token" && t.token.position >= importBlockRange.end,
+      );
+    // Replace the tokens in the import block with a single "import-block" block.
+    blocks.splice(importTokenIndex, importTokenCount, importBlock);
+  }
+
+  let lastNonCommentToken = "";
+  for (const block of blocks) {
+    if (block.kind === "token") {
+      block.newText = normalizeToken(
+        block.token.text,
+        lastNonCommentToken,
+        randomGenerator,
+      );
+      if (!isComment(block.token)) {
+        lastNonCommentToken = block.token.text;
+      }
+    }
+  }
   return blocks;
 }
 
@@ -244,10 +275,10 @@ type Context = {
     | "const" // Between 'const' and '='
     | "in-value" // After 'const', between '=' and ';'
     | "removed" // Between 'removed' and ';'
-    | "import" // Between 'import' and ';'
     | null;
   readonly indentStack: IndentStackItem[];
-  readonly streamTokens: ReadonlySet<Token>;
+  readonly keywordTokens: KeywordTokens;
+  readonly splitMethodParens: ReadonlySet<Token>;
 };
 
 interface IndentStackItem {
@@ -263,12 +294,35 @@ function getWhitespaceAfterBlock(
   nextNonComment: Block,
   context: Context,
 ): "" | " " | "  " | "\n" | "\n\n" {
-  if (block.kind === "import-block" || nextBlock.kind === "import-block") {
+  if (block.kind === "import-block") {
+    return nextBlock.kind === "token" && nextBlock.token.text === ""
+      ? "\n"
+      : "\n\n";
+  }
+  if (nextBlock.kind === "import-block") {
     return "\n\n";
   }
 
   const token = block.token;
   const next = nextBlock.token;
+  const isRemovedKeyword =
+    token.text === "removed" &&
+    context.context === null &&
+    nextNonComment.kind === "token" &&
+    nextNonComment.token.text !== ".";
+
+  // Update declaration-level context before any early comment returns so
+  // comments immediately following 'const', '=', 'removed', or ';' never
+  // skip state transitions.
+  if (token.text === ";") {
+    context.context = null;
+  } else if (context.keywordTokens.constTokens.has(token)) {
+    context.context = "const";
+  } else if (token.text === "=" && context.context === "const") {
+    context.context = "in-value";
+  } else if (isRemovedKeyword) {
+    context.context = "removed";
+  }
 
   const topOfStack = (): IndentStackItem => context.indentStack.at(-1)!;
 
@@ -281,7 +335,7 @@ function getWhitespaceAfterBlock(
     context.indentStack.push({
       indent: topOfStack().indent + indentUnit,
     });
-  } else if (token.text === "(" && !isNumberOrQuestionMark(nextNonComment)) {
+  } else if (context.splitMethodParens.has(token)) {
     context.indentStack.push({
       indent: topOfStack().indent + indentUnit,
       methodRequest: true,
@@ -299,14 +353,6 @@ function getWhitespaceAfterBlock(
     dedent = true;
   }
 
-  // Reset context when we encounter a semicolon, even if the next token is a
-  // comment. Without this, the "in-value" context from a const declaration
-  // leaks past comments and into subsequent declarations, causing spurious
-  // trailing commas.
-  if (token.text === ";") {
-    context.context = null;
-  }
-
   if (isComment(token)) {
     return oneOrTwoLineBreaks(token, next);
   } else if (
@@ -318,10 +364,10 @@ function getWhitespaceAfterBlock(
   } else if (next.text === ")" && dedent) {
     return "\n";
   } else if (isComment(next)) {
-    return token.line.lineNumber === next.line.lineNumber
+    return getLastLineNumber(token) === next.line.lineNumber
       ? "  "
       : oneOrTwoLineBreaks(token, next);
-  } else if (context.streamTokens.has(token)) {
+  } else if (context.keywordTokens.streamTokens.has(token)) {
     return " ";
   } else if (next.text === "=") {
     return " ";
@@ -338,33 +384,25 @@ function getWhitespaceAfterBlock(
   } else if (["*", ":"].includes(token.text)) {
     return " ";
   } else if (token.text === "(") {
-    return isNumberOrQuestionMark(nextNonComment) ? "" : "\n";
+    return context.splitMethodParens.has(token) ? "\n" : "";
   } else if (token.text === ")") {
     return next.text === "{" ? " " : "";
   } else if (token.text === ";") {
     return oneOrTwoLineBreaks(token, next);
   } else if (token.text === "}") {
-    return [",", ";"].includes(next.text)
+    return [",", ";", ")"].includes(next.text)
       ? ""
       : oneOrTwoLineBreaks(token, next);
   } else if (token.text === ",") {
-    return context.context === "removed" || context.context === "import"
-      ? " "
-      : "\n";
+    return context.context === "removed" ? " " : "\n";
   } else if (token.text === "=") {
-    if (context.context === "const") {
-      context.context = "in-value";
-    }
     return " ";
-  } else if (token.text === "const") {
-    context.context = "const";
+  } else if (context.keywordTokens.constTokens.has(token)) {
     return " ";
-  } else if (token.text === "removed") {
-    context.context = "removed";
-    return next.text === ";" ? "" : " ";
-  } else if (token.text === "import") {
-    context.context = "import";
-    return " ";
+  } else if (isRemovedKeyword) {
+    return nextNonComment.kind === "token" && nextNonComment.token.text === ";"
+      ? ""
+      : " ";
   } else if (
     context.context === "in-value" &&
     ["]", "}", "|}"].includes(next.text)
@@ -395,9 +433,12 @@ function shouldAddTrailingComma(
   );
 }
 
+function getLastLineNumber(token: Token): number {
+  return token.line.lineNumber + token.text.split("\n").length - 1;
+}
+
 function oneOrTwoLineBreaks(first: Token, second: Token): "\n" | "\n\n" {
-  const firstLineNumber =
-    first.line.lineNumber + first.text.split("\n").length - 1;
+  const firstLineNumber = getLastLineNumber(first);
   if (
     firstLineNumber < second.line.lineNumber - 1 &&
     (isComment(second) || /^[A-Za-z]/.test(second.text))
@@ -416,8 +457,8 @@ function blockIsComment(block: Block): boolean {
   return block.kind === "token" && isComment(block.token);
 }
 
-function isNumberOrQuestionMark(block: Block): boolean {
-  return block.kind === "token" && /^[?0-9]/.test(block.token.text);
+function getBlockNewText(block: Block): string {
+  return block.kind === "import-block" ? block.newBlock : block.newText;
 }
 
 function getStartPosition(block: Block): number {
@@ -456,22 +497,8 @@ function normalizeToken(
     } else {
       return "// " + token.slice(2);
     }
-  } else if (token.startsWith("'")) {
-    // A single-quoted string
-    if (token.includes('"')) {
-      // Remove escape characters before single quotes.
-      return token.replace(/\\(?=(?:\\\\)*')/g, "");
-    } else {
-      // If the string does not contain double quotes, turn it into a
-      // double-quoted string for consistency
-      const content = token.slice(1, -1);
-      // Remove escape characters before double quotes.
-      return '"' + content.replace(/\\(?=(?:\\\\)*")/g, "") + '"';
-    }
-  } else if (token.startsWith('"')) {
-    // A double-quoted string
-    // Remove escape characters before double quotes.
-    return token.replace(/\\(?=(?:\\\\)*')/g, "");
+  } else if (token.startsWith("'") || token.startsWith('"')) {
+    return normalizeStringLiteral(token);
   } else if (token === "?" && ["=", "("].includes(lastNonCommentToken)) {
     const randomNumber = Math.floor(randomGenerator() * 1_000_000);
     return String(randomNumber);
@@ -480,25 +507,181 @@ function normalizeToken(
   }
 }
 
-function collectStreamTokens(module: MutableModule): ReadonlySet<Token> {
-  const tokens = new Set<Token>();
+function normalizeStringLiteral(token: string): string {
+  const content = token.slice(1, -1);
+  const chunks = content.match(/\\(?:\r\n|.)|[^\\]/gs) ?? [];
+  if (token.startsWith("'") && token.includes('"')) {
+    // Keep single quotes when the literal contains a double quote; unescape any
+    // unnecessary `\"` while preserving `\'` and `\\`.
+    const normalized = chunks.map((c) => (c === '\\"' ? '"' : c)).join("");
+    return `'${normalized}'`;
+  }
+  // Otherwise normalize to double quotes and unescape any unnecessary `\'`.
+  const normalized = chunks.map((c) => (c === "\\'" ? "'" : c)).join("");
+  return `"${normalized}"`;
+}
+
+function collectKeywordTokens(
+  blocks: readonly Block[],
+  module: MutableModule,
+): KeywordTokens {
+  const streamTokens = new Set<Token>();
+  const constTokens = new Set<Token>();
+
   for (const method of module.methods) {
     if (method.requestStreamToken) {
-      tokens.add(method.requestStreamToken);
+      streamTokens.add(method.requestStreamToken);
     }
     if (method.responseStreamToken) {
-      tokens.add(method.responseStreamToken);
+      streamTokens.add(method.responseStreamToken);
     }
   }
   for (const method of module.brokenMethods) {
     if (method.requestStreamToken) {
-      tokens.add(method.requestStreamToken);
+      streamTokens.add(method.requestStreamToken);
     }
     if (method.responseStreamToken) {
-      tokens.add(method.responseStreamToken);
+      streamTokens.add(method.responseStreamToken);
     }
   }
-  return tokens;
+
+  if (module.constants.length > 0) {
+    const tokenToBlockIndex = new Map<Token, number>();
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i]!;
+      if (b.kind === "token") {
+        tokenToBlockIndex.set(b.token, i);
+      }
+    }
+    for (const constant of module.constants) {
+      const nameIdx = tokenToBlockIndex.get(constant.name);
+      if (nameIdx === undefined) {
+        continue;
+      }
+      let constIdx = nameIdx - 1;
+      while (constIdx >= 0 && blockIsComment(blocks[constIdx]!)) {
+        constIdx--;
+      }
+      const constBlock = blocks[constIdx];
+      if (
+        constBlock &&
+        constBlock.kind === "token" &&
+        constBlock.token.text === "const"
+      ) {
+        constTokens.add(constBlock.token);
+      }
+    }
+  }
+
+  return {
+    streamTokens,
+    constTokens,
+  };
+}
+
+function collectSplitMethodParens(
+  blocks: readonly Block[],
+  module: MutableModule,
+  keywordTokens: KeywordTokens,
+): ReadonlySet<Token> {
+  const splitParens = new Set<Token>();
+  if (module.methods.length === 0) {
+    return splitParens;
+  }
+
+  const tokenToBlockIndex = new Map<Token, number>();
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]!;
+    if (b.kind === "token") {
+      tokenToBlockIndex.set(b.token, i);
+    }
+  }
+
+  for (const method of module.methods) {
+    const nameIdx = tokenToBlockIndex.get(method.name);
+    if (nameIdx === undefined) {
+      continue;
+    }
+    let methodIdx = nameIdx - 1;
+    while (methodIdx >= 0 && blockIsComment(blocks[methodIdx]!)) {
+      methodIdx--;
+    }
+    if (methodIdx < 0) {
+      continue;
+    }
+
+    let openParenIdx = nameIdx + 1;
+    while (
+      openParenIdx < blocks.length &&
+      blockIsComment(blocks[openParenIdx]!)
+    ) {
+      openParenIdx++;
+    }
+    const openParenBlock = blocks[openParenIdx];
+    if (
+      !openParenBlock ||
+      openParenBlock.kind !== "token" ||
+      openParenBlock.token.text !== "("
+    ) {
+      continue;
+    }
+
+    let braceDepth = 0;
+    let semiIdx = -1;
+    for (let j = openParenIdx + 1; j < blocks.length; j++) {
+      const b = blocks[j]!;
+      if (b.kind !== "token" || isComment(b.token)) {
+        continue;
+      }
+      const t = b.token.text;
+      if (t === "{" || t === "{|") {
+        braceDepth++;
+      } else if (t === "}" || t === "|}") {
+        braceDepth--;
+      } else if (t === ";" && braceDepth === 0) {
+        semiIdx = j;
+        break;
+      }
+    }
+    if (semiIdx < 0) {
+      continue;
+    }
+
+    let candidate = getBlockNewText(blocks[methodIdx]!);
+    const tempContext: Context = {
+      context: null,
+      indentStack: [{ indent: "" }],
+      keywordTokens: keywordTokens,
+      splitMethodParens: EMPTY_TOKEN_SET,
+    };
+    for (let i = methodIdx + 1; i <= semiIdx; i++) {
+      const block = blocks[i - 1]!;
+      const next = blocks[i]!;
+      let nextNonComment = next;
+      for (let j = i; j <= semiIdx; j++) {
+        const b = blocks[j]!;
+        if (!blockIsComment(b)) {
+          nextNonComment = b;
+          break;
+        }
+      }
+      let sep = shouldAddTrailingComma(block, nextNonComment, tempContext)
+        ? ","
+        : "";
+      sep += getWhitespaceAfterBlock(block, next, nextNonComment, tempContext);
+      const topOfStack = tempContext.indentStack.at(-1)!;
+      if (sep.endsWith("\n")) {
+        sep += topOfStack.indent;
+      }
+      candidate += sep + getBlockNewText(next);
+    }
+
+    if (candidate.includes("\n") || candidate.length > MAX_LINE_LENGTH) {
+      splitParens.add(openParenBlock.token);
+    }
+  }
+
+  return splitParens;
 }
 
 /**
@@ -594,6 +777,9 @@ function convertLegacyVariantNames(resolvedModule: Module): {
   const fragments: string[] = [];
   let lastPosition = 0;
   for (const legacyToken of legacyTokens) {
+    if (legacyToken.position < lastPosition) {
+      continue;
+    }
     fragments.push(oldSourceCode.slice(lastPosition, legacyToken.position));
     fragments.push(legacyToken.text.toLowerCase());
     lastPosition = legacyToken.position + legacyToken.text.length;

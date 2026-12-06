@@ -32,6 +32,31 @@ function formatModuleAndCheck(args: {
         `Formatted output failed to parse: ${parsed.errors.map((e) => e.message).join(", ")}\n\nFormatted source:\n${formatted.newSourceCode}`,
       );
     }
+    const edited = formatted.textEdits.reduceRight(
+      (source, edit) =>
+        source.slice(0, edit.oldStart) +
+        edit.newText +
+        source.slice(edit.oldEnd),
+      args.sourceCode,
+    );
+    if (edited !== formatted.newSourceCode) {
+      throw new Error(
+        `Applying textEdits to sourceCode did not match newSourceCode.\nEdited:\n${edited}\nExpected:\n${formatted.newSourceCode}`,
+      );
+    }
+    const secondPass = formatModule({
+      sourceCode: formatted.newSourceCode,
+      modulePath: args.modulePath,
+      randomGenerator: args.randomGenerator,
+    });
+    if (
+      secondPass.newSourceCode !== formatted.newSourceCode ||
+      secondPass.textEdits.length > 0
+    ) {
+      throw new Error(
+        `Formatter is not idempotent!\nPass 1:\n${formatted.newSourceCode}\nPass 2:\n${secondPass.newSourceCode}`,
+      );
+    }
   }
   return formatted;
 }
@@ -219,9 +244,7 @@ const EXPECTED_FORMATTED_MODULE = [
   "  B = 2;",
   "}",
   "",
-  "method M(",
-  "  Request",
-  "): Response = 123;",
+  "method M(Request): Response = 123;",
   "",
   "const CONST: [Type] = [",
   "  1,",
@@ -231,7 +254,7 @@ const EXPECTED_FORMATTED_MODULE = [
   "    a: true,",
   "    b: null,",
   "    c: 'n\\\\\"',",
-  "    d: 'n\\\"',",
+  "    d: 'n\"',",
   "    // c doc",
   "    e: [],  // c",
   "  },",
@@ -246,7 +269,7 @@ const EXPECTED_FORMATTED_MODULE = [
   '    "fo\'",',
   '    "fo\\"",',
   "    'fo\"',",
-  "    'fo\\\"',",
+  "    'fo\"',",
   "    'fo\\\\\"',",
   "  ],",
   "];",
@@ -863,7 +886,7 @@ describe("formatModule", () => {
 
   it("replaces ? stable id in method", () => {
     const input = "method Foo(bool): bool = ?;";
-    const expected = "method Foo(\n  bool\n): bool = 500000;\n";
+    const expected = "method Foo(bool): bool = 500000;\n";
     const formatted = formatModuleAndCheck({
       sourceCode: input,
       modulePath: "test.skir",
@@ -1149,20 +1172,15 @@ describe("formatModule", () => {
       "method Sync(stream struct{a:int32;}):stream enum{ok;err:string;}=103;",
       "method Pipe(stream .TopLevel):stream [string]?=104;",
       "method Aliased(stream stream.Req):stream stream.Resp=105;",
+      "method VeryLongStreamingMethodName(stream VeryLongStreamingRequestType):stream VeryLongStreamingResponseType=106;",
       "struct S{stream:stream.Foo;}",
     ].join("\n");
     const expected = [
       'import * as stream from "stream.skir";',
       "",
-      "method Upload(",
-      "  stream Chunk",
-      "): Summary = 100;",
-      "method Watch(",
-      "  Filter",
-      "): stream Event = 101;",
-      "method Chat(",
-      "  stream Msg",
-      "): stream Msg = 102;",
+      "method Upload(stream Chunk): Summary = 100;",
+      "method Watch(Filter): stream Event = 101;",
+      "method Chat(stream Msg): stream Msg = 102;",
       "method Sync(",
       "  stream struct {",
       "    a: int32;",
@@ -1171,12 +1189,11 @@ describe("formatModule", () => {
       "  ok;",
       "  err: string;",
       "} = 103;",
-      "method Pipe(",
-      "  stream .TopLevel",
-      "): stream [string]? = 104;",
-      "method Aliased(",
-      "  stream stream.Req",
-      "): stream stream.Resp = 105;",
+      "method Pipe(stream .TopLevel): stream [string]? = 104;",
+      "method Aliased(stream stream.Req): stream stream.Resp = 105;",
+      "method VeryLongStreamingMethodName(",
+      "  stream VeryLongStreamingRequestType",
+      "): stream VeryLongStreamingResponseType = 106;",
       "struct S {",
       "  stream: stream.Foo;",
       "}",
@@ -1187,6 +1204,186 @@ describe("formatModule", () => {
       modulePath: "test.skir",
     });
     expect(formatted).toMatch({ newSourceCode: expected, errors: [] });
+  });
+
+  it("splits method definitions only when single-line form exceeds 88 characters", () => {
+    // Exactly 88 characters: "method " (7) + "M" (1) + "(" (1) + req (35) + "): " (3) + resp (35) + " = 123;" (7) = 89 -> req=34 gives 88!
+    const req88 = "R".repeat(34);
+    const resp = "S".repeat(35);
+    const exact88 = `method M(${req88}): ${resp} = 123;`;
+    expect(exact88.length).toBe(88);
+
+    // Collapses multi-line input to single line when <= 88 chars:
+    const multiLine88 = `method M(\n  ${req88}\n): ${resp} = 123;`;
+    expect(
+      formatModuleAndCheck({
+        sourceCode: multiLine88,
+        modulePath: "test.skir",
+      }),
+    ).toMatch({
+      newSourceCode: `${exact88}\n`,
+      errors: [],
+    });
+
+    // Splits onto multiple lines at 89 characters:
+    const req89 = "R".repeat(35);
+    const over88 = `method M(${req89}): ${resp} = 123;`;
+    expect(over88.length).toBe(89);
+    const expectedSplit89 = `method M(\n  ${req89}\n): ${resp} = 123;\n`;
+    expect(
+      formatModuleAndCheck({
+        sourceCode: over88,
+        modulePath: "test.skir",
+      }),
+    ).toMatch({
+      newSourceCode: expectedSplit89,
+      errors: [],
+    });
+    // Idempotent on second pass:
+    expect(
+      formatModuleAndCheck({
+        sourceCode: expectedSplit89,
+        modulePath: "test.skir",
+      }),
+    ).toMatch({
+      newSourceCode: expectedSplit89,
+      errors: [],
+    });
+
+    // '?' replacement ('?' -> '500000', +5 chars) pushing 88 chars -> 93 chars splits immediately on pass 1:
+    const reqWithQ = "R".repeat(36);
+    const withQuestion = `method M(${reqWithQ}): ${resp} = ?;`;
+    expect(withQuestion.length).toBe(88);
+    expect(
+      formatModuleAndCheck({
+        sourceCode: withQuestion,
+        modulePath: "test.skir",
+        randomGenerator: () => 0.5,
+      }),
+    ).toMatch({
+      newSourceCode: `method M(\n  ${reqWithQ}\n): ${resp} = 500000;\n`,
+      errors: [],
+    });
+
+    // Empty inline structs stay on a single line when <= 88 chars:
+    expect(
+      formatModuleAndCheck({
+        sourceCode: "method Ping(struct {}): struct {} = 1;",
+        modulePath: "test.skir",
+      }),
+    ).toMatch({
+      newSourceCode: "method Ping(struct {}): struct {} = 1;\n",
+      errors: [],
+    });
+  });
+
+  it("preserves escapes and quotes accurately in tricky string literals", () => {
+    const input = [
+      "const STRINGS: [string] = [",
+      `  'it\\'s',`,
+      `  'it\\'s "ok"',`,
+      `  'foo"bar\\\\',`,
+      `  "foo\\\\'bar",`,
+      `  "foo\\\\\\'bar",`,
+      `  'unnecessary\\"quote',`,
+      "];",
+    ].join("\n");
+    const expected = [
+      "const STRINGS: [string] = [",
+      `  "it's",`,
+      `  'it\\'s "ok"',`,
+      `  'foo"bar\\\\',`,
+      `  "foo\\\\'bar",`,
+      `  "foo\\\\'bar",`,
+      `  'unnecessary"quote',`,
+      "];",
+      "",
+    ].join("\n");
+    expect(
+      formatModuleAndCheck({
+        sourceCode: input,
+        modulePath: "test.skir",
+      }),
+    ).toMatch({ newSourceCode: expected, errors: [] });
+  });
+
+  it("preserves context transitions across comments after const, =, and removed", () => {
+    const input = [
+      "struct S {",
+      "  a: int32 = 0;",
+      "  removed // comment after removed",
+      "  1, 2;",
+      "  b: int32 = 3;",
+      "}",
+      "const /* c1 */ X: [string] = // c2",
+      '[ "line1\\',
+      'line2"  // same-line comment on multiline string',
+      "];",
+    ].join("\n");
+    const expected = [
+      "struct S {",
+      "  a: int32 = 0;",
+      "  removed  // comment after removed",
+      "  1, 2;",
+      "  b: int32 = 3;",
+      "}",
+      "const  /* c1 */",
+      "X: [string] =  // c2",
+      "[",
+      '  "line1\\',
+      'line2",  // same-line comment on multiline string',
+      "];",
+      "",
+    ].join("\n");
+    expect(
+      formatModuleAndCheck({
+        sourceCode: input,
+        modulePath: "test.skir",
+      }),
+    ).toMatch({ newSourceCode: expected, errors: [] });
+  });
+
+  it("handles contextual keywords (const, import) used as field names, object keys, or import aliases, and single trailing newline on import-only files", () => {
+    const importOnly = formatModuleAndCheck({
+      sourceCode: 'import * as const from "./mod.skir";',
+      modulePath: "test.skir",
+    });
+    expect(importOnly).toMatch({
+      newSourceCode: 'import * as const from "mod.skir";\n',
+      errors: [],
+    });
+
+    const input = [
+      'import * as const from "./mod.skir";',
+      "struct Config { const: int32; import: string; list: [int32]; }",
+      'const CFG: Config = { const: 1, import: "ok", list: [10, 20] };',
+      "method Check(const.Req): const.Resp = 1;",
+    ].join("\n");
+    const expected = [
+      'import * as const from "mod.skir";',
+      "",
+      "struct Config {",
+      "  const: int32;",
+      "  import: string;",
+      "  list: [int32];",
+      "}",
+      "const CFG: Config = {",
+      "  const: 1,",
+      '  import: "ok",',
+      "  list: [",
+      "    10,",
+      "    20,",
+      "  ],",
+      "};",
+      "method Check(const.Req): const.Resp = 1;",
+      "",
+    ].join("\n");
+    expect(
+      formatModuleAndCheck({
+        sourceCode: input,
+        modulePath: "test.skir",
+      }),
+    ).toMatch({ newSourceCode: expected, errors: [] });
   });
 
   // ---------------------------------------------------------------------------
@@ -1634,9 +1831,7 @@ describe("formatModule", () => {
         "}",
         "",
         "/// Foo [Zoo.Weekday.monday]",
-        "method GetSchedule(",
-        "  Zoo.Weekday",
-        "): string = 1;",
+        "method GetSchedule(Zoo.Weekday): string = 1;",
         "",
       ].join("\n"),
       errors: [],

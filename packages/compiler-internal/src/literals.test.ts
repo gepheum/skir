@@ -7,5 +7,7 @@ describe("literals", () => {
     expect(unquoteAndUnescape('"foo\\\r\n\\\n\\\r\\tbar\\\\t"')).toBe(
       ["foo", "", "", "\tbar\\t"].join("\n"),
     );
+    expect(unquoteAndUnescape(`'it\\'s "ok" \\\\'`)).toBe(`it's "ok" \\`);
+    expect(unquoteAndUnescape(`"it\\'s \\\\'ok"`)).toBe(`it's \\'ok`);
   });
 });
