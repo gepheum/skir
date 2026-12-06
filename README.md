@@ -17,7 +17,7 @@ Write once in a `.skir` file - instantly generate clean, idiomatic, and fully ty
 
 ## Quick demo
 
-![Quick demo](.github/assets/greet.gif)
+![Quick demo](https://raw.githubusercontent.com/gepheum/skir/main/.github/assets/greet.gif)
 
 ## Features
 

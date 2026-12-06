@@ -17,11 +17,11 @@ Write once in a `.skir` file - instantly generate clean, idiomatic, and fully ty
 
 ## Quick demo
 
-![Quick demo](.github/assets/greet.gif)
+![Quick demo](https://raw.githubusercontent.com/gepheum/skir/main/.github/assets/greet.gif)
 
 ## Features
 
-- 🧩 **One schema, 10+ languages, zero headaches** - One YAML config, one command, and watch mode that refreshes generated code on every change.
+- 🧩 **One schema, 20 languages, zero headaches** - One YAML config, one command, and watch mode that refreshes generated code on every change.
 - 🛡️ **End-to-end type safety** - Shared method and type definitions keep client/server contracts aligned before runtime.
 - ⚡ **SkirRPC + Studio** - Lightweight HTTP RPC with a built-in Studio app for browsing and testing methods.
 - 📦 **GitHub imports** - Import types directly from GitHub repositories to share data structures across projects.
@@ -79,6 +79,14 @@ assert restored == say_hi
 assert move_origin.union.kind == "move"
 ```
 
+## Using with AI coding agents
+
+If you use an AI coding agent (Claude Code, Cursor, Codex, etc.), install the Skir skill so your agent knows the `.skir` syntax, CLI workflow, and generated code APIs:
+
+```bash
+npx skills add gepheum/skir
+```
+
 ## Documentation
 
 - [Getting started: setup & workflow](https://skir.build/docs/setup)
@@ -93,18 +101,23 @@ assert move_origin.union.kind == "move"
 
 | Language | Documentation | Example |
 | :--- | :--- | :--- |
-| 🟦 **TypeScript** | [Documentation](https://skir.build/docs/typescript) | [Example](https://github.com/gepheum/skir-typescript-example) |
-| 🐍 **Python** | [Documentation](https://skir.build/docs/python) | [Example](https://github.com/gepheum/skir-python-example) |
 | ⚡ **C++** | [Documentation](https://skir.build/docs/cpp) | [Example](https://github.com/gepheum/skir-cc-example) |
-| ☕ **Java** | [Documentation](https://skir.build/docs/java) | [Example](https://github.com/gepheum/skir-java-example) |
 | #️⃣ **C#** | [Documentation](https://skir.build/docs/csharp) | [Example](https://github.com/gepheum/skir-csharp-example) |
-| 💜 **Kotlin** | [Documentation](https://skir.build/docs/kotlin) | [Example](https://github.com/gepheum/skir-kotlin-example) |
-| 🦀 **Rust** | [Documentation](https://skir.build/docs/rust) | [Example](https://github.com/gepheum/skir-rust-example) |
-| 🐹 **Go** | [Documentation](https://skir.build/docs/go) | [Example](https://github.com/gepheum/skir-go-example) |
 | 🎯 **Dart** | [Documentation](https://skir.build/docs/dart) | [Example](https://github.com/gepheum/skir-dart-example) |
-| 🐦 **Swift** | [Documentation](https://skir.build/docs/swift) | [Example](https://github.com/gepheum/skir-swift-example) |
-| ✨ **Gleam** | [Documentation](https://skir.build/docs/gleam) | [Example](https://github.com/gepheum/skir-gleam-example) |
-| ⚡ **Zig** | [Documentation](https://skir.build/docs/zig) | [Example](https://github.com/gepheum/skir-zig-example) |
-| 🌙 **MoonBit** | [Documentation](https://skir.build/docs/moonbit) | [Example](https://github.com/gepheum/skir-moonbit-example) |
-| 🐘 **PHP** | [Documentation](https://skir.build/docs/php) | [Example](https://github.com/gepheum/skir-php-example) |
 | 💧 **Elixir** | [Documentation](https://skir.build/docs/elixir) | [Example](https://github.com/gepheum/skir-elixir-example) |
+| 🔷 **F#** | [Documentation](https://skir.build/docs/fsharp) | [Example](https://github.com/gepheum/skir-fsharp-example) |
+| ✨ **Gleam** | [Documentation](https://skir.build/docs/gleam) | [Example](https://github.com/gepheum/skir-gleam-example) |
+| 🐹 **Go** | [Documentation](https://skir.build/docs/go) | [Example](https://github.com/gepheum/skir-go-example) |
+| ☕ **Java** | [Documentation](https://skir.build/docs/java) | [Example](https://github.com/gepheum/skir-java-example) |
+| 💜 **Kotlin** | [Documentation](https://skir.build/docs/kotlin) | [Example](https://github.com/gepheum/skir-kotlin-example) |
+| 🌙 **MoonBit** | [Documentation](https://skir.build/docs/moonbit) | [Example](https://github.com/gepheum/skir-moonbit-example) |
+| 🐫 **OCaml** | [Documentation](https://skir.build/docs/ocaml) | [Example](https://github.com/gepheum/skir-ocaml-example) |
+| 🐘 **PHP** | [Documentation](https://skir.build/docs/php) | [Example](https://github.com/gepheum/skir-php-example) |
+| 🐍 **Python** | [Documentation](https://skir.build/docs/python) | [Example](https://github.com/gepheum/skir-python-example) |
+| 🦅 **Roc** | [Documentation](https://skir.build/docs/roc) | [Example](https://github.com/gepheum/skir-roc-example) |
+| 💎 **Ruby** | [Documentation](https://skir.build/docs/ruby) | [Example](https://github.com/gepheum/skir-ruby-example) |
+| 🦀 **Rust** | [Documentation](https://skir.build/docs/rust) | [Example](https://github.com/gepheum/skir-rust-example) |
+| 🔴 **Scala** | [Documentation](https://skir.build/docs/scala) | [Example](https://github.com/gepheum/skir-scala-example) |
+| 🐦 **Swift** | [Documentation](https://skir.build/docs/swift) | [Example](https://github.com/gepheum/skir-swift-example) |
+| 🟦 **TypeScript** | [Documentation](https://skir.build/docs/typescript) | [Example](https://github.com/gepheum/skir-typescript-example) |
+| ⚡ **Zig** | [Documentation](https://skir.build/docs/zig) | [Example](https://github.com/gepheum/skir-zig-example) |
