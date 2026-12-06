@@ -66,6 +66,15 @@ const SKIR_YML_CONTENT = `# Configuration file for Skir code generator
 
 # Uncomment and configure the generators for your target language(s).
 generators:
+  # # --------------------------------------------------------------------------
+  # # C# code generator
+  # # Home: https://skir.build/docs/csharp
+  # # To install runtime dependencies: dotnet add package skir_client
+  # # --------------------------------------------------------------------------
+  # - mod: skir-csharp-gen
+  #   outDir: ./skirout
+  #   config: {}
+
   # --------------------------------------------------------------------------
   # C++ code generator
   # Home: https://skir.build/docs/cpp
@@ -76,15 +85,6 @@ generators:
     config:
       # Set to true if you use GoogleTest
       writeGoogleTestHeaders: false
-
-  # # --------------------------------------------------------------------------
-  # # C# code generator
-  # # Home: https://skir.build/docs/csharp
-  # # To install runtime dependencies: dotnet add package skir_client
-  # # --------------------------------------------------------------------------
-  # - mod: skir-csharp-gen
-  #   outDir: ./skirout
-  #   config: {}
 
   # # --------------------------------------------------------------------------
   # # Dart code generator
@@ -266,8 +266,7 @@ generators:
   # # Swift code generator
   # # Home: https://skir.build/docs/swift
   # # To install runtime dependencies:
-  # #   swift package add-dependency \
-  # #       https://github.com/gepheum/skir-swift-client --branch main
+  # #   swift package add-dependency https://github.com/gepheum/skir-swift-client --branch main
   # # --------------------------------------------------------------------------
   # - mod: skir-swift-gen
   #   outDir: ./Sources/skirout
