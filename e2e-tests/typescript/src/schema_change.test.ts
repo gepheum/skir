@@ -1,6 +1,6 @@
 import { expect } from "buckwheat";
 import { describe, it } from "mocha";
-import { toBase16 } from "../../../packages/typescript-client/dist/esm/serializer_tester.js";
+import { toBase16 } from "../../../client-libraries/typescript/dist/esm/serializer_tester.js";
 import {
   BarAfter,
   EnumAfter,

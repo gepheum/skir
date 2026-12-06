@@ -2,14 +2,14 @@
   "name": "skir-client",
   "version": "1.0.25",
   "description": "",
-  "homepage": "https://github.com/gepheum/skir/tree/main/packages/typescript-client#readme",
+  "homepage": "https://github.com/gepheum/skir/tree/main/client-libraries/typescript#readme",
   "bugs": {
     "url": "https://github.com/gepheum/skir/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gepheum/skir.git",
-    "directory": "packages/typescript-client"
+    "directory": "client-libraries/typescript"
   },
   "license": "ISC",
   "author": "Tyler Fibonacci <gepheum@gmail.com>",
@@ -28,7 +28,7 @@
     "src"
   ],
   "scripts": {
-    "build": "rm -rf dist && npm run build:cjs && npm run build:esm",
+    "build": "rm -rf dist && npm run typecheck && npm run build:cjs && npm run build:esm",
     "build:cjs": "tsc -p ./tsconfig.cjs.json && cp static/package-cjs.json dist/cjs/package.json",
     "build:esm": "tsc -p ./tsconfig.esm.json && cp static/package-esm.json dist/esm/package.json",
     "format": "prettier --write \"{src,tests}/**/*.ts\"",

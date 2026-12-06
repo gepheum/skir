@@ -7,7 +7,7 @@ import {
   StructField,
   Timestamp,
 } from "skir-client";
-import { SerializerTester } from "../../../packages/typescript-client/dist/esm/serializer_tester.js";
+import { SerializerTester } from "../../../client-libraries/typescript/dist/esm/serializer_tester.js";
 import {
   CarOwner,
   Floats,

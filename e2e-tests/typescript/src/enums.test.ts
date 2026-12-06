@@ -1,7 +1,7 @@
 import { expect } from "buckwheat";
 import { describe, it } from "mocha";
 import { EnumVariant } from "skir-client";
-import { SerializerTester } from "../../../packages/typescript-client/dist/esm/serializer_tester.js";
+import { SerializerTester } from "../../../client-libraries/typescript/dist/esm/serializer_tester.js";
 import { JsonValue, Weekday } from "../skirout/enums.js";
 import { Car } from "../skirout/vehicles/car.js";
 

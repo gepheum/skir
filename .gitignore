@@ -15,6 +15,7 @@ DO_NOT_SUBMIT
 node_modules/
 **/packages/**/dist/
 **/packages/**/dev-dist/
+/client-libraries/typescript/dist/
 /client-libraries/typescript-rpc/dist/
 **/e2e-tests/typescript/dist/
 **/examples/**/dist/

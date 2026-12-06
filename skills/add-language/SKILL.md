@@ -92,7 +92,7 @@ Before writing a new generator, answer these 9 design questions for the target l
   - **JVM (`client-libraries/kotlin`):** Shared by Kotlin, Java, and Scala. The runtime is written in Kotlin with `@JvmStatic` / `@JvmName` annotations so Java and Scala call it natively.
   - **.NET (`client-libraries/csharp`):** Shared by C# and F#. `Serializers.OptionalCustom` allows F# to use native F# `'T option` (`None` / `Some`) instead of C# `Nullable<T>` while reusing 100% of `SkirClient`.
 - **No (Standalone runtime in `client-libraries/<lang>`):**
-  - TypeScript (`packages/typescript-client`), Python, PHP, Ruby, C++, Go, Rust, Dart, Swift, Zig, Gleam, MoonBit, OCaml.
+  - TypeScript (`client-libraries/typescript`), Python, PHP, Ruby, C++, Go, Rust, Dart, Swift, Zig, Gleam, MoonBit, OCaml.
 
 ### Q2: How should `.skir` modules map to generated output files?
 - **Pattern A: 1 output file per `.skir` file (`foo/bar.skir` $\rightarrow$ `skirout/foo/bar.<ext>`):**

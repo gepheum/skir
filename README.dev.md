@@ -4,15 +4,14 @@
 
 - **`packages/`** — npm workspaces (built & tested together from the root):
   - `packages/compiler-internal` (`skir-internal`): Shared AST, CodeGenerator interface, and casing/hashing helpers.
-  - `packages/compiler` (`skir`): The Skir CLI, schema compiler, language server core, and **all 13 built-in language code generators** (`src/generators/<lang>`).
-  - `packages/typescript-client` (`skir-client`): TypeScript/JavaScript runtime client library.
+  - `packages/compiler` (`skir`): The Skir CLI, schema compiler, language server core, and **all built-in language code generators** (`src/generators/<lang>`).
   - `packages/codemirror-plugin` (`skir-codemirror-plugin`): CodeMirror 6 editor integration.
   - `packages/studio` (`skir-studio`): Skir Studio web UI component.
   - `packages/converter` (`skir-converter`): Skir format converter web UI.
   - `packages/language-server` (`skir-language-server`): Standalone LSP server for Vim/Neovim/Emacs.
   - `packages/vscode` (`skir-lang`, private): VS Code extension.
   - `packages/website` (`@skir/website`, private): VitePress documentation website (`skir.build`).
-- **`client-libraries/`** — Non-TypeScript runtime client libraries (`cc`, `csharp`, `dart`, `gleam`, `go`, `kotlin`, `moonbit`, `moonbit-async`, `python`, `python-sqlalchemy`, `rust`, `swift`, `zig`).
+- **`client-libraries/`** — Runtime client libraries (`typescript` (`skir-client`), `typescript-rpc` (`skir-rpc`), `cc`, `csharp`, `dart`, `elixir`, `gleam`, `go`, `kotlin`, `mojo`, `moonbit`, `moonbit-async`, `ocaml`, `php`, `python`, `python-sqlalchemy`, `roc`, `ruby`, `rust`, `swift`, `zig`).
 - **`e2e-tests/`** — Polyglot end-to-end tests for all language code generators, linked directly against local `client-libraries/<lang>`.
 - **`examples/`** — Single-language and multi-language example projects.
 - **`docs/`** — Documentation and per-language generated code guides (single source of truth for `skir.build`).
