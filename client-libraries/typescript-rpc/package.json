@@ -1,0 +1,86 @@
+{
+  "name": "skir-rpc",
+  "version": "0.1.0",
+  "description": "High-performance HTTP/2 RPC client and server for Skir with unary, server-streaming, client-streaming, and bidirectional-streaming support",
+  "keywords": [
+    "skir",
+    "rpc",
+    "grpc",
+    "http2",
+    "streaming",
+    "schema",
+    "serialization",
+    "typescript"
+  ],
+  "homepage": "https://github.com/gepheum/skir/tree/main/client-libraries/typescript-rpc#readme",
+  "bugs": {
+    "url": "https://github.com/gepheum/skir/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gepheum/skir.git",
+    "directory": "client-libraries/typescript-rpc"
+  },
+  "license": "MIT",
+  "author": "Tyler Fibonacci <gepheum@gmail.com>",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "browser": "./dist/esm/web-client.js",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./client": {
+      "import": "./dist/esm/client.js",
+      "require": "./dist/cjs/client.js"
+    },
+    "./server": {
+      "import": "./dist/esm/server.js",
+      "require": "./dist/cjs/server.js"
+    },
+    "./web": {
+      "import": "./dist/esm/web-client.js",
+      "require": "./dist/cjs/web-client.js"
+    }
+  },
+  "browser": "./dist/esm/web-client.js",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "files": [
+    "dist/cjs",
+    "dist/esm",
+    "src"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && npm run typecheck && npm run build:cjs && npm run build:esm",
+    "build:cjs": "tsc -p ./tsconfig.cjs.json && cp static/package-cjs.json dist/cjs/package.json",
+    "build:esm": "tsc -p ./tsconfig.esm.json && cp static/package-esm.json dist/esm/package.json",
+    "format": "prettier --write \"{src,tests}/**/*.ts\"",
+    "format:check": "prettier --check \"{src,tests}/**/*.ts\"",
+    "typecheck": "tsc --noEmit && tsc -p ./tsconfig.web.json --noEmit",
+    "test": "npm run typecheck && mocha",
+    "lint": "eslint \"{src,tests}/**/*.ts\"",
+    "lint:fix": "eslint \"{src,tests}/**/*.ts\" --fix"
+  },
+  "dependencies": {
+    "skir-client": "^1.0.25"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^20.19.39",
+    "@typescript-eslint/eslint-plugin": "^8.57.2",
+    "@typescript-eslint/parser": "^8.57.2",
+    "eslint": "^10.0.1",
+    "mocha": "^11.7.5",
+    "prettier": "^3.8.1",
+    "prettier-plugin-organize-imports": "^4.3.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.5.4",
+    "typescript-eslint": "^8.57.2"
+  }
+}

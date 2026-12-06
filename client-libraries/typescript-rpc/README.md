@@ -1,0 +1,382 @@
+[![npm](https://img.shields.io/npm/v/skir-rpc)](https://www.npmjs.com/package/skir-rpc)
+[![build](https://github.com/gepheum/skir/actions/workflows/ci.yml/badge.svg)](https://github.com/gepheum/skir/actions)
+
+# SkirRPC 2.0 for TypeScript (`skir-rpc`)
+
+Batteries-included HTTP/2 and Web RPC framework for [Skir](https://skir.build) — a full-featured alternative to gRPC with **zero third-party runtime dependencies**.
+
+## Features
+
+- **All 4 RPC modes:** Unary, server-streaming, client-streaming, and full-duplex bidirectional streaming.
+- **Opinionated self-hosted server (`RpcServer`):** Wraps `node:http2` and `node:http` on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining.
+- **Native browser & edge streaming (`WebRpcClient`):** Unary and real-time server-streaming directly over `fetch()` + `ReadableStream` with zero `node:*` dependencies and **no Envoy / `grpc-web` proxy required**.
+- **Fast dense JSON serialization + format-agnostic decoding:** Serializes payloads as compact dense JSON (`application/skir`) while decoding via `fromBytes()` (accepting both UTF-8 JSON and Skir binary frames transparently).
+- **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
+- **Rich status & typed error details:** All 17 canonical status codes (`RpcCode.OK` .. `RpcCode.UNAUTHENTICATED`), initial & trailing `Metadata` (including `-bin` binary values), and typed Skir error details (`err.withDetail` / `err.getDetail`).
+- **Production client channel (`RpcClient`):** Multiplexed HTTP/2 connection pool, automatic multi-session scaling at `MAX_CONCURRENT_STREAMS`, `round_robin` / `pick_first` load balancing, dynamic `dns:///` re-resolution, `waitForReady`, HTTP/2 `PING` keepalives, deadlines, cascading `parentContext`, and unary retries.
+- **Compression:** Built-in `gzip`, `deflate`, and `br` (Brotli) with decompression-bomb protection (`maxReceiveMessageBytes`), plus pluggable custom codecs.
+- **Built-in operational services:** Health checking (`checkHealth`, streaming `watchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
+- **100% SkirRPC 1.0 superset:** Existing SkirRPC 1.0 `ServiceClient`s (`GET` and `POST`) work seamlessly against any `RpcServer` on the same port.
+
+---
+
+## Installation
+
+```bash
+npm install skir-rpc skir-client
+```
+
+Requires **Node.js >= 20** on the server / Node client, or any modern browser / Edge runtime (`fetch` + `ReadableStream`) for `WebRpcClient`.
+
+### Package Entrypoints
+
+| Import path | Environment | Contents |
+|---|---|---|
+| `"skir-rpc"` | Node.js *(maps to `./web` in browser bundlers)* | `RpcServer`, `RpcClient`, `WebRpcClient`, `Metadata`, `RpcError`, `RpcCode`, codecs, helpers |
+| `"skir-rpc/server"` | Node.js | `RpcServer` and server handler types |
+| `"skir-rpc/client"` | Node.js | `RpcClient` and HTTP/2 client types |
+| `"skir-rpc/web"` | Browser, Cloudflare Workers, Deno, Bun, Edge | Zero-Node-dependency `WebRpcClient`, `Metadata`, `RpcError`, `RpcCode`, Web codecs |
+
+### `RpcClient` vs `WebRpcClient`
+
+| Capability | `RpcClient` (Node.js) | `WebRpcClient` (Browser / Edge) |
+|---|---|---|
+| Underlying transport | `node:http2` (`h2` TLS & cleartext `h2c`) | Web `fetch()` + `ReadableStream` |
+| Streaming modes | Unary, Server, Client, Full-Duplex Bidi | Unary & Server-Streaming |
+| Client-side LB & `dns:///` | `round_robin`, `pick_first`, periodic DNS refresh, `waitForReady`, `PING` | Delegated to browser / L7 load balancer |
+| TLS / Auth | Custom `ca`, mTLS client certs, metadata | Browser cookies (`credentials`), CORS, metadata |
+| Built-in compression | `gzip`, `deflate`, `br` (Brotli) | `gzip`, `deflate` (`CompressionStream`) |
+
+---
+
+## Quick Start
+
+### 1. Start an `RpcServer`
+
+```typescript
+import { RpcCode, RpcError, RpcServer } from "skir-rpc";
+import { Chat, GetUser, UploadLogs, WatchUsers } from "./skirout/service.js";
+
+interface AuthContext {
+  userId: string;
+}
+
+const server = new RpcServer<AuthContext>({
+  basePath: "/myapi",
+  responseCompression: "gzip",
+  authExtractor: async (metadata) => {
+    const token = metadata.get("authorization");
+    if (!token?.startsWith("Bearer ")) {
+      throw new RpcError(RpcCode.UNAUTHENTICATED, "Missing bearer token");
+    }
+    return { userId: token.slice("Bearer ".length) };
+  },
+});
+
+// 1. Unary RPC (Request -> Response)
+server.addMethod(GetUser, async (req, ctx) => {
+  ctx.responseHeaders.set("x-served-by", "node-1");
+  ctx.responseTrailers.set("x-caller", ctx.auth.userId);
+  return findUser(req.userId);
+});
+
+// 2. Server-Streaming RPC (Request -> AsyncIterable<Response>)
+server.addMethod(WatchUsers, async function* (req, ctx) {
+  // Flush initial headers immediately before waiting for the first event
+  ctx.flushResponseHeaders();
+  while (!ctx.signal.aborted) {
+    yield await nextUserEvent(req, ctx.signal);
+  }
+});
+
+// 3. Client-Streaming RPC (AsyncIterable<Request> -> Response)
+server.addMethod(UploadLogs, async (requests, ctx) => {
+  let count = 0;
+  for await (const entry of requests) {
+    await saveLog(entry);
+    count++;
+  }
+  return UploadSummary.create({ acceptedCount: count });
+});
+
+// 4. Bidirectional-Streaming RPC (AsyncIterable<Request> -> AsyncIterable<Response>)
+server.addMethod(Chat, async function* (requests, ctx) {
+  for await (const msg of requests) {
+    yield ChatReply.create({ text: `Echo: ${msg.text}` });
+  }
+});
+
+const address = await server.listen({ port: 8787 });
+console.log(`Listening on ${address.url}`);
+// Interactive Skir Studio UI is automatically served at http://127.0.0.1:8787/myapi?studio
+
+process.on("SIGTERM", () => {
+  void server.shutdown({ gracePeriodMs: 10_000 });
+});
+```
+
+> **Push-writer alternative:** Prefer imperative `writer.write(msg)` over `async function*` generators (e.g. when pushing from event-listener callbacks)? Use `server.addMethodWithWriter(method, async (reqOrReqs, writer, ctx) => { ... })`.
+
+---
+
+### 2. Call Methods from Node.js (`RpcClient`)
+
+```typescript
+import { RpcClient, RpcCode } from "skir-rpc";
+import { Chat, GetUser, UploadLogs, WatchUsers } from "./skirout/service.js";
+
+const client = new RpcClient("http://127.0.0.1:8787/myapi", {
+  metadata: () => ({ authorization: `Bearer ${getAccessToken()}` }),
+  requestCompression: "gzip",
+  defaultTimeoutMs: 5_000,
+  waitForReady: true,
+  keepaliveIntervalMs: 30_000,
+  retryPolicy: {
+    maxAttempts: 3,
+    initialBackoffMs: 50,
+    retryableStatusCodes: [RpcCode.UNAVAILABLE],
+  },
+});
+
+// 1. Unary call (optionally inspect response headers & trailers via callbacks)
+const user = await client.invoke(GetUser, GetUserRequest.create({ userId: "42" }), {
+  onHeaders: (headers) => console.log("Request ID:", headers.get("x-request-id")),
+  onTrailers: (trailers) => console.log("Server timing:", trailers.get("server-timing")),
+});
+
+// 2. Server-streaming call
+const userStream = client.invoke(WatchUsers, watchReq, {
+  timeoutMs: 60_000,
+});
+for await (const event of userStream) {
+  console.log("Event:", event);
+  if (shouldStop(event)) {
+    userStream.cancel("done watching"); // Sends HTTP/2 RST_STREAM -> aborts ctx.signal on server
+  }
+}
+
+// 3. Client-streaming call (pass an Array/AsyncIterable to invoke, or push via openStream)
+const summary = await client.invoke(UploadLogs, [log1, log2, log3]);
+
+const writable = client.openStream(UploadLogs);
+await writable.write(log1);
+await writable.write(log2);
+writable.end();
+const summary2 = await writable.response;
+
+// 4. Full-duplex bidirectional streaming
+const duplex = client.openStream(Chat);
+await duplex.write(ChatMessage.create({ text: "hello" }));
+for await (const reply of duplex) {
+  console.log("Reply:", reply.text);
+  duplex.end();
+}
+
+await client.close();
+```
+
+---
+
+### 3. Call Methods from the Browser or Edge (`WebRpcClient`)
+
+```typescript
+import { WebRpcClient } from "skir-rpc/web";
+import { GetUser, WatchUsers } from "./skirout/service.js";
+
+const client = new WebRpcClient("https://api.example.com/myapi", {
+  metadata: { authorization: "Bearer browser-jwt" },
+  requestCompression: "gzip",
+  credentials: "include",
+});
+
+// Unary RPC
+const response = await client.invoke(GetUser, req, {
+  onHeaders: (headers) => console.log("Headers:", headers),
+  onTrailers: (trailers) => console.log("Trailers:", trailers),
+});
+
+// Real-time server-streaming RPC over fetch() + ReadableStream
+const stream = client.invoke(WatchUsers, watchReq);
+for await (const event of stream) {
+  renderUpdate(event);
+}
+```
+
+---
+
+## Errors & Typed Error Details
+
+Throw `RpcError` inside handlers or interceptors with any of the 17 canonical `RpcCode`s, optional trailing `Metadata`, and zero or more typed Skir detail payloads:
+
+```typescript
+import { RpcCode, RpcError } from "skir-rpc";
+import { QuotaFailure } from "./skirout/errors.js";
+
+// Server side:
+throw new RpcError(RpcCode.RESOURCE_EXHAUSTED, "API quota exceeded", {
+  metadata: { "x-retry-after-ms": "1000" },
+}).withDetail(
+  QuotaFailure.serializer,
+  QuotaFailure.create({ limit: 100, subject: "user:42" }),
+);
+
+// Client side (works identically in RpcClient and WebRpcClient):
+try {
+  await client.invoke(GetUser, req);
+} catch (err) {
+  if (err instanceof RpcError && err.code === RpcCode.RESOURCE_EXHAUSTED) {
+    const quota = err.getDetail(QuotaFailure.serializer);
+    const retryAfter = err.metadata.get("x-retry-after-ms");
+    console.error(err.codeName, err.message, quota, retryAfter);
+  }
+}
+```
+
+*(Note: throwing a SkirRPC 1.0 `ServiceError` inside a handler is also supported and automatically mapped to the matching `RpcCode`.)*
+
+---
+
+## Metadata (ASCII & Binary `-bin`)
+
+`Metadata` is a case-insensitive multi-value map used for request headers, initial response headers, and response trailers. Keys ending in `"-bin"` carry binary `Uint8Array` payloads (automatically Base64-encoded on the wire):
+
+```typescript
+import { Metadata } from "skir-rpc";
+
+const meta = new Metadata({ "x-request-id": "req-123" });
+meta.append("x-tag", "blue");
+meta.append("x-tag", "green");
+meta.setBinary("x-trace-context-bin", new Uint8Array([1, 2, 3, 4]));
+
+await client.invoke(GetUser, req, { metadata: meta });
+```
+
+---
+
+## Deadlines & Cascading Cancellation
+
+Set `timeoutMs` or `deadline` (`Date`, Skir `Timestamp`, or epoch ms) on any call. When calling downstream services from inside a server handler, pass `{ parentContext: ctx }` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.signal`):
+
+```typescript
+server.addMethod(GetOrderDashboard, async (req, ctx) => {
+  const [user, orders] = await Promise.all([
+    userClient.invoke(GetUser, { userId: req.userId }, { parentContext: ctx }),
+    orderClient.invoke(ListOrders, { userId: req.userId }, { parentContext: ctx }),
+  ]);
+  return buildDashboard(user, orders);
+});
+```
+
+---
+
+## Load Balancing, Dynamic DNS & Session Scaling (`RpcClient`)
+
+- **Static multi-endpoint pool:**
+  ```typescript
+  const client = new RpcClient(
+    ["http://10.0.0.1:8787/myapi", "http://10.0.0.2:8787/myapi"],
+    {
+      loadBalancingPolicy: "round_robin", // or "pick_first"
+    },
+  );
+  ```
+- **Headless Kubernetes / DNS service discovery (`dns:///` & `dns+https:///`):**
+  ```typescript
+  const client = new RpcClient("dns:///user-svc.prod.svc.cluster.local:8787/myapi", {
+    loadBalancingPolicy: "round_robin",
+    dnsRefreshIntervalMs: 30_000, // Periodically diffs pod IPs without dropping healthy sessions
+    maxSessionsPerEndpoint: 4,    // Scales HTTP/2 sessions per pod when MAX_CONCURRENT_STREAMS fills
+    waitForReady: true,           // Waits with backoff during pod rollouts up to call deadline
+  });
+  ```
+
+---
+
+## TLS & Mutual TLS (mTLS)
+
+```typescript
+import * as fs from "node:fs";
+import { RpcClient, RpcServer } from "skir-rpc";
+
+const server = new RpcServer({
+  tls: {
+    key: fs.readFileSync("server-key.pem"),
+    cert: fs.readFileSync("server-cert.pem"),
+    ca: fs.readFileSync("client-ca.pem"),
+    requireClientCert: true, // Inspect verified cert via `ctx.tlsPeerCertificate`
+  },
+});
+
+const client = new RpcClient("https://rpc.example.com:8443", {
+  tls: {
+    ca: fs.readFileSync("server-ca.pem"),
+    key: fs.readFileSync("client-key.pem"),
+    cert: fs.readFileSync("client-cert.pem"),
+  },
+});
+```
+
+---
+
+## Interceptors
+
+Both `ServerInterceptor` and `ClientInterceptor` use a single unified streaming signature that wraps unary and streaming RPCs alike:
+
+```typescript
+// Server logging & timing interceptor
+server.use(async function* (call, next) {
+  const start = performance.now();
+  try {
+    yield* next(call.requests);
+  } finally {
+    const ms = (performance.now() - start).toFixed(1);
+    console.log(`${call.context.method.name} took ${ms}ms`);
+  }
+});
+
+// Client header-injection interceptor
+client.use((call, requests, next) => {
+  call.metadata.set("x-correlation-id", crypto.randomUUID());
+  return next(call, requests);
+});
+```
+
+---
+
+## Built-in Health Checking & Server Reflection
+
+Built in on every `RpcServer` (health checking configurable via `enableHealthService`):
+
+```typescript
+// Update overall ("") or per-service health on the server:
+server.setHealthStatus("orders", "SERVING"); // "SERVING" | "NOT_SERVING" | "UNKNOWN"
+
+// 1. Unary RPC health check:
+const status = await client.checkHealth("orders");
+
+// 2. Real-time streaming health watch:
+for await (const nextStatus of client.watchHealth("orders")) {
+  console.log("Orders health:", nextStatus);
+}
+
+// 3. Plain HTTP probe for Kubernetes / ALB load balancers:
+// GET http://127.0.0.1:8787/healthz?service=orders -> 200 "SERVING" or 503 "NOT_SERVING"
+
+// 4. Schema discovery & interactive Skir Studio UI:
+// GET http://127.0.0.1:8787/?list   -> JSON method list + Skir TypeDescriptors
+// GET http://127.0.0.1:8787/?studio -> Interactive Skir Studio web UI
+```
+
+---
+
+## Custom Compression Codecs
+
+`gzip`, `deflate`, and `br` (Node) are built in. To register custom codecs (e.g. Zstandard), implement `CompressionCodec` (`{ name, compress, decompress }`) and pass `compressionCodecs: [zstdCodec]` to `RpcServer` and `RpcClient` / `WebRpcClient`.
+
+---
+
+## See Also
+
+- [Skir Documentation](https://skir.build)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`skir-client` on npm](https://www.npmjs.com/package/skir-client)

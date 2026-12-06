@@ -12,6 +12,7 @@ on:
           - all-changed
           - skir-internal
           - skir-client
+          - skir-rpc
           - skir
           - skir-codemirror-plugin
           - skir-studio
@@ -40,6 +41,7 @@ jobs:
           PACKAGES=(
             "packages/compiler-internal:skir-internal"
             "packages/typescript-client:skir-client"
+            "client-libraries/typescript-rpc:skir-rpc"
             "packages/compiler:skir"
             "packages/codemirror-plugin:skir-codemirror-plugin"
             "packages/studio:skir-studio"

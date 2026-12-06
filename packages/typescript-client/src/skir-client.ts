@@ -16,10 +16,14 @@ export {
   ServiceError,
 } from "./rpc.js";
 export type {
+  AnyMethod,
+  BidiStreamingMethod,
+  ClientStreamingMethod,
   Method,
   RawResponse,
   RequestHandler,
   RequestMeta,
+  ServerStreamingMethod,
   ServiceOptions,
 } from "./rpc.js";
 export type {

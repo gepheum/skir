@@ -9,33 +9,93 @@ import type { Json, Serializer } from "./serializers/base.js";
 import type { AnyRecord } from "./serializers/records.js";
 
 /**
- * Identifies a procedure (the "P" in "RPC") on both the client side and the
- * server side.
+ * Identifies a non-streaming procedure on both the client side and the server side.
  */
-export interface Method<Request, Response> {
-  /** Name of the procedure as specified in the '.skir' file. */
-  name: string;
-  /**
-   * A number which uniquely identifies this procedure.
-   * When it is not specified in the '.skir' file, it is obtained by hashing the
-   * procedure name.
-   */
-  number: number;
-  /** Serializer of request objects. */
-  requestSerializer: Serializer<Request>;
-  /** Serializer of response objects. */
-  responseSerializer: Serializer<Response>;
-  /**
-   * Documentation for this procedure, specified as doc comments in the '.skir'
-   * file. May be empty.
-   */
-  doc: string;
+export interface Method<Request, Response> extends MethodBase<
+  Request,
+  Response
+> {
+  readonly requestStream?: false;
+  readonly responseStream?: false;
 }
+
+/**
+ * Identifies a server-streaming procedure (`Request -> stream Response`).
+ * Supported by SkirRPC2 (`skir-rpc`).
+ */
+export interface ServerStreamingMethod<Request, Response> extends MethodBase<
+  Request,
+  Response
+> {
+  readonly requestStream?: false;
+  readonly responseStream: true;
+}
+
+/**
+ * Identifies a client-streaming procedure (`stream Request -> Response`).
+ * Supported by SkirRPC2 (`skir-rpc`).
+ */
+export interface ClientStreamingMethod<Request, Response> extends MethodBase<
+  Request,
+  Response
+> {
+  readonly requestStream: true;
+  readonly responseStream?: false;
+}
+
+/**
+ * Identifies a bidirectional-streaming procedure (`stream Request -> stream Response`).
+ * Supported by SkirRPC2 (`skir-rpc`).
+ */
+export interface BidiStreamingMethod<Request, Response> extends MethodBase<
+  Request,
+  Response
+> {
+  readonly requestStream: true;
+  readonly responseStream: true;
+}
+
+/** Union of unary and streaming RPC procedure descriptors. */
+export type AnyMethod<Request = unknown, Response = unknown> =
+  | Method<Request, Response>
+  | ServerStreamingMethod<Request, Response>
+  | ClientStreamingMethod<Request, Response>
+  | BidiStreamingMethod<Request, Response>;
 
 /** Metadata of an HTTP request sent by a service client. */
 export type RequestMeta = Omit<RequestInit, "body" | "method">;
 
-/** Sends RPCs to a SkirRPC service. */
+/**
+ * Lightweight SkirRPC 1.0 client that sends unary RPCs over `fetch()`.
+ *
+ * ## SkirRPC 1.0 (`ServiceClient`) vs SkirRPC 2.0 (`skir-rpc`)
+ *
+ * Both libraries consume the exact same generated {@link Method} descriptors and
+ * route calls by stable method number (so renaming a method in `.skir` is
+ * wire-safe in both). Because SkirRPC 2.0's `RpcServer` is a backwards-compatible
+ * superset of SkirRPC 1.0, `ServiceClient` can call **both** SkirRPC 1.0
+ * {@link Service} endpoints and SkirRPC 2.0 `RpcServer` endpoints.
+ *
+ * Choose the client that fits your runtime and server:
+ * - **`ServiceClient` (`skir-client`)** — Zero-setup unary JSON client for
+ *   browsers and Node.js. Use this when calling a SkirRPC 1.0 {@link Service}
+ *   (e.g., embedded in Express, serverless functions, or another language's 1.0
+ *   server), when you want CDN/browser-cacheable HTTP `"GET"` RPCs, or when you
+ *   only need basic unary calls without adding the `skir-rpc` package.
+ * - **`RpcClient` (`skir-rpc`)** — Full-featured Node.js HTTP/2 client for
+ *   service-to-service traffic against an `RpcServer`. Adds all 4 streaming
+ *   modes (unary, server, client, full-duplex bidi), length-prefixed framing,
+ *   multiplexed connection pooling, `dns:///` load balancing, `waitForReady`,
+ *   `PING` keepalives, deadlines, retries, compression (`gzip`/`br`/`deflate`),
+ *   interceptors, metadata/trailers, and typed `RpcError` details.
+ * - **`WebRpcClient` (`skir-rpc/web`)** — Zero-Node-dependency browser/edge
+ *   client for calling a SkirRPC 2.0 `RpcServer` over `fetch()` +
+ *   `ReadableStream` (no Envoy/`grpc-web` proxy required). Adds real-time
+ *   server-streaming, length-prefixed framing, `gzip`/`deflate` compression,
+ *   deadlines, retries, interceptors, trailers, and typed `RpcError` details
+ *   (note: `WebRpcClient` speaks the SkirRPC 2.0 wire protocol and therefore
+ *   requires an `RpcServer` backend, not a 1.0 {@link Service}).
+ */
 export class ServiceClient {
   constructor(
     private readonly serviceUrl: string,
@@ -360,6 +420,10 @@ export class ServiceError extends Error {
     super(spec.message ?? spec.desc);
   }
 
+  get statusCode(): number {
+    return this.spec.statusCode;
+  }
+
   toRawResponse(): RawResponse {
     return makeServerErrorResponse(
       this.spec.message ?? this.spec.desc,
@@ -453,10 +517,12 @@ interface MethodErrorInfo<RequestMeta, Request> {
 }
 
 /**
- * Implementation of a SkirRPC service.
+ * Lightweight, framework-agnostic **SkirRPC 1.0** dispatcher for embedding unary JSON
+ * RPCs into an existing HTTP server, router, or serverless handler.
+ * For a standalone HTTP/2 + streaming server, see `RpcServer` in `skir-rpc` below.
  *
- * Usage: call `.addMethod()` to register methods, then install the service on
- * an HTTP server either by:
+ * Usage: call `.addMethod()` to register methods, then mount the service on
+ * your HTTP framework either by:
  *   - calling the `installServiceOnExpressApp()` top-level function if you are
  *       using ExpressJS
  *   - writing your own implementation of `installServiceOn*()` which calls
@@ -504,6 +570,32 @@ interface MethodErrorInfo<RequestMeta, Request> {
  *
  * This approach decouples your service from the HTTP framework, making it easier
  * to test and clearer about what request data it actually uses.
+ *
+ * ## SkirRPC 1.0 (`Service`) vs SkirRPC 2.0 (`RpcServer` in `skir-rpc`)
+ *
+ * Both `Service` and `RpcServer` (from the `skir-rpc` package) register the same
+ * generated {@link Method} descriptors, route by stable method numbers, and
+ * expose built-in `?list` reflection and the interactive `?studio` Skir Studio
+ * web UI. `RpcServer` is an unconditional wire superset of `Service`: existing
+ * {@link ServiceClient} callers across all Skir languages (`GET` and `POST`)
+ * continue to work unchanged against an `RpcServer`, and {@link ServiceError}
+ * thrown inside `RpcServer` handlers is automatically translated.
+ *
+ * When to use which:
+ * - **Use `Service` (`skir-client`)** when you want a lightweight,
+ *   framework-agnostic dispatcher (`handleRequest(reqBody, reqMeta) -> RawResponse`)
+ *   that embeds into an existing HTTP app, router, or serverless function
+ *   (Express, Fastify, Hono, Next.js Route Handlers, AWS Lambda, Cloudflare
+ *   Workers, etc.) and you only need unary JSON RPCs.
+ * - **Use `RpcServer` (`skir-rpc`)** when you want an opinionated, standalone
+ *   HTTP/2 + HTTP/1.1 server (`await server.listen({ port })`) offering gRPC
+ *   feature parity: unary, server-streaming, client-streaming, and
+ *   bidirectional-streaming RPCs (for both Node HTTP/2 `RpcClient` and browser
+ *   `WebRpcClient`), length-prefixed framing, message compression
+ *   (`gzip`/`br`/`deflate`), deadlines & cooperative cancellation
+ *   (`AbortSignal`), interceptors, initial/trailing metadata, typed `RpcError`
+ *   details, TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`),
+ *   and graceful `GOAWAY` connection draining.
  */
 export class Service<
   RequestMeta = ExpressRequest,
@@ -824,4 +916,27 @@ export function installServiceOnExpressApp(
   };
   app.get(queryPath, callback);
   app.post(queryPath, text(), json(), callback);
+}
+
+/**
+ * Common metadata shared by unary and streaming RPC procedure descriptors.
+ */
+interface MethodBase<Request, Response> {
+  /** Name of the procedure as specified in the '.skir' file. */
+  readonly name: string;
+  /**
+   * A number which uniquely identifies this procedure.
+   * When it is not specified in the '.skir' file, it is obtained by hashing the
+   * procedure name.
+   */
+  readonly number: number;
+  /** Serializer of request objects (or individual request stream items). */
+  readonly requestSerializer: Serializer<Request>;
+  /** Serializer of response objects (or individual response stream items). */
+  readonly responseSerializer: Serializer<Response>;
+  /**
+   * Documentation for this procedure, specified as doc comments in the '.skir'
+   * file. May be empty.
+   */
+  readonly doc: string;
 }

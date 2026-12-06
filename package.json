@@ -4,14 +4,15 @@
   "license": "ISC",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "client-libraries/typescript-rpc"
   ],
   "scripts": {
-    "build": "npm run build --workspace=skir-internal && npm run build --workspace=skir-client && npm run build --workspace=skir && npm run build --workspace=skir-codemirror-plugin && npm run build --workspace=skir-studio && npm run build --workspace=skir-converter && npm run build --workspace=skir-language-server && npm run compile --workspace=skir-lang",
+    "build": "npm run build --workspace=skir-internal && npm run build --workspace=skir-client && npm run build --workspace=skir-rpc && npm run build --workspace=skir && npm run build --workspace=skir-codemirror-plugin && npm run build --workspace=skir-studio && npm run build --workspace=skir-converter && npm run build --workspace=skir-language-server && npm run compile --workspace=skir-lang",
     "website:dev": "npm run dev --workspace=@skir/website",
     "website:build": "npm run build --workspace=@skir/website",
     "skir": "node packages/compiler/dist/compiler.js",
-    "test": "node --import tsx ./node_modules/mocha/bin/mocha.js \"packages/compiler-internal/src/**/*.test.ts\" \"packages/compiler/src/**/*.test.ts\" \"packages/typescript-client/tests/**/*.test.ts\" \"packages/codemirror-plugin/src/**/*.test.ts\" \"packages/studio/src/**/*.test.ts\"",
+    "test": "node --import tsx ./node_modules/mocha/bin/mocha.js \"packages/compiler-internal/src/**/*.test.ts\" \"packages/compiler/src/**/*.test.ts\" \"packages/typescript-client/tests/**/*.test.ts\" \"client-libraries/typescript-rpc/tests/**/*.test.ts\" \"packages/codemirror-plugin/src/**/*.test.ts\" \"packages/studio/src/**/*.test.ts\"",
     "lint": "npm run lint --workspaces --if-present",
     "lint:fix": "npm run lint:fix --workspaces --if-present",
     "format": "npm run format --workspaces --if-present",

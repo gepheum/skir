@@ -8,6 +8,8 @@ import type {
   TypeSignature,
 } from "./type-descriptor.js";
 
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+
 /**
  * Resolves to the generated mutable class for a struct.
  * The type parameter is the generated frozen class.
@@ -101,11 +103,10 @@ export interface Serializer<T> {
    */
   fromJson(json: Json, keep?: "keep-unrecognized-values"): T;
   /**
-   * Converts back the given binary form to `T`.
+   * Converts back the given binary form (or UTF-8 encoded JSON) to `T`.
    *
-   * Pass in "keep-unrecognized-values" if and only if the input JSON comes
-   * from a trusted program which might have been built from more recent
-   * source files.
+   * Pass in "keep-unrecognized-values" if and only if the input comes from a
+   * trusted program which might have been built from more recent source files.
    */
   fromBytes(bytes: ArrayBuffer, keep?: "keep-unrecognized-values"): T;
   /**
@@ -158,19 +159,18 @@ export abstract class AbstractSerializer<T> implements InternalSerializer<T> {
   }
 
   fromBytes(bytes: ArrayBuffer, keep?: "keep-unrecognized-values"): T {
-    const inputStream = new InputStream(bytes, keep);
-    if (
-      bytes.byteLength < 4 ||
-      inputStream.dataView.getUint32(0) !== 0x736b6972
-    ) {
-      throw new Error("Invalid skir binary header");
+    if (bytes.byteLength >= 4) {
+      const inputStream = new InputStream(bytes, keep);
+      if (inputStream.dataView.getUint32(0) === 0x736b6972) {
+        inputStream.offset = 4; // Skip the "skir" header.
+        const value = this.decode(inputStream);
+        if (inputStream.offset !== bytes.byteLength) {
+          throw new Error("Trailing or truncated binary data");
+        }
+        return value;
+      }
     }
-    inputStream.offset = 4; // Skip the "skir" header.
-    const value = this.decode(inputStream);
-    if (inputStream.offset !== bytes.byteLength) {
-      throw new Error("Trailing or truncated binary data");
-    }
-    return value;
+    return this.fromJsonCode(UTF8_DECODER.decode(bytes), keep);
   }
 
   toJsonCode(input: T, flavor?: JsonFlavor): string {

@@ -68,11 +68,15 @@ describe("int32 serializer", () => {
   const serializer = skir.primitiveSerializer("int32");
   const tester = new SerializerTester(serializer);
 
-  it("rejects incorrect headers and trailing bytes", () => {
+  it("rejects incorrect headers and trailing bytes, and accepts UTF-8 JSON bytes", () => {
     assert.throws(() =>
       serializer.fromBytes(Uint8Array.from([0, 0, 0, 0, 1]).buffer),
     );
     assert.throws(() => serializer.fromBytes(binary(1, 2)));
+    assert.equal(
+      serializer.fromBytes(new TextEncoder().encode("42").buffer),
+      42,
+    );
   });
 
   tester.reserializeAndAssert(2, {
