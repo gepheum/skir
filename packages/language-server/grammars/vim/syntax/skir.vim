@@ -7,7 +7,7 @@ if exists("b:current_syntax")
 endif
 
 " Keywords
-syn keyword skirKeyword struct enum const method import from as removed
+syn keyword skirKeyword struct enum const method stream import from as removed
 
 " Built-in types
 syn keyword skirType bool int32 int64 hash64 float32 float64 string bytes timestamp

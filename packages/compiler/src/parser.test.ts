@@ -1478,12 +1478,107 @@ describe("module parser", () => {
             name: {
               text: "Search",
             },
+            requestStream: false,
+            responseStream: false,
             number: 200,
           },
         ],
       },
       errors: [],
     });
+  });
+
+  it("streaming methods (request, response, bidi, inline records, and errors)", () => {
+    const actualModule = parse(`
+      method Upload(stream Chunk): Summary = 100;
+      method Watch(Filter): stream Event = 101;
+      method Chat(stream Msg): stream Msg = 102;
+      method Sync(
+        stream struct {
+          a: int32;
+        }
+      ): stream enum {
+        ok;
+        err: string;
+      } = 103;
+      method Pipe(stream .TopLevel): stream [string]? = 104;
+      struct WithStreamField {
+        stream: int32;
+      }
+    `);
+
+    expect(actualModule).toMatch({
+      result: {
+        kind: "module",
+        methods: [
+          {
+            kind: "method",
+            name: { text: "Upload" },
+            requestStream: true,
+            requestStreamToken: { text: "stream" },
+            responseStream: false,
+            responseStreamToken: undefined,
+            number: 100,
+          },
+          {
+            kind: "method",
+            name: { text: "Watch" },
+            requestStream: false,
+            requestStreamToken: undefined,
+            responseStream: true,
+            responseStreamToken: { text: "stream" },
+            number: 101,
+          },
+          {
+            kind: "method",
+            name: { text: "Chat" },
+            requestStream: true,
+            responseStream: true,
+            number: 102,
+          },
+          {
+            kind: "method",
+            name: { text: "Sync" },
+            requestStream: true,
+            responseStream: true,
+            unresolvedRequestType: {
+              kind: "record",
+              nameParts: [{ text: "SyncRequest" }],
+            },
+            unresolvedResponseType: {
+              kind: "record",
+              nameParts: [{ text: "SyncResponse" }],
+            },
+            number: 103,
+          },
+          {
+            kind: "method",
+            name: { text: "Pipe" },
+            requestStream: true,
+            responseStream: true,
+            unresolvedRequestType: {
+              kind: "record",
+              absolute: true,
+              nameParts: [{ text: "TopLevel" }],
+            },
+            unresolvedResponseType: {
+              kind: "optional",
+              other: {
+                kind: "array",
+              },
+            },
+            number: 104,
+          },
+        ],
+      },
+      errors: [],
+    });
+
+    const missingReqType = parse(`method Bad(stream): string = 105;`);
+    expect(missingReqType.errors.length).toBe(1);
+
+    const missingRespType = parse(`method Bad(string): stream = 106;`);
+    expect(missingRespType.errors.length).toBe(1);
   });
 
   it("string constant", () => {

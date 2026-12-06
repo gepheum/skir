@@ -169,6 +169,32 @@ describe("completion_helper", () => {
     });
   });
 
+  it("suggests types on broken streaming method request and response", () => {
+    const reqInput = new Input();
+    reqInput.moduleContent = [
+      'import Triangle from "./other/module.skir";',
+      "",
+      "method GetFoo(stream )",
+    ];
+    reqInput.lineNumber = 2;
+    reqInput.columnNumber = 21;
+    expect(reqInput.doProvide()).toMatch({
+      items: [{ name: "Triangle" }],
+    });
+
+    const respInput = new Input();
+    respInput.moduleContent = [
+      'import Triangle from "./other/module.skir";',
+      "",
+      "method GetFoo(string): stream ",
+    ];
+    respInput.lineNumber = 2;
+    respInput.columnNumber = 30;
+    expect(respInput.doProvide()).toMatch({
+      items: [{ name: "Triangle" }],
+    });
+  });
+
   it("suggests types on broken constant", () => {
     const input = new Input();
     input.moduleContent = [

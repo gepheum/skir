@@ -1067,6 +1067,11 @@ function parseMethod(
   if (it.expectThenNext(["("]).case < 0) {
     return null;
   }
+  let requestStreamToken: Token | undefined;
+  if (it.current === "stream") {
+    requestStreamToken = it.currentToken;
+    it.next();
+  }
   const requestTypeOrInlineRecord = parseTypeOrInlineRecord(it, {
     context: "method-request",
     originalName: name,
@@ -1081,11 +1086,18 @@ function parseMethod(
   if (it.expectThenNext([":"]).case < 0) {
     return {
       kind: "broken-method",
+      requestStreamToken: requestStreamToken,
       unresolvedRequestType: requestType,
       inlineRequestRecord: requestTypeOrInlineRecord.inlineRecord,
+      responseStreamToken: undefined,
       unresolvedResponseType: undefined,
       inlineResponseRecord: undefined,
     };
+  }
+  let responseStreamToken: Token | undefined;
+  if (it.current === "stream") {
+    responseStreamToken = it.currentToken;
+    it.next();
   }
   const responseTypeOrInlineRecord = parseTypeOrInlineRecord(it, {
     context: "method-response",
@@ -1099,8 +1111,10 @@ function parseMethod(
   if (it.expectThenNext(["="]).case < 0) {
     return {
       kind: "broken-method",
+      requestStreamToken: requestStreamToken,
       unresolvedRequestType: requestType,
       inlineRequestRecord: requestTypeOrInlineRecord.inlineRecord,
+      responseStreamToken: responseStreamToken,
       unresolvedResponseType: responseType,
       inlineResponseRecord: responseTypeOrInlineRecord.inlineRecord,
     };
@@ -1115,7 +1129,11 @@ function parseMethod(
     kind: "method",
     name: nameMatch.token,
     doc: doc,
+    requestStreamToken: requestStreamToken,
+    requestStream: requestStreamToken !== undefined,
     unresolvedRequestType: requestType,
+    responseStreamToken: responseStreamToken,
+    responseStream: responseStreamToken !== undefined,
     unresolvedResponseType: responseType,
     // Will be populated at a later stage.
     requestType: undefined,

@@ -30,7 +30,7 @@
       "patterns": [
         {
           "name": "keyword.control.skir",
-          "match": "\\b(struct|enum|const|method|import|from|as|removed)\\b"
+          "match": "\\b(struct|enum|const|method|stream|import|from|as|removed)\\b"
         }
       ]
     },

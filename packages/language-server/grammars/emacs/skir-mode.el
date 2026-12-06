@@ -28,7 +28,7 @@
 ;;; Code:
 
 (defconst skir-mode--keywords
-  '("struct" "enum" "const" "method" "import" "from" "as" "removed"))
+  '("struct" "enum" "const" "method" "stream" "import" "from" "as" "removed"))
 
 (defconst skir-mode--builtin-types
   '("bool" "int32" "int64" "hash64" "float32" "float64" "string" "bytes" "timestamp"))

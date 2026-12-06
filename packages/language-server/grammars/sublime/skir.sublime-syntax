@@ -54,7 +54,7 @@ contexts:
       scope: constant.character.escape.skir
 
   keywords:
-    - match: \b(struct|enum|const|method|import|from|as|removed)\b
+    - match: \b(struct|enum|const|method|stream|import|from|as|removed)\b
       scope: keyword.control.skir
 
   types:

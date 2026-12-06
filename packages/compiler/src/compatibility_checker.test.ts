@@ -655,6 +655,37 @@ describe("compatibility checker", () => {
     ]);
   });
 
+  it("method streaming changes", () => {
+    expect(
+      doCheckBackwardCompatibility({
+        before: `
+          method Watch(stream string): stream int32 = 101;
+        `,
+        after: `
+          method Watch(stream string): stream int64 = 101;
+        `,
+      }),
+    ).toMatch([]);
+
+    expect(
+      doCheckBackwardCompatibility({
+        before: `
+          method Watch(string): stream string = 101;
+        `,
+        after: `
+          method Watch(stream string): string = 101;
+        `,
+      }),
+    ).toMatch([
+      {
+        kind: "request-stream-change",
+      },
+      {
+        kind: "response-stream-change",
+      },
+    ]);
+  });
+
   it("skips modules whose path starts with '@'", () => {
     // The @-prefixed module has a numbered struct and a numbered method; both
     // disappear in "after". Because the module is skipped, no breaking changes

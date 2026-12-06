@@ -37,6 +37,14 @@ export type BreakingChange =
       method: Method;
     }
   | {
+      kind: "request-stream-change";
+      method: BeforeAfter<Method>;
+    }
+  | {
+      kind: "response-stream-change";
+      method: BeforeAfter<Method>;
+    }
+  | {
       kind: "record-kind-change";
       record: BeforeAfter<RecordLocation>;
       recordExpression: BeforeAfter<Expression>;
@@ -157,6 +165,18 @@ class CompatibilityChecker {
   }
 
   private checkMethod(method: BeforeAfter<Method>): void {
+    if (method.before.requestStream !== method.after.requestStream) {
+      this.pushBreakingChange({
+        kind: "request-stream-change",
+        method,
+      });
+    }
+    if (method.before.responseStream !== method.after.responseStream) {
+      this.pushBreakingChange({
+        kind: "response-stream-change",
+        method,
+      });
+    }
     this.checkType(
       map(method, (m) => m.requestType!),
       map(method, (m) => ({ kind: "request-type", methodName: m.name })),
@@ -400,6 +420,14 @@ export function getTokenForBreakingChange(
     }
     case "removed-number-reintroduced": {
       return breakingChange.reintroducedAs;
+    }
+    case "request-stream-change": {
+      const { after } = breakingChange.method;
+      return after.requestStreamToken ?? after.name;
+    }
+    case "response-stream-change": {
+      const { after } = breakingChange.method;
+      return after.responseStreamToken ?? after.name;
     }
     case "missing-record":
     case "missing-method": {

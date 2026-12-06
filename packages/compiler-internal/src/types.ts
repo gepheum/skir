@@ -472,9 +472,15 @@ export interface MutableMethod<Mutable extends boolean = true> {
   readonly kind: "method";
   readonly name: Token;
   readonly doc: Doc<Mutable>;
+  /** The 'stream' keyword preceding the request type, if any. */
+  readonly requestStreamToken: Token | undefined;
+  readonly requestStream: boolean;
   readonly unresolvedRequestType: UnresolvedType;
   readonly inlineRequestRecord: Record<Mutable> | undefined;
   requestType: ResolvedType<Mutable> | undefined;
+  /** The 'stream' keyword preceding the response type, if any. */
+  readonly responseStreamToken: Token | undefined;
+  readonly responseStream: boolean;
   readonly unresolvedResponseType: UnresolvedType;
   readonly inlineResponseRecord: Record<Mutable> | undefined;
   responseType: ResolvedType<Mutable> | undefined;
@@ -489,8 +495,10 @@ export type Method<Mutable extends boolean = boolean> =
 
 export interface BrokenMethod {
   readonly kind: "broken-method";
+  readonly requestStreamToken: Token | undefined;
   readonly unresolvedRequestType: UnresolvedType;
   readonly inlineRequestRecord: MutableRecord | undefined;
+  readonly responseStreamToken: Token | undefined;
   readonly unresolvedResponseType: UnresolvedType | undefined;
   readonly inlineResponseRecord: MutableRecord | undefined;
 }

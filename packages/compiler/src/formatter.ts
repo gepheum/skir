@@ -2,6 +2,7 @@ import type {
   Declaration,
   Doc,
   Module,
+  MutableModule,
   Range,
   Record,
   SkirError,
@@ -80,10 +81,12 @@ export function formatModule(args: {
   }
 
   const blocks = getBlocks(moduleTokens.result, module.result);
+  const streamTokens = collectStreamTokens(module.result);
 
   const context: Context = {
     context: null,
     indentStack: [{ indent: "" }],
+    streamTokens: streamTokens,
   };
 
   let newSourceCode = "";
@@ -244,6 +247,7 @@ type Context = {
     | "import" // Between 'import' and ';'
     | null;
   readonly indentStack: IndentStackItem[];
+  readonly streamTokens: ReadonlySet<Token>;
 };
 
 interface IndentStackItem {
@@ -317,6 +321,8 @@ function getWhitespaceAfterBlock(
     return token.line.lineNumber === next.line.lineNumber
       ? "  "
       : oneOrTwoLineBreaks(token, next);
+  } else if (context.streamTokens.has(token)) {
+    return " ";
   } else if (next.text === "=") {
     return " ";
   } else if (
@@ -472,6 +478,27 @@ function normalizeToken(
   } else {
     return token;
   }
+}
+
+function collectStreamTokens(module: MutableModule): ReadonlySet<Token> {
+  const tokens = new Set<Token>();
+  for (const method of module.methods) {
+    if (method.requestStreamToken) {
+      tokens.add(method.requestStreamToken);
+    }
+    if (method.responseStreamToken) {
+      tokens.add(method.responseStreamToken);
+    }
+  }
+  for (const method of module.brokenMethods) {
+    if (method.requestStreamToken) {
+      tokens.add(method.requestStreamToken);
+    }
+    if (method.responseStreamToken) {
+      tokens.add(method.responseStreamToken);
+    }
+  }
+  return tokens;
 }
 
 /**

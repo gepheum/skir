@@ -1,6 +1,6 @@
 {
   "name": "skir-internal",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "description": "",
   "homepage": "https://github.com/gepheum/skir/tree/main/packages/compiler-internal#readme",
   "bugs": {

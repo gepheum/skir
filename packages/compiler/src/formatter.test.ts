@@ -1140,6 +1140,55 @@ describe("formatModule", () => {
     expect(formatted).toMatch({ newSourceCode: expected, errors: [] });
   });
 
+  it("formats streaming methods (client, server, bidi, inline records, leading-dot, and stream alias/field)", () => {
+    const input = [
+      'import * as stream from "./stream.skir";',
+      "method Upload(stream Chunk):Summary=100;",
+      "method Watch(Filter):stream Event=101;",
+      "method Chat(stream Msg):stream Msg=102;",
+      "method Sync(stream struct{a:int32;}):stream enum{ok;err:string;}=103;",
+      "method Pipe(stream .TopLevel):stream [string]?=104;",
+      "method Aliased(stream stream.Req):stream stream.Resp=105;",
+      "struct S{stream:stream.Foo;}",
+    ].join("\n");
+    const expected = [
+      'import * as stream from "stream.skir";',
+      "",
+      "method Upload(",
+      "  stream Chunk",
+      "): Summary = 100;",
+      "method Watch(",
+      "  Filter",
+      "): stream Event = 101;",
+      "method Chat(",
+      "  stream Msg",
+      "): stream Msg = 102;",
+      "method Sync(",
+      "  stream struct {",
+      "    a: int32;",
+      "  }",
+      "): stream enum {",
+      "  ok;",
+      "  err: string;",
+      "} = 103;",
+      "method Pipe(",
+      "  stream .TopLevel",
+      "): stream [string]? = 104;",
+      "method Aliased(",
+      "  stream stream.Req",
+      "): stream stream.Resp = 105;",
+      "struct S {",
+      "  stream: stream.Foo;",
+      "}",
+      "",
+    ].join("\n");
+    const formatted = formatModuleAndCheck({
+      sourceCode: input,
+      modulePath: "test.skir",
+    });
+    expect(formatted).toMatch({ newSourceCode: expected, errors: [] });
+  });
+
   // ---------------------------------------------------------------------------
   // Nesting records inside other records
   // ---------------------------------------------------------------------------

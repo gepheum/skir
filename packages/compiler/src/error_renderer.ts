@@ -188,8 +188,10 @@ function formatBreakingChange(
         "method ",
         method.name.text,
         "(",
+        method.requestStream ? "stream " : "",
         formatType(method.requestType!, moduleSet.before),
         "): ",
+        method.responseStream ? "stream " : "",
         formatType(method.responseType!, moduleSet.before),
       ].join("");
       return [
@@ -197,6 +199,28 @@ function formatBreakingChange(
         "  [Last snapshot]\n",
         `    ${makeGray("Method:")} ${methodDefinition}`,
         `    ${makeGray("Number:")} ${method.number}`,
+      ].join("\n");
+    }
+    case "request-stream-change":
+    case "response-stream-change": {
+      const { method } = breakingChange;
+      const isRequest = breakingChange.kind === "request-stream-change";
+      const expression = map(method, (m) => ({
+        kind: (isRequest ? "request-type" : "response-type") as
+          "request-type" | "response-type",
+        methodName: m.name,
+      }));
+      const isStream = (m: typeof method.before): boolean =>
+        isRequest ? m.requestStream : m.responseStream;
+      const errorHeader = makeRed("Method streaming change");
+      return [
+        `${locationPrefix}${errorHeader}\n`,
+        "  [Last snapshot]\n",
+        `    ${makeGray("Expression:")} ${formatExpression(expression.before)}`,
+        `     ${makeGray("Streaming:")} ${isStream(method.before)}\n`,
+        "  [Now]\n",
+        `    ${makeGray("Expression:")} ${formatExpression(expression.after)}`,
+        `     ${makeGray("Streaming:")} ${isStream(method.after)}`,
       ].join("\n");
     }
     case "wrapper-to-constant-variant": {
@@ -301,6 +325,16 @@ export function getShortMessageForBreakingChange(
     }
     case "removed-number-reintroduced": {
       return "number was marked as removed";
+    }
+    case "request-stream-change": {
+      return breakingChange.method.before.requestStream
+        ? "request was streaming"
+        : "request was non-streaming";
+    }
+    case "response-stream-change": {
+      return breakingChange.method.before.responseStream
+        ? "response was streaming"
+        : "response was non-streaming";
     }
     case "missing-record":
     case "missing-method": {

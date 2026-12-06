@@ -185,4 +185,32 @@ describe("getShortMessageForBreakingChange", () => {
       getShortMessageForBreakingChange(breakingChange, mockModuleSet),
     ).toBe("");
   });
+
+  it("request-stream-change and response-stream-change", () => {
+    expect(
+      getShortMessageForBreakingChange(
+        {
+          kind: "request-stream-change",
+          method: {
+            before: { requestStream: false } as any,
+            after: { requestStream: true } as any,
+          },
+        },
+        mockModuleSet,
+      ),
+    ).toBe("request was non-streaming");
+
+    expect(
+      getShortMessageForBreakingChange(
+        {
+          kind: "response-stream-change",
+          method: {
+            before: { responseStream: true } as any,
+            after: { responseStream: false } as any,
+          },
+        },
+        mockModuleSet,
+      ),
+    ).toBe("response was streaming");
+  });
 });
