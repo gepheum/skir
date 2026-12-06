@@ -563,25 +563,42 @@ class TsModuleCodeGenerator {
 
   private writeMethod(method: Method): void {
     const { fileType, typeSpeller } = this;
-    const { doc, number, requestType, responseType } = method;
+    const {
+      doc,
+      number,
+      requestStream,
+      requestType,
+      responseStream,
+      responseType,
+    } = method;
     const name = method.name.text;
     const varName = maybeEscapeTopLevelUpperCaseName(name);
     if (fileType === ".d.ts") {
       const reqTsType = typeSpeller.getTsType(requestType!, "frozen");
       const respTsType = typeSpeller.getTsType(responseType!, "frozen");
+      const methodTypeName =
+        requestStream && responseStream
+          ? "BidiStreamingMethod"
+          : requestStream
+            ? "RequestStreamingMethod"
+            : responseStream
+              ? "ResponseStreamingMethod"
+              : "Method";
       this.pushDocstring(this.getDocTextForDocstring(doc));
       this.push(`
-        export const ${varName}: $.Method<${reqTsType}, ${respTsType}>;\n\n`);
+        export const ${varName}: $.${methodTypeName}<${reqTsType}, ${respTsType}>;\n\n`);
     } else {
       const reqSerializer = this.getSerializerExpr(requestType!);
       const respSerializer = this.getSerializerExpr(responseType!);
+      const reqStreamLine = requestStream ? "requestStream: true,\n" : "";
+      const respStreamLine = responseStream ? "responseStream: true,\n" : "";
       this.push(`
         export const ${varName} = /*@__PURE__*/ (() => ({
           name: "${name}",
           number: ${number},
           requestSerializer: ${reqSerializer},
           responseSerializer: ${respSerializer},
-          doc: ${JSON.stringify(doc.text)},
+          ${reqStreamLine}${respStreamLine}doc: ${JSON.stringify(doc.text)},
       }))();\n\n`);
     }
   }

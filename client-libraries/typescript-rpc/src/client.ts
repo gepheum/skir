@@ -3,9 +3,9 @@ import * as http2 from "node:http2";
 import type {
   AnyMethod,
   BidiStreamingMethod,
-  ClientStreamingMethod,
   Method,
-  ServerStreamingMethod,
+  RequestStreamingMethod,
+  ResponseStreamingMethod,
   Timestamp,
 } from "skir-client";
 import { base64ToBytes } from "./base64.js";
@@ -379,12 +379,12 @@ export class RpcClient {
     options?: CallOptions,
   ): Promise<Response>;
   invoke<Request, Response>(
-    method: ServerStreamingMethod<Request, Response>,
+    method: ResponseStreamingMethod<Request, Response>,
     request: Request,
     options?: CallOptions,
   ): ServerStreamingCall<Response>;
   invoke<Request, Response>(
-    method: ClientStreamingMethod<Request, Response>,
+    method: RequestStreamingMethod<Request, Response>,
     requests: AsyncIterable<Request> | Iterable<Request>,
     options?: CallOptions,
   ): Promise<Response>;
@@ -426,7 +426,7 @@ export class RpcClient {
    * client-streaming or bidirectional-streaming method.
    */
   openStream<Request, Response>(
-    method: ClientStreamingMethod<Request, Response>,
+    method: RequestStreamingMethod<Request, Response>,
     options?: CallOptions,
   ): ClientWritableCall<Request, Response>;
   openStream<Request, Response>(
@@ -434,7 +434,7 @@ export class RpcClient {
     options?: CallOptions,
   ): BidiDuplexCall<Request, Response>;
   openStream(
-    method: ClientStreamingMethod<any, any> | BidiStreamingMethod<any, any>,
+    method: RequestStreamingMethod<any, any> | BidiStreamingMethod<any, any>,
     options?: CallOptions,
   ): ClientWritableCall<any, any> | BidiDuplexCall<any, any> {
     if (method.responseStream) {
@@ -444,7 +444,7 @@ export class RpcClient {
       );
     } else {
       return this.openClientStreamImpl(
-        method as ClientStreamingMethod<any, any>,
+        method as RequestStreamingMethod<any, any>,
         options,
       );
     }
@@ -525,7 +525,7 @@ export class RpcClient {
   }
 
   private async invokeClientStreamImpl<Request, Response>(
-    method: ClientStreamingMethod<Request, Response>,
+    method: RequestStreamingMethod<Request, Response>,
     requests: AsyncIterable<Request> | Iterable<Request>,
     options?: CallOptions,
   ): Promise<Response> {
@@ -538,7 +538,7 @@ export class RpcClient {
   }
 
   private openClientStreamImpl<Request, Response>(
-    method: ClientStreamingMethod<Request, Response>,
+    method: RequestStreamingMethod<Request, Response>,
     options?: CallOptions,
   ): ClientWritableCall<Request, Response> {
     const outboundQueue = new AsyncPushQueue<Request>({

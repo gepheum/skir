@@ -6,10 +6,10 @@ import {
   ServiceError,
   type AnyMethod,
   type BidiStreamingMethod,
-  type ClientStreamingMethod,
   type Json,
   type Method,
-  type ServerStreamingMethod,
+  type RequestStreamingMethod,
+  type ResponseStreamingMethod,
 } from "skir-client";
 import {
   CompressionRegistry,
@@ -307,14 +307,14 @@ export class RpcServer<AuthMeta = undefined> {
     ) => Promise<Response> | Response,
   ): this;
   addMethod<Request, Response>(
-    method: ServerStreamingMethod<Request, Response>,
+    method: ResponseStreamingMethod<Request, Response>,
     handler: (
       request: Request,
       context: ServerCallContext<AuthMeta>,
     ) => AsyncIterable<Response>,
   ): this;
   addMethod<Request, Response>(
-    method: ClientStreamingMethod<Request, Response>,
+    method: RequestStreamingMethod<Request, Response>,
     handler: (
       requests: AsyncIterable<Request>,
       context: ServerCallContext<AuthMeta>,
@@ -361,7 +361,7 @@ export class RpcServer<AuthMeta = undefined> {
    * callbacks).
    */
   addMethodWithWriter<Request, Response>(
-    method: ServerStreamingMethod<Request, Response>,
+    method: ResponseStreamingMethod<Request, Response>,
     handler: (
       request: Request,
       writer: ServerStreamWriter<Response>,
@@ -377,7 +377,7 @@ export class RpcServer<AuthMeta = undefined> {
     ) => Promise<void>,
   ): this;
   addMethodWithWriter(
-    method: ServerStreamingMethod<any, any> | BidiStreamingMethod<any, any>,
+    method: ResponseStreamingMethod<any, any> | BidiStreamingMethod<any, any>,
     handler: (
       reqOrReqs: any,
       writer: ServerStreamWriter<any>,
@@ -395,7 +395,7 @@ export class RpcServer<AuthMeta = undefined> {
       );
     } else {
       return this.addMethod(
-        method as ServerStreamingMethod<any, any>,
+        method as ResponseStreamingMethod<any, any>,
         (req, ctx) =>
           this.runPushWriterHandler(
             (writer) => handler(req, writer, ctx),

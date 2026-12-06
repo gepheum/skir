@@ -18,12 +18,12 @@ export {
 export type {
   AnyMethod,
   BidiStreamingMethod,
-  ClientStreamingMethod,
   Method,
   RawResponse,
   RequestHandler,
   RequestMeta,
-  ServerStreamingMethod,
+  RequestStreamingMethod,
+  ResponseStreamingMethod,
   ServiceOptions,
 } from "./rpc.js";
 export type {

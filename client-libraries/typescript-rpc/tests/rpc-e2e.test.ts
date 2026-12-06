@@ -12,9 +12,9 @@ import {
   ServiceClient,
   ServiceError,
   type BidiStreamingMethod,
-  type ClientStreamingMethod,
   type Method,
-  type ServerStreamingMethod,
+  type RequestStreamingMethod,
+  type ResponseStreamingMethod,
 } from "skir-client";
 import {
   CONTENT_TYPE_SKIR,
@@ -45,7 +45,7 @@ const EchoMethod: Method<string, string> = {
   doc: "Echoes the input string",
 };
 
-const CountdownMethod: ServerStreamingMethod<number, number> = {
+const CountdownMethod: ResponseStreamingMethod<number, number> = {
   name: "Countdown",
   number: 1002,
   requestSerializer: intSer,
@@ -54,7 +54,7 @@ const CountdownMethod: ServerStreamingMethod<number, number> = {
   doc: "Streams integers from N down to 1",
 };
 
-const SumStreamMethod: ClientStreamingMethod<number, number> = {
+const SumStreamMethod: RequestStreamingMethod<number, number> = {
   name: "SumStream",
   number: 1003,
   requestSerializer: intSer,
@@ -176,7 +176,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       notifyServerAbort = res;
     });
 
-    const InfiniteTickMethod: ServerStreamingMethod<number, number> = {
+    const InfiniteTickMethod: ResponseStreamingMethod<number, number> = {
       name: "InfiniteTick",
       number: 1005,
       requestSerializer: intSer,
@@ -492,7 +492,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       notifyWebCancel = res;
     });
 
-    const InfiniteWebStream: ServerStreamingMethod<number, number> = {
+    const InfiniteWebStream: ResponseStreamingMethod<number, number> = {
       name: "InfiniteWebStream",
       number: 4001,
       requestSerializer: intSer,
@@ -969,7 +969,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       notifyWebBreak = res;
     });
 
-    const H2BreakStream: ServerStreamingMethod<number, number> = {
+    const H2BreakStream: ResponseStreamingMethod<number, number> = {
       name: "H2BreakStream",
       number: 5001,
       requestSerializer: intSer,
@@ -977,7 +977,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       responseStream: true,
       doc: "",
     };
-    const WebBreakStream: ServerStreamingMethod<number, number> = {
+    const WebBreakStream: ResponseStreamingMethod<number, number> = {
       name: "WebBreakStream",
       number: 5002,
       requestSerializer: intSer,
@@ -985,7 +985,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       responseStream: true,
       doc: "",
     };
-    const WriterCountdown: ServerStreamingMethod<number, number> = {
+    const WriterCountdown: ResponseStreamingMethod<number, number> = {
       name: "WriterCountdown",
       number: 5003,
       requestSerializer: intSer,

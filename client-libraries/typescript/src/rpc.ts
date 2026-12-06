@@ -20,10 +20,10 @@ export interface Method<Request, Response> extends MethodBase<
 }
 
 /**
- * Identifies a server-streaming procedure (`Request -> stream Response`).
+ * Identifies a response-streaming procedure (`Request -> stream Response`).
  * Supported by SkirRPC (`skir-rpc`).
  */
-export interface ServerStreamingMethod<Request, Response> extends MethodBase<
+export interface ResponseStreamingMethod<Request, Response> extends MethodBase<
   Request,
   Response
 > {
@@ -32,10 +32,10 @@ export interface ServerStreamingMethod<Request, Response> extends MethodBase<
 }
 
 /**
- * Identifies a client-streaming procedure (`stream Request -> Response`).
+ * Identifies a request-streaming procedure (`stream Request -> Response`).
  * Supported by SkirRPC (`skir-rpc`).
  */
-export interface ClientStreamingMethod<Request, Response> extends MethodBase<
+export interface RequestStreamingMethod<Request, Response> extends MethodBase<
   Request,
   Response
 > {
@@ -58,8 +58,8 @@ export interface BidiStreamingMethod<Request, Response> extends MethodBase<
 /** Union of unary and streaming RPC procedure descriptors. */
 export type AnyMethod<Request = unknown, Response = unknown> =
   | Method<Request, Response>
-  | ServerStreamingMethod<Request, Response>
-  | ClientStreamingMethod<Request, Response>
+  | ResponseStreamingMethod<Request, Response>
+  | RequestStreamingMethod<Request, Response>
   | BidiStreamingMethod<Request, Response>;
 
 /** Metadata of an HTTP request sent by a service client. */

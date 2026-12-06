@@ -1,7 +1,7 @@
 import type {
   AnyMethod,
   Method,
-  ServerStreamingMethod,
+  ResponseStreamingMethod,
   Timestamp,
 } from "skir-client";
 import type {
@@ -202,18 +202,18 @@ export class WebRpcClient {
     options?: WebCallOptions,
   ): Promise<Response>;
   invoke<Request, Response>(
-    method: ServerStreamingMethod<Request, Response>,
+    method: ResponseStreamingMethod<Request, Response>,
     request: Request,
     options?: WebCallOptions,
   ): ServerStreamingCall<Response>;
   invoke(
-    method: Method<any, any> | ServerStreamingMethod<any, any>,
+    method: Method<any, any> | ResponseStreamingMethod<any, any>,
     request: any,
     options?: WebCallOptions,
   ): any {
     if (method.responseStream) {
       return this.invokeServerStreamImpl(
-        method as ServerStreamingMethod<any, any>,
+        method as ResponseStreamingMethod<any, any>,
         request,
         options,
       );
@@ -292,7 +292,7 @@ export class WebRpcClient {
   }
 
   private invokeServerStreamImpl<Request, Response>(
-    method: ServerStreamingMethod<Request, Response>,
+    method: ResponseStreamingMethod<Request, Response>,
     request: Request,
     options?: WebCallOptions,
   ): ServerStreamingCall<Response> {

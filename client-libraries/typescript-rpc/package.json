@@ -1,6 +1,6 @@
 {
   "name": "skir-rpc",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "High-performance HTTP/2 RPC client and server for Skir with unary, server-streaming, client-streaming, and bidirectional-streaming support",
   "keywords": [
     "skir",
@@ -67,7 +67,7 @@
     "lint:fix": "eslint \"{src,tests}/**/*.ts\" --fix"
   },
   "dependencies": {
-    "skir-client": "^1.0.26"
+    "skir-client": "^1.0.27"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

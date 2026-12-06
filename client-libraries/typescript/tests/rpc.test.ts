@@ -92,11 +92,11 @@ describe("RPC module integration", () => {
   it("supports unary and streaming method descriptors", () => {
     assert.equal(Boolean(echo.requestStream), false);
     assert.equal(Boolean(echo.responseStream), false);
-    const ss: skir.ServerStreamingMethod<string, string> = {
+    const ss: skir.ResponseStreamingMethod<string, string> = {
       ...echo,
       responseStream: true,
     };
-    const cs: skir.ClientStreamingMethod<string, string> = {
+    const cs: skir.RequestStreamingMethod<string, string> = {
       ...echo,
       requestStream: true,
     };

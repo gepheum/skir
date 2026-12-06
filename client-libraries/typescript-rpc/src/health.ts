@@ -1,7 +1,7 @@
 import {
   primitiveSerializer,
   type Method,
-  type ServerStreamingMethod,
+  type ResponseStreamingMethod,
 } from "skir-client";
 import { AsyncPushQueue } from "./framing.js";
 import { RpcCode, RpcError } from "./status.js";
@@ -26,7 +26,7 @@ export const HealthCheckMethod: Method<string, string> = {
  * Built-in Health Watch server-streaming method (`serviceName: string -> stream ServingStatus`).
  * Immediately emits the current status and streams updates whenever health changes.
  */
-export const HealthWatchMethod: ServerStreamingMethod<string, string> = {
+export const HealthWatchMethod: ResponseStreamingMethod<string, string> = {
   name: "skir.health.Watch",
   number: -2,
   requestSerializer: primitiveSerializer("string"),
