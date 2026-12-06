@@ -337,6 +337,8 @@ println(area)  // 50.0
 ```
 
 ```rust [MoonBit]
+// Package imports (@client, @client_async, @skirout_shapes) live in moon.pkg
+
 // Construct a polygon Shape
 let triangle = @skirout_shapes.Shape::polygon(
   @client.ImmutVector::from_array([
@@ -352,9 +354,9 @@ let restored = match
   serializer.from_json_code(
     serializer.to_dense_json_code(triangle),
   ) {
-    Ok(value) => value
-    Err(_) => panic()
-  }
+  Ok(value) => value
+  Err(_) => panic()
+}
 println(restored)  // polygon(...)
 
 // Send RPC
@@ -450,11 +452,11 @@ import skir
 
 # Construct a polygon Shape
 triangle = Shape.wrap_polygon(
-  (
-    Point(x=0, y=0),
-    Point(x=10, y=0),
-    Point(x=0, y=10),
-  ),
+    [
+        Point(x=0, y=0),
+        Point(x=10, y=0),
+        Point(x=0, y=10),
+    ]
 )
 
 # Demonstrate round-trip serialization
