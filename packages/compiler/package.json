@@ -1,7 +1,21 @@
 {
   "name": "skir",
-  "version": "1.2.39",
+  "version": "1.2.40",
   "description": "Skir schema compiler and multi-language code generator",
+  "keywords": [
+    "skir",
+    "schema",
+    "idl",
+    "codegen",
+    "code-generation",
+    "serialization",
+    "rpc",
+    "skirrpc",
+    "protobuf",
+    "protocol-buffers",
+    "json",
+    "binary"
+  ],
   "homepage": "https://skir.build/",
   "bugs": {
     "url": "https://github.com/gepheum/skir/issues"
