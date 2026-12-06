@@ -59,7 +59,7 @@ pathToCode.set(
     "struct Foo {",
     "  enum Bar {",
     "    zoo: int32;",
-    "    K;",
+    "    k;",
     "  }",
     "  foo: int32;",
     "  bar: Bar;",
@@ -75,7 +75,7 @@ pathToCode.set(
     "  },",
     "];",
     "",
-    "const K_CONSTANT: Foo.Bar = 'K';",
+    "const K_CONSTANT: Foo.Bar = 'k';",
     "",
   ].join("\n"),
 );
@@ -415,7 +415,7 @@ describe("definition finder", () => {
       );
     });
 
-    it("K enum variant is referenced as a literal in a constant value", () => {
+    it("k enum variant is referenced as a literal in a constant value", () => {
       checkDefinitionAndReferences(
         {
           modulePath: "path/to/constant-value-module",

@@ -368,17 +368,6 @@ class RecordBuilder {
     // Register the record/field name and make sure it's unique.
     if (nameToken !== undefined) {
       const name = nameToken.text;
-      if (this.recordType === "enum" && declaration.kind === "field") {
-        const foldedName = name.toLowerCase();
-        if (this.enumFoldedVariantNames.has(foldedName)) {
-          this.errors.push({
-            token: nameToken,
-            message: `Duplicate identifier '${name}'`,
-          });
-          return;
-        }
-        this.enumFoldedVariantNames.add(foldedName);
-      }
       if (name in this.nameToDeclaration) {
         this.errors.push({
           token: nameToken,
@@ -431,29 +420,6 @@ class RecordBuilder {
         });
         break;
       }
-    } else {
-      // An enum. Make sure that constant variants are either all spelled in
-      // lowercase or all spelled in uppercase (legacy format).
-      const firstLegacyConstant = Object.values(this.nameToDeclaration).find(
-        (d): d is MutableField =>
-          d.kind === "field" &&
-          !d.unresolvedType &&
-          Casing.caseMatches(d.name.text, "UPPER_UNDERSCORE"),
-      );
-      if (
-        firstLegacyConstant &&
-        Object.values(this.nameToDeclaration).some(
-          (d) =>
-            d.kind === "field" &&
-            !d.unresolvedType &&
-            Casing.caseMatches(d.name.text, "lower_underscore"),
-        )
-      ) {
-        this.errors.push({
-          token: firstLegacyConstant.name,
-          message: "Cannot mix legacy format and lowercase format",
-        });
-      }
     }
 
     const declarations = Object.values(this.nameToDeclaration);
@@ -495,7 +461,6 @@ class RecordBuilder {
 
   private nameToDeclaration: { [n: string]: MutableRecordLevelDeclaration } =
     {};
-  private enumFoldedVariantNames = new Set<string>();
   private numbers = new Set<number>();
   private numbering: Numbering = "";
   private removedNumbers: number[] = [];
@@ -635,25 +600,8 @@ function parseField(
         break;
       }
       case 2: {
-        if (!type && Casing.caseMatches(name.text, "UPPER_UNDERSCORE")) {
-          // Legacy format for enum constant variants: UPPER_UNDERSCORE.
-          // Raise a warning unless the variant is defined in an external
-          // dependency.
-          if (!name.line.modulePath.startsWith("@")) {
-            it.warnings.push({
-              token: name,
-              message:
-                "Constant variants should be spelled in lowercase; uppercase format is legacy",
-              suggestReformat: true,
-            });
-          }
-        } else {
-          Casing.validate(name, "lower_underscore", it.errors);
-        }
-        if (
-          recordType === "enum" &&
-          ["UNKNOWN", "unknown"].includes(name.text)
-        ) {
+        Casing.validate(name, "lower_underscore", it.errors);
+        if (recordType === "enum" && name.text === "unknown") {
           it.errors.push({
             token: name,
             message: `Cannot name field of enum: unknown`,

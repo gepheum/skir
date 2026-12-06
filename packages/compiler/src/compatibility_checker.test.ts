@@ -26,7 +26,7 @@ describe("compatibility checker", () => {
           }
 
           enum Status {
-            OK;
+            ok;
             error: string;
           }
 
@@ -61,10 +61,10 @@ describe("compatibility checker", () => {
           struct Foo(791) {}
 
           enum Status {
-            OK;
+            ok;
             error: string;
             new_variant: int32;
-            NEW_CONSTANT;
+            new_constant;
             removed;
           }
 
@@ -360,13 +360,13 @@ describe("compatibility checker", () => {
       doCheckBackwardCompatibility({
         before: `
           enum Status(100) {
-            OK;
+            ok;
             error: string;
           }
         `,
         after: `
           enum Status(100) {
-            OK = 1;
+            ok = 1;
             error: string = 3;
           }
         `,
@@ -422,7 +422,7 @@ describe("compatibility checker", () => {
         `,
         after: `
           enum E2(100) {
-            A;
+            a_const;
           }
         `,
       }),
@@ -448,7 +448,7 @@ describe("compatibility checker", () => {
             text: "a",
           },
           after: {
-            text: "A",
+            text: "a_const",
           },
         },
       },

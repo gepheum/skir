@@ -13,6 +13,4 @@ struct GreetResponse {
   actions: [Action];
 }
 
-method Greet(
-  GreetRequest
-): GreetResponse = 102787;
+method Greet(GreetRequest): GreetResponse = 102787;

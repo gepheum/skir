@@ -68,9 +68,7 @@ struct GetUserResponse {
 
 /// Returns the user with the given user_id, or an absent value if no such user
 /// exists.
-method GetUser(
-  GetUserRequest
-): GetUserResponse = 12345;
+method GetUser(GetUserRequest): GetUserResponse = 12345;
 
 struct AddUserRequest {
   user: User;
@@ -80,6 +78,4 @@ struct AddUserResponse {}
 
 /// Adds a new user to the registry. The server assigns a unique user_id;
 /// any user_id provided in the request is ignored.
-method AddUser(
-  AddUserRequest
-): AddUserResponse = 23456;
+method AddUser(AddUserRequest): AddUserResponse = 23456;

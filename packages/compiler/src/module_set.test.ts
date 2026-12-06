@@ -1540,8 +1540,8 @@ describe("module set", () => {
         "path/to/module",
         `
         enum Enum {
-          A;
-          B;
+          a;
+          b;
         }
         struct EnumWrapper {
           e: Enum;
@@ -1553,7 +1553,7 @@ describe("module set", () => {
         const FOO: Foo = {
           enums: [
             {
-              e: "A",
+              e: "a",
             },
             {
             },
@@ -1581,8 +1581,8 @@ describe("module set", () => {
         "path/to/module",
         `
         enum Enum {
-          A;
-          B;
+          a;
+          b;
         }
         struct EnumWrapper {
           e: Enum;
@@ -1594,10 +1594,10 @@ describe("module set", () => {
         const FOO: Foo = {
           enums: [
             {
-              e: "A",
+              e: "a",
             },
             {
-              e: 'A',
+              e: 'a',
             },
           ],
         };
@@ -1609,13 +1609,13 @@ describe("module set", () => {
         errors: [
           {
             token: {
-              text: '"A"',
+              text: '"a"',
             },
             message: "Duplicate key",
           },
           {
             token: {
-              text: "'A'",
+              text: "'a'",
             },
             message: "Duplicate key",
           },
@@ -1669,7 +1669,7 @@ describe("module set", () => {
         `
         enum Enum {
           foo: int32;
-          K;
+          k;
         }
 
         const ENUM: Enum = {
@@ -1700,10 +1700,10 @@ describe("module set", () => {
         `
         enum Enum {
           foo: int32;
-          K;
+          k;
         }
 
-        const ENUM: Enum = "k";
+        const ENUM: Enum = "K";
       `,
       );
       const moduleSet = input.doCompile();
@@ -1712,20 +1712,13 @@ describe("module set", () => {
         errors: [
           {
             token: {
-              text: '"k"',
+              text: '"K"',
             },
             message: "Variant not found in enum Enum",
-            expectedNames: [{ name: "unknown" }, { name: "K" }],
+            expectedNames: [{ name: "unknown" }, { name: "k" }],
           },
         ],
-        warnings: [
-          {
-            token: {
-              text: "K",
-            },
-            suggestReformat: true,
-          },
-        ],
+        warnings: [],
       });
     });
 
@@ -1797,12 +1790,12 @@ describe("module set", () => {
       input.pathToCode.set(
         "path/to/module",
         `
-          /// Hello [Bar.OK]
+          /// Hello [Bar.ok]
           struct Foo {
             x: int32;
           }
 
-          enum Bar { OK; }
+          enum Bar { ok; }
         `,
       );
       const moduleSet = input.doCompile();
@@ -1823,13 +1816,13 @@ describe("module set", () => {
                         declaration: { kind: "record", name: { text: "Bar" } },
                       },
                       {
-                        token: { text: "OK" },
-                        declaration: { kind: "field", name: { text: "OK" } },
+                        token: { text: "ok" },
+                        declaration: { kind: "field", name: { text: "ok" } },
                       },
                     ],
                     referee: {
                       kind: "field",
-                      field: { name: { text: "OK" } },
+                      field: { name: { text: "ok" } },
                       record: { name: { text: "Bar" } },
                     },
                   },
@@ -2153,11 +2146,11 @@ describe("module set", () => {
         "path/to/module",
         `
           struct Foo {
-            /// Uses [OK] from the Bar enum
+            /// Uses [ok] from the Bar enum
             bar: Bar;
           }
 
-          enum Bar { OK; }
+          enum Bar { ok; }
         `,
       );
       const moduleSet = input.doCompile();
@@ -2177,16 +2170,16 @@ describe("module set", () => {
                         kind: "reference",
                         nameParts: [
                           {
-                            token: { text: "OK" },
+                            token: { text: "ok" },
                             declaration: {
                               kind: "field",
-                              name: { text: "OK" },
+                              name: { text: "ok" },
                             },
                           },
                         ],
                         referee: {
                           kind: "field",
-                          field: { name: { text: "OK" } },
+                          field: { name: { text: "ok" } },
                           record: { name: { text: "Bar" } },
                         },
                       },
@@ -2256,10 +2249,10 @@ describe("module set", () => {
       input.pathToCode.set(
         "path/to/module",
         `
-          enum Status { OK; }
+          enum Status { ok; }
 
-          /// Default status is [OK]
-          const DEFAULT_STATUS: Status = "OK";
+          /// Default status is [ok]
+          const DEFAULT_STATUS: Status = "ok";
         `,
       );
       const moduleSet = input.doCompile();
@@ -2276,13 +2269,13 @@ describe("module set", () => {
                     kind: "reference",
                     nameParts: [
                       {
-                        token: { text: "OK" },
-                        declaration: { kind: "field", name: { text: "OK" } },
+                        token: { text: "ok" },
+                        declaration: { kind: "field", name: { text: "ok" } },
                       },
                     ],
                     referee: {
                       kind: "field",
-                      field: { name: { text: "OK" } },
+                      field: { name: { text: "ok" } },
                       record: { name: { text: "Status" } },
                     },
                   },

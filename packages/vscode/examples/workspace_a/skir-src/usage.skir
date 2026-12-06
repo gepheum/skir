@@ -30,9 +30,9 @@ const SAMPLE_RECTANGLE: Rectangle = {
 
 // Example of using nested types with enums
 enum ShapeType {
-  POINT;
-  CIRCLE;
-  RECTANGLE;
+  point;
+  circle;
+  rectangle;
 }
 
 struct Shape {
@@ -49,9 +49,7 @@ struct Shape {
 }
 
 // Example of a method definition
-method CalculateArea(
-  Shape
-): float64 = 201181;
+method CalculateArea(Shape): float64 = 201181;
 
 // Example of removed fields
 struct VersionedData {

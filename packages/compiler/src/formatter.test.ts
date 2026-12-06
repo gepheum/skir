@@ -1,8 +1,6 @@
 import { expect } from "buckwheat";
 import { describe, it } from "mocha";
-import { Module } from "skir-internal";
 import { formatModule, FormattedModule } from "./formatter.js";
-import { ModuleSet } from "./module_set.js";
 import { parseModule } from "./parser.js";
 import { tokenizeModule } from "./tokenizer.js";
 
@@ -15,7 +13,6 @@ import { tokenizeModule } from "./tokenizer.js";
 function formatModuleAndCheck(args: {
   sourceCode: string;
   modulePath: string;
-  resolvedModule?: Module;
   randomGenerator?: () => number;
 }): FormattedModule {
   const formatted = formatModule(args);
@@ -108,13 +105,13 @@ struct S2 {
 }
 
 enum E1 {
-  A;
-  B;
+  a;
+  b;
   c: bool;
 }
 enum E2 {
-  A=1;
-  B=2;
+  a=1;
+  b=2;
 }
 
 method M(Request):Response = 123;
@@ -235,13 +232,13 @@ const EXPECTED_FORMATTED_MODULE = [
   "}",
   "",
   "enum E1 {",
-  "  A;",
-  "  B;",
+  "  a;",
+  "  b;",
   "  c: bool;",
   "}",
   "enum E2 {",
-  "  A = 1;",
-  "  B = 2;",
+  "  a = 1;",
+  "  b = 2;",
   "}",
   "",
   "method M(Request): Response = 123;",
@@ -488,8 +485,8 @@ describe("formatModule", () => {
       "",
       "// Comment before enum",
       "enum E {",
-      "  A = 1;",
-      "  B = 2;",
+      "  a = 1;",
+      "  b = 2;",
       "}",
       "",
     ].join("\n");
@@ -498,8 +495,8 @@ describe("formatModule", () => {
       "",
       "// Comment before enum",
       "enum E {",
-      "  A = 1;",
-      "  B = 2;",
+      "  a = 1;",
+      "  b = 2;",
       "}",
       "",
     ].join("\n");
@@ -821,8 +818,8 @@ describe("formatModule", () => {
   });
 
   it("formats implicit removed in enum", () => {
-    const input = "enum E { A; removed; B; }";
-    const expected = ["enum E {", "  A;", "  removed;", "  B;", "}", ""].join(
+    const input = "enum E { a; removed; b; }";
+    const expected = ["enum E {", "  a;", "  removed;", "  b;", "}", ""].join(
       "\n",
     );
     const formatted = formatModuleAndCheck({
@@ -874,8 +871,8 @@ describe("formatModule", () => {
   });
 
   it("replaces ? stable id in enum", () => {
-    const input = "enum Foo(?) { A; }";
-    const expected = "enum Foo(500000) {\n  A;\n}\n";
+    const input = "enum Foo(?) { a; }";
+    const expected = "enum Foo(500000) {\n  a;\n}\n";
     const formatted = formatModuleAndCheck({
       sourceCode: input,
       modulePath: "test.skir",
@@ -1040,12 +1037,12 @@ describe("formatModule", () => {
   // ---------------------------------------------------------------------------
 
   it("formats method with inline enum response", () => {
-    const input = "method Foo(Request): enum { OK; err: string; } = 42;";
+    const input = "method Foo(Request): enum { ok; err: string; } = 42;";
     const expected = [
       "method Foo(",
       "  Request",
       "): enum {",
-      "  OK;",
+      "  ok;",
       "  err: string;",
       "} = 42;",
       "",
@@ -1081,12 +1078,12 @@ describe("formatModule", () => {
 
   it("formats method with deeply nested inline request (enum inside struct)", () => {
     const input =
-      "method Foo(struct { a: enum { X; y: struct { z: int32; }; }; }): bool = 1;";
+      "method Foo(struct { a: enum { x; y: struct { z: int32; }; }; }): bool = 1;";
     const expected = [
       "method Foo(",
       "  struct {",
       "    a: enum {",
-      "      X;",
+      "      x;",
       "      y: struct {",
       "        z: int32;",
       "      };",
@@ -1124,12 +1121,12 @@ describe("formatModule", () => {
 
   it("formats method with inline response enum containing nested struct", () => {
     const input =
-      "method Foo(bool): enum { OK; error: struct { msg: string; code: int32; }; } = 5;";
+      "method Foo(bool): enum { ok; error: struct { msg: string; code: int32; }; } = 5;";
     const expected = [
       "method Foo(",
       "  bool",
       "): enum {",
-      "  OK;",
+      "  ok;",
       "  error: struct {",
       "    msg: string;",
       "    code: int32;",
@@ -1392,10 +1389,10 @@ describe("formatModule", () => {
 
   it("formats enum with nested struct", () => {
     const input =
-      "enum Status { OK; struct Error { message: string; } error: Error; }";
+      "enum Status { ok; struct Error { message: string; } error: Error; }";
     const expected = [
       "enum Status {",
-      "  OK;",
+      "  ok;",
       "  struct Error {",
       "    message: string;",
       "  }",
@@ -1430,12 +1427,12 @@ describe("formatModule", () => {
   });
 
   it("formats struct and enum with stable identifiers", () => {
-    const input = "struct Outer(10) { enum Inner(20) { A; B; } x: Inner; }";
+    const input = "struct Outer(10) { enum Inner(20) { a; b; } x: Inner; }";
     const expected = [
       "struct Outer(10) {",
       "  enum Inner(20) {",
-      "    A;",
-      "    B;",
+      "    a;",
+      "    b;",
       "  }",
       "  x: Inner;",
       "}",
@@ -1602,7 +1599,7 @@ describe("formatModule", () => {
       "method Foo(",
       "  Request",
       "): enum {",
-      "  OK;",
+      "  ok;",
       "  err: string;",
       "} = 42;",
       "",
@@ -1650,7 +1647,7 @@ describe("formatModule", () => {
   });
 
   it("is idempotent for enum with removed", () => {
-    const input = ["enum E {", "  A;", "  removed;", "  B;", "}", ""].join(
+    const input = ["enum E {", "  a;", "  removed;", "  b;", "}", ""].join(
       "\n",
     );
     const formatted = formatModuleAndCheck({
@@ -1666,7 +1663,7 @@ describe("formatModule", () => {
       "method Foo(",
       "  struct {",
       "    a: enum {",
-      "      X;",
+      "      x;",
       "      y: struct {",
       "        z: int32;",
       "      };",
@@ -1769,105 +1766,4 @@ describe("formatModule", () => {
       throw new Error("Expected no leading-delete textEdit but found one");
     }
   });
-
-  // ---------------------------------------------------------------------------
-  // Constant variant legacy format
-  // ---------------------------------------------------------------------------
-
-  it("converts constant variants with legacy format", () => {
-    const moduleSetBuilder = new ModuleSetBuilder();
-    const sourceCodeA = `
-      /// Foo [Weekday.MONDAY] and [Zoo.Weekday.TUESDAY] and [Weekday]
-      struct Zoo {
-        enum Weekday {
-          MONDAY;
-          TUESDAY;
-        }
-      }
-
-      /// Foo [Zoo.Weekday.MONDAY]
-      method GetSchedule(Zoo.Weekday): string = 1;
-      `;
-    const sourceCodeB = `
-      import { Foo } from "@gepheum/foo/bar.skir";
-      import { Zoo } from "path/to/a.skir";
-
-      /// Foo [Foo.A]
-      const FOO_A: Foo = "A";
-      const WEEKDAYS: [Zoo.Weekday?] = ["MONDAY", null, "TUESDAY"];
-      `;
-    moduleSetBuilder.pathToCode.set("path/to/a.skir", sourceCodeA);
-    moduleSetBuilder.pathToCode.set("path/to/b.skir", sourceCodeB);
-    moduleSetBuilder.pathToCode.set(
-      "@gepheum/foo/bar.skir",
-      `
-      enum Foo {
-        A;
-        B;
-      }
-    `,
-    );
-    const moduleSet = moduleSetBuilder.doCompile();
-
-    const resolvedModuleA = moduleSet.modules.get("path/to/a.skir")!;
-    expect(resolvedModuleA.errors).toMatch([]);
-    const resolvedModuleB = moduleSet.modules.get("path/to/b.skir")!;
-    expect(resolvedModuleB.errors).toMatch([]);
-
-    expect(
-      formatModuleAndCheck({
-        sourceCode: sourceCodeA,
-        modulePath: "path/to/a.skir",
-        resolvedModule: resolvedModuleA.result,
-      }),
-    ).toMatch({
-      newSourceCode: [
-        "/// Foo [Weekday.monday] and [Zoo.Weekday.tuesday] and [Weekday]",
-        "struct Zoo {",
-        "  enum Weekday {",
-        "    monday;",
-        "    tuesday;",
-        "  }",
-        "}",
-        "",
-        "/// Foo [Zoo.Weekday.monday]",
-        "method GetSchedule(Zoo.Weekday): string = 1;",
-        "",
-      ].join("\n"),
-      errors: [],
-    });
-    expect(
-      formatModuleAndCheck({
-        sourceCode: sourceCodeB,
-        modulePath: "path/to/b.skir",
-        resolvedModule: resolvedModuleB.result,
-      }),
-    ).toMatch({
-      newSourceCode: [
-        'import { Foo } from "@gepheum/foo/bar.skir";',
-        "",
-        'import { Zoo } from "path/to/a.skir";',
-        "",
-        "/// Foo [Foo.A]",
-        'const FOO_A: Foo = "A";',
-        "const WEEKDAYS: [Zoo.Weekday?] = [",
-        '  "monday",',
-        "  null,",
-        '  "tuesday",',
-        "];",
-        "",
-      ].join("\n"),
-      errors: [],
-    });
-  });
 });
-
-class ModuleSetBuilder {
-  readonly pathToCode = new Map<string, string>();
-  cache: ModuleSet | "no-cache" = "no-cache";
-  parseMode: "strict" | "lenient" = "lenient";
-
-  doCompile(): ModuleSet {
-    return ModuleSet.compile(this.pathToCode, this.cache, this.parseMode);
-  }
-}

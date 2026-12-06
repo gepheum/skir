@@ -29,12 +29,12 @@ export async function collectModules(
   );
 }
 
-interface EditableModule {
+export interface EditableModule {
   readonly modulePath: string;
   readonly content: string;
 }
 
-async function collectEditableModules(
+export async function collectEditableModules(
   srcDir: string,
 ): Promise<ReadonlyArray<EditableModule>> {
   const skirFiles = await glob(Paths.join(srcDir, "**/*.skir"), {

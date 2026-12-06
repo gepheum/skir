@@ -2,21 +2,13 @@ import { JsonValue } from "enums.skir";
 import { Point } from "structs.skir";
 
 /// My procedure
-method MyProcedure(
-  Point
-): JsonValue = 674706602;
+method MyProcedure(Point): JsonValue = 674706602;
 
-method WithExplicitNumber(
-  [Point]
-): JsonValue? = 3;
+method WithExplicitNumber([Point]): JsonValue? = 3;
 
-method True(
-  string
-): string = 2192885963;
+method True(string): string = 2192885963;
 
-method ListUsers(
-  ListUsersRequest
-): ListUsersResponse = 487705325;
+method ListUsers(ListUsersRequest): ListUsersResponse = 487705325;
 
 struct ListUsersRequest {
   country: string;

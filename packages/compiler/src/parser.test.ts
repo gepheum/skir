@@ -290,7 +290,7 @@ describe("module parser", () => {
     });
   });
 
-  it("simple enum with legacy format", () => {
+  it("rejects uppercase enum constant variant", () => {
     const actualModule = parse(`
       enum Enum {
         CONSTANT;
@@ -300,46 +300,15 @@ describe("module parser", () => {
       }`);
 
     expect(actualModule).toMatch({
-      result: {
-        nameToDeclaration: {
-          Enum: {
-            kind: "record",
-            name: {
-              text: "Enum",
-            },
-            recordType: "enum",
-            nameToDeclaration: {
-              CONSTANT: {
-                kind: "field",
-                name: {
-                  text: "CONSTANT",
-                },
-                number: 1,
-              },
-            },
-          },
-        },
-      },
-      errors: [],
-      warnings: [
+      errors: [
         {
           token: {
             text: "CONSTANT",
-            originalText: "CONSTANT",
-            position: 27,
-            line: {
-              lineNumber: 2,
-              line: "        CONSTANT;",
-              position: 19,
-              modulePath: "path/to/module",
-            },
-            colNumber: 8,
           },
-          message:
-            "Constant variants should be spelled in lowercase; uppercase format is legacy",
-          suggestReformat: true,
+          expected: "lower_underscore",
         },
       ],
+      warnings: [],
     });
   });
 
@@ -1074,23 +1043,14 @@ describe("module parser", () => {
           token: {
             text: "ZAA",
           },
-          message: "Cannot mix legacy format and lowercase format",
+          expected: "lower_underscore",
         },
       ],
-      warnings: [
-        {
-          token: {
-            text: "ZAA",
-          },
-          message:
-            "Constant variants should be spelled in lowercase; uppercase format is legacy",
-          suggestReformat: true,
-        },
-      ],
+      warnings: [],
     });
   });
 
-  it("enum with case-insensitive duplicate variant names", () => {
+  it("enum with uppercase variant and lowercase variant", () => {
     const actualModule = parse(`
       enum Enum {
         FOO_BAR;
@@ -1101,9 +1061,9 @@ describe("module parser", () => {
       errors: [
         {
           token: {
-            text: "foo_bar",
+            text: "FOO_BAR",
           },
-          message: "Duplicate identifier 'foo_bar'",
+          expected: "lower_underscore",
         },
       ],
     });
@@ -1214,7 +1174,7 @@ describe("module parser", () => {
           token: {
             text: "UNKNOWN",
           },
-          message: "Cannot name field of enum: unknown",
+          expected: "lower_underscore",
         },
       ],
     });

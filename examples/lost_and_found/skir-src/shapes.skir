@@ -15,6 +15,4 @@ struct Label {
   message: string = 0;
 }
 
-method IsConvex(
-  Shape
-): bool = 412938;
+method IsConvex(Shape): bool = 412938;

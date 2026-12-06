@@ -12,14 +12,14 @@ struct User(100) {
 
 // Enum definition
 enum UserRole(480758) {
-  VIEWER;
-  EDITOR;
-  ADMIN;
+  viewer;
+  editor;
+  admin;
 }
 
 // Enum with value fields
 enum ApiResponse {
-  SUCCESS;
+  success;
   error: string;
   rate_limited: int32;  // Seconds to wait before retrying
 }
@@ -45,7 +45,7 @@ const SYSTEM_USER: User = {
   active: true,
 };
 
-const DEFAULT_ROLE: UserRole = "VIEWER";
+const DEFAULT_ROLE: UserRole = "viewer";
 
 const SERVER_ERROR: ApiResponse = {
   kind: "error",
@@ -53,12 +53,8 @@ const SERVER_ERROR: ApiResponse = {
 };
 
 // Method definitions for RPC interface
-method GetUser(
-  int32
-): User = 500;
-method UpdateUser(
-  User
-): ApiResponse = 501;
+method GetUser(int32): User = 500;
+method UpdateUser(User): ApiResponse = 501;
 
 // Example of timestamp type
 struct AuditLog {

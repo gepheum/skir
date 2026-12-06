@@ -26,7 +26,7 @@ import {
   REAL_FILE_SYSTEM,
   rewritePathForRendering,
 } from "./io.js";
-import { collectModules } from "./module_collector.js";
+import { collectEditableModules, collectModules } from "./module_collector.js";
 import { ModuleSet } from "./module_set.js";
 import { PackageIdToVersion } from "./package_types.js";
 import { initializeProject } from "./project_initializer.js";
@@ -296,35 +296,14 @@ interface ModuleFormatResult {
   alreadyFormatted: boolean;
 }
 
-async function format(
-  skirConfig: SkirConfig,
-  root: string,
-  srcDir: string,
-  mode: "fix" | "check",
-): Promise<void> {
-  const dependencies = await getDependencies(
-    skirConfig.dependencies,
-    root,
-    skirConfig.githubTokenEnvVar,
-  );
-  const moduleSet = await collectModules(
-    srcDir,
-    dependencies,
-    undefined,
-    "lenient",
-  );
+async function format(srcDir: string, mode: "fix" | "check"): Promise<void> {
+  const editableModules = await collectEditableModules(srcDir);
 
   const pathToFormatResult = new Map<string, ModuleFormatResult>();
-  for await (const [modulePath, module] of moduleSet.modules) {
-    if (modulePath.startsWith("@")) {
-      // Skip external dependencies
-      continue;
-    }
-    const unformattedCode = module.result.sourceCode;
+  for (const { modulePath, content: unformattedCode } of editableModules) {
     const formattedModule = formatModule({
       sourceCode: unformattedCode,
       modulePath: modulePath,
-      resolvedModule: module.result,
     });
     const { errors } = formattedModule;
     if (errors.length) {
@@ -510,12 +489,7 @@ async function main(): Promise<void> {
   switch (args.kind) {
     case "format": {
       // Check or fix the formatting to the .skir files in the source directory.
-      await format(
-        skirConfig,
-        root,
-        srcDir,
-        args.subcommand === "ci" ? "check" : "fix",
-      );
+      await format(srcDir, args.subcommand === "ci" ? "check" : "fix");
       break;
     }
     case "gen": {

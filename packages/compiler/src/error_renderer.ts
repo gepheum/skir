@@ -65,11 +65,6 @@ export function formatError(
   const underline = "~".repeat(Math.max(token.originalText.length, 1));
   result += makeRedOrOrange(underline);
   result += "\n";
-  if (error.suggestReformat) {
-    result += "\n";
-    result += makeGreen("To fix, run: npx skir format");
-    result += "\n";
-  }
   return result;
 }
 
