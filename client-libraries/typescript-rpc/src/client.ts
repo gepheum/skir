@@ -199,7 +199,7 @@ export interface BidiDuplexCall<
 }
 
 /**
- * High-performance HTTP/2 SkirRPC 2.0 client supporting unary, server-streaming,
+ * High-performance HTTP/2 SkirRPC client supporting unary, server-streaming,
  * client-streaming, and bidirectional-streaming calls, multiplexed connection
  * pooling with `MAX_CONCURRENT_STREAMS` overflow scaling, dynamic DNS
  * re-resolution, `waitForReady`, client-side load balancing, automatic retries,
@@ -1192,7 +1192,7 @@ export class RpcClient {
               settleFailure(
                 new RpcError(
                   RpcCode.UNAVAILABLE,
-                  "Stream closed before receiving SkirRPC2 end-of-stream frame",
+                  "Stream closed before receiving SkirRPC end-of-stream frame",
                   { metadata: parsedMeta },
                 ),
               );

@@ -20,7 +20,7 @@ import {
   FRAME_FLAG_COMPRESSED,
   FRAME_FLAG_END_STREAM,
   FrameDecoder,
-  isSkirRpc2ContentType,
+  isFramedContentType,
   type DecodedFrame,
 } from "../src/framing.js";
 import { HealthRegistry } from "../src/health.js";
@@ -47,7 +47,7 @@ import {
 } from "../src/timeout.js";
 import { WEB_DEFLATE_CODEC, WEB_GZIP_CODEC } from "../src/web-compression.js";
 
-describe("SkirRPC2 protocol primitives", () => {
+describe("SkirRPC protocol primitives", () => {
   describe("Metadata", () => {
     it("normalizes ASCII keys case-insensitively and supports multi-values", () => {
       const meta = new Metadata({ Authorization: "Bearer abc" });
@@ -103,7 +103,7 @@ describe("SkirRPC2 protocol primitives", () => {
   });
 
   describe("RpcCode, RpcError & typed error details", () => {
-    it("maps HTTP status codes and SkirRPC1 ServiceError bidirectionally", () => {
+    it("maps HTTP status codes and SkirRPC Lite ServiceError bidirectionally", () => {
       assert.equal(httpStatusToRpcCode(400), RpcCode.INVALID_ARGUMENT);
       assert.equal(httpStatusToRpcCode(401), RpcCode.UNAUTHENTICATED);
       assert.equal(httpStatusToRpcCode(403), RpcCode.PERMISSION_DENIED);
@@ -113,14 +113,14 @@ describe("SkirRPC2 protocol primitives", () => {
       assert.equal(rpcCodeToHttpStatus(RpcCode.NOT_FOUND), 404);
       assert.equal(rpcCodeName(RpcCode.DEADLINE_EXCEEDED), "DEADLINE_EXCEEDED");
 
-      const v1Err = new ServiceError({
+      const liteErr = new ServiceError({
         statusCode: 403,
         desc: "Forbidden",
         message: "admin role required",
       });
-      const v2Err = serviceErrorToRpcError(v1Err);
-      assert.equal(v2Err.code, RpcCode.PERMISSION_DENIED);
-      assert.equal(v2Err.message, "admin role required");
+      const rpcErr = serviceErrorToRpcError(liteErr);
+      assert.equal(rpcErr.code, RpcCode.PERMISSION_DENIED);
+      assert.equal(rpcErr.message, "admin role required");
     });
 
     it("packs, wire-encodes, and decodes typed Skir error details", () => {
@@ -214,7 +214,7 @@ describe("SkirRPC2 protocol primitives", () => {
     it("compresses and decompresses payloads with Node codecs (gzip, deflate, br) and Web CompressionStream codecs", async () => {
       const registry = new CompressionRegistry();
       const repeated = new TextEncoder().encode(
-        "SkirRPC2-HTTP2-Streaming!".repeat(80),
+        "SkirRPC HTTP2-Streaming!".repeat(80),
       );
 
       for (const codec of [
@@ -368,13 +368,13 @@ describe("SkirRPC2 protocol primitives", () => {
       assert.equal(decodeStatusMessage(encodedMsg), rawMsg);
 
       // Content-Type detection
-      assert.equal(isSkirRpc2ContentType("application/skir"), true);
+      assert.equal(isFramedContentType("application/skir"), true);
       assert.equal(
-        isSkirRpc2ContentType("APPLICATION/SKIR; charset=utf-8"),
+        isFramedContentType("APPLICATION/SKIR; charset=utf-8"),
         true,
       );
-      assert.equal(isSkirRpc2ContentType("application/json"), false);
-      assert.equal(isSkirRpc2ContentType(undefined), false);
+      assert.equal(isFramedContentType("application/json"), false);
+      assert.equal(isFramedContentType(undefined), false);
 
       // Outbound size limit & malformed End-Of-Stream / unknown flags
       await assert.rejects(

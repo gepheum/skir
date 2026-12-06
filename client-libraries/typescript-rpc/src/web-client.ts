@@ -118,7 +118,7 @@ export interface WebCallOptions {
 }
 
 /**
- * Browser, Cloudflare Workers, Deno, Bun, and Edge-compatible SkirRPC 2.0
+ * Browser, Cloudflare Workers, Deno, Bun, and Edge-compatible SkirRPC
  * client built exclusively on standard Web `fetch()`, `ReadableStream`,
  * `AbortController`, and `CompressionStream` (zero `node:*` imports).
  *
@@ -738,7 +738,7 @@ export class WebRpcClient {
           settleFailure(
             new RpcError(
               RpcCode.UNAVAILABLE,
-              "Stream closed before receiving SkirRPC2 end-of-stream frame",
+              "Stream closed before receiving SkirRPC end-of-stream frame",
             ),
           );
           return;

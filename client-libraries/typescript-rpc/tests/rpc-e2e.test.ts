@@ -84,7 +84,7 @@ async function reserveEphemeralPort(): Promise<number> {
   return port;
 }
 
-describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
+describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
   const cleanups: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -163,7 +163,7 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
     // Method rename resilience: routing uses stable method number 1001!
     const RenamedEcho: Method<string, string> = {
       ...EchoMethod,
-      name: "RenamedEchoV2",
+      name: "RenamedEcho",
     };
     const renamedResp = await client.invoke(RenamedEcho, "still works");
     assert.equal(renamedResp, ">>:still works");
@@ -389,7 +389,7 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
           metadata: { "x-err-hint": "fix-field" },
         }).withDetail(strArraySer, ["field_a", "field_b"]);
       }
-      if (req === "FAIL_V1") {
+      if (req === "FAIL_LITE") {
         throw new ServiceError({
           statusCode: 409,
           desc: "Conflict",
@@ -421,7 +421,7 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
       });
     });
 
-    const addr = await server.listen({ port: 0, basePath: "/v2" });
+    const addr = await server.listen({ port: 0, basePath: "/rpc" });
     backendHolder.client = new RpcClient(addr.url, {
       metadata: { authorization: "Bearer secret-token" },
     });
@@ -468,9 +468,9 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
       },
     );
 
-    // 4. SkirRPC1 ServiceError thrown inside handler maps to ALREADY_EXISTS (409)
+    // 4. SkirRPC Lite ServiceError thrown inside handler maps to ALREADY_EXISTS (409)
     await assert.rejects(
-      () => authedClient.invoke(EchoMethod, "FAIL_V1"),
+      () => authedClient.invoke(EchoMethod, "FAIL_LITE"),
       (err: unknown) =>
         err instanceof RpcError &&
         err.code === RpcCode.ALREADY_EXISTS &&
@@ -557,7 +557,7 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
     });
 
     // 1. Unary + gzip request/response + headers & 0x02 trailers via onHeaders/onTrailers
-    const largeInput = "Browser fetch SkirRPC2 ".repeat(30);
+    const largeInput = "Browser fetch SkirRPC ".repeat(30);
     let webHeaders = new Metadata();
     let webTrailers = new Metadata();
     const unaryResp = await webClient.invoke(EchoMethod, largeInput, {
@@ -817,7 +817,7 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
     assert.equal(readyClient.activeSessionCount, 4);
   });
 
-  it("is an unconditional superset of SkirRPC 1.0 (GET, POST, readable JSON, ?list, ?studio) AND supports TLS HTTP/2 + HTTP/1.1 on the same port", async () => {
+  it("is an unconditional superset of SkirRPC Lite (GET, POST, readable JSON, ?list, ?studio) AND supports TLS HTTP/2 + HTTP/1.1 on the same port", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "skir-rpc-tls-"));
     const keyPath = path.join(tmpDir, "key.pem");
     const certPath = path.join(tmpDir, "cert.pem");
@@ -850,10 +850,13 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    // A. Cleartext server tested with official SkirRPC 1.0 ServiceClient (GET & POST)
+    // A. Cleartext server tested with official SkirRPC Lite ServiceClient (GET & POST)
     const cleartextServer = new RpcServer();
     cleanups.push(() => cleartextServer.shutdown({ gracePeriodMs: 100 }));
-    cleartextServer.addMethod(EchoMethod, (req) => `v2-served:${req}`);
+    cleartextServer.addMethod(
+      EchoMethod,
+      (req, ctx) => `${ctx.protocol}-served:${req}`,
+    );
     cleartextServer.addMethod(CountdownMethod, async function* (n) {
       yield n;
     });
@@ -874,29 +877,29 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
     });
     cleanups.push(() => tlsClient.close());
 
-    // 1. Official SkirRPC 1.0 `ServiceClient` calling `RpcServer` via GET and POST!
-    const v1Client = new ServiceClient(clearAddr.url);
+    // 1. Official SkirRPC Lite `ServiceClient` calling `RpcServer` via GET and POST!
+    const liteClient = new ServiceClient(clearAddr.url);
     assert.equal(
-      await v1Client.invokeRemote(
+      await liteClient.invokeRemote(
         EchoMethod,
         "Alice+Bob 100% [C++] {C#}? a=b",
         "GET",
       ),
-      "v2-served:Alice+Bob 100% [C++] {C#}? a=b",
+      "simple-served:Alice+Bob 100% [C++] {C#}? a=b",
     );
     assert.equal(
-      await v1Client.invokeRemote(EchoMethod, "via-post", "POST"),
-      "v2-served:via-post",
+      await liteClient.invokeRemote(EchoMethod, "via-post", "POST"),
+      "simple-served:via-post",
     );
 
-    // 2. SkirRPC 1.0 readable JSON POST format (`{"method":"Echo","request":"hi"}`)
+    // 2. SkirRPC Lite readable JSON POST format (`{"method":"Echo","request":"hi"}`)
     const readablePost = await fetch(clearAddr.url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ method: "Echo", request: "json-body" }),
     });
     assert.equal(readablePost.status, 200);
-    assert.equal(await readablePost.json(), "v2-served:json-body");
+    assert.equal(await readablePost.json(), "simple-served:json-body");
 
     // 3. `?list` and `?studio` endpoints
     const listRes = await fetch(`${clearAddr.url}?list`);
@@ -917,10 +920,13 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
     assert.equal(studioRes.status, 200);
     assert.match(await studioRes.text(), /skir-studio-app/);
 
-    // 4. Calling a streaming method over SkirRPC 1.0 returns clean 400 error
-    const badV1Stream = await fetch(`${clearAddr.url}?Countdown:1002::5`);
-    assert.equal(badV1Stream.status, 400);
-    assert.match(await badV1Stream.text(), /requires SkirRPC2/);
+    // 4. Calling a streaming method over SkirRPC Lite returns clean 400 error
+    const badSimpleStream = await fetch(`${clearAddr.url}?Countdown:1002::5`);
+    assert.equal(badSimpleStream.status, 400);
+    assert.match(
+      await badSimpleStream.text(),
+      /requires the SkirRPC framed protocol/,
+    );
 
     // 5. TLS HTTP/2 ALPN RPC + HTTPS/1.1 `?list` on the exact same TLS port!
     assert.equal(await tlsClient.invoke(EchoMethod, "secure"), "tls:secure");
@@ -939,7 +945,7 @@ describe("SkirRPC2 HTTP/2 & Web end-to-end suite", () => {
     });
     assert.match(httpsListBody, /"Echo"/);
 
-    // 6. Malformed SkirRPC 1.0 JSON bodies (including leading-whitespace null/array) return 400 cleanly
+    // 6. Malformed SkirRPC Lite JSON bodies (including leading-whitespace null/array) return 400 cleanly
     for (const badBody of ["   null", "   [1, 2]", "{bad json"]) {
       const badRes = await fetch(clearAddr.url, {
         method: "POST",

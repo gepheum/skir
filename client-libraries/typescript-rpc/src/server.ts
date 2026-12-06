@@ -25,7 +25,7 @@ import {
   encodeEndStreamFrame,
   encodeEnvelopeFrame,
   FrameDecoder,
-  isSkirRpc2ContentType,
+  isFramedContentType,
   serializeMessage,
 } from "./framing.js";
 import {
@@ -86,8 +86,8 @@ export interface ServerCallContext<AuthMeta = undefined> {
   readonly peer: string;
   /** Target `:authority` / `Host` header. */
   readonly authority: string;
-  /** Protocol version over which this call arrived (`"v2"` or `"v1"`). */
-  readonly protocol: "v2" | "v1";
+  /** Wire protocol over which this call arrived (`"framed"` or `"simple"`). */
+  readonly protocol: "framed" | "simple";
   /** Verified peer TLS certificate when running with TLS/mTLS, or `undefined`. */
   readonly tlsPeerCertificate: tls.PeerCertificate | undefined;
   /** Custom authentication/application context produced by `authExtractor`. */
@@ -219,13 +219,13 @@ export interface BoundServerAddress {
 }
 
 /**
- * Opinionated, batteries-included SkirRPC 2.0 server built on `node:http2` and `node:http`.
+ * Opinionated, batteries-included SkirRPC server built on `node:http2` and `node:http`.
  *
  * Supports:
  * - HTTP/2 (`h2` with TLS/mTLS and cleartext `h2c` prior knowledge)
  * - Browser / Edge `fetch()` streaming over HTTP/1.1 & HTTP/2 via `0x02` End-Of-Stream frames
  * - Unary, server-streaming, client-streaming, and bidirectional-streaming RPCs
- * - Unconditional single-port HTTP/1.1 + HTTP/2 backwards compatibility with SkirRPC 1.0
+ * - Unconditional single-port HTTP/1.1 + HTTP/2 backwards compatibility with SkirRPC Lite
  * - Built-in Health Checking, Server Reflection, Skir Studio, compression,
  *   deadlines, cooperative cancellation, interceptors, and graceful `GOAWAY` drain.
  */
@@ -787,7 +787,7 @@ export class RpcServer<AuthMeta = undefined> {
     return matches[0]!;
   }
 
-  private parseSkirRpc2Subpath(
+  private parseFramedSubpath(
     pathname: string,
   ): { methodName?: string; methodNumber?: number } | undefined {
     let suffix: string;
@@ -903,7 +903,7 @@ export class RpcServer<AuthMeta = undefined> {
   }
 
   // ===========================================================================
-  // HTTP/2 Stream Entry Point (SkirRPC 2.0 + SkirRPC 1.0 over HTTP/2)
+  // HTTP/2 Stream Entry Point (Framed + Simple over HTTP/2)
   // ===========================================================================
 
   private async handleHttp2Stream(
@@ -949,14 +949,14 @@ export class RpcServer<AuthMeta = undefined> {
         ? headers["content-type"]
         : undefined;
 
-    if (httpMethod === "POST" && isSkirRpc2ContentType(contentTypeHeader)) {
+    if (httpMethod === "POST" && isFramedContentType(contentTypeHeader)) {
       const authority =
         (typeof headers[":authority"] === "string"
           ? headers[":authority"]
           : typeof headers["host"] === "string"
             ? headers["host"]
             : "") || "";
-      await this.executeSkirRpc2Call({
+      await this.executeFramedCall({
         headers,
         pathname,
         socket: stream.session?.socket,
@@ -987,7 +987,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Unconditional SkirRPC 1.0 backwards compatibility on basePath.
+    // Unconditional SkirRPC Lite backwards compatibility on basePath.
     if (this.matchesBasePath(pathname)) {
       let reqBody: string;
       if (httpMethod === "GET") {
@@ -1024,7 +1024,7 @@ export class RpcServer<AuthMeta = undefined> {
         return;
       }
 
-      const rawResp = await this.executeSkirRpc1Request(
+      const rawResp = await this.executeSimpleRequest(
         reqBody,
         headers,
         stream.session?.socket,
@@ -1082,14 +1082,14 @@ export class RpcServer<AuthMeta = undefined> {
   }
 
   // ===========================================================================
-  // Unified SkirRPC 2.0 Call Engine (HTTP/2 & HTTP/1.1 `fetch()` Streaming)
+  // Unified Framed Call Engine (HTTP/2 & HTTP/1.1 `fetch()` Streaming)
   // ===========================================================================
 
-  private async executeSkirRpc2Call(
+  private async executeFramedCall(
     adapter: ServerRpcTransportAdapter,
   ): Promise<void> {
     if (this.shuttingDown) {
-      await this.sendEarlyRpc2Error(
+      await this.sendEarlyFramedError(
         adapter,
         new RpcError(RpcCode.UNAVAILABLE, "Server is shutting down"),
       );
@@ -1103,11 +1103,11 @@ export class RpcServer<AuthMeta = undefined> {
       // 1. Parse path & look up method.
       let registered: RegisteredMethod<AuthMeta>;
       try {
-        const parsedPath = this.parseSkirRpc2Subpath(adapter.pathname);
+        const parsedPath = this.parseFramedSubpath(adapter.pathname);
         if (!parsedPath) {
           throw new RpcError(
             RpcCode.UNIMPLEMENTED,
-            `Invalid SkirRPC2 endpoint path '${adapter.pathname}'`,
+            `Invalid SkirRPC endpoint path '${adapter.pathname}'`,
           );
         }
         registered = this.resolveMethodByNumberOrName(
@@ -1119,7 +1119,7 @@ export class RpcServer<AuthMeta = undefined> {
           err instanceof RpcError
             ? err
             : new RpcError(RpcCode.INVALID_ARGUMENT, String(err));
-        await this.sendEarlyRpc2Error(adapter, rpcErr);
+        await this.sendEarlyFramedError(adapter, rpcErr);
         return;
       }
 
@@ -1130,7 +1130,7 @@ export class RpcServer<AuthMeta = undefined> {
           : undefined;
       const inboundCodec = this.compressionRegistry.get(reqEncodingHeader);
       if (!inboundCodec) {
-        await this.sendEarlyRpc2Error(
+        await this.sendEarlyFramedError(
           adapter,
           new RpcError(
             RpcCode.UNIMPLEMENTED,
@@ -1249,7 +1249,7 @@ export class RpcServer<AuthMeta = undefined> {
             : undefined,
         peer,
         authority: adapter.authority,
-        protocol: "v2",
+        protocol: "framed",
         tlsPeerCertificate,
       };
 
@@ -1432,7 +1432,7 @@ export class RpcServer<AuthMeta = undefined> {
     }
   }
 
-  private async sendEarlyRpc2Error(
+  private async sendEarlyFramedError(
     adapter: ServerRpcTransportAdapter,
     err: RpcError,
   ): Promise<void> {
@@ -1491,7 +1491,7 @@ export class RpcServer<AuthMeta = undefined> {
   }
 
   // ===========================================================================
-  // HTTP/1.1 Entry Point (SkirRPC 2.0 `fetch()` + SkirRPC 1.0 Compatibility)
+  // HTTP/1.1 Entry Point (Framed `fetch()` + SkirRPC Lite Compatibility)
   // ===========================================================================
 
   private async handleHttp1Request(
@@ -1535,17 +1535,17 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // SkirRPC 2.0 framed POST over HTTP/1.1 (e.g. browser `WebRpcClient` / `fetch()`).
+    // Framed POST over HTTP/1.1 (e.g. browser `WebRpcClient` / `fetch()`).
     const contentTypeHeader =
       typeof req.headers["content-type"] === "string"
         ? req.headers["content-type"]
         : undefined;
 
-    if (method === "POST" && isSkirRpc2ContentType(contentTypeHeader)) {
+    if (method === "POST" && isFramedContentType(contentTypeHeader)) {
       req.socket?.setNoDelay(true);
       const authority =
         typeof req.headers["host"] === "string" ? req.headers["host"] : "";
-      await this.executeSkirRpc2Call({
+      await this.executeFramedCall({
         headers: req.headers,
         pathname,
         socket: req.socket,
@@ -1584,7 +1584,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Unconditional SkirRPC 1.0 backwards compatibility on basePath.
+    // Unconditional SkirRPC Lite backwards compatibility on basePath.
     if (!this.matchesBasePath(pathname)) {
       res.writeHead(404, {
         "content-type": "text/plain; charset=utf-8",
@@ -1643,7 +1643,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    const rawResp = await this.executeSkirRpc1Request(
+    const rawResp = await this.executeSimpleRequest(
       reqBody,
       req.headers,
       req.socket,
@@ -1656,7 +1656,7 @@ export class RpcServer<AuthMeta = undefined> {
     res.end(rawResp.data);
   }
 
-  private async executeSkirRpc1Request(
+  private async executeSimpleRequest(
     reqBody: string,
     incomingHeaders: http.IncomingHttpHeaders,
     socket: net.Socket | undefined,
@@ -1788,7 +1788,7 @@ export class RpcServer<AuthMeta = undefined> {
       return {
         statusCode: 400,
         contentType: "text/plain; charset=utf-8",
-        data: `bad request: streaming method '${registered.method.name}' requires SkirRPC2`,
+        data: `bad request: streaming method '${registered.method.name}' requires the SkirRPC framed protocol`,
       };
     }
 
@@ -1843,7 +1843,7 @@ export class RpcServer<AuthMeta = undefined> {
         remainingTimeMs: (): undefined => undefined,
         peer,
         authority,
-        protocol: "v1",
+        protocol: "simple",
         tlsPeerCertificate,
       };
 
@@ -1900,7 +1900,7 @@ export class RpcServer<AuthMeta = undefined> {
         remainingTimeMs: (): undefined => undefined,
         peer: "unknown",
         authority: "",
-        protocol: "v1" as const,
+        protocol: "simple" as const,
         tlsPeerCertificate: undefined,
         auth: undefined as AuthMeta,
       };

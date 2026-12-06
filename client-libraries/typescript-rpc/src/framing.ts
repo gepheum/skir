@@ -26,7 +26,7 @@ export const FRAME_FLAG_COMPRESSED = 0x01;
  */
 export const FRAME_FLAG_END_STREAM = 0x02;
 
-/** Canonical MIME content-type for SkirRPC2 framed streams. */
+/** Canonical MIME content-type for SkirRPC framed streams. */
 export const CONTENT_TYPE_SKIR = "application/skir";
 
 /** Terminal End-Of-Stream status & trailing metadata decoded from a `0x02` frame. */
@@ -43,13 +43,11 @@ export type DecodedFrame =
   | { readonly kind: "end-stream"; readonly envelope: EndStreamEnvelope };
 
 /**
- * Returns `true` if `contentType` identifies a SkirRPC2 framed stream
- * (`application/skir`), or `false` otherwise (e.g., SkirRPC 1.0 `text/plain` or
+ * Returns `true` if `contentType` identifies a SkirRPC framed stream
+ * (`application/skir`), or `false` otherwise (e.g., SkirRPC Lite `text/plain` or
  * `application/json`).
  */
-export function isSkirRpc2ContentType(
-  contentType: string | undefined,
-): boolean {
+export function isFramedContentType(contentType: string | undefined): boolean {
   if (!contentType) {
     return false;
   }
@@ -193,14 +191,14 @@ export function decodeEndStreamPayload(payload: Uint8Array): EndStreamEnvelope {
   } catch (err) {
     throw new RpcError(
       RpcCode.INTERNAL,
-      `Invalid JSON in SkirRPC2 end-of-stream frame: ${err}`,
+      `Invalid JSON in SkirRPC end-of-stream frame: ${err}`,
       { cause: err },
     );
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new RpcError(
       RpcCode.INTERNAL,
-      "Malformed SkirRPC2 end-of-stream frame payload",
+      "Malformed SkirRPC end-of-stream frame payload",
     );
   }
   const code = parseRpcCode(parsed.code);
@@ -228,7 +226,7 @@ export function decodeEndStreamPayload(payload: Uint8Array): EndStreamEnvelope {
 }
 
 /**
- * Stateful streaming decoder for 5-byte length-prefixed SkirRPC2 frames.
+ * Stateful streaming decoder for 5-byte length-prefixed SkirRPC frames.
  * Handles arbitrary TCP/HTTP chunk splits, decompression, `0x02` End-Of-Stream
  * envelopes, and enforces size limits prior to full frame allocation.
  */
@@ -270,7 +268,7 @@ export class FrameDecoder {
       if (this.endStreamReceived) {
         throw new RpcError(
           RpcCode.INTERNAL,
-          "Received trailing frame after SkirRPC2 end-of-stream frame",
+          "Received trailing frame after SkirRPC end-of-stream frame",
         );
       }
 
@@ -339,7 +337,7 @@ export class FrameDecoder {
     if (this.bufferedBytes > 0) {
       throw new RpcError(
         RpcCode.DATA_LOSS,
-        `Truncated SkirRPC2 frame at end of stream (${this.bufferedBytes} trailing bytes)`,
+        `Truncated SkirRPC frame at end of stream (${this.bufferedBytes} trailing bytes)`,
       );
     }
   }

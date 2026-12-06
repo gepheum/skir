@@ -8,7 +8,7 @@ import {
 import { Metadata, type MetadataInit } from "./metadata.js";
 
 /**
- * Canonical RPC status codes for SkirRPC2, aligned 1:1 with the 17 canonical
+ * Canonical RPC status codes for SkirRPC, aligned 1:1 with the 17 canonical
  * gRPC status codes (`0` through `16`) for seamless cross-ecosystem mapping.
  */
 export enum RpcCode {
@@ -57,7 +57,7 @@ export function parseRpcCode(raw: string | number | undefined): RpcCode {
   return RpcCode.UNKNOWN;
 }
 
-/** Maps an HTTP status code (e.g. from a SkirRPC1 `ServiceError` or proxy) to {@link RpcCode}. */
+/** Maps an HTTP status code (e.g. from a SkirRPC Lite `ServiceError` or proxy) to {@link RpcCode}. */
 export function httpStatusToRpcCode(httpStatus: number): RpcCode {
   switch (httpStatus) {
     case 200:
@@ -96,7 +96,7 @@ export function httpStatusToRpcCode(httpStatus: number): RpcCode {
   }
 }
 
-/** Maps an {@link RpcCode} to its closest HTTP status code (used for SkirRPC1 fallback). */
+/** Maps an {@link RpcCode} to its closest HTTP status code (used for SkirRPC Lite fallback). */
 export function rpcCodeToHttpStatus(code: RpcCode): number {
   switch (code) {
     case RpcCode.OK:
@@ -137,7 +137,7 @@ export function rpcCodeToHttpStatus(code: RpcCode): number {
 }
 
 /**
- * Serialized error detail attached to an {@link RpcError} (SkirRPC2's typed
+ * Serialized error detail attached to an {@link RpcError} (SkirRPC's typed
  * equivalent of `google.rpc.Status.details` / `google.protobuf.Any`).
  */
 export interface PackedErrorDetail {
@@ -259,7 +259,7 @@ export function decodeErrorDetailsBase64(
 }
 
 /**
- * Structured error thrown by SkirRPC2 method handlers on the server and
+ * Structured error thrown by SkirRPC method handlers on the server and
  * surfaced to callers on the client.
  */
 export class RpcError extends Error {
@@ -358,7 +358,7 @@ export function getPackedErrorDetails(
   return ERROR_DETAILS_MAP.get(err) ?? [];
 }
 
-/** Converts a SkirRPC1 {@link ServiceError} into a SkirRPC2 {@link RpcError}. */
+/** Converts a SkirRPC Lite {@link ServiceError} into a SkirRPC {@link RpcError}. */
 export function serviceErrorToRpcError(err: ServiceError): RpcError {
   return new RpcError(httpStatusToRpcCode(err.statusCode), err.message, {
     cause: err,

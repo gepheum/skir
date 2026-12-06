@@ -12,7 +12,7 @@ export type ServingStatus =
 
 /**
  * Built-in Health Check unary method (`serviceName: string -> ServingStatus`).
- * Method number `-1` is reserved for SkirRPC2 health checks.
+ * Method number `-1` is reserved for SkirRPC health checks.
  */
 export const HealthCheckMethod: Method<string, string> = {
   name: "skir.health.Check",

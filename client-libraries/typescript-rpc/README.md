@@ -1,7 +1,7 @@
 [![npm](https://img.shields.io/npm/v/skir-rpc)](https://www.npmjs.com/package/skir-rpc)
 [![build](https://github.com/gepheum/skir/actions/workflows/ci.yml/badge.svg)](https://github.com/gepheum/skir/actions)
 
-# SkirRPC 2.0 for TypeScript (`skir-rpc`)
+# SkirRPC for TypeScript (`skir-rpc`)
 
 Batteries-included HTTP/2 and Web RPC framework for [Skir](https://skir.build) â€” a full-featured alternative to gRPC with **zero third-party runtime dependencies**.
 
@@ -16,7 +16,7 @@ Batteries-included HTTP/2 and Web RPC framework for [Skir](https://skir.build) â
 - **Production client channel (`RpcClient`):** Multiplexed HTTP/2 connection pool, automatic multi-session scaling at `MAX_CONCURRENT_STREAMS`, `round_robin` / `pick_first` load balancing, dynamic `dns:///` re-resolution, `waitForReady`, HTTP/2 `PING` keepalives, deadlines, cascading `parentContext`, and unary retries.
 - **Compression:** Built-in `gzip`, `deflate`, and `br` (Brotli) with decompression-bomb protection (`maxReceiveMessageBytes`), plus pluggable custom codecs.
 - **Built-in operational services:** Health checking (`checkHealth`, streaming `watchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
-- **100% SkirRPC 1.0 superset:** Existing SkirRPC 1.0 `ServiceClient`s (`GET` and `POST`) work seamlessly against any `RpcServer` on the same port.
+- **100% SkirRPC Lite superset:** Existing SkirRPC Lite `ServiceClient`s (`GET` and `POST` in `skir-client`) work seamlessly against any `RpcServer` on the same port.
 
 ---
 
@@ -232,7 +232,7 @@ try {
 }
 ```
 
-*(Note: throwing a SkirRPC 1.0 `ServiceError` inside a handler is also supported and automatically mapped to the matching `RpcCode`.)*
+*(Note: throwing a SkirRPC Lite `ServiceError` inside a handler is also supported and automatically mapped to the matching `RpcCode`.)*
 
 ---
 

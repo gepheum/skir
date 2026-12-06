@@ -21,7 +21,7 @@ export interface Method<Request, Response> extends MethodBase<
 
 /**
  * Identifies a server-streaming procedure (`Request -> stream Response`).
- * Supported by SkirRPC2 (`skir-rpc`).
+ * Supported by SkirRPC (`skir-rpc`).
  */
 export interface ServerStreamingMethod<Request, Response> extends MethodBase<
   Request,
@@ -33,7 +33,7 @@ export interface ServerStreamingMethod<Request, Response> extends MethodBase<
 
 /**
  * Identifies a client-streaming procedure (`stream Request -> Response`).
- * Supported by SkirRPC2 (`skir-rpc`).
+ * Supported by SkirRPC (`skir-rpc`).
  */
 export interface ClientStreamingMethod<Request, Response> extends MethodBase<
   Request,
@@ -45,7 +45,7 @@ export interface ClientStreamingMethod<Request, Response> extends MethodBase<
 
 /**
  * Identifies a bidirectional-streaming procedure (`stream Request -> stream Response`).
- * Supported by SkirRPC2 (`skir-rpc`).
+ * Supported by SkirRPC (`skir-rpc`).
  */
 export interface BidiStreamingMethod<Request, Response> extends MethodBase<
   Request,
@@ -66,22 +66,22 @@ export type AnyMethod<Request = unknown, Response = unknown> =
 export type RequestMeta = Omit<RequestInit, "body" | "method">;
 
 /**
- * Lightweight SkirRPC 1.0 client that sends unary RPCs over `fetch()`.
+ * SkirRPC Lite client that sends unary RPCs over `fetch()`.
  *
- * ## SkirRPC 1.0 (`ServiceClient`) vs SkirRPC 2.0 (`skir-rpc`)
+ * ## SkirRPC Lite (`ServiceClient`) vs SkirRPC (`skir-rpc`)
  *
  * Both libraries consume the exact same generated {@link Method} descriptors and
  * route calls by stable method number (so renaming a method in `.skir` is
- * wire-safe in both). Because SkirRPC 2.0's `RpcServer` is a backwards-compatible
- * superset of SkirRPC 1.0, `ServiceClient` can call **both** SkirRPC 1.0
- * {@link Service} endpoints and SkirRPC 2.0 `RpcServer` endpoints.
+ * wire-safe in both). Because SkirRPC's `RpcServer` is a backwards-compatible
+ * superset of SkirRPC Lite, `ServiceClient` can call **both** SkirRPC Lite
+ * {@link Service} endpoints and SkirRPC `RpcServer` endpoints.
  *
  * Choose the client that fits your runtime and server:
  * - **`ServiceClient` (`skir-client`)** — Zero-setup unary JSON client for
- *   browsers and Node.js. Use this when calling a SkirRPC 1.0 {@link Service}
- *   (e.g., embedded in Express, serverless functions, or another language's 1.0
- *   server), when you want CDN/browser-cacheable HTTP `"GET"` RPCs, or when you
- *   only need basic unary calls without adding the `skir-rpc` package.
+ *   browsers and Node.js. Use this when calling a SkirRPC Lite {@link Service}
+ *   (e.g., embedded in Express, serverless functions, or another language's
+ *   SkirRPC Lite server), when you want CDN/browser-cacheable HTTP `"GET"` RPCs,
+ *   or when you only need basic unary calls without adding the `skir-rpc` package.
  * - **`RpcClient` (`skir-rpc`)** — Full-featured Node.js HTTP/2 client for
  *   service-to-service traffic against an `RpcServer`. Adds all 4 streaming
  *   modes (unary, server, client, full-duplex bidi), length-prefixed framing,
@@ -89,12 +89,12 @@ export type RequestMeta = Omit<RequestInit, "body" | "method">;
  *   `PING` keepalives, deadlines, retries, compression (`gzip`/`br`/`deflate`),
  *   interceptors, metadata/trailers, and typed `RpcError` details.
  * - **`WebRpcClient` (`skir-rpc/web`)** — Zero-Node-dependency browser/edge
- *   client for calling a SkirRPC 2.0 `RpcServer` over `fetch()` +
+ *   client for calling a SkirRPC `RpcServer` over `fetch()` +
  *   `ReadableStream` (no Envoy/`grpc-web` proxy required). Adds real-time
  *   server-streaming, length-prefixed framing, `gzip`/`deflate` compression,
  *   deadlines, retries, interceptors, trailers, and typed `RpcError` details
- *   (note: `WebRpcClient` speaks the SkirRPC 2.0 wire protocol and therefore
- *   requires an `RpcServer` backend, not a 1.0 {@link Service}).
+ *   (note: `WebRpcClient` speaks the framed wire protocol and therefore
+ *   requires an `RpcServer` backend, not a SkirRPC Lite {@link Service}).
  */
 export class ServiceClient {
   constructor(
@@ -517,7 +517,7 @@ interface MethodErrorInfo<RequestMeta, Request> {
 }
 
 /**
- * Lightweight, framework-agnostic **SkirRPC 1.0** dispatcher for embedding unary JSON
+ * Lightweight, framework-agnostic **SkirRPC Lite** dispatcher for embedding unary JSON
  * RPCs into an existing HTTP server, router, or serverless handler.
  * For a standalone HTTP/2 + streaming server, see `RpcServer` in `skir-rpc` below.
  *
@@ -571,7 +571,7 @@ interface MethodErrorInfo<RequestMeta, Request> {
  * This approach decouples your service from the HTTP framework, making it easier
  * to test and clearer about what request data it actually uses.
  *
- * ## SkirRPC 1.0 (`Service`) vs SkirRPC 2.0 (`RpcServer` in `skir-rpc`)
+ * ## SkirRPC Lite (`Service`) vs SkirRPC (`RpcServer` in `skir-rpc`)
  *
  * Both `Service` and `RpcServer` (from the `skir-rpc` package) register the same
  * generated {@link Method} descriptors, route by stable method numbers, and
