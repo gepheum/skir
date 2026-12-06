@@ -491,7 +491,10 @@ describe("record serializers", () => {
       type: { kind: "record", value: "enums.skir:Status.Error" },
       records: [{ kind: "struct", id: "enums.skir:Status.Error", fields: [] }],
     });
-    assert.equal(descriptor.asJson().records[0]?.id, "enums.skir:Status.Error");
+    const json = descriptor.asJson() as {
+      records: ReadonlyArray<{ id: string }>;
+    };
+    assert.equal(json.records[0]?.id, "enums.skir:Status.Error");
   });
 
   it("encodes 3-byte UTF-8 character across 128-byte OutputStream buffer boundary without hanging", () => {

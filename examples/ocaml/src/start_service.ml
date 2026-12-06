@@ -40,9 +40,6 @@ let url_decode s =
   let i = ref 0 in
   while !i < len do
     match s.[!i] with
-    | '+' ->
-      Buffer.add_char buf ' ';
-      incr i
     | '%' when !i + 2 < len ->
       let hi = hex_val s.[!i + 1] in
       let lo = hex_val s.[!i + 2] in

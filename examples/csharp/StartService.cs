@@ -22,7 +22,7 @@ static class StartService
         var service = Service<object?>.Builder()
             .AddMethod(Methods.GetUser, (req, _) =>
             {
-                idToUser.TryGetValue(req.UserId, out var user);
+                User? user = idToUser.TryGetValue(req.UserId, out var found) ? found : null;
                 return Task.FromResult(new GetUserResponse { User = user });
             })
             .AddMethod(Methods.AddUser, (req, _) =>

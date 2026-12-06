@@ -21,6 +21,10 @@ describe("RPC module integration", () => {
       const originalFetch = globalThis.fetch;
       globalThis.fetch = async (input, init): Promise<Response> => {
         const url = new URL(String(input));
+        if (init?.method === "GET") {
+          // RFC 3986 forbids unescaped '[', ']', '{', '}', '"', '#', etc. in query strings.
+          assert.doesNotMatch(url.search, /[[\]{}"#+ ]/);
+        }
         const body =
           init?.method === "GET"
             ? decodeURIComponent(url.search.slice(1))
@@ -41,8 +45,12 @@ describe("RPC module integration", () => {
           }),
         );
         assert.equal(
-          await client.invokeRemote(echo, "100%", httpMethod),
-          "100%!",
+          await client.invokeRemote(
+            echo,
+            '100% Alice+Bob [C++] {C#}? a=b&c="d"',
+            httpMethod,
+          ),
+          '100% Alice+Bob [C++] {C#}? a=b&c="d"!',
         );
       } finally {
         globalThis.fetch = originalFetch;

@@ -28,7 +28,7 @@ fun main() {
             route("/api") {
                 get {
                     val query = call.request.queryString()
-                    val requestBody = URLDecoder.decode(query, StandardCharsets.UTF_8)
+                    val requestBody = URLDecoder.decode(query.replace("+", "%2B"), StandardCharsets.UTF_8)
                     val meta = RequestMetadata.empty()
                     val response = service.handleRequest(requestBody, meta)
 

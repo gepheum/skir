@@ -62,7 +62,7 @@ server.mount_proc "/myapi" do |req, res|
     if req.request_method == "POST"
       req.body || ""
     else
-      URI.decode_www_form_component(req.query_string || "")
+      URI::DEFAULT_PARSER.unescape(req.query_string || "")
     end
   raw_response = skir_service.handle_request(req_body, req.header)
   res.status = raw_response.status_code

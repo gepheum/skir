@@ -107,7 +107,7 @@ fun main() {
                         } else {
                             // For GET requests, use the query string
                             val query = call.request.queryString()
-                            URLDecoder.decode(query, StandardCharsets.UTF_8)
+                            URLDecoder.decode(query.replace("+", "%2B"), StandardCharsets.UTF_8)
                         }
 
                     // Handle the request

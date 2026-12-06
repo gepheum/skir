@@ -112,7 +112,8 @@ object StartService:
             finally is.close()
           else
             val query = exchange.getRequestURI.getRawQuery
-            if query != null then URLDecoder.decode(query, StandardCharsets.UTF_8)
+            if query != null then
+              URLDecoder.decode(query.replace("+", "%2B"), StandardCharsets.UTF_8)
             else ""
 
         val metadata = RequestMetadata.fromExchange(exchange)

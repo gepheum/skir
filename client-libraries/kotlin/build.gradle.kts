@@ -77,7 +77,7 @@ mavenPublishing {
     coordinates(
         groupId = "build.skir",
         artifactId = "skir-client",
-        version = "1.1.1",
+        version = project.version.toString(),
     )
 
     // Configure POM metadata for the published artifact

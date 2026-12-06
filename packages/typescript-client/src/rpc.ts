@@ -65,7 +65,7 @@ export class ServiceClient {
     if (httpMethod === "POST") {
       requestInit.body = requestBody;
     } else {
-      url.search = requestBody.replace(/%/g, "%25");
+      url.search = encodeURIComponent(requestBody);
     }
     const httpResponse = await fetch(url, requestInit);
     const responseData = await httpResponse.blob();

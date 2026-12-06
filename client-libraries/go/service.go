@@ -345,7 +345,7 @@ func (s *Service[RequestMeta]) HandleRequest(ctx context.Context, body string, m
 func (s *Service[RequestMeta]) HandleRequestFromStandardLib(r *http.Request, meta RequestMeta) RawResponse {
 	var body string
 	if r.Method == http.MethodGet {
-		decoded, err := url.QueryUnescape(r.URL.RawQuery)
+		decoded, err := url.PathUnescape(r.URL.RawQuery)
 		if err != nil {
 			return rawBadRequest("invalid query string encoding")
 		}

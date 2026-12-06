@@ -120,7 +120,7 @@ if (\PHP_SAPI === 'cli-server') {
             $reqBody = \is_string($rawBody) ? $rawBody : '';
         } else {
             $qs = $_SERVER['QUERY_STRING'] ?? '';
-            $reqBody = \is_string($qs) ? \urldecode($qs) : '';
+            $reqBody = \is_string($qs) ? \rawurldecode($qs) : '';
         }
         $rawResponse = $skirService->handleRequest($reqBody, $_SERVER);
         \http_response_code($rawResponse->statusCode);

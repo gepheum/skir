@@ -54,10 +54,7 @@ percent_decode = |raw| {
 			Ok(v) => v
 			Err(_) => 0
 		}
-		if b == '+' {
-			$out = List.append($out, ' ')
-			$i = $i + 1
-		} else if b == '%' and ($i + 2) < len {
+		if b == '%' and ($i + 2) < len {
 			b1 = match List.get(in_bytes, $i + 1) {
 				Ok(v) => v
 				Err(_) => 0

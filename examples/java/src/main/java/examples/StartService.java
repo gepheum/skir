@@ -120,7 +120,8 @@ public class StartService {
     public CompletableFuture<ResponseEntity<byte[]>> handleGet(HttpServletRequest request)
         throws IOException {
       String query = request.getQueryString();
-      String requestBody = query != null ? URLDecoder.decode(query, StandardCharsets.UTF_8) : "";
+      String requestBody =
+          query != null ? URLDecoder.decode(query.replace("+", "%2B"), StandardCharsets.UTF_8) : "";
       return handleRequest(request, requestBody);
     }
 

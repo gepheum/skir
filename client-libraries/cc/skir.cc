@@ -2793,9 +2793,6 @@ DecodeUrlQueryString(absl::string_view encoded_query_string) {
       i += 2;
       break;
     }
-    case '+':
-      result += ' ';
-      break;
     default:
       result += c;
       break;

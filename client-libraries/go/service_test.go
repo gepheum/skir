@@ -705,3 +705,15 @@ func TestRpcError_Error_networkFailure(t *testing.T) {
 		t.Errorf("unexpected error format: %q", err.Error())
 	}
 }
+
+func TestService_HandleRequestFromStandardLib_GetPreservesPlus(t *testing.T) {
+	svc := newTestService()
+	req := httptest.NewRequest(http.MethodGet, `/myapi?Echo:1001::%22Alice+Bob%20100%25%22`, nil)
+	resp := svc.HandleRequestFromStandardLib(req, struct{}{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200; data = %q", resp.StatusCode, resp.Data)
+	}
+	if resp.Data != `"Alice+Bob 100%"` {
+		t.Errorf("data = %q, want %q", resp.Data, `"Alice+Bob 100%"`)
+	}
+}

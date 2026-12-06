@@ -1310,9 +1310,9 @@ TEST(SkirlibTest, HttpHeaders) {
 
 TEST(Skirlib, DecodeUrlQueryString) {
   const auto decoded_url =
-      skir::service::DecodeUrlQueryString("%D1%88%D0%B5%D0%BB%D0%BB%D1%8B +");
+      skir::service::DecodeUrlQueryString("%D1%88%D0%B5%D0%BB%D0%BB%D1%8B%20+");
   ASSERT_THAT(decoded_url.ok(), IsTrue());
-  EXPECT_THAT(*decoded_url, "шеллы  ");
+  EXPECT_THAT(*decoded_url, "шеллы +");
   EXPECT_THAT(skir::service::DecodeUrlQueryString("%3"),
               absl::InvalidArgumentError("Invalid escape sequence"));
   EXPECT_THAT(skir::service::DecodeUrlQueryString("%4z"),
