@@ -29,16 +29,18 @@ import {
   serializeMessage,
 } from "./framing.js";
 import {
+  headersFromIncomingHeaders,
+  headersToOutgoingHttpHeaders,
+  mergeHeaders,
+  type IncomingHeaderMap,
+  type OutgoingHeaderMap,
+} from "./headers.js";
+import {
   HealthCheckMethod,
   HealthRegistry,
   HealthWatchMethod,
   type ServingStatus,
 } from "./health.js";
-import {
-  Metadata,
-  type IncomingHeaderMap,
-  type OutgoingHeaderMap,
-} from "./metadata.js";
 import {
   writeFrameWithBackpressure,
   type WritableRpcStream,
@@ -60,20 +62,20 @@ import { parseTimeoutHeader } from "./timeout.js";
 export interface ServerCallContext<AuthMeta = undefined> {
   /** The RPC method descriptor being invoked. */
   readonly method: AnyMethod<any, any>;
-  /** Incoming request metadata (headers). */
-  readonly requestMetadata: Metadata;
+  /** Incoming HTTP request headers. */
+  readonly requestHeaders: Headers;
   /**
    * Mutable initial response headers. Populate before yielding/returning the
    * first response message (or call {@link flushResponseHeaders} to send them
    * immediately on streaming RPCs).
    */
-  readonly responseHeaders: Metadata;
+  readonly responseHeaders: Headers;
   /**
-   * Mutable trailing response metadata sent in the terminal End-Of-Stream
+   * Mutable trailing response headers sent in the terminal End-Of-Stream
    * envelope when the call finishes (both on success and when throwing an
    * `RpcError`).
    */
-  readonly responseTrailers: Metadata;
+  readonly responseTrailers: Headers;
   /** Explicitly flushes initial HTTP response headers before the first message. */
   flushResponseHeaders(): void;
   /** Cooperative cancellation signal aborted on client stream cancellation or deadline expiry. */
@@ -129,12 +131,12 @@ export interface RpcServerOptions<AuthMeta = undefined> {
   };
 
   /**
-   * Extracts typed `AuthMeta` from incoming request metadata & call context
+   * Extracts typed `AuthMeta` from incoming request headers & call context
    * before invoking method handlers. May throw an {@link RpcError} (e.g.
    * `UNAUTHENTICATED` or `PERMISSION_DENIED`).
    */
   readonly authExtractor?: (
-    metadata: Metadata,
+    headers: Headers,
     context: Omit<ServerCallContext<AuthMeta>, "auth">,
   ) => Promise<AuthMeta> | AuthMeta;
 
@@ -201,7 +203,7 @@ export interface RpcServerOptions<AuthMeta = undefined> {
   /** Enables built-in Health Check (`skir.health.Check`, `skir.health.Watch`, `GET /healthz`). Defaults to `true`. */
   readonly enableHealthService?: boolean;
 
-  /** Enables permissive CORS headers for browser / `WebRpcClient` / Skir Studio clients. Defaults to `true`. */
+  /** Enables permissive CORS headers for browser / `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`. */
   readonly enableCors?: boolean;
 
   /** Custom URL for the Skir Studio standalone JS bundle. */
@@ -214,7 +216,7 @@ export interface BoundServerAddress {
   readonly port: number;
   readonly basePath: string;
   readonly protocol: "http" | "https";
-  /** Full base URL suitable for passing directly to `new RpcClient(address.url)` or `new WebRpcClient(address.url)`. */
+  /** Full base URL suitable for passing directly to `new StreamingRpcClient(address.url)`, `new WebStreamingRpcClient(address.url)`, or `new SimpleRpcClient(address.url)`. */
   readonly url: string;
 }
 
@@ -224,8 +226,8 @@ export interface BoundServerAddress {
  * Supports:
  * - HTTP/2 (`h2` with TLS/mTLS and cleartext `h2c` prior knowledge)
  * - Browser / Edge `fetch()` streaming over HTTP/1.1 & HTTP/2 via `0x02` End-Of-Stream frames
- * - Unary, server-streaming, client-streaming, and bidirectional-streaming RPCs
- * - Unconditional single-port HTTP/1.1 + HTTP/2 backwards compatibility with SkirRPC Lite
+ * - Unary, response-streaming, request-streaming, and bidirectional-streaming RPCs
+ * - Unconditional single-port HTTP/1.1 + HTTP/2 backwards compatibility with simple HTTP/JSON `ServiceClient`s
  * - Built-in Health Checking, Server Reflection, Skir Studio, compression,
  *   deadlines, cooperative cancellation, interceptors, and graceful `GOAWAY` drain.
  */
@@ -987,7 +989,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Unconditional SkirRPC Lite backwards compatibility on basePath.
+    // Unconditional simple HTTP/JSON backwards compatibility on basePath.
     if (this.matchesBasePath(pathname)) {
       let reqBody: string;
       if (httpMethod === "GET") {
@@ -1201,9 +1203,9 @@ export class RpcServer<AuthMeta = undefined> {
       });
 
       // 4. Construct CallContext & run authExtractor.
-      const requestMetadata = Metadata.fromIncomingHeaders(adapter.headers);
-      const responseHeaders = new Metadata();
-      const responseTrailers = new Metadata();
+      const requestHeaders = headersFromIncomingHeaders(adapter.headers);
+      const responseHeaders = new Headers();
+      const responseTrailers = new Headers();
       let initialHeadersSent = false;
 
       const sendInitialHeadersIfNeeded = (): void => {
@@ -1216,7 +1218,7 @@ export class RpcServer<AuthMeta = undefined> {
           "skir-accept-encoding":
             this.compressionRegistry.acceptEncodingHeaderValue(),
           ...this.corsHeaders(),
-          ...responseHeaders.toOutgoingHttpHeaders(),
+          ...headersToOutgoingHttpHeaders(responseHeaders),
         };
         if (outboundCodec.name !== "identity") {
           outHeaders["skir-encoding"] = outboundCodec.name;
@@ -1237,7 +1239,7 @@ export class RpcServer<AuthMeta = undefined> {
 
       const ctxBase: Omit<ServerCallContext<AuthMeta>, "auth"> = {
         method: registered.method,
-        requestMetadata,
+        requestHeaders,
         responseHeaders,
         responseTrailers,
         flushResponseHeaders: sendInitialHeadersIfNeeded,
@@ -1256,7 +1258,7 @@ export class RpcServer<AuthMeta = undefined> {
       let authValue: AuthMeta;
       try {
         authValue = this.options.authExtractor
-          ? await this.options.authExtractor(requestMetadata, ctxBase)
+          ? await this.options.authExtractor(requestHeaders, ctxBase)
           : (undefined as AuthMeta);
       } catch (authErr) {
         removePeerCancel();
@@ -1276,7 +1278,7 @@ export class RpcServer<AuthMeta = undefined> {
           rpcErr.code,
           rpcErr.message,
           getPackedErrorDetails(rpcErr),
-          responseTrailers.clone().merge(rpcErr.metadata),
+          mergeHeaders(responseTrailers, rpcErr.headers),
         );
         return;
       }
@@ -1411,7 +1413,7 @@ export class RpcServer<AuthMeta = undefined> {
         responseCompleted = true;
         const rpcErr = this.normalizeUnknownError(err, registered.method, ctx);
         sendInitialHeadersIfNeeded();
-        const mergedTrailers = responseTrailers.clone().merge(rpcErr.metadata);
+        const mergedTrailers = mergeHeaders(responseTrailers, rpcErr.headers);
         await this.writeTerminalStatusFrame(
           adapter,
           outboundCodec,
@@ -1451,7 +1453,7 @@ export class RpcServer<AuthMeta = undefined> {
       err.code,
       err.message,
       getPackedErrorDetails(err),
-      err.metadata,
+      err.headers,
     );
   }
 
@@ -1461,7 +1463,7 @@ export class RpcServer<AuthMeta = undefined> {
     code: RpcCode,
     message: string | undefined,
     details: readonly PackedErrorDetail[] | undefined,
-    trailers: Metadata,
+    trailers: Headers,
   ): Promise<void> {
     if (adapter.isClosed()) {
       return;
@@ -1491,7 +1493,7 @@ export class RpcServer<AuthMeta = undefined> {
   }
 
   // ===========================================================================
-  // HTTP/1.1 Entry Point (Framed `fetch()` + SkirRPC Lite Compatibility)
+  // HTTP/1.1 Entry Point (Framed `fetch()` + Simple HTTP/JSON Compatibility)
   // ===========================================================================
 
   private async handleHttp1Request(
@@ -1535,7 +1537,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Framed POST over HTTP/1.1 (e.g. browser `WebRpcClient` / `fetch()`).
+    // Framed POST over HTTP/1.1 (e.g. browser `WebStreamingRpcClient` / `fetch()`).
     const contentTypeHeader =
       typeof req.headers["content-type"] === "string"
         ? req.headers["content-type"]
@@ -1584,7 +1586,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Unconditional SkirRPC Lite backwards compatibility on basePath.
+    // Unconditional simple HTTP/JSON backwards compatibility on basePath.
     if (!this.matchesBasePath(pathname)) {
       res.writeHead(404, {
         "content-type": "text/plain; charset=utf-8",
@@ -1815,9 +1817,9 @@ export class RpcServer<AuthMeta = undefined> {
     this.onCallStart();
     try {
       const abortController = new AbortController();
-      const requestMetadata = Metadata.fromIncomingHeaders(incomingHeaders);
-      const responseHeaders = new Metadata();
-      const responseTrailers = new Metadata();
+      const requestHeaders = headersFromIncomingHeaders(incomingHeaders);
+      const responseHeaders = new Headers();
+      const responseTrailers = new Headers();
       const peer = socket
         ? `${socket.remoteAddress ?? "unknown"}:${socket.remotePort ?? 0}`
         : "unknown";
@@ -1834,7 +1836,7 @@ export class RpcServer<AuthMeta = undefined> {
 
       const ctxBase: Omit<ServerCallContext<AuthMeta>, "auth"> = {
         method: registered.method,
-        requestMetadata,
+        requestHeaders,
         responseHeaders,
         responseTrailers,
         flushResponseHeaders: (): void => {},
@@ -1848,7 +1850,7 @@ export class RpcServer<AuthMeta = undefined> {
       };
 
       const authValue = this.options.authExtractor
-        ? await this.options.authExtractor(requestMetadata, ctxBase)
+        ? await this.options.authExtractor(requestHeaders, ctxBase)
         : (undefined as AuthMeta);
 
       const ctx: ServerCallContext<AuthMeta> = {
@@ -1878,7 +1880,7 @@ export class RpcServer<AuthMeta = undefined> {
         statusCode: 200,
         contentType: "application/json",
         data: jsonCode,
-        extraHeaders: responseHeaders.toOutgoingHttpHeaders(),
+        extraHeaders: headersToOutgoingHttpHeaders(responseHeaders),
       };
     } catch (err) {
       if (err instanceof ServiceError) {
@@ -1891,9 +1893,9 @@ export class RpcServer<AuthMeta = undefined> {
       }
       const dummyCtx = {
         method: registered.method,
-        requestMetadata: new Metadata(),
-        responseHeaders: new Metadata(),
-        responseTrailers: new Metadata(),
+        requestHeaders: new Headers(),
+        responseHeaders: new Headers(),
+        responseTrailers: new Headers(),
         flushResponseHeaders: (): void => {},
         signal: new AbortController().signal,
         deadlineEpochMs: undefined,

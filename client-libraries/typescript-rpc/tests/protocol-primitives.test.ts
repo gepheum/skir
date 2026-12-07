@@ -23,8 +23,18 @@ import {
   isFramedContentType,
   type DecodedFrame,
 } from "../src/framing.js";
+import {
+  headersFromFetchHeaders,
+  headersFromIncomingHeaders,
+  headersFromWireMultiMap,
+  headersToOutgoingHttpHeaders,
+  headersToWireMultiMap,
+  mergeHeaders,
+  overrideHeaders,
+  toHeaders,
+} from "../src/headers.js";
 import { HealthRegistry } from "../src/health.js";
-import { Metadata, RpcCode, RpcError } from "../src/index.js";
+import { RpcCode, RpcError } from "../src/index.js";
 import {
   attachPackedErrorDetails,
   decodeErrorDetailsWire,
@@ -48,62 +58,50 @@ import {
 import { WEB_DEFLATE_CODEC, WEB_GZIP_CODEC } from "../src/web-compression.js";
 
 describe("SkirRPC protocol primitives", () => {
-  describe("Metadata", () => {
-    it("normalizes ASCII keys case-insensitively and supports multi-values", () => {
-      const meta = new Metadata({ Authorization: "Bearer abc" });
-      meta.append("X-Trace", "span-1");
-      meta.append("x-trace", "span-2");
+  describe("Web Headers wire helpers", () => {
+    it("normalizes keys case-insensitively, overrides keys, and converts multi-values", () => {
+      const headers = toHeaders({
+        Authorization: "Bearer abc",
+        "X-Tag": ["a", "b"],
+      });
+      assert.equal(headers.get("authorization"), "Bearer abc");
+      assert.equal(headers.get("x-tag"), "a, b");
 
-      assert.equal(meta.get("authorization"), "Bearer abc");
-      assert.deepEqual(meta.getAll("X-TRACE"), ["span-1", "span-2"]);
-      assert.equal(meta.has("x-trace"), true);
+      const overridden = overrideHeaders(headers, {
+        authorization: "Bearer xyz",
+      });
+      assert.equal(overridden.get("authorization"), "Bearer xyz");
+      assert.equal(overridden.get("x-tag"), "a, b");
 
-      meta.set("x-trace", "replaced");
-      assert.deepEqual(meta.getAll("x-trace"), ["replaced"]);
-      assert.equal(meta.delete("X-Trace"), true);
-      assert.equal(meta.has("x-trace"), false);
-    });
+      const outgoing = headersToOutgoingHttpHeaders(overridden);
+      assert.equal(outgoing["authorization"], "Bearer xyz");
 
-    it("encodes and decodes '-bin' binary metadata headers via base64 and wire multi-maps", () => {
-      const raw = new Uint8Array([0, 1, 2, 253, 254, 255]);
-      const meta = new Metadata();
-      meta.setBinary("X-Payload-Bin", raw);
-      meta.append("x-tag", "a");
-      meta.append("x-tag", "b");
-
-      const outgoing = meta.toOutgoingHttpHeaders();
-      assert.equal(
-        outgoing["x-payload-bin"],
-        Buffer.from(raw).toString("base64"),
-      );
-
-      const roundTripped = Metadata.fromIncomingHeaders({
-        "x-payload-bin": String(outgoing["x-payload-bin"]),
+      const roundTripped = headersFromIncomingHeaders({
+        authorization: "Bearer xyz",
         ":status": "200",
         "skir-status": "0",
       });
-      assert.deepEqual(roundTripped.getBinary("x-payload-bin"), raw);
+      assert.equal(roundTripped.get("authorization"), "Bearer xyz");
       assert.equal(roundTripped.has("skir-status"), false);
 
-      const wireMulti = meta.toWireMultiMap();
-      const fromMulti = Metadata.fromWireMultiMap(wireMulti);
-      assert.deepEqual(fromMulti.getBinary("x-payload-bin"), raw);
-      assert.deepEqual(fromMulti.getAll("x-tag"), ["a", "b"]);
+      const wireMulti = headersToWireMultiMap(overridden);
+      const fromMulti = headersFromWireMultiMap(wireMulti);
+      assert.equal(fromMulti.get("x-tag"), "a, b");
     });
 
     it("filters reserved protocol headers when emitting wire headers", () => {
-      const meta = new Metadata({
+      const headers = toHeaders({
         "x-custom": "ok",
         "content-type": "evil/override",
         "skir-status": "0",
       });
-      const out = meta.toOutgoingHttpHeaders();
+      const out = headersToOutgoingHttpHeaders(headers);
       assert.deepEqual(out, { "x-custom": "ok" });
     });
   });
 
   describe("RpcCode, RpcError & typed error details", () => {
-    it("maps HTTP status codes and SkirRPC Lite ServiceError bidirectionally", () => {
+    it("maps HTTP status codes and ServiceError bidirectionally", () => {
       assert.equal(httpStatusToRpcCode(400), RpcCode.INVALID_ARGUMENT);
       assert.equal(httpStatusToRpcCode(401), RpcCode.UNAUTHENTICATED);
       assert.equal(httpStatusToRpcCode(403), RpcCode.PERMISSION_DENIED);
@@ -113,12 +111,12 @@ describe("SkirRPC protocol primitives", () => {
       assert.equal(rpcCodeToHttpStatus(RpcCode.NOT_FOUND), 404);
       assert.equal(rpcCodeName(RpcCode.DEADLINE_EXCEEDED), "DEADLINE_EXCEEDED");
 
-      const liteErr = new ServiceError({
+      const svcErr = new ServiceError({
         statusCode: 403,
         desc: "Forbidden",
         message: "admin role required",
       });
-      const rpcErr = serviceErrorToRpcError(liteErr);
+      const rpcErr = serviceErrorToRpcError(svcErr);
       assert.equal(rpcErr.code, RpcCode.PERMISSION_DENIED);
       assert.equal(rpcErr.message, "admin role required");
     });
@@ -153,8 +151,7 @@ describe("SkirRPC protocol primitives", () => {
       const p2 = new Uint8Array(0);
       const p3 = new TextEncoder().encode("third message with 🐒 emoji");
 
-      const trailers = new Metadata({ "x-final": "done" });
-      trailers.setBinary("x-digest-bin", new Uint8Array([7, 8, 9]));
+      const trailers = new Headers({ "x-final": "done" });
       const detail = packErrorDetail(primitiveSerializer("string"), "hint-val");
 
       const f1 = await encodeEnvelopeFrame(p1, {});
@@ -189,10 +186,6 @@ describe("SkirRPC protocol primitives", () => {
         assert.equal(out[3].envelope.code, RpcCode.ABORTED);
         assert.equal(out[3].envelope.message, "stream aborted");
         assert.equal(out[3].envelope.trailers.get("x-final"), "done");
-        assert.deepEqual(
-          out[3].envelope.trailers.getBinary("x-digest-bin"),
-          new Uint8Array([7, 8, 9]),
-        );
         const reconstructedErr = attachPackedErrorDetails(
           new RpcError(out[3].envelope.code, out[3].envelope.message),
           out[3].envelope.details,
@@ -305,43 +298,16 @@ describe("SkirRPC protocol primitives", () => {
     });
   });
 
-  describe("Edge cases: Metadata validation, status parsing, AsyncPushQueue backpressure, and HealthRegistry", () => {
-    it("validates Metadata keys/ASCII values and supports unpadded & URL-safe '-bin' Base64", () => {
-      const meta = new Metadata();
-      assert.throws(() => meta.set(":authority", "evil"));
-      assert.throws(() => meta.set("bad key", "val"));
-      assert.throws(() => meta.set("x-ascii", "bad\r\nheader"));
-      assert.throws(() => meta.set("x-ascii", "emoji 🐒"));
-      assert.throws(() => meta.set("x-data-bin", "wrong-method"));
-      assert.throws(() =>
-        meta.setBinary("x-not-binary", new Uint8Array([1, 2])),
-      );
-
-      // Unpadded & URL-safe base64 (`-_` instead of `+/`, missing `=`)
-      const incoming = Metadata.fromIncomingHeaders({
-        "x-unpadded-bin": "AQID",
-        "x-urlsafe-bin": "-_8",
-      });
-      assert.deepEqual(
-        incoming.getBinary("x-unpadded-bin"),
-        new Uint8Array([1, 2, 3]),
-      );
-      assert.deepEqual(
-        incoming.getBinary("x-urlsafe-bin"),
-        new Uint8Array([251, 255]),
-      );
-
-      // Fetch Headers round-trip, clone, merge, and iterator
+  describe("Edge cases: Headers filtering, status parsing, AsyncPushQueue backpressure, and HealthRegistry", () => {
+    it("strips reserved headers and merges Fetch/incoming Headers cleanly", () => {
       const fetchHeaders = new Headers({
         "X-Region": "us-east1",
-        "X-Bin": "BAU=",
+        "skir-encoding": "gzip",
       });
-      const fromFetch = Metadata.fromFetchHeaders(fetchHeaders);
-      const merged = fromFetch.clone().merge({ "x-region": "eu-west1" });
-      assert.deepEqual(merged.getAll("x-region"), ["us-east1", "eu-west1"]);
-      assert.deepEqual(merged.getBinary("x-bin"), new Uint8Array([4, 5]));
-      const entries = [...merged];
-      assert.equal(entries.length, 3);
+      const fromFetch = headersFromFetchHeaders(fetchHeaders);
+      assert.equal(fromFetch.has("skir-encoding"), false);
+      const merged = mergeHeaders(fromFetch, { "x-region": "eu-west1" });
+      assert.equal(merged.get("x-region"), "us-east1, eu-west1");
     });
 
     it("handles status parsing, multiple error details, percent-encoded messages, and malformed frames", async () => {

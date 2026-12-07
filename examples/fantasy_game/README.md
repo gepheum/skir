@@ -9,7 +9,7 @@ To use this repository in your project, add the following entry to your `skir.ym
 ```yaml
 dependencies:
   # ...
-  "@gepheum/skir-fantasy-game-example": v1.0.0
+  "@gepheum/skir-fantasy-game-example": v1.0.1
 ```
 
-The key `@gepheum/skir-fantasy-game-example` identifies the GitHub repository. The value `v1.0.0` specifies the corresponding GitHub release tag.
+The key `@gepheum/skir-fantasy-game-example` identifies the GitHub repository. The value `v1.0.1` specifies the corresponding GitHub release tag.

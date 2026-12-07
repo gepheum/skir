@@ -108,4 +108,106 @@ describe("RPC module integration", () => {
     const all: skir.AnyMethod<string, string>[] = [echo, ss, cs, bidi];
     assert.equal(all.length, 4);
   });
+
+  it("supports SimpleRpcClient.invokeRemote with SimpleRpcClientOptions, SimpleCallOptions, Web Headers, and RpcError", async () => {
+    const service = new skir.Service<{ token: string }>();
+    service.addMethod(echo, async (input, meta): Promise<string> => {
+      if (input === "forbidden") {
+        throw new skir.ServiceError({
+          statusCode: 403,
+          desc: "Forbidden",
+          message: "no access",
+        });
+      }
+      return `${meta.token}:${input}`;
+    });
+
+    const mockedFetch: typeof globalThis.fetch = async (
+      input,
+      init,
+    ): Promise<Response> => {
+      if (init?.signal?.aborted) {
+        throw init.signal.reason;
+      }
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      const body =
+        init?.method === "GET"
+          ? decodeURIComponent(url.search.slice(1))
+          : String(init?.body);
+      if (body.includes("slow")) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 200);
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(init.signal?.reason);
+            },
+            { once: true },
+          );
+        });
+      }
+      const result = await service.handleRequest(body, {
+        token: headers.get("x-auth-token") ?? "",
+      });
+      return new Response(result.data, {
+        status: result.statusCode,
+        headers: {
+          "Content-Type": result.contentType,
+          "X-Reply-Header": "ok-header",
+        },
+      });
+    };
+
+    assert.equal(skir.ServiceClient, skir.SimpleRpcClient);
+
+    const client = new skir.SimpleRpcClient("https://example.test/rpc", {
+      headers: (): skir.HeadersInit => ({ "x-auth-token": "default-tok" }),
+      fetch: mockedFetch,
+    });
+
+    let seenHeaders: Headers | undefined;
+    const outDefault = await client.invokeRemote(echo, "hello", {
+      httpMethod: "GET",
+      onHeaders: (h): void => {
+        seenHeaders = h;
+      },
+    });
+    assert.equal(outDefault, "default-tok:hello");
+    assert.equal(seenHeaders?.get("x-reply-header"), "ok-header");
+
+    const outOverride = await client.invokeRemote(echo, "override", {
+      headers: { "x-auth-token": "sec123" },
+    });
+    assert.equal(outOverride, "sec123:override");
+
+    await assert.rejects(
+      () => client.invokeRemote(echo, "forbidden"),
+      (err: unknown) =>
+        err instanceof skir.RpcError &&
+        err.code === skir.RpcCode.PERMISSION_DENIED &&
+        err.headers.get("x-reply-header") === "ok-header",
+    );
+
+    await assert.rejects(
+      () => client.invokeRemote(echo, "slow", { timeoutMs: 25 }),
+      (err: unknown) =>
+        err instanceof skir.RpcError &&
+        err.code === skir.RpcCode.DEADLINE_EXCEEDED,
+    );
+
+    const errWithDetail = new skir.RpcError(
+      skir.RpcCode.INVALID_ARGUMENT,
+      "bad",
+      { headers: { "x-hint": "check-id" } },
+    ).withDetail(skir.primitiveSerializer("int32"), 99);
+    assert.equal(errWithDetail.headers.get("x-hint"), "check-id");
+    assert.equal(
+      errWithDetail.getDetail(skir.primitiveSerializer("int32")),
+      99,
+    );
+
+    await client.close();
+  });
 });

@@ -1,6 +1,6 @@
 import type { Serializer } from "skir-client";
 import { decodeUtf8, encodeUtf8 } from "./base64.js";
-import { Metadata } from "./metadata.js";
+import { headersFromWireMultiMap, headersToWireMultiMap } from "./headers.js";
 import {
   decodeErrorDetailsBase64,
   encodeErrorDetailsBase64,
@@ -29,12 +29,12 @@ export const FRAME_FLAG_END_STREAM = 0x02;
 /** Canonical MIME content-type for SkirRPC framed streams. */
 export const CONTENT_TYPE_SKIR = "application/skir";
 
-/** Terminal End-Of-Stream status & trailing metadata decoded from a `0x02` frame. */
+/** Terminal End-Of-Stream status & trailing headers decoded from a `0x02` frame. */
 export interface EndStreamEnvelope {
   readonly code: RpcCode;
   readonly message?: string;
   readonly details?: readonly PackedErrorDetail[];
-  readonly trailers: Metadata;
+  readonly trailers: Headers;
 }
 
 /** Discriminated union emitted by {@link FrameDecoder.push}. */
@@ -44,8 +44,8 @@ export type DecodedFrame =
 
 /**
  * Returns `true` if `contentType` identifies a SkirRPC framed stream
- * (`application/skir`), or `false` otherwise (e.g., SkirRPC Lite `text/plain` or
- * `application/json`).
+ * (`application/skir`), or `false` otherwise (e.g., simple HTTP/JSON
+ * `text/plain` or `application/json`).
  */
 export function isFramedContentType(contentType: string | undefined): boolean {
   if (!contentType) {
@@ -150,11 +150,9 @@ export async function encodeEndStreamFrame(
   if (envelope.details && envelope.details.length > 0) {
     wireObj.details = encodeErrorDetailsBase64(envelope.details);
   }
-  if (envelope.trailers.size > 0) {
-    const multi = envelope.trailers.toWireMultiMap();
-    if (Object.keys(multi).length > 0) {
-      wireObj.trailers = multi;
-    }
+  const multi = headersToWireMultiMap(envelope.trailers);
+  if (Object.keys(multi).length > 0) {
+    wireObj.trailers = multi;
   }
 
   const uncompressedPayload = encodeUtf8(JSON.stringify(wireObj));
@@ -216,7 +214,7 @@ export function decodeEndStreamPayload(payload: Uint8Array): EndStreamEnvelope {
       );
     }
   }
-  const trailers = Metadata.fromWireMultiMap(parsed.trailers);
+  const trailers = headersFromWireMultiMap(parsed.trailers);
   return {
     code,
     message,

@@ -9,23 +9,35 @@ export {
   _toFrozenArray,
 } from "./codegen-runtime/base.js";
 export { _initModuleClasses } from "./codegen-runtime/initialize-classes.js";
-export {
-  installServiceOnExpressApp,
-  Service,
-  ServiceClient,
-  ServiceError,
-} from "./rpc.js";
 export type {
   AnyMethod,
   BidiStreamingMethod,
   Method,
-  RawResponse,
-  RequestHandler,
-  RequestMeta,
   RequestStreamingMethod,
   ResponseStreamingMethod,
+} from "./method.js";
+export {
+  RpcCode,
+  RpcError,
+  ServiceClient,
+  SimpleRpcClient,
+} from "./rpc-client.js";
+export type {
+  HeadersInit,
+  RequestMeta,
+  SimpleCallOptions,
+  SimpleRpcClientOptions,
+} from "./rpc-client.js";
+export {
+  installServiceOnExpressApp,
+  Service,
+  ServiceError,
+} from "./rpc-service.js";
+export type {
+  RawResponse,
+  RequestHandler,
   ServiceOptions,
-} from "./rpc.js";
+} from "./rpc-service.js";
 export type {
   Freezable,
   Json,

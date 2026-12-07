@@ -11,6 +11,7 @@ import {
   primitiveSerializer,
   ServiceClient,
   ServiceError,
+  SimpleRpcClient,
   type BidiStreamingMethod,
   type Method,
   type RequestStreamingMethod,
@@ -22,14 +23,13 @@ import {
   FrameDecoder,
 } from "../src/framing.js";
 import {
-  Metadata,
-  RpcClient,
   RpcCode,
   RpcError,
   RpcServer,
-  WebRpcClient,
+  StreamingRpcClient,
+  WebStreamingRpcClient,
   type ClientInterceptor,
-  type MetadataInit,
+  type HeadersInit,
   type ServerInterceptor,
 } from "../src/index.js";
 
@@ -94,29 +94,25 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     }
   });
 
-  it("supports unary RPCs with dense JSON serialization, universal fromBytes deserialization (including Skir binary frames), metadata & method rename resilience", async () => {
+  it("supports unary RPCs with dense JSON serialization, universal fromBytes deserialization (including Skir binary frames), headers/trailers & method rename resilience", async () => {
     const server = new RpcServer();
     cleanups.push(() => server.shutdown({ gracePeriodMs: 100 }));
     server.addMethod(EchoMethod, async (req, ctx) => {
-      const prefix = ctx.requestMetadata.get("x-prefix") ?? "";
+      const prefix = ctx.requestHeaders.get("x-prefix") ?? "";
       ctx.responseHeaders.set("x-server-header", "initial-ok");
       ctx.responseTrailers.set("x-server-trailer", "trailing-ok");
-      ctx.responseTrailers.setBinary(
-        "x-checksum-bin",
-        new Uint8Array([10, 20, 30]),
-      );
       return `${prefix}:${req}`;
     });
 
     const addr = await server.listen({ port: 0, basePath: "/myapi" });
-    const client = new RpcClient(addr.url, {
-      metadata: { "x-prefix": ">>" },
+    const client = new StreamingRpcClient(addr.url, {
+      headers: { "x-prefix": ">>" },
     });
     cleanups.push(() => client.close());
 
-    let receivedHeaders = new Metadata();
-    let receivedTrailers = new Metadata();
-    const response = await client.invoke(EchoMethod, "hello 🐒", {
+    let receivedHeaders = new Headers();
+    let receivedTrailers = new Headers();
+    const response = await client.invokeRemote(EchoMethod, "hello 🐒", {
       onHeaders: (h) => {
         receivedHeaders = h;
       },
@@ -127,10 +123,6 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(response, ">>:hello 🐒");
     assert.equal(receivedHeaders.get("x-server-header"), "initial-ok");
     assert.equal(receivedTrailers.get("x-server-trailer"), "trailing-ok");
-    assert.deepEqual(
-      receivedTrailers.getBinary("x-checksum-bin"),
-      new Uint8Array([10, 20, 30]),
-    );
 
     // Forward/backward wire compatibility: send a Skir binary (`toBytes`) frame
     // with Content-Type `application/skir` and verify `RpcServer` decodes it via `fromBytes()`.
@@ -165,7 +157,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       ...EchoMethod,
       name: "RenamedEcho",
     };
-    const renamedResp = await client.invoke(RenamedEcho, "still works");
+    const renamedResp = await client.invokeRemote(RenamedEcho, "still works");
     assert.equal(renamedResp, ">>:still works");
   });
 
@@ -217,11 +209,11 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
 
     const addr = await server.listen({ port: 0, basePath: "/rpc" });
-    const client = new RpcClient(addr.url);
+    const client = new StreamingRpcClient(addr.url);
     cleanups.push(() => client.close());
 
     // 1. Complete server stream (5..1)
-    const streamCall = client.invoke(CountdownMethod, 5);
+    const streamCall = client.invokeRemote(CountdownMethod, 5);
     const hdrs = await streamCall.headers;
     assert.equal(hdrs.get("x-stream-mode"), "countdown");
 
@@ -235,7 +227,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     // 2. Empty server stream (0 items)
     const emptyItems: number[] = [];
-    for await (const item of client.invoke(CountdownMethod, 0)) {
+    for await (const item of client.invokeRemote(CountdownMethod, 0)) {
       emptyItems.push(item);
     }
     assert.deepEqual(emptyItems, []);
@@ -244,7 +236,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     const partial: number[] = [];
     await assert.rejects(
       async () => {
-        for await (const item of client.invoke(CountdownMethod, 99)) {
+        for await (const item of client.invokeRemote(CountdownMethod, 99)) {
           partial.push(item);
         }
       },
@@ -252,12 +244,12 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         err instanceof RpcError &&
         err.code === RpcCode.ABORTED &&
         err.message === "aborted at final item" &&
-        err.metadata.get("x-partial-items") === "98",
+        err.headers.get("x-partial-items") === "98",
     );
     assert.equal(partial.length, 98);
 
     // 4. Client cancellation propagates RST_STREAM -> ctx.signal on server
-    const tickCall = client.invoke(InfiniteTickMethod, 0);
+    const tickCall = client.invokeRemote(InfiniteTickMethod, 0);
     const seenTicks: number[] = [];
     await assert.rejects(
       async () => {
@@ -293,7 +285,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
 
     const addr = await server.listen({ port: 0 });
-    const client = new RpcClient(addr.url);
+    const client = new StreamingRpcClient(addr.url);
     cleanups.push(() => client.close());
 
     // 1. Client-streaming via AsyncGenerator
@@ -302,7 +294,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         yield i;
       }
     }
-    const sum1 = await client.invoke(SumStreamMethod, genNumbers());
+    const sum1 = await client.invokeRemote(SumStreamMethod, genNumbers());
     assert.equal(sum1, 55);
 
     // 2. Client-streaming via imperative writable call
@@ -344,7 +336,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     const clientInterceptor: ClientInterceptor = (call, requests, next) => {
       traceLog.push(`cli-start:${call.method.name}`);
-      call.metadata.set("x-from-interceptor", "yes");
+      call.headers.set("x-from-interceptor", "yes");
       return next(call, requests);
     };
 
@@ -356,7 +348,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       doc: "",
     };
 
-    const backendHolder: { client?: RpcClient } = {};
+    const backendHolder: { client?: StreamingRpcClient } = {};
 
     const ProxyMethod: Method<number, number> = {
       name: "ProxySlow",
@@ -386,17 +378,17 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     server.addMethod(EchoMethod, async (req, ctx) => {
       if (req === "FAIL_DETAIL") {
         throw new RpcError(RpcCode.INVALID_ARGUMENT, "bad input", {
-          metadata: { "x-err-hint": "fix-field" },
+          headers: { "x-err-hint": "fix-field" },
         }).withDetail(strArraySer, ["field_a", "field_b"]);
       }
-      if (req === "FAIL_LITE") {
+      if (req === "FAIL_SERVICE_ERR") {
         throw new ServiceError({
           statusCode: 409,
           desc: "Conflict",
           message: "duplicate key",
         });
       }
-      assert.equal(ctx.requestMetadata.get("x-from-interceptor"), "yes");
+      assert.equal(ctx.requestHeaders.get("x-from-interceptor"), "yes");
       return `${ctx.auth.user}:${req}`;
     });
 
@@ -416,32 +408,31 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
 
     server.addMethod(ProxyMethod, async (sleepMs, ctx) => {
-      return backendHolder.client!.invoke(SlowMethod, sleepMs, {
+      return backendHolder.client!.invokeRemote(SlowMethod, sleepMs, {
         parentContext: ctx,
       });
     });
 
     const addr = await server.listen({ port: 0, basePath: "/rpc" });
-    backendHolder.client = new RpcClient(addr.url, {
-      metadata: { authorization: "Bearer secret-token" },
+    backendHolder.client = new StreamingRpcClient(addr.url, {
+      headers: { authorization: "Bearer secret-token" },
     });
     cleanups.push(() => backendHolder.client!.close());
 
-    const authedClient = new RpcClient(addr.url, {
-      metadata: (): Promise<MetadataInit> =>
+    const authedClient = new StreamingRpcClient(addr.url, {
+      headers: (): Promise<HeadersInit> =>
         Promise.resolve({ authorization: "Bearer secret-token" }),
       requestCompression: "gzip",
       minCompressionBytes: 32,
-      interceptors: [clientInterceptor],
-    });
+    }).use(clientInterceptor);
     cleanups.push(() => authedClient.close());
 
-    const unauthedClient = new RpcClient(addr.url);
+    const unauthedClient = new StreamingRpcClient(addr.url);
     cleanups.push(() => unauthedClient.close());
 
     // 1. Compressed large payload (gzip request -> br response) + interceptors
     const bigText = "Compressible payload ".repeat(60);
-    const echoed = await authedClient.invoke(EchoMethod, bigText);
+    const echoed = await authedClient.invokeRemote(EchoMethod, bigText);
     assert.equal(echoed, `alice:${bigText}`);
     assert.deepEqual(traceLog, [
       "cli-start:Echo",
@@ -451,26 +442,26 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     // 2. Unauthenticated call rejected with UNAUTHENTICATED
     await assert.rejects(
-      () => unauthedClient.invoke(EchoMethod, "hi"),
+      () => unauthedClient.invokeRemote(EchoMethod, "hi"),
       (err: unknown) =>
         err instanceof RpcError && err.code === RpcCode.UNAUTHENTICATED,
     );
 
     // 3. Rich typed error details + custom error trailing metadata
     await assert.rejects(
-      () => authedClient.invoke(EchoMethod, "FAIL_DETAIL"),
+      () => authedClient.invokeRemote(EchoMethod, "FAIL_DETAIL"),
       (err: unknown) => {
         if (!(err instanceof RpcError)) return false;
         assert.equal(err.code, RpcCode.INVALID_ARGUMENT);
-        assert.equal(err.metadata.get("x-err-hint"), "fix-field");
+        assert.equal(err.headers.get("x-err-hint"), "fix-field");
         assert.deepEqual(err.getDetail(strArraySer), ["field_a", "field_b"]);
         return true;
       },
     );
 
-    // 4. SkirRPC Lite ServiceError thrown inside handler maps to ALREADY_EXISTS (409)
+    // 4. ServiceError thrown inside handler maps to ALREADY_EXISTS (409)
     await assert.rejects(
-      () => authedClient.invoke(EchoMethod, "FAIL_LITE"),
+      () => authedClient.invokeRemote(EchoMethod, "FAIL_SERVICE_ERR"),
       (err: unknown) =>
         err instanceof RpcError &&
         err.code === RpcCode.ALREADY_EXISTS &&
@@ -479,13 +470,13 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     // 5. Cascading deadline propagation through ProxyMethod -> SlowMethod
     await assert.rejects(
-      () => authedClient.invoke(ProxyMethod, 500, { timeoutMs: 60 }),
+      () => authedClient.invokeRemote(ProxyMethod, 500, { timeoutMs: 60 }),
       (err: unknown) =>
         err instanceof RpcError && err.code === RpcCode.DEADLINE_EXCEEDED,
     );
   });
 
-  it("supports browser-compatible WebRpcClient (skir-rpc/web) over fetch() for unary, server-streaming, gzip compression, metadata, and errors", async () => {
+  it("supports browser-compatible WebStreamingRpcClient (skir-rpc/web) over fetch() for unary, response-streaming, gzip compression, metadata, and errors", async () => {
     let serverObservedWebCancel = false;
     let notifyWebCancel!: () => void;
     const webCancelPromise = new Promise<void>((res) => {
@@ -510,12 +501,12 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     server.addMethod(EchoMethod, (req, ctx) => {
       if (req === "WEB_ERR") {
         throw new RpcError(RpcCode.PERMISSION_DENIED, "web denied", {
-          metadata: { "x-web-err-trailer": "denied-meta" },
+          headers: { "x-web-err-trailer": "denied-meta" },
         }).withDetail(strArraySer, ["missing_scope"]);
       }
       ctx.responseHeaders.set("x-web-header", "h-val");
       ctx.responseTrailers.set("x-web-trailer", "t-val");
-      return `${ctx.requestMetadata.get("x-client") ?? "?"}:${req}`;
+      return `${ctx.requestHeaders.get("x-client") ?? "?"}:${req}`;
     });
 
     server.addMethod(CountdownMethod, async function* (n, ctx) {
@@ -550,17 +541,20 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
 
     const addr = await server.listen({ port: 0, basePath: "/webapi" });
-    const webClient = new WebRpcClient(addr.url, {
-      metadata: { "x-client": "browser" },
-      requestCompression: "gzip",
-      minCompressionBytes: 32,
-    });
+    const webClient: WebStreamingRpcClient = new WebStreamingRpcClient(
+      addr.url,
+      {
+        headers: { "x-client": "browser" },
+        requestCompression: "gzip",
+        minCompressionBytes: 32,
+      },
+    );
 
     // 1. Unary + gzip request/response + headers & 0x02 trailers via onHeaders/onTrailers
     const largeInput = "Browser fetch SkirRPC ".repeat(30);
-    let webHeaders = new Metadata();
-    let webTrailers = new Metadata();
-    const unaryResp = await webClient.invoke(EchoMethod, largeInput, {
+    let webHeaders = new Headers();
+    let webTrailers = new Headers();
+    const unaryResp = await webClient.invokeRemote(EchoMethod, largeInput, {
       onHeaders: (h) => {
         webHeaders = h;
       },
@@ -574,10 +568,10 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     // 2. Typed error details & error trailers over fetch() (including onHeaders/onTrailers on error!)
     let errHeadersSeen = false;
-    let errTrailers = new Metadata();
+    let errTrailers = new Headers();
     await assert.rejects(
       () =>
-        webClient.invoke(EchoMethod, "WEB_ERR", {
+        webClient.invokeRemote(EchoMethod, "WEB_ERR", {
           onHeaders: () => {
             errHeadersSeen = true;
           },
@@ -589,7 +583,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         if (!(err instanceof RpcError)) return false;
         assert.equal(err.code, RpcCode.PERMISSION_DENIED);
         assert.equal(err.message, "web denied");
-        assert.equal(err.metadata.get("x-web-err-trailer"), "denied-meta");
+        assert.equal(err.headers.get("x-web-err-trailer"), "denied-meta");
         assert.deepEqual(err.getDetail(strArraySer), ["missing_scope"]);
         return true;
       },
@@ -598,7 +592,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(errTrailers.get("x-web-err-trailer"), "denied-meta");
 
     // 3. Server-streaming over fetch() + ReadableStream
-    const call = webClient.invoke(CountdownMethod, 4);
+    const call = webClient.invokeRemote(CountdownMethod, 4);
     assert.equal((await call.headers).get("x-stream-hdr"), "yes");
     const collected: number[] = [];
     for await (const val of call) {
@@ -611,7 +605,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     const partialWeb: number[] = [];
     await assert.rejects(
       async () => {
-        for await (const val of webClient.invoke(CountdownMethod, 50)) {
+        for await (const val of webClient.invokeRemote(CountdownMethod, 50)) {
           partialWeb.push(val);
         }
       },
@@ -623,7 +617,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(partialWeb.length, 48);
 
     // 5. Client cancellation over fetch() aborts server handler
-    const infCall = webClient.invoke(InfiniteWebStream, 0);
+    const infCall = webClient.invokeRemote(InfiniteWebStream, 0);
     const seenWeb: number[] = [];
     await assert.rejects(
       async () => {
@@ -640,7 +634,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     await webCancelPromise;
     assert.equal(serverObservedWebCancel, true);
 
-    // 6. Health Check & Health Watch via WebRpcClient
+    // 6. Health Check via WebTransport
     assert.equal(await webClient.checkHealth(""), "SERVING");
   });
 
@@ -681,18 +675,21 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       readonly port?: number;
     }> = [{ address: "127.0.0.1", family: 4, port: a1.port }];
 
-    const dnsClient = new RpcClient(`dns:///my-headless-svc:${a1.port}/api`, {
-      loadBalancingPolicy: "round_robin",
-      dnsRefreshIntervalMs: 40,
-      dnsLookup: async (): Promise<typeof currentDnsRecords> =>
-        currentDnsRecords,
-      keepaliveIntervalMs: 100,
-    });
+    const dnsClient = new StreamingRpcClient(
+      `dns:///my-headless-svc:${a1.port}/api`,
+      {
+        loadBalancingPolicy: "round_robin",
+        dnsRefreshIntervalMs: 40,
+        dnsLookup: async (): Promise<typeof currentDnsRecords> =>
+          currentDnsRecords,
+        keepaliveIntervalMs: 100,
+      },
+    );
     cleanups.push(() => dnsClient.close());
 
     // Phase 1: Only server1 is in DNS
-    assert.equal(await dnsClient.invoke(EchoMethod, "x"), "from-1");
-    assert.equal(await dnsClient.invoke(EchoMethod, "x"), "from-1");
+    assert.equal(await dnsClient.invokeRemote(EchoMethod, "x"), "from-1");
+    assert.equal(await dnsClient.invokeRemote(EchoMethod, "x"), "from-1");
 
     // Phase 2: Scale out DNS to [server1, server2] and wait for automatic periodic DNS refresh!
     currentDnsRecords = [
@@ -702,16 +699,16 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     await new Promise((r) => setTimeout(r, 70));
 
     const phase2Responses = [
-      await dnsClient.invoke(EchoMethod, "x"),
-      await dnsClient.invoke(EchoMethod, "x"),
-      await dnsClient.invoke(EchoMethod, "x"),
-      await dnsClient.invoke(EchoMethod, "x"),
+      await dnsClient.invokeRemote(EchoMethod, "x"),
+      await dnsClient.invokeRemote(EchoMethod, "x"),
+      await dnsClient.invokeRemote(EchoMethod, "x"),
+      await dnsClient.invokeRemote(EchoMethod, "x"),
     ];
     assert.equal(phase2Responses.filter((s) => s === "from-1").length, 2);
     assert.equal(phase2Responses.filter((s) => s === "from-2").length, 2);
 
     // Unary retry policy check while server1 is still active
-    const recovered = await dnsClient.invoke(FlakyMethod, "ok", {
+    const recovered = await dnsClient.invokeRemote(FlakyMethod, "ok", {
       retryPolicy: {
         maxAttempts: 4,
         initialBackoffMs: 10,
@@ -745,8 +742,8 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     await dnsClient.refreshDns();
     await server1.shutdown({ gracePeriodMs: 50 });
 
-    assert.equal(await dnsClient.invoke(EchoMethod, "x"), "from-2");
-    assert.equal(await dnsClient.invoke(EchoMethod, "x"), "from-2");
+    assert.equal(await dnsClient.invokeRemote(EchoMethod, "x"), "from-2");
+    assert.equal(await dnsClient.invokeRemote(EchoMethod, "x"), "from-2");
   });
 
   it("supports waitForReady (waiting for a delayed server startup and respecting deadlines) and MAX_CONCURRENT_STREAMS multi-session scaling", async () => {
@@ -754,24 +751,24 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     const delayedPort = await reserveEphemeralPort();
     const delayedUrl = `http://127.0.0.1:${delayedPort}/ready-test`;
 
-    const fastFailClient = new RpcClient(delayedUrl);
+    const fastFailClient = new StreamingRpcClient(delayedUrl);
     cleanups.push(() => fastFailClient.close());
 
     // Without waitForReady, fails fast with UNAVAILABLE
     await assert.rejects(
-      () => fastFailClient.invoke(EchoMethod, "fail-fast"),
+      () => fastFailClient.invokeRemote(EchoMethod, "fail-fast"),
       (err: unknown) =>
         err instanceof RpcError && err.code === RpcCode.UNAVAILABLE,
     );
 
     // With waitForReady + impossible deadline when server never starts -> DEADLINE_EXCEEDED
     const deadPort = await reserveEphemeralPort();
-    const deadClient = new RpcClient(`http://127.0.0.1:${deadPort}`, {
+    const deadClient = new StreamingRpcClient(`http://127.0.0.1:${deadPort}`, {
       waitForReady: true,
     });
     cleanups.push(() => deadClient.close());
     await assert.rejects(
-      () => deadClient.invoke(EchoMethod, "never-up", { timeoutMs: 80 }),
+      () => deadClient.invokeRemote(EchoMethod, "never-up", { timeoutMs: 80 }),
       (err: unknown) =>
         err instanceof RpcError && err.code === RpcCode.DEADLINE_EXCEEDED,
     );
@@ -784,13 +781,13 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       return `ready:${req}`;
     });
 
-    const readyClient = new RpcClient(delayedUrl, {
+    const readyClient = new StreamingRpcClient(delayedUrl, {
       waitForReady: true,
       maxSessionsPerEndpoint: 4,
     });
     cleanups.push(() => readyClient.close());
 
-    const pendingCall = readyClient.invoke(EchoMethod, "booted", {
+    const pendingCall = readyClient.invokeRemote(EchoMethod, "booted", {
       timeoutMs: 2_000,
     });
     await new Promise((r) => setTimeout(r, 90));
@@ -805,10 +802,10 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     // 2. Multi-session scaling & overflow queuing when concurrent streams exceed server's `maxConcurrentStreams: 2`!
     // Fire 12 concurrent slow RPCs: with maxConcurrentStreams=2 and maxSessionsPerEndpoint=4 (8 parallel slots),
-    // RpcClient scales out to 4 parallel HTTP/2 sessions and queues the remaining 4 calls without NGHTTP2_REFUSED_STREAM!
+    // Http2Transport scales out to 4 parallel HTTP/2 sessions and queues the remaining 4 calls without NGHTTP2_REFUSED_STREAM!
     const burstResults = await Promise.all(
       Array.from({ length: 12 }, (_, idx) =>
-        readyClient.invoke(EchoMethod, `msg-${idx}`),
+        readyClient.invokeRemote(EchoMethod, `msg-${idx}`),
       ),
     );
     assert.equal(burstResults.length, 12);
@@ -817,7 +814,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(readyClient.activeSessionCount, 4);
   });
 
-  it("is an unconditional superset of SkirRPC Lite (GET, POST, readable JSON, ?list, ?studio) AND supports TLS HTTP/2 + HTTP/1.1 on the same port", async () => {
+  it("supports the simple HTTP/JSON protocol (GET, POST, readable JSON, ?list, ?studio) AND TLS HTTP/2 + HTTP/1.1 on the same port", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "skir-rpc-tls-"));
     const keyPath = path.join(tmpDir, "key.pem");
     const certPath = path.join(tmpDir, "cert.pem");
@@ -850,7 +847,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    // A. Cleartext server tested with official SkirRPC Lite ServiceClient (GET & POST)
+    // A. Cleartext server tested with default simple-protocol ServiceClient (GET, POST, and invoke)
     const cleartextServer = new RpcServer();
     cleanups.push(() => cleartextServer.shutdown({ gracePeriodMs: 100 }));
     cleartextServer.addMethod(
@@ -865,22 +862,27 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       basePath: "/myapi",
     });
 
-    // B. TLS server tested with both HTTP/2 RpcClient (h2 ALPN) and HTTPS/1.1
+    // B. TLS server tested with both HTTP/2 ServiceClient (h2 ALPN) and HTTPS/1.1
     const tlsServer = new RpcServer({
       tls: { key, cert },
     });
     cleanups.push(() => tlsServer.shutdown({ gracePeriodMs: 100 }));
     tlsServer.addMethod(EchoMethod, (req) => `tls:${req}`);
     const tlsAddr = await tlsServer.listen({ port: 0, basePath: "/myapi" });
-    const tlsClient = new RpcClient(tlsAddr.url, {
+    const tlsClient = new StreamingRpcClient(tlsAddr.url, {
       tls: { ca: cert, servername: "localhost" },
     });
     cleanups.push(() => tlsClient.close());
 
-    // 1. Official SkirRPC Lite `ServiceClient` calling `RpcServer` via GET and POST!
-    const liteClient = new ServiceClient(clearAddr.url);
+    // 1. `SimpleRpcClient` (and legacy `ServiceClient` alias) calling `RpcServer`!
+    const simpleClient = new SimpleRpcClient(clearAddr.url);
+    const legacyClient: ServiceClient = new ServiceClient(clearAddr.url);
     assert.equal(
-      await liteClient.invokeRemote(
+      await simpleClient.invokeRemote(EchoMethod, "via-invoke"),
+      "simple-served:via-invoke",
+    );
+    assert.equal(
+      await legacyClient.invokeRemote(
         EchoMethod,
         "Alice+Bob 100% [C++] {C#}? a=b",
         "GET",
@@ -888,11 +890,13 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       "simple-served:Alice+Bob 100% [C++] {C#}? a=b",
     );
     assert.equal(
-      await liteClient.invokeRemote(EchoMethod, "via-post", "POST"),
+      await simpleClient.invokeRemote(EchoMethod, "via-post", {
+        httpMethod: "POST",
+      }),
       "simple-served:via-post",
     );
 
-    // 2. SkirRPC Lite readable JSON POST format (`{"method":"Echo","request":"hi"}`)
+    // 2. Simple readable JSON POST format (`{"method":"Echo","request":"hi"}`)
     const readablePost = await fetch(clearAddr.url, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -920,7 +924,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(studioRes.status, 200);
     assert.match(await studioRes.text(), /skir-studio-app/);
 
-    // 4. Calling a streaming method over SkirRPC Lite returns clean 400 error
+    // 4. Calling a streaming method over simple HTTP/JSON returns clean 400 error
     const badSimpleStream = await fetch(`${clearAddr.url}?Countdown:1002::5`);
     assert.equal(badSimpleStream.status, 400);
     assert.match(
@@ -929,7 +933,10 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     );
 
     // 5. TLS HTTP/2 ALPN RPC + HTTPS/1.1 `?list` on the exact same TLS port!
-    assert.equal(await tlsClient.invoke(EchoMethod, "secure"), "tls:secure");
+    assert.equal(
+      await tlsClient.invokeRemote(EchoMethod, "secure"),
+      "tls:secure",
+    );
     const httpsListBody = await new Promise<string>((resolve, reject) => {
       https
         .get(
@@ -945,7 +952,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
     assert.match(httpsListBody, /"Echo"/);
 
-    // 6. Malformed SkirRPC Lite JSON bodies (including leading-whitespace null/array) return 400 cleanly
+    // 6. Malformed simple JSON bodies (including leading-whitespace null/array) return 400 cleanly
     for (const badBody of ["   null", "   [1, 2]", "{bad json"]) {
       const badRes = await fetch(clearAddr.url, {
         method: "POST",
@@ -956,7 +963,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     }
   });
 
-  it("supports early 'break' stream auto-cancellation (RpcClient & WebRpcClient), push-writer streaming, responseCompression='identity', and graceful shutdown drain", async () => {
+  it("supports early 'break' stream auto-cancellation (Http2Transport & WebTransport), push-writer streaming, responseCompression='identity', and graceful shutdown drain", async () => {
     let h2StreamCancelledOnBreak = false;
     let notifyH2Break!: () => void;
     const h2BreakPromise = new Promise<void>((res) => {
@@ -1054,13 +1061,13 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
 
     const addr = await server.listen({ port: 0, basePath: "/edge" });
-    const client = new RpcClient(addr.url);
+    const client = new StreamingRpcClient(addr.url);
     cleanups.push(() => client.close());
-    const webClient = new WebRpcClient(addr.url);
+    const webClient = new WebStreamingRpcClient(addr.url);
 
     // 1. responseCompression: "identity" leaves skir-encoding unset on the wire even when client advertises gzip/br
     const largeText = "uncompressed ".repeat(50);
-    const largeRes = await client.invoke(EchoMethod, largeText);
+    const largeRes = await client.invokeRemote(EchoMethod, largeText);
     assert.equal(largeRes, largeText);
     const rawFrame = await encodeEnvelopeFrame(
       new Uint8Array(Buffer.from(JSON.stringify(largeText), "utf8")),
@@ -1079,20 +1086,20 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     // 2. Push-writer server-streaming & bidi-streaming methods
     const writerItems: number[] = [];
-    for await (const x of client.invoke(WriterCountdown, 3)) {
+    for await (const x of client.invokeRemote(WriterCountdown, 3)) {
       writerItems.push(x);
     }
     assert.deepEqual(writerItems, [3, 2, 1]);
 
     const bidiItems: string[] = [];
-    for await (const x of client.invoke(ChatMethod, ["a", "b"])) {
+    for await (const x of client.invokeRemote(ChatMethod, ["a", "b"])) {
       bidiItems.push(x);
     }
     assert.deepEqual(bidiItems, ["writer:a", "writer:b"]);
 
-    // 3. Breaking out of `for await` WITHOUT calling `.cancel()` cancels the stream on both RpcClient & WebRpcClient!
+    // 3. Breaking out of `for await` WITHOUT calling `.cancel()` cancels the stream on both Http2Transport & WebTransport!
     const h2Seen: number[] = [];
-    for await (const item of client.invoke(H2BreakStream, 0)) {
+    for await (const item of client.invokeRemote(H2BreakStream, 0)) {
       h2Seen.push(item);
       if (h2Seen.length === 2) {
         break;
@@ -1102,7 +1109,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(h2StreamCancelledOnBreak, true);
 
     const webSeen: number[] = [];
-    for await (const item of webClient.invoke(WebBreakStream, 0)) {
+    for await (const item of webClient.invokeRemote(WebBreakStream, 0)) {
       webSeen.push(item);
       if (webSeen.length === 2) {
         break;
@@ -1112,7 +1119,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(webStreamCancelledOnBreak, true);
 
     // 4. Graceful GOAWAY drain: in-flight call completes while server shuts down!
-    const inFlight = client.invoke(EchoMethod, "DRAIN:ok");
+    const inFlight = client.invokeRemote(EchoMethod, "DRAIN:ok");
     await new Promise((r) => setTimeout(r, 15));
     const shutdownDone = server.shutdown({ gracePeriodMs: 500 });
     assert.equal(await inFlight, "DRAIN:ok");

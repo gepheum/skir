@@ -32,7 +32,7 @@ Each starter focuses on the same core workflow, implemented in a different langu
 | **Rust** | Axum | Cargo workspace, async Axum server. | [GitHub](https://github.com/gepheum/skir-rust-example) |
 | **Scala** | jdk.httpserver | Gradle build with Scala 3. | [GitHub](https://github.com/gepheum/skir-scala-example) |
 | **Swift** | Vapor | SwiftPM package with generated sources under Sources/skirout. | [GitHub](https://github.com/gepheum/skir-swift-example) |
-| **TypeScript** | Express | Node server + browser client bundle. | [GitHub](https://github.com/gepheum/skir-typescript-example) |
+| **TypeScript** | Express / HTTP/2 | Embedded Express + standalone HTTP/2 streaming server & Node/browser clients. | [GitHub](https://github.com/gepheum/skir-typescript-example) |
 | **Zig** | std.http.Server | Zig build workflow with Skir client dependency in build.zig.zon. | [GitHub](https://github.com/gepheum/skir-zig-example) |
 
 ## Projects and demos

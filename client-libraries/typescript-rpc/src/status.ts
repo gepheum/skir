@@ -1,34 +1,21 @@
-import { ServiceError, type Serializer } from "skir-client";
+import { RpcCode, RpcError, ServiceError, type Serializer } from "skir-client";
 import {
   base64ToBytes,
   bytesToBase64,
   decodeUtf8,
   encodeUtf8,
 } from "./base64.js";
-import { Metadata, type MetadataInit } from "./metadata.js";
+
+export { RpcCode, RpcError };
 
 /**
- * Canonical RPC status codes for SkirRPC, aligned 1:1 with the 17 canonical
- * gRPC status codes (`0` through `16`) for seamless cross-ecosystem mapping.
+ * Serialized error detail attached to an {@link RpcError}.
  */
-export enum RpcCode {
-  OK = 0,
-  CANCELLED = 1,
-  UNKNOWN = 2,
-  INVALID_ARGUMENT = 3,
-  DEADLINE_EXCEEDED = 4,
-  NOT_FOUND = 5,
-  ALREADY_EXISTS = 6,
-  PERMISSION_DENIED = 7,
-  RESOURCE_EXHAUSTED = 8,
-  FAILED_PRECONDITION = 9,
-  ABORTED = 10,
-  OUT_OF_RANGE = 11,
-  UNIMPLEMENTED = 12,
-  INTERNAL = 13,
-  UNAVAILABLE = 14,
-  DATA_LOSS = 15,
-  UNAUTHENTICATED = 16,
+export interface PackedErrorDetail {
+  /** Stable Skir type identifier, e.g. `"record:errors.skir:QuotaFailure"` or `"primitive:string"`. */
+  readonly typeId: string;
+  /** Encoded representation of the detail value. */
+  readonly payload: Uint8Array;
 }
 
 /** Returns the canonical uppercase name of an {@link RpcCode}. */
@@ -57,7 +44,7 @@ export function parseRpcCode(raw: string | number | undefined): RpcCode {
   return RpcCode.UNKNOWN;
 }
 
-/** Maps an HTTP status code (e.g. from a SkirRPC Lite `ServiceError` or proxy) to {@link RpcCode}. */
+/** Maps an HTTP status code (e.g. from a `ServiceError` or proxy) to {@link RpcCode}. */
 export function httpStatusToRpcCode(httpStatus: number): RpcCode {
   switch (httpStatus) {
     case 200:
@@ -96,7 +83,7 @@ export function httpStatusToRpcCode(httpStatus: number): RpcCode {
   }
 }
 
-/** Maps an {@link RpcCode} to its closest HTTP status code (used for SkirRPC Lite fallback). */
+/** Maps an {@link RpcCode} to its closest HTTP status code (used for simple HTTP/JSON fallback). */
 export function rpcCodeToHttpStatus(code: RpcCode): number {
   switch (code) {
     case RpcCode.OK:
@@ -134,17 +121,6 @@ export function rpcCodeToHttpStatus(code: RpcCode): number {
     case RpcCode.UNAUTHENTICATED:
       return 401;
   }
-}
-
-/**
- * Serialized error detail attached to an {@link RpcError} (SkirRPC's typed
- * equivalent of `google.rpc.Status.details` / `google.protobuf.Any`).
- */
-export interface PackedErrorDetail {
-  /** Stable Skir type identifier, e.g. `"record:errors.skir:QuotaFailure"` or `"primitive:string"`. */
-  readonly typeId: string;
-  /** Skir binary representation of the detail value. */
-  readonly payload: Uint8Array;
 }
 
 /** Computes a deterministic type identifier for any Skir {@link Serializer}. */
@@ -258,96 +234,17 @@ export function decodeErrorDetailsBase64(
   return decodeErrorDetailsWire(base64ToBytes(b64));
 }
 
-/**
- * Structured error thrown by SkirRPC method handlers on the server and
- * surfaced to callers on the client.
- */
-export class RpcError extends Error {
-  readonly code: RpcCode;
-  readonly metadata: Metadata;
-
-  constructor(
-    code: RpcCode,
-    message?: string,
-    options?: {
-      readonly metadata?: MetadataInit;
-      readonly cause?: unknown;
-    },
-  ) {
-    const resolvedCode = code === RpcCode.OK ? RpcCode.UNKNOWN : code;
-    const defaultMsg = rpcCodeName(resolvedCode);
-    super(
-      message ?? defaultMsg,
-      options?.cause ? { cause: options.cause } : undefined,
-    );
-    this.name = "RpcError";
-    this.code = resolvedCode;
-    this.metadata = Metadata.from(options?.metadata);
-    ERROR_DETAILS_MAP.set(this, []);
-  }
-
-  /** Canonical name of {@link code}, e.g. `"NOT_FOUND"`. */
-  get codeName(): string {
-    return rpcCodeName(this.code);
-  }
-
-  /** Attaches a typed Skir detail payload to this error and returns `this`. */
-  withDetail<T>(serializer: Serializer<T>, value: T): this {
-    let list = ERROR_DETAILS_MAP.get(this);
-    if (!list) {
-      list = [];
-      ERROR_DETAILS_MAP.set(this, list);
-    }
-    list.push(packErrorDetail(serializer, value));
-    return this;
-  }
-
-  /** Decodes the first attached detail matching `serializer`, or `undefined`. */
-  getDetail<T>(
-    serializer: Serializer<T>,
-    keep?: "keep-unrecognized-values",
-  ): T | undefined {
-    const targetId = getSerializerTypeId(serializer);
-    const list = ERROR_DETAILS_MAP.get(this) ?? [];
-    for (const entry of list) {
-      if (entry.typeId === targetId) {
-        const ab = entry.payload.buffer.slice(
-          entry.payload.byteOffset,
-          entry.payload.byteOffset + entry.payload.byteLength,
-        ) as ArrayBuffer;
-        return serializer.fromBytes(ab, keep ?? "keep-unrecognized-values");
-      }
-    }
-    return undefined;
-  }
-
-  /** Decodes all attached details matching `serializer`. */
-  getDetails<T>(
-    serializer: Serializer<T>,
-    keep?: "keep-unrecognized-values",
-  ): T[] {
-    const targetId = getSerializerTypeId(serializer);
-    const list = ERROR_DETAILS_MAP.get(this) ?? [];
-    const out: T[] = [];
-    for (const entry of list) {
-      if (entry.typeId === targetId) {
-        const ab = entry.payload.buffer.slice(
-          entry.payload.byteOffset,
-          entry.payload.byteOffset + entry.payload.byteLength,
-        ) as ArrayBuffer;
-        out.push(serializer.fromBytes(ab, keep ?? "keep-unrecognized-values"));
-      }
-    }
-    return out;
-  }
-}
-
 export function attachPackedErrorDetails(
   err: RpcError,
   details: readonly PackedErrorDetail[] | undefined,
 ): RpcError {
   if (details && details.length > 0) {
-    ERROR_DETAILS_MAP.set(err, [...details]);
+    Object.defineProperty(err, ERROR_DETAILS_SYMBOL, {
+      value: [...details],
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
   }
   return err;
 }
@@ -355,10 +252,14 @@ export function attachPackedErrorDetails(
 export function getPackedErrorDetails(
   err: RpcError,
 ): readonly PackedErrorDetail[] {
-  return ERROR_DETAILS_MAP.get(err) ?? [];
+  return (
+    (
+      err as unknown as Record<symbol, readonly PackedErrorDetail[] | undefined>
+    )[ERROR_DETAILS_SYMBOL] ?? []
+  );
 }
 
-/** Converts a SkirRPC Lite {@link ServiceError} into a SkirRPC {@link RpcError}. */
+/** Converts a {@link ServiceError} (`skir-client`) into an {@link RpcError}. */
 export function serviceErrorToRpcError(err: ServiceError): RpcError {
   return new RpcError(httpStatusToRpcCode(err.statusCode), err.message, {
     cause: err,
@@ -388,6 +289,8 @@ export function decodeStatusMessage(encoded: string | undefined): string {
   }
 }
 
+const ERROR_DETAILS_SYMBOL = Symbol.for("skir.rpc.errorDetails");
+
 const RPC_CODE_NAMES: Readonly<Record<RpcCode, string>> = {
   [RpcCode.OK]: "OK",
   [RpcCode.CANCELLED]: "CANCELLED",
@@ -407,5 +310,3 @@ const RPC_CODE_NAMES: Readonly<Record<RpcCode, string>> = {
   [RpcCode.DATA_LOSS]: "DATA_LOSS",
   [RpcCode.UNAUTHENTICATED]: "UNAUTHENTICATED",
 };
-
-const ERROR_DETAILS_MAP = new WeakMap<RpcError, PackedErrorDetail[]>();

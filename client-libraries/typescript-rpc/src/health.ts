@@ -6,9 +6,9 @@ import {
 import { AsyncPushQueue } from "./framing.js";
 import { RpcCode, RpcError } from "./status.js";
 
-/** Health status values aligned with `grpc.health.v1.HealthCheckResponse.ServingStatus`. */
+/** Serving status values reported by SkirRPC's built-in health service. */
 export type ServingStatus =
-  "UNKNOWN" | "SERVING" | "NOT_SERVING" | "SERVICE_UNKNOWN";
+  "SERVING" | "NOT_SERVING" | "UNKNOWN" | "SERVICE_UNKNOWN";
 
 /**
  * Built-in Health Check unary method (`serviceName: string -> ServingStatus`).

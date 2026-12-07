@@ -234,26 +234,42 @@ describe("skir-typescript-gen", () => {
       await fs.writeFile(
         typecheckEntry,
         `
-          import type { Service, ServiceClient } from ${JSON.stringify(skirClientJsPath)};
-          import type { RpcClient, RpcServer, WebRpcClient } from ${JSON.stringify(skirRpcJsPath)};
+          import type {
+            Service,
+            ServiceClient,
+            SimpleRpcClient,
+          } from ${JSON.stringify(skirClientJsPath)};
+          import type {
+            RpcServer,
+            StreamingRpcClient,
+            WebStreamingRpcClient,
+          } from ${JSON.stringify(skirRpcJsPath)};
           import { CountReq, Countdown, Echo, SumInts, Tick, UpperChat } from "./stream_api.js";
 
           export function verifyTypes(
-            liteService: Service<unknown>,
-            liteClient: ServiceClient,
+            embeddedService: Service<unknown>,
+            simpleClient: SimpleRpcClient,
+            legacyClient: ServiceClient,
             server: RpcServer,
-            client: RpcClient,
-            webClient: WebRpcClient,
+            client: StreamingRpcClient,
+            webClient: WebStreamingRpcClient,
           ): void {
-            // SkirRPC Lite accepts unary Method, rejects streaming methods:
-            liteService.addMethod(Echo, async (req: string) => req);
-            void liteClient.invokeRemote(Echo, "hi");
-            // @ts-expect-error ResponseStreamingMethod is not assignable to unary Method
-            liteService.addMethod(Countdown, async () => Tick.DEFAULT);
-            // @ts-expect-error RequestStreamingMethod is not assignable to unary Method
-            void liteClient.invokeRemote(SumInts, 1);
+            // ServiceClient is a drop-in alias for SimpleRpcClient:
+            const aliased: SimpleRpcClient = legacyClient;
+            void aliased;
 
-            // SkirRPC infers exact handler and client call types for all 4 cardinalities:
+            // Embedded Service and SimpleRpcClient accept unary Method, reject streaming methods:
+            embeddedService.addMethod(Echo, async (req: string) => req);
+            void simpleClient.invokeRemote(Echo, "hi", { httpMethod: "GET" });
+            void legacyClient.invokeRemote(Echo, "hi", "GET");
+            // @ts-expect-error ResponseStreamingMethod is not assignable to unary Method
+            embeddedService.addMethod(Countdown, async () => Tick.DEFAULT);
+            // @ts-expect-error SimpleRpcClient does not accept ResponseStreamingMethod
+            void simpleClient.invokeRemote(Countdown, CountReq.create({ count: 1 }));
+            // @ts-expect-error SimpleRpcClient does not accept RequestStreamingMethod
+            void simpleClient.invokeRemote(SumInts, 1);
+
+            // RpcServer and StreamingRpcClient infer exact handler and call types for all 4 modes:
             server.addMethod(Echo, async (req) => {
               const s: string = req;
               return s;
@@ -277,26 +293,30 @@ describe("skir-typescript-gen", () => {
               }
             });
 
-            const unaryRes: Promise<string> = client.invoke(Echo, "hi");
-            const serverStreamRes: AsyncIterable<Tick> = client.invoke(
+            const unaryRes: Promise<string> = client.invokeRemote(Echo, "hi");
+            const serverStreamRes: AsyncIterable<Tick> = client.invokeRemote(
               Countdown,
               CountReq.create({ count: 2 }),
             );
+            const clientStreamRes: Promise<number> = client.invokeRemote(SumInts, [1, 2]);
+            const bidiStreamRes: AsyncIterable<string> = client.invokeRemote(UpperChat, ["a"]);
             void unaryRes;
             void serverStreamRes;
+            void clientStreamRes;
+            void bidiStreamRes;
 
-            // WebRpcClient supports unary + server streaming, rejects client/bidi streaming:
-            const webUnary: Promise<string> = webClient.invoke(Echo, "hi");
-            const webStream: AsyncIterable<Tick> = webClient.invoke(
+            // WebStreamingRpcClient supports unary + response streaming, rejects request/bidi streaming:
+            const webUnary: Promise<string> = webClient.invokeRemote(Echo, "hi");
+            const webStream: AsyncIterable<Tick> = webClient.invokeRemote(
               Countdown,
               CountReq.create({ count: 2 }),
             );
             void webUnary;
             void webStream;
-            // @ts-expect-error WebRpcClient does not accept RequestStreamingMethod
-            webClient.invoke(SumInts, [1, 2]);
-            // @ts-expect-error WebRpcClient does not accept BidiStreamingMethod
-            webClient.invoke(UpperChat, ["a"]);
+            // @ts-expect-error WebStreamingRpcClient does not accept RequestStreamingMethod
+            webClient.invokeRemote(SumInts, [1, 2]);
+            // @ts-expect-error WebStreamingRpcClient does not accept BidiStreamingMethod
+            webClient.invokeRemote(UpperChat, ["a"]);
           }
         `,
         "utf8",
@@ -320,7 +340,7 @@ describe("skir-typescript-gen", () => {
         throw new Error(`TypeScript diagnostics failed:\n${formatted}`);
       }
 
-      // 2. Execute generated .js descriptors over live RpcServer + RpcClient + WebRpcClient
+      // 2. Execute generated .js descriptors over live RpcServer + unified ServiceClient transports
       const runtimeOutput = GENERATOR.generateCode({
         modules,
         recordMap: moduleSet.recordMap,
@@ -333,6 +353,7 @@ describe("skir-typescript-gen", () => {
       await fs.writeFile(runtimeJsPath, jsCode, "utf8");
 
       const genMod = (await import(pathToFileURL(runtimeJsPath).href)) as any;
+      const clientMod = (await import(skirClientEsm)) as any;
       const rpcMod = (await import(skirRpcEsm)) as any;
 
       const server = new rpcMod.RpcServer();
@@ -363,13 +384,19 @@ describe("skir-typescript-gen", () => {
         );
 
         const addr = await server.listen({ port: 0 });
-        const client = new rpcMod.RpcClient(addr.url);
-        const webClient = new rpcMod.WebRpcClient(addr.url);
+        const simpleClient = new clientMod.SimpleRpcClient(addr.url);
+        const client = new rpcMod.StreamingRpcClient(addr.url);
+        const webClient = new rpcMod.WebStreamingRpcClient(addr.url);
         try {
-          expect(await client.invoke(genMod.Echo, "ping")).toBe("echo:ping");
+          expect(await simpleClient.invokeRemote(genMod.Echo, "simple")).toBe(
+            "echo:simple",
+          );
+          expect(await client.invokeRemote(genMod.Echo, "ping")).toBe(
+            "echo:ping",
+          );
 
           const ticks: number[] = [];
-          for await (const t of client.invoke(
+          for await (const t of client.invokeRemote(
             genMod.Countdown,
             genMod.CountReq.create({ count: 3 }),
           )) {
@@ -378,7 +405,7 @@ describe("skir-typescript-gen", () => {
           expect(ticks).toMatch([3, 2, 1]);
 
           const webTicks: number[] = [];
-          for await (const t of webClient.invoke(
+          for await (const t of webClient.invokeRemote(
             genMod.Countdown,
             genMod.CountReq.create({ count: 2 }),
           )) {
@@ -391,14 +418,17 @@ describe("skir-typescript-gen", () => {
             yield 20;
             yield 12;
           }
-          expect(await client.invoke(genMod.SumInts, numGen())).toBe(42);
+          expect(await client.invokeRemote(genMod.SumInts, numGen())).toBe(42);
 
           async function* chatGen(): AsyncGenerator<string> {
             yield "hello";
             yield "skir";
           }
           const replies: string[] = [];
-          for await (const r of client.invoke(genMod.UpperChat, chatGen())) {
+          for await (const r of client.invokeRemote(
+            genMod.UpperChat,
+            chatGen(),
+          )) {
             replies.push(r);
           }
           expect(replies).toMatch(["HELLO", "SKIR"]);

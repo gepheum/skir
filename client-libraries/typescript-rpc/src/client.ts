@@ -1,20 +1,32 @@
 import * as dns from "node:dns";
 import * as http2 from "node:http2";
-import type {
-  AnyMethod,
-  BidiStreamingMethod,
-  Method,
-  RequestStreamingMethod,
-  ResponseStreamingMethod,
-  Timestamp,
+import {
+  ServiceClient,
+  SimpleRpcClient,
+  type AnyMethod,
+  type BidiStreamingMethod,
+  type Method,
+  type RequestStreamingMethod,
+  type ResponseStreamingMethod,
 } from "skir-client";
 import { base64ToBytes } from "./base64.js";
-import type {
-  ClientInterceptCall,
-  ClientInterceptor,
-  InterceptedClientStream,
-  RetryPolicy,
-  ServerStreamingCall,
+import {
+  collectSingleResponse,
+  combineAbortSignals,
+  createLazyServerStreamingCall,
+  executeClientCallPipeline,
+  invokeUnaryWithRetry,
+  singleItemAsyncIterable,
+  sleepWithAbort,
+  toAsyncIterable,
+  type BidiDuplexCall,
+  type CallOptions,
+  type ClientInterceptCall,
+  type ClientInterceptor,
+  type ClientWritableCall,
+  type InterceptedClientStream,
+  type RetryPolicy,
+  type ServerStreamingCall,
 } from "./client-types.js";
 import {
   CompressionRegistry,
@@ -33,11 +45,16 @@ import {
   type EndStreamEnvelope,
 } from "./framing.js";
 import {
+  headersFromIncomingHeaders,
+  headersToOutgoingHttpHeaders,
+  mergeHeaders,
+  type HeadersInit,
+} from "./headers.js";
+import {
   HealthCheckMethod,
   HealthWatchMethod,
   type ServingStatus,
 } from "./health.js";
-import { Metadata, type MetadataInit } from "./metadata.js";
 import { writeFrameWithBackpressure } from "./node-streams.js";
 import {
   attachPackedErrorDetails,
@@ -48,19 +65,26 @@ import {
   RpcCode,
   RpcError,
 } from "./status.js";
-import { formatTimeoutHeader, resolveEffectiveDeadlineMs } from "./timeout.js";
+import { formatTimeoutHeader } from "./timeout.js";
 
-export type { RetryPolicy, ServerStreamingCall };
+export { ServiceClient, SimpleRpcClient };
+export type {
+  BidiDuplexCall,
+  CallOptions,
+  ClientWritableCall,
+  RetryPolicy,
+  ServerStreamingCall,
+};
 
-/** Configuration options for {@link RpcClient}. */
-export interface RpcClientOptions {
+/** Configuration options for {@link StreamingRpcClient}. */
+export interface StreamingRpcClientOptions {
   /**
-   * Default metadata (or async provider, e.g. OAuth bearer token refresh)
+   * Default HTTP headers (or async provider, e.g. OAuth bearer token refresh)
    * attached to every outgoing RPC.
    */
-  readonly metadata?:
-    | MetadataInit
-    | ((method: AnyMethod<any, any>) => Promise<MetadataInit> | MetadataInit);
+  readonly headers?:
+    | HeadersInit
+    | ((method: AnyMethod<any, any>) => Promise<HeadersInit> | HeadersInit);
 
   /** Client interceptors executed in registration order around every RPC. */
   readonly interceptors?: readonly ClientInterceptor[];
@@ -145,72 +169,19 @@ export interface RpcClientOptions {
   readonly keepaliveTimeoutMs?: number;
 }
 
-/** Per-call options passed to `invoke` / `openStream` on {@link RpcClient}. */
-export interface CallOptions {
-  /** Additional per-call request metadata merged onto client default metadata. */
-  readonly metadata?: MetadataInit;
-  /** Relative timeout in milliseconds for this call. */
-  readonly timeoutMs?: number;
-  /** Absolute deadline (`Date`, Skir `Timestamp`, or epoch ms) for this call. */
-  readonly deadline?: Date | Timestamp | number;
-  /**
-   * Optional upstream `ServerCallContext` whose remaining deadline (and
-   * cancellation signal) is automatically propagated to this downstream call.
-   */
-  readonly parentContext?: {
-    readonly deadlineEpochMs?: number;
-    readonly signal?: AbortSignal;
-  };
-  /** Cooperative cancellation signal for this call. */
-  readonly signal?: AbortSignal;
-  /** Overrides client `requestCompression` for this call. */
-  readonly requestCompression?:
-    "identity" | "gzip" | "deflate" | "br" | (string & {});
-  /** Overrides client `waitForReady` for this call. */
-  readonly waitForReady?: boolean;
-  /** Overrides client `retryPolicy` for this unary call. */
-  readonly retryPolicy?: RetryPolicy | false;
-  /** Invoked when initial response metadata (headers) arrives from the server. */
-  readonly onHeaders?: (headers: Metadata) => void;
-  /** Invoked when trailing response metadata arrives at the end of the call. */
-  readonly onTrailers?: (trailers: Metadata) => void;
-}
-
-/** Imperative writable call handle returned by `openStream` for client-streaming methods. */
-export interface ClientWritableCall<Request, Response> {
-  write(message: Request): Promise<void>;
-  end(): void;
-  readonly response: Promise<Response>;
-  readonly headers: Promise<Metadata>;
-  readonly trailers: Promise<Metadata>;
-  cancel(reason?: string): void;
-}
-
-/** Full-duplex interactive call handle returned by `openStream` for bidirectional-streaming methods. */
-export interface BidiDuplexCall<
-  Request,
-  Response,
-> extends AsyncIterable<Response> {
-  write(message: Request): Promise<void>;
-  end(): void;
-  readonly headers: Promise<Metadata>;
-  readonly trailers: Promise<Metadata>;
-  cancel(reason?: string): void;
-}
-
 /**
- * High-performance HTTP/2 SkirRPC client supporting unary, server-streaming,
- * client-streaming, and bidirectional-streaming calls, multiplexed connection
- * pooling with `MAX_CONCURRENT_STREAMS` overflow scaling, dynamic DNS
- * re-resolution, `waitForReady`, client-side load balancing, automatic retries,
- * deadlines, compression, and interceptors.
+ * Multiplexed Node.js HTTP/2 SkirRPC client supporting all 4 RPC modes
+ * (unary, response-streaming, request-streaming, and full-duplex bidirectional
+ * streaming), session pooling, `dns:///` load balancing, `waitForReady`,
+ * `PING` keepalives, deadlines, retries, `gzip`/`br`/`deflate` compression,
+ * mTLS, and interceptors.
  */
-export class RpcClient {
+export class StreamingRpcClient {
   private readonly isDnsTarget: boolean;
   private readonly dnsTemplate:
     | { readonly template: ParsedEndpoint; readonly isHttps: boolean }
     | undefined;
-  private readonly options: RpcClientOptions;
+  private readonly options: StreamingRpcClientOptions;
   private readonly interceptors: ClientInterceptor[];
   private readonly compressionRegistry: CompressionRegistry;
   private readonly lbPolicy: "pick_first" | "round_robin";
@@ -223,7 +194,10 @@ export class RpcClient {
   private rrCursor = 0;
   private closed = false;
 
-  constructor(target: string | readonly string[], options?: RpcClientOptions) {
+  constructor(
+    target: string | readonly string[],
+    options?: StreamingRpcClientOptions,
+  ) {
     this.options = options ?? {};
     this.interceptors = options?.interceptors ? [...options.interceptors] : [];
     this.compressionRegistry = new CompressionRegistry(
@@ -253,7 +227,7 @@ export class RpcClient {
     } else {
       this.isDnsTarget = false;
       if (target.length === 0) {
-        throw new Error("RpcClient endpoints array must not be empty");
+        throw new Error("StreamingRpcClient endpoints array must not be empty");
       }
       const list: EndpointSubchannel[] = [];
       for (const u of target) {
@@ -345,7 +319,7 @@ export class RpcClient {
     service = "",
     options?: CallOptions,
   ): Promise<ServingStatus> {
-    return (await this.invoke(
+    return (await this.invokeRemote(
       HealthCheckMethod,
       service,
       options,
@@ -357,7 +331,7 @@ export class RpcClient {
     service = "",
     options?: CallOptions,
   ): ServerStreamingCall<ServingStatus> {
-    return this.invoke(
+    return this.invokeRemote(
       HealthWatchMethod,
       service,
       options,
@@ -365,65 +339,65 @@ export class RpcClient {
   }
 
   // ===========================================================================
-  // RPC Invocation (`invoke` & `openStream`)
+  // RPC Invocation Methods
   // ===========================================================================
 
   /**
-   * Invokes an RPC method, inferring request and response types (unary,
-   * server-streaming, client-streaming, or bidirectional-streaming) from the
+   * Invokes an RPC method (unary, response-streaming, request-streaming, or
+   * bidirectional-streaming), inferring request and response types from the
    * method descriptor.
    */
-  invoke<Request, Response>(
+  invokeRemote<Request, Response>(
     method: Method<Request, Response>,
     request: Request,
     options?: CallOptions,
   ): Promise<Response>;
-  invoke<Request, Response>(
+  invokeRemote<Request, Response>(
     method: ResponseStreamingMethod<Request, Response>,
     request: Request,
     options?: CallOptions,
   ): ServerStreamingCall<Response>;
-  invoke<Request, Response>(
+  invokeRemote<Request, Response>(
     method: RequestStreamingMethod<Request, Response>,
     requests: AsyncIterable<Request> | Iterable<Request>,
     options?: CallOptions,
   ): Promise<Response>;
-  invoke<Request, Response>(
+  invokeRemote<Request, Response>(
     method: BidiStreamingMethod<Request, Response>,
     requests: AsyncIterable<Request> | Iterable<Request>,
     options?: CallOptions,
   ): ServerStreamingCall<Response>;
-  invoke(
+  invokeRemote(
     method: AnyMethod<any, any>,
     reqOrReqs: any,
     options?: CallOptions,
   ): any {
     if (method.requestStream && method.responseStream) {
-      return this.createLazyServerStreamingCall(() =>
-        this.executeCallPipeline(method, toAsyncIterable(reqOrReqs), options),
+      return createLazyServerStreamingCall(() =>
+        this.startPipeline(method, toAsyncIterable(reqOrReqs), options),
       );
     } else if (method.requestStream) {
-      return this.invokeClientStreamImpl(method, reqOrReqs, options);
+      return this.invokeRequestStreamImpl(method, reqOrReqs, options);
     } else if (method.responseStream) {
-      return this.createLazyServerStreamingCall(() =>
-        this.executeCallPipeline(
-          method,
-          singleItemAsyncIterable(reqOrReqs),
-          options,
-        ),
+      return createLazyServerStreamingCall(() =>
+        this.startPipeline(method, singleItemAsyncIterable(reqOrReqs), options),
       );
     } else {
-      return this.invokeUnaryImpl(
-        method as Method<any, any>,
-        reqOrReqs,
-        options,
-      );
+      return invokeUnaryWithRetry({
+        method,
+        request: reqOrReqs,
+        callOptions: options,
+        defaultRetryPolicy: this.options.retryPolicy,
+        defaultTimeoutMs: this.options.defaultTimeoutMs,
+        isClosed: () => this.closed,
+        startPipeline: (m, reqs, opts) => this.startPipeline(m, reqs, opts),
+      });
     }
   }
 
   /**
    * Opens an imperative push-based stream (`write`, `end`) for a
-   * client-streaming or bidirectional-streaming method.
+   * request-streaming or bidirectional-streaming method.
    */
   openStream<Request, Response>(
     method: RequestStreamingMethod<Request, Response>,
@@ -438,15 +412,9 @@ export class RpcClient {
     options?: CallOptions,
   ): ClientWritableCall<any, any> | BidiDuplexCall<any, any> {
     if (method.responseStream) {
-      return this.openBidiStreamImpl(
-        method as BidiStreamingMethod<any, any>,
-        options,
-      );
+      return this.openBidiStreamImpl(method, options);
     } else {
-      return this.openClientStreamImpl(
-        method as RequestStreamingMethod<any, any>,
-        options,
-      );
+      return this.openRequestStreamImpl(method, options);
     }
   }
 
@@ -454,90 +422,20 @@ export class RpcClient {
   // Core Pipeline & HTTP/2 Transport
   // ===========================================================================
 
-  private async invokeUnaryImpl<Request, Response>(
-    method: Method<Request, Response>,
-    request: Request,
-    options?: CallOptions,
-  ): Promise<Response> {
-    const retryPolicy =
-      options?.retryPolicy === false
-        ? undefined
-        : (options?.retryPolicy ?? this.options.retryPolicy);
-
-    const maxAttempts = Math.max(1, retryPolicy?.maxAttempts ?? 1);
-    const retryable = new Set<RpcCode>(
-      retryPolicy?.retryableStatusCodes ?? [RpcCode.UNAVAILABLE],
-    );
-    let backoffMs = retryPolicy?.initialBackoffMs ?? 50;
-    const maxBackoffMs = retryPolicy?.maxBackoffMs ?? 2_000;
-    const multiplier = retryPolicy?.backoffMultiplier ?? 2;
-    const useJitter = retryPolicy?.jitter ?? true;
-
-    const overallDeadlineEpochMs = resolveEffectiveDeadlineMs({
-      timeoutMs: options?.timeoutMs ?? this.options.defaultTimeoutMs,
-      deadline: options?.deadline,
-      parentDeadlineEpochMs: options?.parentContext?.deadlineEpochMs,
-    });
-    const combinedSignal = this.combineSignals(
-      options?.signal,
-      options?.parentContext?.signal,
-    );
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const callOpts: CallOptions = {
-          ...options,
-          deadline: overallDeadlineEpochMs,
-          timeoutMs: undefined,
-        };
-        const stream = await this.executeCallPipeline(
-          method,
-          singleItemAsyncIterable(request),
-          callOpts,
-        );
-        return await this.collectSingleResponse<Response>(stream, method.name);
-      } catch (err) {
-        if (
-          this.closed ||
-          combinedSignal?.aborted ||
-          attempt >= maxAttempts ||
-          !(err instanceof RpcError) ||
-          !retryable.has(err.code)
-        ) {
-          throw err;
-        }
-        const jitterFactor = useJitter ? 0.8 + Math.random() * 0.4 : 1;
-        const waitMs = Math.min(
-          maxBackoffMs,
-          Math.round(backoffMs * jitterFactor),
-        );
-        if (
-          overallDeadlineEpochMs !== undefined &&
-          Date.now() + waitMs >= overallDeadlineEpochMs
-        ) {
-          throw err;
-        }
-        await sleepWithAbort(waitMs, combinedSignal);
-        backoffMs = Math.min(maxBackoffMs, backoffMs * multiplier);
-      }
-    }
-    throw new RpcError(RpcCode.INTERNAL, "Unreachable retry state");
-  }
-
-  private async invokeClientStreamImpl<Request, Response>(
+  private async invokeRequestStreamImpl<Request, Response>(
     method: RequestStreamingMethod<Request, Response>,
     requests: AsyncIterable<Request> | Iterable<Request>,
     options?: CallOptions,
   ): Promise<Response> {
-    const stream = await this.executeCallPipeline(
+    const stream = await this.startPipeline(
       method,
       toAsyncIterable(requests),
       options,
     );
-    return this.collectSingleResponse<Response>(stream, method.name);
+    return collectSingleResponse<Response>(stream, method.name);
   }
 
-  private openClientStreamImpl<Request, Response>(
+  private openRequestStreamImpl<Request, Response>(
     method: RequestStreamingMethod<Request, Response>,
     options?: CallOptions,
   ): ClientWritableCall<Request, Response> {
@@ -545,16 +443,12 @@ export class RpcClient {
       highWaterMark: this.options.streamHighWaterMark ?? 16,
     });
 
-    const streamPromise = this.executeCallPipeline(
-      method,
-      outboundQueue,
-      options,
-    );
+    const streamPromise = this.startPipeline(method, outboundQueue, options);
     const resultPromise = streamPromise.then((s) =>
-      this.collectSingleResponse<Response>(s, method.name),
+      collectSingleResponse<Response>(s, method.name),
     );
     resultPromise.catch(() => {});
-    const writeSignal = this.combineSignals(
+    const writeSignal = combineAbortSignals(
       options?.signal,
       options?.parentContext?.signal,
     );
@@ -588,10 +482,10 @@ export class RpcClient {
     const outboundQueue = new AsyncPushQueue<Request>({
       highWaterMark: this.options.streamHighWaterMark ?? 16,
     });
-    const serverPart = this.createLazyServerStreamingCall<Response>(() =>
-      this.executeCallPipeline(method, outboundQueue, options),
+    const serverPart = createLazyServerStreamingCall<Response>(() =>
+      this.startPipeline(method, outboundQueue, options),
     );
-    const writeSignal = this.combineSignals(
+    const writeSignal = combineAbortSignals(
       options?.signal,
       options?.parentContext?.signal,
     );
@@ -614,163 +508,27 @@ export class RpcClient {
     };
   }
 
-  private createLazyServerStreamingCall<Response>(
-    startFn: () => Promise<InterceptedClientStream>,
-  ): ServerStreamingCall<Response> {
-    let startedPromise: Promise<InterceptedClientStream> | undefined;
-    let cancelledReason: string | undefined;
-    let isCancelled = false;
-
-    const ensureStarted = (): Promise<InterceptedClientStream> => {
-      if (!startedPromise) {
-        startedPromise = startFn();
-        if (isCancelled) {
-          void startedPromise.then(
-            (s) => s.cancel(cancelledReason),
-            () => {},
-          );
-        }
-      }
-      return startedPromise;
-    };
-
-    return {
-      get headers(): Promise<Metadata> {
-        return ensureStarted().then((s) => s.headers);
-      },
-      get trailers(): Promise<Metadata> {
-        return ensureStarted().then((s) => s.trailers);
-      },
-      cancel(reason?: string): void {
-        isCancelled = true;
-        cancelledReason = reason;
-        if (startedPromise) {
-          void startedPromise.then(
-            (s) => s.cancel(reason),
-            () => {},
-          );
-        }
-      },
-      async *[Symbol.asyncIterator](): AsyncIterator<Response> {
-        const stream = await ensureStarted();
-        let completedNormally = false;
-        try {
-          for await (const item of stream.responses) {
-            yield item as Response;
-          }
-          await Promise.all([stream.headers, stream.trailers]);
-          completedNormally = true;
-        } finally {
-          if (!completedNormally) {
-            stream.cancel("Consumer closed async iterator");
-          }
-        }
-      },
-    };
-  }
-
-  private async collectSingleResponse<Response>(
-    stream: InterceptedClientStream,
-    methodName: string,
-  ): Promise<Response> {
-    let responseValue: Response | undefined;
-    let gotValue = false;
-    for await (const item of stream.responses) {
-      if (gotValue) {
-        stream.cancel(
-          "Received multiple responses for unary/client-stream call",
-        );
-        throw new RpcError(
-          RpcCode.INTERNAL,
-          `Received multiple response messages for '${methodName}'`,
-        );
-      }
-      responseValue = item as Response;
-      gotValue = true;
-    }
-    if (!gotValue) {
-      throw new RpcError(
-        RpcCode.INTERNAL,
-        `Server closed stream without returning a response for '${methodName}'`,
-      );
-    }
-    await Promise.all([stream.headers, stream.trailers]);
-    return responseValue as Response;
-  }
-
-  private async executeCallPipeline(
+  private async startPipeline(
     method: AnyMethod<any, any>,
     requests: AsyncIterable<unknown>,
     options?: CallOptions,
   ): Promise<InterceptedClientStream> {
     if (this.closed) {
-      throw new RpcError(RpcCode.FAILED_PRECONDITION, "RpcClient is closed");
+      throw new RpcError(
+        RpcCode.FAILED_PRECONDITION,
+        "StreamingRpcClient is closed",
+      );
     }
-
-    const baseMetaInit =
-      typeof this.options.metadata === "function"
-        ? await this.options.metadata(method)
-        : this.options.metadata;
-    const metadata = Metadata.from(baseMetaInit).merge(options?.metadata);
-
-    const deadlineEpochMs = resolveEffectiveDeadlineMs({
-      timeoutMs: options?.timeoutMs ?? this.options.defaultTimeoutMs,
-      deadline: options?.deadline,
-      parentDeadlineEpochMs: options?.parentContext?.deadlineEpochMs,
-    });
-
-    const combinedSignal = this.combineSignals(
-      options?.signal,
-      options?.parentContext?.signal,
-    );
-
-    const callInfo: ClientInterceptCall = {
+    return executeClientCallPipeline({
       method,
-      metadata,
-      deadlineEpochMs,
-      signal: combinedSignal,
-    };
-
-    let transportNext = (
-      c: ClientInterceptCall,
-      reqs: AsyncIterable<unknown>,
-    ): InterceptedClientStream => this.invokeHttp2Transport(c, reqs, options);
-
-    for (let i = this.interceptors.length - 1; i >= 0; i--) {
-      const interceptor = this.interceptors[i]!;
-      const downstream = transportNext;
-      transportNext = (
-        c: ClientInterceptCall,
-        reqs: AsyncIterable<unknown>,
-      ): InterceptedClientStream => interceptor(c, reqs, downstream);
-    }
-
-    const stream = transportNext(callInfo, requests);
-    if (options?.onHeaders) {
-      const onHeaders = options.onHeaders;
-      stream.headers.then(
-        (h) => onHeaders(h),
-        () => {},
-      );
-    }
-    if (options?.onTrailers) {
-      const onTrailers = options.onTrailers;
-      stream.trailers.then(
-        (t) => onTrailers(t),
-        () => {},
-      );
-    }
-    return stream;
-  }
-
-  private combineSignals(
-    sigA?: AbortSignal,
-    sigB?: AbortSignal,
-  ): AbortSignal | undefined {
-    if (sigA && sigB) {
-      return AbortSignal.any([sigA, sigB]);
-    }
-    return sigA ?? sigB;
+      requests,
+      callOptions: options,
+      defaultHeaders: this.options.headers,
+      defaultTimeoutMs: this.options.defaultTimeoutMs,
+      interceptors: this.interceptors,
+      invokeTransport: (c, reqs, opts) =>
+        this.invokeHttp2Transport(c, reqs, opts),
+    });
   }
 
   private invokeHttp2Transport(
@@ -826,17 +584,17 @@ export class RpcClient {
       }
     }
 
-    let resolveHeaders!: (m: Metadata) => void;
+    let resolveHeaders!: (m: Headers) => void;
     let rejectHeaders!: (e: unknown) => void;
-    const headersPromise = new Promise<Metadata>((res, rej) => {
+    const headersPromise = new Promise<Headers>((res, rej) => {
       resolveHeaders = res;
       rejectHeaders = rej;
     });
     headersPromise.catch(() => {});
 
-    let resolveTrailers!: (m: Metadata) => void;
+    let resolveTrailers!: (m: Headers) => void;
     let rejectTrailers!: (e: unknown) => void;
-    const trailersPromise = new Promise<Metadata>((res, rej) => {
+    const trailersPromise = new Promise<Headers>((res, rej) => {
       resolveTrailers = res;
       rejectTrailers = rej;
     });
@@ -962,7 +720,7 @@ export class RpcClient {
         te: "trailers",
         "skir-accept-encoding":
           this.compressionRegistry.acceptEncodingHeaderValue(),
-        ...call.metadata.toOutgoingHttpHeaders(),
+        ...headersToOutgoingHttpHeaders(call.headers),
       };
       if (outboundCodec.name !== "identity") {
         outHeaders["skir-encoding"] = outboundCodec.name;
@@ -1034,7 +792,7 @@ export class RpcClient {
 
         if (respHeaders["skir-status"] === undefined && httpStatus === 200) {
           headersSettled = true;
-          resolveHeaders(Metadata.fromIncomingHeaders(respHeaders));
+          resolveHeaders(headersFromIncomingHeaders(respHeaders));
         }
       });
 
@@ -1064,7 +822,7 @@ export class RpcClient {
                   if (!headersSettled) {
                     headersSettled = true;
                     resolveHeaders(
-                      Metadata.fromIncomingHeaders(initialRawHeaders),
+                      headersFromIncomingHeaders(initialRawHeaders),
                     );
                   }
                   if (!trailersSettled) {
@@ -1077,7 +835,7 @@ export class RpcClient {
                         frame.envelope.code,
                         frame.envelope.message,
                         {
-                          metadata: frame.envelope.trailers,
+                          headers: frame.envelope.trailers,
                         },
                       ),
                       frame.envelope.details,
@@ -1124,14 +882,15 @@ export class RpcClient {
 
             if (endStreamEnvelope !== undefined) {
               const finalTrailers = trailingRawHeaders
-                ? Metadata.fromIncomingHeaders(trailingRawHeaders).merge(
+                ? mergeHeaders(
+                    headersFromIncomingHeaders(trailingRawHeaders),
                     endStreamEnvelope.trailers,
                   )
                 : endStreamEnvelope.trailers;
 
               if (!headersSettled) {
                 headersSettled = true;
-                resolveHeaders(Metadata.fromIncomingHeaders(initialRawHeaders));
+                resolveHeaders(headersFromIncomingHeaders(initialRawHeaders));
               }
               if (!trailersSettled) {
                 trailersSettled = true;
@@ -1144,7 +903,7 @@ export class RpcClient {
                       endStreamEnvelope.code,
                       endStreamEnvelope.message,
                       {
-                        metadata: finalTrailers,
+                        headers: finalTrailers,
                       },
                     ),
                     endStreamEnvelope.details,
@@ -1163,19 +922,19 @@ export class RpcClient {
                 ? statusSource["skir-status"]
                 : undefined;
 
-            const parsedMeta = Metadata.fromIncomingHeaders(statusSource);
+            const parsedHeaders = headersFromIncomingHeaders(statusSource);
 
             if (!headersSettled) {
               headersSettled = true;
               resolveHeaders(
                 trailingRawHeaders
-                  ? Metadata.fromIncomingHeaders(initialRawHeaders)
-                  : new Metadata(),
+                  ? headersFromIncomingHeaders(initialRawHeaders)
+                  : new Headers(),
               );
             }
             if (!trailersSettled) {
               trailersSettled = true;
-              resolveTrailers(parsedMeta);
+              resolveTrailers(parsedHeaders);
             }
 
             if (rawStatus === undefined) {
@@ -1184,7 +943,7 @@ export class RpcClient {
                   new RpcError(
                     httpStatusToRpcCode(httpStatus),
                     `HTTP status ${httpStatus}`,
-                    { metadata: parsedMeta },
+                    { headers: parsedHeaders },
                   ),
                 );
                 return;
@@ -1193,7 +952,7 @@ export class RpcClient {
                 new RpcError(
                   RpcCode.UNAVAILABLE,
                   "Stream closed before receiving SkirRPC end-of-stream frame",
-                  { metadata: parsedMeta },
+                  { headers: parsedHeaders },
                 ),
               );
               return;
@@ -1215,7 +974,7 @@ export class RpcClient {
               settleFailure(
                 attachPackedErrorDetails(
                   new RpcError(code, rawMsg, {
-                    metadata: parsedMeta,
+                    headers: parsedHeaders,
                   }),
                   details,
                 ),
@@ -1486,7 +1245,10 @@ export class RpcClient {
 
     for (;;) {
       if (this.closed) {
-        throw new RpcError(RpcCode.FAILED_PRECONDITION, "RpcClient is closed");
+        throw new RpcError(
+          RpcCode.FAILED_PRECONDITION,
+          "StreamingRpcClient is closed",
+        );
       }
       if (params.signal.aborted) {
         throw params.signal.reason instanceof RpcError
@@ -1951,51 +1713,6 @@ function parseEndpointUrl(raw: string): ParsedEndpoint {
     hostname: url.hostname,
     port,
   };
-}
-
-async function* toAsyncIterable<T>(
-  source: AsyncIterable<T> | Iterable<T>,
-): AsyncIterable<T> {
-  if (Symbol.asyncIterator in source) {
-    yield* source as AsyncIterable<T>;
-  } else {
-    for (const item of source as Iterable<T>) {
-      yield item;
-    }
-  }
-}
-
-async function* singleItemAsyncIterable<T>(item: T): AsyncIterable<T> {
-  yield item;
-}
-
-function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) {
-    return Promise.resolve();
-  }
-  if (signal?.aborted) {
-    return Promise.reject(
-      signal.reason instanceof RpcError
-        ? signal.reason
-        : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
-    );
-  }
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    timer.unref();
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(
-        signal?.reason instanceof RpcError
-          ? signal.reason
-          : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
-      );
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 const DEFAULT_DNS_REFRESH_INTERVAL_MS = 30_000;

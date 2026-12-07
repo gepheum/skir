@@ -142,7 +142,7 @@ async def main():
 
 | Language | Server side | Client side |
 | --- | --- | --- |
-| TypeScript | [Express](https://github.com/gepheum/skir-typescript-example/blob/main/src/server.ts) | [Client](https://github.com/gepheum/skir-typescript-example/blob/main/src/client.ts) |
+| TypeScript | [Express](https://github.com/gepheum/skir-typescript-example/blob/main/src/express_server.ts), [RpcServer](https://github.com/gepheum/skir-typescript-example/blob/main/src/rpc_server.ts) | [Simple](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple_client.ts), [Streaming](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming_client.ts), [WebStreaming](https://github.com/gepheum/skir-typescript-example/blob/main/src/web_streaming_client.ts) |
 | Python | [Flask](https://github.com/gepheum/skir-python-example/blob/main/start_service_flask.py), [FastAPI](https://github.com/gepheum/skir-python-example/blob/main/start_service_fastapi.py), [Litestar](https://github.com/gepheum/skir-python-example/blob/main/start_service_starlite.py) | [Client](https://github.com/gepheum/skir-python-example/blob/main/call_service.py) |
 | C++ | [cpp-httplib](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc) | [Client](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc) |
 | Java | [Spring Boot](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java) | [Client](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/CallService.java) |

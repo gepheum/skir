@@ -35,7 +35,7 @@ node_modules/
 /packages/website/next-env.d.ts
 /packages/website/BLOG.md
 /packages/compiler/playground/
-/examples/typescript/**/bundle.js
+/examples/typescript/**/bundle*.js
 /examples/lost_and_found/frontend/.vite/
 *.tsbuildinfo
 *.log

@@ -14,9 +14,12 @@
     "codegen:watch": "skir gen --watch",
     "prebuild": "npm run codegen",
     "build": "tsc",
-    "bundle": "esbuild src/client.ts --bundle --outfile=static/bundle.js --platform=browser --format=iife",
-    "server": "npm run build && npm run bundle && node dist/src/server.js",
-    "client-on-node": "npm run build && node dist/src/client.js",
+    "bundle": "esbuild src/simple_client.ts --bundle --outfile=static/bundle.js --platform=browser --format=iife && esbuild src/web_streaming_client.ts --bundle --outfile=static/bundle_web_streaming.js --platform=browser --format=iife",
+    "express-server": "npm run build && npm run bundle && node dist/src/express_server.js",
+    "rpc-server": "npm run build && npm run bundle && node dist/src/rpc_server.js",
+    "simple-client": "npm run build && node dist/src/simple_client.js",
+    "streaming-client": "npm run build && node dist/src/streaming_client.js",
+    "web-streaming-client": "npm run build && node dist/src/web_streaming_client.js",
     "snippets": "npm run build && node dist/src/snippets.js",
     "test": "mocha",
     "format": "prettier --write \"**/*.ts\" && skir format"
@@ -24,18 +27,18 @@
   "dependencies": {
     "@types/express": "^5.0.1",
     "express": "^5.1.0",
-    "skir-client": "^1.0.24"
+    "skir-client": "^1.0.28",
+    "skir-rpc": "^0.1.3"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
-    "@types/node": "^20.6.0",
+    "@types/node": "^20.19.39",
     "buckwheat": "^1.1.2",
     "esbuild": "^0.27.2",
     "mocha": "^11.7.5",
     "prettier": "^3.2.4",
     "prettier-plugin-organize-imports": "^4.2.0",
-    "skir": "^1.2.35",
-    "skir-typescript-gen": "^1.0.11",
+    "skir": "^1.2.44",
     "ts-node": "^10.9.2",
     "tsx": "^4.21.0",
     "typescript": "^5.3.3"

@@ -1,33 +1,102 @@
-# Skir TypeScript example
+# Skir TypeScript Example
 
-Example showing how to use skir's [TypeScript code generator](https://skir.build/docs/typescript) in a project.
+Example project demonstrating [Skir's TypeScript code generator](https://skir.build/docs/languages/typescript), immutable data classes, JSON/binary serialization, unit testing, and **SkirRPC** across embedded servers (`Service`), standalone HTTP/2 servers (`RpcServer`), and the three RPC clients (`SimpleRpcClient`, `WebStreamingRpcClient`, and `StreamingRpcClient`).
 
-## Build and run the example
+---
+
+## Project Layout
+
+| File | Description |
+|---|---|
+| [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`src/snippets.ts`](./src/snippets.ts) | Walkthrough of generated frozen/mutable structs, enums, JSON/binary serialization, keyed arrays, and reflection |
+| [`src/snippets.test.ts`](./src/snippets.test.ts) | Unit testing Skir structs with Mocha + `buckwheat` |
+| [`src/express_server.ts`](./src/express_server.ts) | Unary SkirRPC `Service` (`skir-client`) embedded in an Express app |
+| [`src/rpc_server.ts`](./src/rpc_server.ts) | Standalone HTTP/2 + HTTP/1.1 `RpcServer` (`skir-rpc`) supporting unary and all 3 streaming modes |
+| [`src/simple_client.ts`](./src/simple_client.ts) | `SimpleRpcClient` (`skir-client`) — simple HTTP/JSON client (`POST` & `GET`) for Node.js & browsers |
+| [`src/web_streaming_client.ts`](./src/web_streaming_client.ts) | `WebStreamingRpcClient` (`skir-rpc/web`) — Browser & Edge streaming over `fetch()` + `ReadableStream` |
+| [`src/streaming_client.ts`](./src/streaming_client.ts) | `StreamingRpcClient` (`skir-rpc`) — Node.js HTTP/2 client covering all 4 streaming modes |
+| [`src/rpc.test.ts`](./src/rpc.test.ts) | Automated end-to-end tests for `Service`, `RpcServer`, and all three RPC clients |
+
+---
+
+## Defining Unary & Streaming Methods in `.skir`
+
+In [`skir-src/service.skir`](./skir-src/service.skir), `stream` before the request type, response type, or both generates strongly-typed streaming method descriptors (`RequestStreamingMethod`, `ResponseStreamingMethod`, `BidiStreamingMethod`) alongside unary `Method` descriptors:
+
+```skir
+method GetUser(GetUserRequest): GetUserResponse = 12345;
+method AddUser(AddUserRequest): AddUserResponse = 23456;
+method WatchUsers(WatchUsersRequest): stream UserAddedEvent = 34567;
+method BatchAddUsers(stream User): BatchAddUsersSummary = 45678;
+method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
+```
+
+---
+
+## Choosing an RPC Client
+
+All three clients share `.invokeRemote(...)` and Web `Headers` options while statically enforcing which RPC modes they accept:
+
+| Client class | Package | Supported RPC modes | Target servers |
+|---|---|---|---|
+| `SimpleRpcClient` *(aliased as `ServiceClient`)* | `skir-client` | Unary (`POST` & `GET`) | Embedded `Service` & `RpcServer` |
+| `WebStreamingRpcClient` | `skir-rpc/web` | Unary & Response-Streaming (`fetch` + `ReadableStream`, `gzip`/`deflate`) | `RpcServer` |
+| `StreamingRpcClient` | `skir-rpc` | Unary, Response, Request, and Full-Duplex Bidi (`node:http2`, `dns:///` LB, `gzip`/`br`/`deflate`) | `RpcServer` |
+
+---
+
+## Install, Build, and Test
 
 ```shell
-# Download this repository
-git clone https://github.com/gepheum/skir-typescript-example.git
-
-cd skir-typescript-example
-
-# Install all dependencies, which include the skir compiler and the skir
-# typescript code generator
-npm i
-
-# The build step includes both skir codegen and TypeScript to Javascript
-# transpilation
+npm install
 npm run build
-
-# Starts an HTTP server on http://localhost:8787/
-npm run server
+npm test
+npm run snippets
 ```
 
-## Call a SkirRPC service from the browser
+---
 
-While the server is running, run:
+## Running the Streaming `RpcServer` Examples (`skir-rpc`)
+
+Start the standalone HTTP/2 + HTTP/1.1 `RpcServer` in Terminal 1:
 
 ```shell
-npm run bundle
+npm run rpc-server
 ```
 
-Open `static/index.html` in your browser.
+While `rpc-server` is running:
+- **Interactive Skir Studio UI:** <http://127.0.0.1:8787/myapi?studio>
+- **Health check endpoint:** <http://127.0.0.1:8787/myapi/healthz?service=users>
+
+In Terminal 2, run any of the clients against it:
+
+```shell
+# 1. Node.js HTTP/2 client (unary, error details, request-streaming, response-streaming, bidi chat)
+npm run streaming-client
+
+# 2. Zero-Node-dependency browser/Edge client over fetch() + ReadableStream
+npm run web-streaming-client
+
+# 3. Simple HTTP/JSON client (works against both RpcServer and Express)
+npm run simple-client
+```
+
+To test `WebStreamingRpcClient` directly in a browser, open [`static/web_streaming.html`](./static/web_streaming.html) (bundled automatically by `npm run rpc-server` or `npm run bundle`) and inspect the developer console.
+
+---
+
+## Running the Express `Service` Example (`skir-client`)
+
+Start the Express server in Terminal 1:
+
+```shell
+npm run express-server
+```
+
+Then either open <http://localhost:8787/> in your browser (loads `static/index.html` + `static/bundle.js`) or run the simple client in Terminal 2:
+
+```shell
+npm run simple-client
+```

@@ -380,9 +380,9 @@ console.log(TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-typescript-example/blob/main/src/server.ts).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Express](https://github.com/gepheum/skir-typescript-example/blob/main/src/express_server.ts), [RpcServer (HTTP/2 & streaming)](https://github.com/gepheum/skir-typescript-example/blob/main/src/rpc_server.ts).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-typescript-example/blob/main/src/client.ts).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple_client.ts), [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming_client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web_streaming_client.ts).
 
 ### Reflection
 

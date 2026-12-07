@@ -766,7 +766,7 @@ export class App extends LitElement {
                 <label for="github-url">GitHub file URL</label>
                 <a
                   class="field-help-link"
-                  href="https://github.com/gepheum/skir-fantasy-game-example/blob/v1.0.0/skir-src/fantasy_game.skir#L123"
+                  href="https://github.com/gepheum/skir-fantasy-game-example/blob/v1.0.1/skir-src/fantasy_game.skir#L123"
                   target="_blank"
                   rel="noopener noreferrer"
                   >Example</a
