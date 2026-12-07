@@ -22,7 +22,7 @@ For more information, see this TypeScript project [example](https://github.com/g
 
 ## Generated code guide
 
-The examples below are for the code generated from [this](https://github.com/gepheum/skir-typescript-example/blob/main/skir_src/user.skir) .skir file.
+The examples below are for the code generated from [this](https://github.com/gepheum/skir-typescript-example/blob/main/skir-src/user.skir) .skir file.
 
 ### Referring to generated symbols
 
@@ -380,9 +380,9 @@ console.log(TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Express](https://github.com/gepheum/skir-typescript-example/blob/main/src/express_server.ts), [RpcServer (HTTP/2 & streaming)](https://github.com/gepheum/skir-typescript-example/blob/main/src/rpc_server.ts).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Express (`Service`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/embedded-service.ts), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/standalone-server.ts).
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple_client.ts), [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming_client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web_streaming_client.ts).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple-client.ts), [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming-client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web-streaming-client.ts).
 
 ### Reflection
 

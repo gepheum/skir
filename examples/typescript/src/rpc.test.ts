@@ -20,7 +20,7 @@ import {
   WatchUsersRequest,
 } from "../skirout/service";
 import { TARZAN, User } from "../skirout/user";
-import { createUserRpcServer } from "./rpc_server";
+import { createUserRpcServer } from "./standalone-server";
 
 describe("SkirRPC examples (Service, RpcServer & RPC clients)", () => {
   it("dispatches unary calls in-process via embedded Service", async () => {

@@ -1,5 +1,5 @@
-// HTTP/2 SkirRPC server (`RpcServer` from `skir-rpc`), backward-compatible
-// with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
+// Standalone HTTP/2 SkirRPC server (`RpcServer` from `skir-rpc`),
+// backward-compatible with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 //
 // All unary and streaming method descriptors (`AddUser`, `GetUser`,
 // `WatchUsers`, `BatchAddUsers`, `SupportChat`) are generated directly from
@@ -17,7 +17,7 @@
 //      and HTTP/1.1 client compatibility on the same port.
 //
 // Run with:
-//   npm run rpc-server
+//   npm run standalone-server
 //
 // Then in another terminal try any of:
 //   npm run streaming-client      # `StreamingRpcClient` (HTTP/2, all 4 modes)
@@ -40,7 +40,7 @@ import {
 } from "../skirout/service";
 import { User } from "../skirout/user";
 
-/** Per-call auth context populated from request metadata by `authExtractor`. */
+/** Per-call auth context populated from request headers by `authExtractor`. */
 export interface AuthContext {
   readonly callerName: string;
 }
@@ -193,7 +193,7 @@ function waitForAbort(signal: AbortSignal): Promise<void> {
 async function main(): Promise<void> {
   const server = createUserRpcServer();
   const addr = await server.listen({ port: 8787, host: "127.0.0.1" });
-  console.log(`SkirRPC server listening at ${addr.url}`);
+  console.log(`SkirRPC standalone server listening at ${addr.url}`);
   console.log(`  - Skir Studio:  ${addr.url}?studio`);
   console.log(`  - Method list:  ${addr.url}?list`);
   console.log(`  - Health probe: ${addr.url}/healthz?service=users`);

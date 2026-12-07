@@ -4,17 +4,17 @@
 // `AbortController`, and `CompressionStream` (zero `node:*` imports, and no
 // Envoy / `grpc-web` proxy required).
 //
-// Supports unary RPCs, real-time response-streaming RPCs, gzip/deflate
-// compression, deadlines, retries, interceptors, headers/trailers, and typed
-// `RpcError` details.
+// Compatible with HTTP/2 SkirRPC services (`RpcServer`). Supports unary RPCs,
+// real-time response-streaming RPCs, gzip/deflate compression, deadlines,
+// retries, interceptors, headers/trailers, and typed `RpcError` details.
 //
-// Prerequisite — start the SkirRPC server in another terminal:
-//   npm run rpc-server
+// Prerequisite — start the standalone HTTP/2 SkirRPC server in another terminal:
+//   npm run standalone-server
 //
 // Run from Node.js / Edge:
 //   npm run web-streaming-client
 //
-// Or bundle for the browser (`npm run bundle`) and open `static/web_streaming.html`!
+// Or bundle for the browser (`npm run bundle`) and open `static/web-streaming.html`!
 import { RpcCode, RpcError, WebStreamingRpcClient } from "skir-rpc/web";
 import {
   AddUser,

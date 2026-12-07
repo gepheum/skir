@@ -3,7 +3,7 @@
 // Demonstrates all 4 RPC modes over a multiplexed HTTP/2 connection using
 // generated descriptors from `../skirout/service`:
 //   1. Built-in health check (`checkHealth`)
-//   2. Unary RPCs (`AddUser`, `GetUser`) with metadata, deadlines, and
+//   2. Unary RPCs (`AddUser`, `GetUser`) with headers, deadlines, and
 //      `onHeaders` / `onTrailers` callbacks
 //   3. Structured `RpcError` handling + typed `InvalidUserDetail` decoding
 //   4. Request-streaming RPC (`BatchAddUsers`) via both `invokeRemote` and `openStream`
@@ -11,8 +11,8 @@
 //      cancellation when breaking out of `for await`
 //   6. Full-duplex bidirectional-streaming RPC (`SupportChat`) via `openStream`
 //
-// Prerequisite — start the SkirRPC server in another terminal:
-//   npm run rpc-server
+// Prerequisite — start the standalone HTTP/2 SkirRPC server in another terminal:
+//   npm run standalone-server
 //
 // Then run:
 //   npm run streaming-client

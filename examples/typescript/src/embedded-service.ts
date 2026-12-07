@@ -6,10 +6,10 @@
 // handler (Express, Fastify, Hono, Next.js, Lambda, etc.).
 //
 // For a standalone HTTP/2 + streaming SkirRPC server (`RpcServer` from
-// `skir-rpc`), see `src/rpc_server.ts` (`npm run rpc-server`).
+// `skir-rpc`), see `src/standalone-server.ts` (`npm run standalone-server`).
 //
 // Run with:
-//   npm run express-server
+//   npm run embedded-service
 //
 // Visit http://localhost:8787/ in your browser to send RPCs to the service.
 import express, { Request, Response } from "express";
@@ -96,7 +96,7 @@ if (require.main === module) {
   const port = 8787;
   createExpressApp().listen(port, () => {
     console.log(
-      `Express SkirRPC server running on http://localhost:${port}/ (RPC endpoint: /myapi, Studio: /myapi?studio)`,
+      `Express SkirRPC service running on http://localhost:${port}/ (RPC endpoint: /myapi, Studio: /myapi?studio)`,
     );
   });
 }

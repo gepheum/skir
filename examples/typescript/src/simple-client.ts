@@ -2,19 +2,19 @@
 // either the browser or Node.js.
 //
 // As an HTTP/1.1 SkirRPC client, `SimpleRpcClient` is compatible with BOTH:
-//   - `npm run express-server` (HTTP/1.1 `Service` on Express)
-//   - `npm run rpc-server`     (HTTP/2 `RpcServer` from `skir-rpc`)
+//   - `npm run embedded-service`  (HTTP/1.1 `Service` embedded in Express)
+//   - `npm run standalone-server` (standalone HTTP/2 `RpcServer` from `skir-rpc`)
 //
-// For streaming RPCs, compression, interceptors, trailing metadata, and typed
+// For streaming RPCs, compression, interceptors, trailing headers, and typed
 // `RpcError` details, see:
-//   - `src/streaming_client.ts`     (`StreamingRpcClient` over Node.js HTTP/2)
-//   - `src/web_streaming_client.ts` (`WebStreamingRpcClient` over Web `fetch()`)
+//   - `src/streaming-client.ts`     (`StreamingRpcClient` over Node.js HTTP/2)
+//   - `src/web-streaming-client.ts` (`WebStreamingRpcClient` over Web `fetch()`)
 //
 // To run from Node.js:
 //   npm run simple-client
 //
 // To run from the browser:
-//   npm run express-server
+//   npm run embedded-service
 // then open http://localhost:8787/
 import { SimpleRpcClient } from "skir-client";
 import {
