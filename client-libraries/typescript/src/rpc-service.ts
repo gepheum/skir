@@ -11,7 +11,7 @@ import type { AnyRecord } from "./serializers/records.js";
 
 /**
  * Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
- * existing HTTP 1.1 server, router, or serverless handler.
+ * existing HTTP/1.1 server, router, or serverless handler.
  * For a standalone HTTP/2 + streaming server, see `RpcServer` in `skir-rpc`.
  *
  * Usage: call `.addMethod()` to register methods, then mount the service on

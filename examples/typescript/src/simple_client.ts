@@ -1,9 +1,9 @@
-// Sends unary RPCs using `SimpleRpcClient` (`skir-client`) from either the
-// browser or Node.js.
+// Sends unary RPCs over HTTP/1.1 using `SimpleRpcClient` (`skir-client`) from
+// either the browser or Node.js.
 //
-// `SimpleRpcClient` speaks the simple HTTP/JSON protocol and works against BOTH:
-//   - `npm run express-server` (embedded `Service` on Express)
-//   - `npm run rpc-server`     (standalone `RpcServer` from `skir-rpc`)
+// As an HTTP/1.1 SkirRPC client, `SimpleRpcClient` is compatible with BOTH:
+//   - `npm run express-server` (HTTP/1.1 `Service` on Express)
+//   - `npm run rpc-server`     (HTTP/2 `RpcServer` from `skir-rpc`)
 //
 // For streaming RPCs, compression, interceptors, trailing metadata, and typed
 // `RpcError` details, see:

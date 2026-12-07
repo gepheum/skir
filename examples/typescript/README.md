@@ -1,6 +1,6 @@
 # Skir TypeScript Example
 
-Example project demonstrating [Skir's TypeScript code generator](https://skir.build/docs/languages/typescript), immutable data classes, JSON/binary serialization, unit testing, and **SkirRPC** across embedded servers (`Service`), standalone HTTP/2 servers (`RpcServer`), and the three RPC clients (`SimpleRpcClient`, `WebStreamingRpcClient`, and `StreamingRpcClient`).
+Example project demonstrating [Skir's TypeScript code generator](https://skir.build/docs/languages/typescript), immutable data classes, JSON/binary serialization, unit testing, and **SkirRPC** across HTTP/1.1 services (`Service` on Express), HTTP/2 services (`RpcServer`), and the three RPC clients (`SimpleRpcClient`, `WebStreamingRpcClient`, and `StreamingRpcClient`).
 
 ---
 
@@ -12,10 +12,10 @@ Example project demonstrating [Skir's TypeScript code generator](https://skir.bu
 | [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
 | [`src/snippets.ts`](./src/snippets.ts) | Walkthrough of generated frozen/mutable structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/snippets.test.ts`](./src/snippets.test.ts) | Unit testing Skir structs with Mocha + `buckwheat` |
-| [`src/express_server.ts`](./src/express_server.ts) | Unary SkirRPC `Service` (`skir-client`) embedded in an Express app |
-| [`src/rpc_server.ts`](./src/rpc_server.ts) | Standalone HTTP/2 + HTTP/1.1 `RpcServer` (`skir-rpc`) supporting unary and all 3 streaming modes |
-| [`src/simple_client.ts`](./src/simple_client.ts) | `SimpleRpcClient` (`skir-client`) — simple HTTP/JSON client (`POST` & `GET`) for Node.js & browsers |
-| [`src/web_streaming_client.ts`](./src/web_streaming_client.ts) | `WebStreamingRpcClient` (`skir-rpc/web`) — Browser & Edge streaming over `fetch()` + `ReadableStream` |
+| [`src/express_server.ts`](./src/express_server.ts) | HTTP/1.1 SkirRPC `Service` (`skir-client`) embedded in an Express app |
+| [`src/rpc_server.ts`](./src/rpc_server.ts) | HTTP/2 SkirRPC `RpcServer` (`skir-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
+| [`src/simple_client.ts`](./src/simple_client.ts) | `SimpleRpcClient` (`skir-client`) — HTTP/1.1 client (`POST` & `GET`) for Node.js & browsers |
+| [`src/web_streaming_client.ts`](./src/web_streaming_client.ts) | `WebStreamingRpcClient` (`skir-rpc/web`) — Browser & Edge streaming client over `fetch()` + `ReadableStream` |
 | [`src/streaming_client.ts`](./src/streaming_client.ts) | `StreamingRpcClient` (`skir-rpc`) — Node.js HTTP/2 client covering all 4 streaming modes |
 | [`src/rpc.test.ts`](./src/rpc.test.ts) | Automated end-to-end tests for `Service`, `RpcServer`, and all three RPC clients |
 
@@ -39,11 +39,11 @@ method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 
 All three clients share `.invokeRemote(...)` and Web `Headers` options while statically enforcing which RPC modes they accept:
 
-| Client class | Package | Supported RPC modes | Target servers |
+| Client class | Package | Supported RPC modes | Compatible services |
 |---|---|---|---|
-| `SimpleRpcClient` *(aliased as `ServiceClient`)* | `skir-client` | Unary (`POST` & `GET`) | Embedded `Service` & `RpcServer` |
-| `WebStreamingRpcClient` | `skir-rpc/web` | Unary & Response-Streaming (`fetch` + `ReadableStream`, `gzip`/`deflate`) | `RpcServer` |
-| `StreamingRpcClient` | `skir-rpc` | Unary, Response, Request, and Full-Duplex Bidi (`node:http2`, `dns:///` LB, `gzip`/`br`/`deflate`) | `RpcServer` |
+| `SimpleRpcClient` *(aliased as `ServiceClient`)* | `skir-client` | Unary (`POST` & `GET`) | HTTP/1.1 (`Service`) & HTTP/2 (`RpcServer`) |
+| `WebStreamingRpcClient` | `skir-rpc/web` | Unary & Response-Streaming (`fetch` + `ReadableStream`, `gzip`/`deflate`) | HTTP/2 (`RpcServer`) |
+| `StreamingRpcClient` | `skir-rpc` | Unary, Response, Request, and Full-Duplex Bidi (`node:http2`, `dns:///` LB, `gzip`/`br`/`deflate`) | HTTP/2 (`RpcServer`) |
 
 ---
 
@@ -79,7 +79,7 @@ npm run streaming-client
 # 2. Zero-Node-dependency browser/Edge client over fetch() + ReadableStream
 npm run web-streaming-client
 
-# 3. Simple HTTP/JSON client (works against both RpcServer and Express)
+# 3. HTTP/1.1 client (compatible with both HTTP/1.1 Express Service and HTTP/2 RpcServer)
 npm run simple-client
 ```
 

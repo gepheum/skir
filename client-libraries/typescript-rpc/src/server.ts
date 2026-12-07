@@ -221,13 +221,15 @@ export interface BoundServerAddress {
 }
 
 /**
- * Opinionated, batteries-included SkirRPC server built on `node:http2` and `node:http`.
+ * HTTP/2 SkirRPC server built on `node:http2` and `node:http`, with full
+ * single-port backward compatibility for HTTP/1.1 SkirRPC clients
+ * (`SimpleRpcClient` / `ServiceClient`).
  *
  * Supports:
  * - HTTP/2 (`h2` with TLS/mTLS and cleartext `h2c` prior knowledge)
  * - Browser / Edge `fetch()` streaming over HTTP/1.1 & HTTP/2 via `0x02` End-Of-Stream frames
  * - Unary, response-streaming, request-streaming, and bidirectional-streaming RPCs
- * - Unconditional single-port HTTP/1.1 + HTTP/2 backwards compatibility with simple HTTP/JSON `ServiceClient`s
+ * - HTTP/1.1 unary client compatibility (`POST` & `GET`) on the same port
  * - Built-in Health Checking, Server Reflection, Skir Studio, compression,
  *   deadlines, cooperative cancellation, interceptors, and graceful `GOAWAY` drain.
  */
@@ -989,7 +991,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Unconditional simple HTTP/JSON backwards compatibility on basePath.
+    // Unconditional HTTP/1.1 unary protocol compatibility on basePath.
     if (this.matchesBasePath(pathname)) {
       let reqBody: string;
       if (httpMethod === "GET") {
@@ -1493,7 +1495,7 @@ export class RpcServer<AuthMeta = undefined> {
   }
 
   // ===========================================================================
-  // HTTP/1.1 Entry Point (Framed `fetch()` + Simple HTTP/JSON Compatibility)
+  // HTTP/1.1 Entry Point (Framed `fetch()` + HTTP/1.1 Unary Compatibility)
   // ===========================================================================
 
   private async handleHttp1Request(
@@ -1586,7 +1588,7 @@ export class RpcServer<AuthMeta = undefined> {
       return;
     }
 
-    // Unconditional simple HTTP/JSON backwards compatibility on basePath.
+    // Unconditional HTTP/1.1 unary protocol compatibility on basePath.
     if (!this.matchesBasePath(pathname)) {
       res.writeHead(404, {
         "content-type": "text/plain; charset=utf-8",

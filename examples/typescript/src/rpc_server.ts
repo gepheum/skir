@@ -1,4 +1,5 @@
-// Standalone SkirRPC server (`RpcServer` from `skir-rpc`).
+// HTTP/2 SkirRPC server (`RpcServer` from `skir-rpc`), backward-compatible
+// with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 //
 // All unary and streaming method descriptors (`AddUser`, `GetUser`,
 // `WatchUsers`, `BatchAddUsers`, `SupportChat`) are generated directly from
@@ -11,17 +12,17 @@
 //      live user-creation events until the client cancels (`ctx.signal`)
 //   3. Request-streaming RPC (`BatchAddUsers`) consuming `AsyncIterable<User>`
 //   4. Full-duplex bidirectional-streaming RPC (`SupportChat`) via `async function*`
-//   5. Auth metadata extraction (`authExtractor`), server interceptors, gzip
+//   5. Auth header extraction (`authExtractor`), server interceptors, gzip
 //      compression, health status (`/healthz`), Skir Studio (`/myapi?studio`),
-//      and simple HTTP/JSON protocol compatibility on the same port.
+//      and HTTP/1.1 client compatibility on the same port.
 //
 // Run with:
 //   npm run rpc-server
 //
 // Then in another terminal try any of:
-//   npm run streaming-client      # `StreamingRpcClient` (all 4 modes)
-//   npm run web-streaming-client  # `WebStreamingRpcClient` over `fetch()`
-//   npm run simple-client         # `SimpleRpcClient` (simple HTTP/JSON protocol)
+//   npm run streaming-client      # `StreamingRpcClient` (HTTP/2, all 4 modes)
+//   npm run web-streaming-client  # `WebStreamingRpcClient` (Web `fetch()` streaming)
+//   npm run simple-client         # `SimpleRpcClient` (HTTP/1.1 client)
 import { RpcCode, RpcError, Timestamp } from "skir-client";
 import { RpcServer } from "skir-rpc";
 import {

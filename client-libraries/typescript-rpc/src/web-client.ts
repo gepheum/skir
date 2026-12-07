@@ -116,10 +116,10 @@ export interface WebStreamingRpcClientOptions {
  * built exclusively on standard Web `fetch()`, `ReadableStream`,
  * `AbortController`, and `CompressionStream` (zero `node:*` imports).
  *
- * Supports unary and real-time response-streaming RPCs, `gzip`/`deflate`
- * compression, deadlines, cancellation, retries, interceptors, custom headers &
- * trailing metadata (via `0x02` End-Of-Stream frames), and typed
- * {@link RpcError} details.
+ * Compatible with HTTP/2 SkirRPC services (`RpcServer`). Supports unary and
+ * real-time response-streaming RPCs, `gzip`/`deflate` compression, deadlines,
+ * cancellation, retries, interceptors, custom headers & trailing headers (via
+ * `0x02` End-Of-Stream frames), and typed {@link RpcError} details.
  */
 export class WebStreamingRpcClient {
   private readonly baseUrl: string;

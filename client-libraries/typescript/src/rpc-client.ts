@@ -3,10 +3,10 @@ import type { Serializer } from "./serializers/base.js";
 import type { Timestamp } from "./timestamp.js";
 
 /**
- * Simple HTTP 1.1 SkirRPC client built on standard `fetch()` for Node.js,
+ * Simple HTTP/1.1 SkirRPC client built on standard `fetch()` for Node.js,
  * browsers, and edge runtimes.
  *
- * Compatible with HTTP 1.1 and HTTP/2 SkirRPC services. For streaming RPCs, message
+ * Compatible with HTTP/1.1 and HTTP/2 SkirRPC services. For streaming RPCs, message
  * compression, interceptors, trailing headers, and typed {@link RpcError} details,
  * use `StreamingRpcClient` (in `skir-rpc` package) or `WebStreamingRpcClient`.
  */
@@ -47,8 +47,8 @@ export class SimpleRpcClient {
   }
 
   /**
-   * Invokes `method` on the remote server over simple HTTP/JSON (`"POST"` by
-   * default, or `"GET"` via `{ httpMethod: "GET" }`).
+   * Invokes `method` on the remote server over HTTP/1.1 (`"POST"` by default,
+   * or `"GET"` via `{ httpMethod: "GET" }`).
    */
   invokeRemote<Request, Response>(
     method: Method<Request, Response>,

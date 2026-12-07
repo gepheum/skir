@@ -83,7 +83,7 @@ export function httpStatusToRpcCode(httpStatus: number): RpcCode {
   }
 }
 
-/** Maps an {@link RpcCode} to its closest HTTP status code (used for simple HTTP/JSON fallback). */
+/** Maps an {@link RpcCode} to its closest HTTP status code (used for HTTP/1.1 unary responses). */
 export function rpcCodeToHttpStatus(code: RpcCode): number {
   switch (code) {
     case RpcCode.OK:

@@ -1,7 +1,7 @@
 {
   "name": "skir-rpc",
   "version": "0.1.3",
-  "description": "High-performance HTTP/2 RPC server and streaming transports for Skir with unary, response-streaming, request-streaming, and bidirectional-streaming support",
+  "description": "High-performance HTTP/2 SkirRPC server and streaming clients with unary, response-streaming, request-streaming, and bidirectional-streaming support",
   "keywords": [
     "skir",
     "rpc",

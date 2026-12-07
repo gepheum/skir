@@ -9,10 +9,10 @@ Batteries-included HTTP/2 server and streaming clients for [Skir](https://skir.b
 
 - **All 4 RPC modes:** Unary, response-streaming, request-streaming, and full-duplex bidirectional streaming.
 - **Consistent client ladder (`invokeRemote` + standard Web `Headers` everywhere):**
-  - `SimpleRpcClient` (`skir-client`, aliased as `ServiceClient`) — simple HTTP/JSON (`POST` & cacheable `GET`) for embedded `Service` and `RpcServer`.
-  - `WebStreamingRpcClient` (`skir-rpc/web` & `skir-rpc`) — zero-Node-dependency browser & Edge client (`fetch()` + `ReadableStream` + `CompressionStream`) for unary and real-time response streaming without an Envoy / `grpc-web` proxy.
-  - `StreamingRpcClient` (`skir-rpc` & `skir-rpc/client`) — full-duplex Node.js HTTP/2 client supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `waitForReady`, `PING` keepalives, `gzip`/`br`/`deflate`, and mTLS.
-- **Self-hosted server (`RpcServer`):** Wraps `node:http2` and `node:http` on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining.
+  - `SimpleRpcClient` (`skir-client`, aliased as `ServiceClient`) — HTTP/1.1 client (`POST` & cacheable `GET`) compatible with both HTTP/1.1 services (`Service`) and HTTP/2 services (`RpcServer`).
+  - `WebStreamingRpcClient` (`skir-rpc/web` & `skir-rpc`) — zero-Node-dependency browser & Edge streaming client (`fetch()` + `ReadableStream` + `CompressionStream`) for HTTP/2 services (`RpcServer`), without an Envoy / `grpc-web` proxy.
+  - `StreamingRpcClient` (`skir-rpc` & `skir-rpc/client`) — full-duplex Node.js HTTP/2 client for HTTP/2 services (`RpcServer`), supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `waitForReady`, `PING` keepalives, `gzip`/`br`/`deflate`, and mTLS.
+- **Self-hosted HTTP/2 server (`RpcServer`):** Wraps `node:http2` and `node:http` on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Fast dense JSON serialization + format-agnostic decoding:** Serializes payloads as compact dense JSON (`application/skir`) while decoding via `fromBytes()` (accepting both UTF-8 JSON and Skir binary frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
 - **Rich status & typed error details:** All 17 canonical status codes (`RpcCode.OK` .. `RpcCode.UNAUTHENTICATED`), initial & trailing Web `Headers`, and typed Skir error details (`err.withDetail` / `err.getDetail`).
@@ -42,9 +42,9 @@ Requires **Node.js >= 20** on the server / `StreamingRpcClient`, or any modern b
 
 | Capability | `SimpleRpcClient` (`skir-client`) | `WebStreamingRpcClient` (`skir-rpc/web`) | `StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|---|
-| Underlying transport | Web `fetch()` (simple HTTP/JSON) | Web `fetch()` + `ReadableStream` (`application/skir` frames) | `node:http2` (`h2` TLS & cleartext `h2c`) |
+| Underlying transport | Web `fetch()` (HTTP/1.1 JSON) | Web `fetch()` + `ReadableStream` (`application/skir` frames) | `node:http2` (`h2` TLS & cleartext `h2c`) |
 | Supported RPC modes | Unary (`POST` & `GET`) | Unary & Response-Streaming | Unary, Response, Request, Full-Duplex Bidi |
-| Compatible servers | Embedded `Service` & `RpcServer` | `RpcServer` | `RpcServer` |
+| Compatible services | HTTP/1.1 (`Service`) & HTTP/2 (`RpcServer`) | HTTP/2 (`RpcServer`) | HTTP/2 (`RpcServer`) |
 | Client-side LB & `dns:///` | Standard HTTP | Browser / L7 load balancer | `round_robin`, `pick_first`, periodic DNS refresh, `waitForReady`, `PING` |
 | Built-in compression | Standard HTTP | `gzip`, `deflate` (`CompressionStream`) | `gzip`, `deflate`, `br` (Brotli) |
 
@@ -262,8 +262,16 @@ Set `timeoutMs` or `deadline` (`Date`, Skir `Timestamp`, or epoch ms) on any cal
 ```typescript
 server.addMethod(GetOrderDashboard, async (req, ctx) => {
   const [user, orders] = await Promise.all([
-    userClient.invokeRemote(GetUser, { userId: req.userId }, { parentContext: ctx }),
-    orderClient.invokeRemote(ListOrders, { userId: req.userId }, { parentContext: ctx }),
+    userClient.invokeRemote(
+      GetUser,
+      GetUserRequest.create({ userId: req.userId }),
+      { parentContext: ctx },
+    ),
+    orderClient.invokeRemote(
+      ListOrders,
+      ListOrdersRequest.create({ userId: req.userId }),
+      { parentContext: ctx },
+    ),
   ]);
   return buildDashboard(user, orders);
 });

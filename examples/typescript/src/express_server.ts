@@ -1,9 +1,9 @@
-// Starts a SkirRPC `Service` embedded in an Express app (`skir-client`) at
-// http://localhost:8787/myapi (Studio UI: http://localhost:8787/myapi?studio).
+// Starts an HTTP/1.1 SkirRPC `Service` embedded in an Express app (`skir-client`)
+// at http://localhost:8787/myapi (Studio UI: http://localhost:8787/myapi?studio).
 //
-// Use `Service` from `skir-client` when you want a framework-agnostic unary
-// RPC dispatcher embedded into an existing HTTP server or serverless handler
-// (Express, Fastify, Hono, Next.js, Lambda, etc.).
+// Use `Service` from `skir-client` when you want a framework-agnostic HTTP/1.1
+// unary RPC dispatcher embedded into an existing HTTP server or serverless
+// handler (Express, Fastify, Hono, Next.js, Lambda, etc.).
 //
 // For a standalone HTTP/2 + streaming SkirRPC server (`RpcServer` from
 // `skir-rpc`), see `src/rpc_server.ts` (`npm run rpc-server`).

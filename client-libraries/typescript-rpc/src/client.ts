@@ -175,6 +175,8 @@ export interface StreamingRpcClientOptions {
  * streaming), session pooling, `dns:///` load balancing, `waitForReady`,
  * `PING` keepalives, deadlines, retries, `gzip`/`br`/`deflate` compression,
  * mTLS, and interceptors.
+ *
+ * Compatible with HTTP/2 SkirRPC services (`RpcServer`).
  */
 export class StreamingRpcClient {
   private readonly isDnsTarget: boolean;

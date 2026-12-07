@@ -44,7 +44,7 @@ export type DecodedFrame =
 
 /**
  * Returns `true` if `contentType` identifies a SkirRPC framed stream
- * (`application/skir`), or `false` otherwise (e.g., simple HTTP/JSON
+ * (`application/skir`), or `false` otherwise (e.g., HTTP/1.1 unary
  * `text/plain` or `application/json`).
  */
 export function isFramedContentType(contentType: string | undefined): boolean {
