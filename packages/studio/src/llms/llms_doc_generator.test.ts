@@ -671,4 +671,66 @@ describe("generateLlmsTxt", () => {
       "t:B.a oneOf includes $ref to t:A",
     );
   });
+
+  it("documents streaming methods without emitting HTTP/1.1 JSON curl blocks", () => {
+    const list: MethodList = {
+      methods: [
+        {
+          method: "WatchItems",
+          number: 1001,
+          responseStream: true,
+          request: {
+            type: { kind: "primitive", value: "string" },
+            records: [],
+          },
+          response: {
+            type: { kind: "primitive", value: "int32" },
+            records: [],
+          },
+        },
+        {
+          method: "UploadItems",
+          number: 1002,
+          requestStream: true,
+          request: {
+            type: { kind: "primitive", value: "int32" },
+            records: [],
+          },
+          response: {
+            type: { kind: "primitive", value: "string" },
+            records: [],
+          },
+        },
+        {
+          method: "ChatItems",
+          number: 1003,
+          requestStream: true,
+          responseStream: true,
+          request: {
+            type: { kind: "primitive", value: "string" },
+            records: [],
+          },
+          response: {
+            type: { kind: "primitive", value: "string" },
+            records: [],
+          },
+        },
+      ],
+    };
+
+    const output = generateLlmsTxt(list, SERVICE_URL);
+    assert.ok(output.includes("**Mode:** response-streaming"));
+    assert.ok(output.includes("**Mode:** request-streaming"));
+    assert.ok(output.includes("**Mode:** bidirectional-streaming"));
+    assert.ok(!output.includes("**Request (curl):**"));
+
+    const defs = extractSharedSchema(output)["$defs"] as Record<
+      string,
+      unknown
+    >;
+    assert.ok("WatchItems:request" in defs);
+    assert.ok("WatchItems:response" in defs);
+    assert.ok("UploadItems:request" in defs);
+    assert.ok("ChatItems:response" in defs);
+  });
 });

@@ -65,20 +65,35 @@ export function generateLlmsTxt(
       lines.push("");
     }
 
-    lines.push("**Request (curl):**");
-    lines.push("");
-    lines.push("```bash");
-    lines.push("curl -X POST \\");
-    lines.push('  -H "Content-Type: application/json" \\');
-    if (auth === "auth") {
-      lines.push('  -H "Authorization: Bearer ${MY_API_BEARER_TOKEN}" \\');
+    const reqStream = Boolean(method.requestStream);
+    const resStream = Boolean(method.responseStream);
+    if (reqStream || resStream) {
+      const modeLabel =
+        reqStream && resStream
+          ? "bidirectional-streaming"
+          : reqStream
+            ? "request-streaming"
+            : "response-streaming";
+      lines.push(
+        `**Mode:** ${modeLabel} (requires a SkirRPC streaming client such as \`StreamingRpcClient\` or \`WebStreamingRpcClient\`; cannot be called with plain HTTP/1.1 JSON \`curl\`)`,
+      );
+      lines.push("");
+    } else {
+      lines.push("**Request (curl):**");
+      lines.push("");
+      lines.push("```bash");
+      lines.push("curl -X POST \\");
+      lines.push('  -H "Content-Type: application/json" \\');
+      if (auth === "auth") {
+        lines.push('  -H "Authorization: Bearer ${MY_API_BEARER_TOKEN}" \\');
+      }
+      lines.push(
+        `  -d '{"method": "${method.method}", "request": <request_json>}' \\`,
+      );
+      lines.push(`  ${serviceUrl}`);
+      lines.push("```");
+      lines.push("");
     }
-    lines.push(
-      `  -d '{"method": "${method.method}", "request": <request_json>}' \\`,
-    );
-    lines.push(`  ${serviceUrl}`);
-    lines.push("```");
-    lines.push("");
 
     lines.push(
       `**Request schema:** see \`$defs["${method.method}:request"]\` in the shared schema below`,

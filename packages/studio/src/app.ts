@@ -11,9 +11,15 @@ import {
 } from "skir-codemirror-plugin";
 
 import { classMap } from "lit/directives/class-map.js";
+import { repeat } from "lit/directives/repeat.js";
 import "./editor.js";
 import { Editor } from "./editor.js";
 import { generateLlmsTxt } from "./llms/llms_doc_generator.js";
+import {
+  formatStreamingError,
+  getMethodStreamingMode,
+  invokeResponseStreamingMethod,
+} from "./streaming_client.js";
 
 @customElement("skir-studio-app")
 export class App extends LitElement {
@@ -93,7 +99,8 @@ export class App extends LitElement {
     .app {
       position: relative;
       z-index: 1;
-      min-height: 100vh;
+      height: 100vh;
+      min-height: 0;
       max-width: 1240px;
       margin: 0 auto;
       padding: 1rem;
@@ -341,6 +348,7 @@ export class App extends LitElement {
 
     .content-section {
       flex: 1;
+      min-height: 0;
       display: flex;
       flex-direction: row;
       flex-wrap: nowrap;
@@ -358,6 +366,7 @@ export class App extends LitElement {
       max-width: 50%;
       width: 50%;
       min-width: 0;
+      min-height: 0;
       display: flex;
       flex-direction: column;
       background: #faf7ee;
@@ -414,6 +423,109 @@ export class App extends LitElement {
       height: 100%;
       display: block;
       min-height: 200px;
+    }
+
+    skir-studio-editor[auto-height] {
+      height: auto;
+      min-height: 0;
+    }
+
+    .mode-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.22rem 0.5rem;
+      background: var(--bg-panel-2);
+      border: 1px solid var(--line);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+
+    .stop-button {
+      background: var(--ink);
+      border-color: var(--line-bright);
+      color: #fffef9;
+    }
+
+    .stop-button:hover {
+      background: #3a3a3a;
+      border-color: #3a3a3a;
+      color: #ffffff;
+    }
+
+    .stream-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+    }
+
+    .stream-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--ink);
+      display: inline-block;
+      animation: skir-pulse 1.1s ease-in-out infinite;
+    }
+
+    @keyframes skir-pulse {
+      0%,
+      100% {
+        opacity: 1;
+      }
+      50% {
+        opacity: 0.25;
+      }
+    }
+
+    .stream-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+      padding: 0.85rem;
+    }
+
+    .stream-card {
+      border: 1px solid var(--line);
+      background: var(--bg-panel);
+      box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.08);
+      overflow: hidden;
+    }
+
+    .stream-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.36rem 0.65rem;
+      background: var(--bg-panel-2);
+      border-bottom: 1px solid var(--line);
+      font-size: 0.72rem;
+      font-family: "IBM Plex Mono", monospace;
+    }
+
+    .stream-card-index {
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .stream-card-time {
+      color: var(--muted);
+    }
+
+    .stream-listening,
+    .stream-empty {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      padding: 0.9rem 1rem 1.25rem;
+      color: var(--muted);
+      font-size: 0.76rem;
+    }
+
+    .stream-empty {
+      padding: 2rem 1.25rem;
     }
 
     button {
@@ -707,6 +819,10 @@ export class App extends LitElement {
     } else if (methodList.kind === "error") {
       return html`<div class="error">${methodList.message}</div>`;
     }
+    const isActivelyStreaming =
+      selectedMethod?.response.kind === "stream" &&
+      selectedMethod.response.status === "streaming";
+
     return html`
       ${this.renderMethodSelector(methodList.methods)}
       <div class="content-section">
@@ -715,9 +831,22 @@ export class App extends LitElement {
             class=${classMap({ "panel-header": true, hidden: !selectedMethod })}
           >
             Request
-            <button class="send-button" @click=${() => this.onSend()}>
-              Send Request
-            </button>
+            ${
+              isActivelyStreaming && selectedMethod
+                ? html`<button
+                    class="send-button stop-button"
+                    @click=${(): void => this.onStopStream(selectedMethod)}
+                  >
+                    ■ Stop Stream
+                  </button>`
+                : html`<button
+                    class="send-button"
+                    ?disabled=${selectedMethod?.response.kind === "loading"}
+                    @click=${(): Promise<void> => this.onSend()}
+                  >
+                    Send Request
+                  </button>`
+            }
           </div>
           <div
             class=${classMap({
@@ -748,6 +877,11 @@ export class App extends LitElement {
           </div>
         </div>
         ${
+          selectedMethod && selectedMethod.response.kind === "stream"
+            ? this.renderStreamResponsePanel(selectedMethod.response)
+            : ""
+        }
+        ${
           selectedMethod && selectedMethod.response.kind === "loading"
             ? html`<div class="response-panel">
                 <div class="panel-header">Response</div>
@@ -765,6 +899,109 @@ export class App extends LitElement {
         }
       </div>
     `;
+  }
+
+  private renderStreamResponsePanel(
+    streamResp: StreamResponseState,
+  ): TemplateResult {
+    const count = streamResp.messages.length;
+    const countLabel = `${count} ${count === 1 ? "message" : "messages"}`;
+    let statusBadge: TemplateResult;
+    switch (streamResp.status) {
+      case "streaming":
+        statusBadge = html`<span class="latency-display stream-status">
+          <span class="stream-dot"></span>
+          Streaming · ${countLabel}
+        </span>`;
+        break;
+      case "completed":
+        statusBadge = html`<span class="latency-display stream-status">
+          Done ·
+          ${countLabel}${
+            streamResp.totalDurationMillis !== undefined
+              ? ` · ${formatDuration(streamResp.totalDurationMillis)}`
+              : ""
+          }
+        </span>`;
+        break;
+      case "cancelled":
+        statusBadge = html`<span class="latency-display stream-status">
+          Stopped ·
+          ${countLabel}${
+            streamResp.totalDurationMillis !== undefined
+              ? ` · ${formatDuration(streamResp.totalDurationMillis)}`
+              : ""
+          }
+        </span>`;
+        break;
+      case "error":
+        statusBadge = html`<span class="latency-display stream-status">
+          Error${count > 0 ? ` · ${countLabel}` : ""}
+        </span>`;
+        break;
+    }
+
+    return html`<div class="response-panel">
+      <div class="panel-header">Response ${statusBadge}</div>
+      <div class="panel-content" id="stream-panel-content">
+        ${
+          count > 0
+            ? html`<div class="stream-cards">
+                ${repeat(
+                  streamResp.messages,
+                  (entry) => entry.index,
+                  (entry) => html`
+                    <div class="stream-card">
+                      <div class="stream-card-header">
+                        <span class="stream-card-index">#${entry.index}</span>
+                        <span class="stream-card-time"
+                          >+${formatDuration(entry.elapsedMillis)}</span
+                        >
+                      </div>
+                      <skir-studio-editor
+                        auto-height
+                        .state=${entry.editorState}
+                      ></skir-studio-editor>
+                    </div>
+                  `,
+                )}
+              </div>`
+            : ""
+        }
+        ${
+          streamResp.status === "streaming" && count === 0
+            ? html`<div class="loading">Waiting for stream messages...</div>`
+            : ""
+        }
+        ${
+          streamResp.status === "streaming" && count > 0
+            ? html`<div class="stream-listening">
+                <span class="stream-dot"></span>
+                Listening for more messages...
+              </div>`
+            : ""
+        }
+        ${
+          streamResp.status === "completed" && count === 0
+            ? html`<div class="stream-empty">
+                Stream completed (0 messages received).
+              </div>`
+            : ""
+        }
+        ${
+          streamResp.status === "cancelled" && count === 0
+            ? html`<div class="stream-empty">
+                Stream stopped (0 messages received).
+              </div>`
+            : ""
+        }
+        ${
+          streamResp.status === "error" && streamResp.errorMessage
+            ? html`<div class="error">${streamResp.errorMessage}</div>`
+            : ""
+        }
+      </div>
+    </div>`;
   }
 
   private renderServiceUrlSelector(): TemplateResult {
@@ -821,34 +1058,49 @@ export class App extends LitElement {
   private renderMethodSelector(
     methods: readonly MethodBundle[],
   ): TemplateResult {
-    const onChange = (event: Event) => {
+    const onChange = (event: Event): void => {
       const select = event.target as HTMLSelectElement;
       if (select.value === "") {
-        // This is he "Choose a method..." option
         this.selectedMethod = undefined;
       } else {
-        const index = parseInt(select.value);
-        this.selectMethod(methods[index]);
+        const index = parseInt(select.value, 10);
+        const target = methods[index];
+        if (target && !target.method.requestStream) {
+          this.selectMethod(target);
+        }
       }
     };
+    const selectedMode = this.selectedMethod
+      ? getMethodStreamingMode(this.selectedMethod.method)
+      : undefined;
+
     return html`<div class="method-section">
       <label for="method">Select Method</label>
       <select id="method" @change=${onChange}>
         <option value="" ?selected=${!this.selectedMethod}>
           Choose a method...
         </option>
-        ${methods.map(
-          (method, index) =>
-            html`<option
-              value="${index}"
-              ?selected=${
-                this.selectedMethod?.method.number === method.method.number
-              }
-            >
-              ${method.method.method}
-            </option>`,
-        )}
+        ${methods.map((bundle, index) => {
+          const mode = getMethodStreamingMode(bundle.method);
+          const isUnsupported =
+            mode === "request-streaming" || mode === "bidi-streaming";
+          return html`<option
+            value="${index}"
+            ?disabled=${isUnsupported}
+            ?selected=${
+              this.selectedMethod?.method.number === bundle.method.number &&
+              this.selectedMethod?.method.method === bundle.method.method
+            }
+          >
+            ${formatMethodOptionLabel(bundle.method)}
+          </option>`;
+        })}
       </select>
+      ${
+        selectedMode === "response-streaming"
+          ? html`<span class="mode-badge">Response Stream</span>`
+          : ""
+      }
       ${
         this.selectedMethod?.method.doc
           ? html`<div class="doc-badge-wrapper">
@@ -859,7 +1111,7 @@ export class App extends LitElement {
       }
       <button
         class="llms-txt-button"
-        @click=${() => {
+        @click=${(): void => {
           this.llmsDocPanelOpen = true;
         }}
       >
@@ -944,11 +1196,33 @@ export class App extends LitElement {
     `;
   }
 
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.cancelAllActiveStreams();
+  }
+
   protected override firstUpdated(): void {
-    // See if the URL has a "skir-studio" query parameter
+    // Auto-fetch methods if opened via `?studio` or `?skir-studio`
     const thisUrl = new URL(document.location.href);
-    if (thisUrl.searchParams.has("skir-studio")) {
-      this.getMethodList();
+    if (
+      thisUrl.searchParams.has("skir-studio") ||
+      thisUrl.searchParams.has("studio")
+    ) {
+      void this.getMethodList();
+    }
+  }
+
+  private cancelAllActiveStreams(): void {
+    if (this.methodList.kind !== "ok") {
+      return;
+    }
+    for (const bundle of this.methodList.methods) {
+      if (
+        bundle.response.kind === "stream" &&
+        bundle.response.status === "streaming"
+      ) {
+        bundle.response.cancel?.();
+      }
     }
   }
 
@@ -960,6 +1234,7 @@ export class App extends LitElement {
     ) {
       return;
     }
+    this.cancelAllActiveStreams();
     const listUrl = new URL(serviceUrl);
     listUrl.search = "list";
     this.methodList = { kind: "loading", serviceUrl };
@@ -1021,6 +1296,38 @@ export class App extends LitElement {
     }
   }
 
+  private onStopStream(methodBundle: MethodBundle): void {
+    if (
+      methodBundle.response.kind === "stream" &&
+      methodBundle.response.status === "streaming"
+    ) {
+      methodBundle.response.cancel?.();
+      this.requestUpdate();
+    }
+  }
+
+  private parseValidatedRequestJson(
+    requestEditor: Editor,
+    method: Method,
+  ): Json {
+    const jsonState = ensureJsonState(requestEditor.view, method.request);
+
+    const errors = jsonState.parseResult.errors.concat(
+      jsonState.validationResult?.errors ?? [],
+    );
+    if (errors.length > 0) {
+      const firstError = errors[0];
+      const line = requestEditor.state.doc.lineAt(firstError.segment.start);
+      const lineNumber = line.number; // 1-based
+      const columnNumber = firstError.segment.start - line.from + 1;
+      throw new Error(
+        `Line ${lineNumber}, column ${columnNumber}: ${firstError.message}`,
+      );
+    }
+
+    return toJson(jsonState.parseResult.value!);
+  }
+
   private async onSend(): Promise<void> {
     const { serviceUrl, authorizationHeader } = this.serviceSpec;
     const { requestEditor, responseEditor } = this;
@@ -1032,26 +1339,33 @@ export class App extends LitElement {
     if (!selectedMethod || selectedMethod.response.kind === "loading") {
       return;
     }
+    if (
+      selectedMethod.response.kind === "stream" &&
+      selectedMethod.response.status === "streaming"
+    ) {
+      return;
+    }
+
     const { method } = selectedMethod;
+    const mode = getMethodStreamingMode(method);
+    if (mode === "request-streaming" || mode === "bidi-streaming") {
+      selectedMethod.response = {
+        kind: "error",
+        message: `Method '${method.method}' uses client request streaming and cannot be invoked from Studio.`,
+      };
+      this.requestUpdate();
+      return;
+    }
+
+    if (mode === "response-streaming") {
+      await this.onSendResponseStream(selectedMethod, requestEditor);
+      return;
+    }
+
     selectedMethod.response = { kind: "loading" };
     this.requestUpdate();
     try {
-      const jsonState = ensureJsonState(requestEditor.view, method.request);
-
-      const errors = jsonState.parseResult.errors.concat(
-        jsonState.validationResult?.errors ?? [],
-      );
-      if (errors.length > 0) {
-        const firstError = errors[0];
-        const line = requestEditor.state.doc.lineAt(firstError.segment.start);
-        const lineNumber = line.number; // 1-based
-        const columnNumber = firstError.segment.start - line.from + 1;
-        throw new Error(
-          `Line ${lineNumber}, column ${columnNumber}: ${firstError.message}`,
-        );
-      }
-
-      const reqJson = toJson(jsonState.parseResult.value!);
+      const reqJson = this.parseValidatedRequestJson(requestEditor, method);
 
       let fetchUrl: string;
       let fetchOptions: RequestInit;
@@ -1098,7 +1412,7 @@ export class App extends LitElement {
           if (responseBody) {
             errorMessage += `: ${responseBody}`;
           }
-        } catch (bodyError) {
+        } catch (_bodyError) {
           // If we can't read the body, just use the status
         }
         throw new Error(errorMessage);
@@ -1126,6 +1440,138 @@ export class App extends LitElement {
       };
     }
     this.requestUpdate();
+  }
+
+  private async onSendResponseStream(
+    methodBundle: MethodBundle,
+    requestEditor: Editor,
+  ): Promise<void> {
+    const { serviceUrl, authorizationHeader } = this.serviceSpec;
+    const { method } = methodBundle;
+
+    let reqJson: Json;
+    try {
+      reqJson = this.parseValidatedRequestJson(requestEditor, method);
+    } catch (error) {
+      methodBundle.response = {
+        kind: "error",
+        message: error instanceof Error ? error.message : "Unknown error",
+      };
+      this.requestUpdate();
+      return;
+    }
+
+    const startedAtMillis = Date.now();
+    let cancelledByUser = false;
+
+    const streamState: StreamResponseState = {
+      kind: "stream",
+      status: "streaming",
+      messages: [],
+      startedAtMillis,
+    };
+    methodBundle.response = streamState;
+    this.requestUpdate();
+
+    try {
+      const call = invokeResponseStreamingMethod({
+        serviceUrl,
+        authorizationHeader,
+        method,
+        requestJson: reqJson,
+      });
+
+      streamState.cancel = (): void => {
+        if (cancelledByUser || streamState.status !== "streaming") {
+          return;
+        }
+        cancelledByUser = true;
+        streamState.status = "cancelled";
+        streamState.totalDurationMillis = Math.max(
+          Date.now() - startedAtMillis,
+          0,
+        );
+        call.cancel("Stopped by user in RPC Studio");
+      };
+
+      for await (const item of call) {
+        if (cancelledByUser || methodBundle.response !== streamState) {
+          break;
+        }
+        const shouldAutoScroll = this.isStreamPanelNearBottom(
+          methodBundle,
+          streamState.messages.length === 0,
+        );
+        const editorState = createEditorState({
+          schema: method.response,
+          readOnly: true,
+          json: item,
+          theme: "white",
+        });
+        streamState.messages = [
+          ...streamState.messages,
+          {
+            index: streamState.messages.length + 1,
+            elapsedMillis: Math.max(Date.now() - startedAtMillis, 0),
+            response: item,
+            editorState,
+          },
+        ];
+        this.requestUpdate();
+        if (shouldAutoScroll) {
+          void this.updateComplete.then(() => {
+            if (this.selectedMethod === methodBundle) {
+              const panel = this.renderRoot.querySelector<HTMLElement>(
+                "#stream-panel-content",
+              );
+              if (panel) {
+                panel.scrollTop = panel.scrollHeight;
+              }
+            }
+          });
+        }
+      }
+
+      if (!cancelledByUser && methodBundle.response === streamState) {
+        streamState.status = "completed";
+        streamState.totalDurationMillis = Math.max(
+          Date.now() - startedAtMillis,
+          0,
+        );
+        this.requestUpdate();
+      }
+    } catch (error) {
+      if (cancelledByUser || methodBundle.response !== streamState) {
+        return;
+      }
+      console.error("Error in response stream: ", error);
+      streamState.status = "error";
+      streamState.totalDurationMillis = Math.max(
+        Date.now() - startedAtMillis,
+        0,
+      );
+      streamState.errorMessage = formatStreamingError(error);
+      this.requestUpdate();
+    }
+  }
+
+  private isStreamPanelNearBottom(
+    methodBundle: MethodBundle,
+    isFirstMessage: boolean,
+  ): boolean {
+    if (this.selectedMethod !== methodBundle) {
+      return false;
+    }
+    if (isFirstMessage) {
+      return true;
+    }
+    const panel = this.renderRoot.querySelector<HTMLElement>(
+      "#stream-panel-content",
+    );
+    if (!panel) {
+      return true;
+    }
+    return panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64;
   }
 
   @state()
@@ -1161,6 +1607,23 @@ interface ServiceSpec {
   authorizationHeader: string;
 }
 
+interface StreamMessageEntry {
+  readonly index: number;
+  readonly elapsedMillis: number;
+  readonly response: Json;
+  readonly editorState: EditorState;
+}
+
+interface StreamResponseState {
+  kind: "stream";
+  status: "streaming" | "completed" | "cancelled" | "error";
+  messages: StreamMessageEntry[];
+  readonly startedAtMillis: number;
+  totalDurationMillis?: number;
+  errorMessage?: string;
+  cancel?: () => void;
+}
+
 type ResponseState =
   | {
       kind: "zero-state";
@@ -1174,6 +1637,7 @@ type ResponseState =
       editorState: EditorState;
       latencyMillis: number;
     }
+  | StreamResponseState
   | {
       kind: "error";
       message: string;
@@ -1213,6 +1677,26 @@ function tryParseMethodList(jsonCode: string): MethodList | null {
   } catch {
     return null;
   }
+}
+
+function formatMethodOptionLabel(method: Method): string {
+  switch (getMethodStreamingMode(method)) {
+    case "unary":
+      return method.method;
+    case "response-streaming":
+      return `${method.method} (response stream)`;
+    case "request-streaming":
+      return `${method.method} (request stream — unsupported)`;
+    case "bidi-streaming":
+      return `${method.method} (bidi stream — unsupported)`;
+  }
+}
+
+function formatDuration(millis: number): string {
+  if (millis < 1000) {
+    return `${millis}ms`;
+  }
+  return `${(millis / 1000).toFixed(2)}s`;
 }
 
 function getDefaultServiceUrl(): string {

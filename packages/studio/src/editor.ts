@@ -1,7 +1,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { css, html, LitElement, TemplateResult } from "lit";
-import { customElement } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 
 @customElement("skir-studio-editor")
 export class Editor extends LitElement {
@@ -14,7 +14,27 @@ export class Editor extends LitElement {
     #container {
       height: 100%;
     }
+
+    :host([auto-height]) {
+      height: auto;
+    }
+
+    :host([auto-height]) #container {
+      height: auto;
+    }
+
+    :host([auto-height]) #container .cm-editor {
+      height: auto;
+      max-height: 360px;
+    }
+
+    :host([auto-height]) #container .cm-scroller {
+      max-height: 335px;
+    }
   `;
+
+  @property({ type: Boolean, reflect: true, attribute: "auto-height" })
+  autoHeight: boolean = false;
 
   override render(): TemplateResult {
     return html`<div id="container"></div>`;
@@ -46,7 +66,7 @@ export class Editor extends LitElement {
         kind: "state",
         value: value,
       };
-    } else {
+    } else if (this.editor.value.state !== value) {
       this.editor.value.setState(value);
     }
   }

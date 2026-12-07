@@ -257,5 +257,7 @@ export interface Method {
   readonly number: number | string;
   readonly request: TypeDefinition;
   readonly response: TypeDefinition;
+  readonly requestStream?: boolean;
+  readonly responseStream?: boolean;
   readonly doc?: string;
 }
