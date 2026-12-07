@@ -4,7 +4,7 @@ import {
   type ResponseStreamingMethod,
 } from "skir-client";
 import { AsyncPushQueue } from "./framing.js";
-import { RpcCode, RpcError } from "./status.js";
+import { RpcError } from "./status.js";
 
 /** Serving status values reported by SkirRPC's built-in health service. */
 export type ServingStatus =
@@ -60,10 +60,7 @@ export class HealthRegistry {
   handleCheck(service: string): string {
     const status = this.statuses.get(service);
     if (status === undefined) {
-      throw new RpcError(
-        RpcCode.NOT_FOUND,
-        `Unknown health service '${service}'`,
-      );
+      throw new RpcError("not_found", `Unknown health service '${service}'`);
     }
     return status;
   }

@@ -1,6 +1,6 @@
 import type { AnyMethod, Method, Timestamp } from "skir-client";
 import { overrideHeaders, toHeaders, type HeadersInit } from "./headers.js";
-import { RpcCode, RpcError } from "./status.js";
+import { RpcError, type RpcErrorCode } from "./status.js";
 import { resolveEffectiveDeadlineMs } from "./timeout.js";
 
 /**
@@ -15,8 +15,8 @@ export interface RetryPolicy {
   readonly maxBackoffMs?: number;
   /** Exponential backoff multiplier. Defaults to `2`. */
   readonly backoffMultiplier?: number;
-  /** Status codes eligible for retry. Defaults to `[RpcCode.UNAVAILABLE]`. */
-  readonly retryableStatusCodes?: readonly RpcCode[];
+  /** Status codes eligible for retry. Defaults to `["unavailable"]`. */
+  readonly retryableStatusCodes?: readonly RpcErrorCode[];
   /** Adds +/-20% random jitter to backoff intervals. Defaults to `true`. */
   readonly jitter?: boolean;
 }
@@ -178,7 +178,7 @@ export function sleepWithAbort(
     return Promise.reject(
       signal.reason instanceof RpcError
         ? signal.reason
-        : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
+        : new RpcError("cancelled", "Call cancelled"),
     );
   }
   return new Promise<void>((resolve, reject) => {
@@ -192,7 +192,7 @@ export function sleepWithAbort(
       reject(
         signal?.reason instanceof RpcError
           ? signal.reason
-          : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
+          : new RpcError("cancelled", "Call cancelled"),
       );
     };
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -264,7 +264,7 @@ export async function collectSingleResponse<Response>(
     if (gotValue) {
       stream.cancel("Received multiple responses for single-response call");
       throw new RpcError(
-        RpcCode.INTERNAL,
+        "internal",
         `Received multiple response messages for '${methodName}'`,
       );
     }
@@ -273,7 +273,7 @@ export async function collectSingleResponse<Response>(
   }
   if (!gotValue) {
     throw new RpcError(
-      RpcCode.INTERNAL,
+      "internal",
       `Server closed stream without returning a response for '${methodName}'`,
     );
   }
@@ -395,8 +395,8 @@ export async function invokeUnaryWithRetry<Request, Response>(params: {
       : (callOptions?.retryPolicy ?? defaultRetryPolicy);
 
   const maxAttempts = Math.max(1, retryPolicy?.maxAttempts ?? 1);
-  const retryable = new Set<RpcCode>(
-    retryPolicy?.retryableStatusCodes ?? [RpcCode.UNAVAILABLE],
+  const retryable = new Set<RpcErrorCode>(
+    retryPolicy?.retryableStatusCodes ?? ["unavailable"],
   );
   let backoffMs = retryPolicy?.initialBackoffMs ?? 50;
   const maxBackoffMs = retryPolicy?.maxBackoffMs ?? 2_000;
@@ -451,5 +451,5 @@ export async function invokeUnaryWithRetry<Request, Response>(params: {
       backoffMs = Math.min(maxBackoffMs, backoffMs * multiplier);
     }
   }
-  throw new RpcError(RpcCode.INTERNAL, "Unreachable retry state");
+  throw new RpcError("internal", "Unreachable retry state");
 }

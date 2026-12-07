@@ -15,7 +15,7 @@ Batteries-included HTTP/2 server and streaming clients for [Skir](https://skir.b
 - **Self-hosted HTTP/2 server (`RpcServer`):** Wraps `node:http2` and `node:http` on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Fast dense JSON serialization + format-agnostic decoding:** Serializes payloads as compact dense JSON (`application/skir`) while decoding via `fromBytes()` (accepting both UTF-8 JSON and Skir binary frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 17 canonical status codes (`RpcCode.OK` .. `RpcCode.UNAUTHENTICATED`), initial & trailing Web `Headers`, and typed Skir error details (`err.withDetail` / `err.getDetail`).
+- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …), initial & trailing Web `Headers`, and typed Skir error details (`err.withDetail` / `err.getDetail`).
 - **Compression:** Built-in `gzip`, `deflate`, and `br` (Brotli) with decompression-bomb protection (`maxReceiveMessageBytes`), plus pluggable custom codecs.
 - **Built-in operational services:** Health checking (`checkHealth`, streaming `watchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -33,10 +33,10 @@ Requires **Node.js >= 20** on the server / `StreamingRpcClient`, or any modern b
 
 | Import path | Environment | Contents |
 |---|---|---|
-| `"skir-rpc"` | Node.js *(maps to `./web` in browser bundlers)* | `RpcServer`, `StreamingRpcClient`, `WebStreamingRpcClient`, `SimpleRpcClient`, `RpcError`, `RpcCode`, codecs |
+| `"skir-rpc"` | Node.js *(maps to `./web` in browser bundlers)* | `RpcServer`, `StreamingRpcClient`, `WebStreamingRpcClient`, `SimpleRpcClient`, `RpcError`, `RpcErrorCode`, codecs |
 | `"skir-rpc/server"` | Node.js | `RpcServer` and server handler types |
 | `"skir-rpc/client"` | Node.js | `StreamingRpcClient` and HTTP/2 client types |
-| `"skir-rpc/web"` | Browser, Cloudflare Workers, Deno, Bun, Edge | Zero-Node-dependency `WebStreamingRpcClient`, `SimpleRpcClient`, `RpcError`, `RpcCode`, Web codecs |
+| `"skir-rpc/web"` | Browser, Cloudflare Workers, Deno, Bun, Edge | Zero-Node-dependency `WebStreamingRpcClient`, `SimpleRpcClient`, `RpcError`, `RpcErrorCode`, Web codecs |
 
 ### Choosing an RPC Client
 
@@ -55,7 +55,7 @@ Requires **Node.js >= 20** on the server / `StreamingRpcClient`, or any modern b
 ### 1. Start an `RpcServer`
 
 ```typescript
-import { RpcCode, RpcError, RpcServer } from "skir-rpc";
+import { RpcError, RpcServer } from "skir-rpc";
 import { Chat, GetUser, UploadLogs, WatchUsers } from "./skirout/service.js";
 
 interface AuthContext {
@@ -68,7 +68,7 @@ const server = new RpcServer<AuthContext>({
   authExtractor: async (headers) => {
     const token = headers.get("authorization");
     if (!token?.startsWith("Bearer ")) {
-      throw new RpcError(RpcCode.UNAUTHENTICATED, "Missing bearer token");
+      throw new RpcError("unauthenticated", "Missing bearer token");
     }
     return { userId: token.slice("Bearer ".length) };
   },
@@ -116,14 +116,14 @@ process.on("SIGTERM", () => {
 });
 ```
 
-> **Push-writer alternative:** Prefer imperative `writer.write(msg)` over `async function*` generators (e.g. when pushing from event-listener callbacks)? Use `server.addMethodWithWriter(method, async (reqOrReqs, writer, ctx) => { ... })`.
+> **Push-writer alternative:** Prefer imperative `writer.write(msg)` over `async function*` generators (e.g. when pushing from event-listener callbacks)? Pass `usingStreamWriter` to `addMethod`: `server.addMethod(method, usingStreamWriter(async (reqOrReqs, writer, ctx) => { ... }))`.
 
 ---
 
 ### 2. Call Methods from Node.js (`StreamingRpcClient`)
 
 ```typescript
-import { RpcCode, StreamingRpcClient } from "skir-rpc";
+import { StreamingRpcClient } from "skir-rpc";
 import { Chat, GetUser, UploadLogs, WatchUsers } from "./skirout/service.js";
 
 const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", {
@@ -135,7 +135,7 @@ const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", {
   retryPolicy: {
     maxAttempts: 3,
     initialBackoffMs: 50,
-    retryableStatusCodes: [RpcCode.UNAVAILABLE],
+    retryableStatusCodes: ["unavailable"],
   },
 });
 
@@ -211,14 +211,14 @@ for await (const event of stream) {
 
 ## Errors & Typed Error Details
 
-Throw `RpcError` inside handlers or interceptors with any of the 17 canonical `RpcCode`s, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` string literals, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
 ```typescript
-import { RpcCode, RpcError } from "skir-client";
+import { RpcError } from "skir-client";
 import { QuotaFailure } from "./skirout/errors.js";
 
 // Server side:
-throw new RpcError(RpcCode.RESOURCE_EXHAUSTED, "API quota exceeded", {
+throw new RpcError("resource_exhausted", "API quota exceeded", {
   headers: { "x-retry-after-ms": "1000" },
 }).withDetail(
   QuotaFailure.serializer,
@@ -229,15 +229,15 @@ throw new RpcError(RpcCode.RESOURCE_EXHAUSTED, "API quota exceeded", {
 try {
   await client.invokeRemote(GetUser, req);
 } catch (err) {
-  if (err instanceof RpcError && err.code === RpcCode.RESOURCE_EXHAUSTED) {
+  if (err instanceof RpcError && err.code === "resource_exhausted") {
     const quota = err.getDetail(QuotaFailure.serializer);
     const retryAfter = err.headers.get("x-retry-after-ms");
-    console.error(err.codeName, err.message, quota, retryAfter);
+    console.error(err.code, err.message, quota, retryAfter);
   }
 }
 ```
 
-*(Note: throwing a `ServiceError` from `skir-client` inside a handler is also supported and automatically mapped to the matching `RpcCode`.)*
+*(Note: throwing a legacy `ServiceError` from `skir-client` inside a handler is also supported and automatically mapped to the matching `RpcErrorCode`.)*
 
 ---
 

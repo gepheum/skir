@@ -22,7 +22,7 @@ export type { HeadersInit } from "./headers.js";
 
 export type { ServingStatus } from "./health.js";
 
-export { RpcServer } from "./server.js";
+export { RpcServer, usingStreamWriter } from "./server.js";
 export type {
   BoundServerAddress,
   RpcServerOptions,
@@ -31,7 +31,8 @@ export type {
   ServerStreamWriter,
 } from "./server.js";
 
-export { RpcCode, RpcError } from "./status.js";
+export { RpcError } from "./status.js";
+export type { RpcErrorCode } from "./status.js";
 
 export { WebStreamingRpcClient } from "./web-client.js";
 export type { WebStreamingRpcClientOptions } from "./web-client.js";

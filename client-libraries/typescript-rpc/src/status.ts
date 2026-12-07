@@ -1,4 +1,9 @@
-import { RpcCode, RpcError, ServiceError, type Serializer } from "skir-client";
+import {
+  RpcError,
+  ServiceError,
+  type RpcErrorCode,
+  type Serializer,
+} from "skir-client";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -6,7 +11,11 @@ import {
   encodeUtf8,
 } from "./base64.js";
 
-export { RpcCode, RpcError };
+export { RpcError };
+export type { RpcErrorCode };
+
+/** Internal wire status code (`"ok"` or an {@link RpcErrorCode}). */
+export type RpcStatusCode = "ok" | RpcErrorCode;
 
 /**
  * Serialized error detail attached to an {@link RpcError}.
@@ -18,107 +27,153 @@ export interface PackedErrorDetail {
   readonly payload: Uint8Array;
 }
 
-/** Returns the canonical uppercase name of an {@link RpcCode}. */
-export function rpcCodeName(code: RpcCode): string {
-  return RPC_CODE_NAMES[code] ?? `CODE_${code}`;
+const WIRE_NUMBER_TO_STATUS_CODE: readonly RpcStatusCode[] = [
+  "ok",
+  "cancelled",
+  "unknown",
+  "invalid_argument",
+  "deadline_exceeded",
+  "not_found",
+  "already_exists",
+  "permission_denied",
+  "resource_exhausted",
+  "failed_precondition",
+  "aborted",
+  "out_of_range",
+  "unimplemented",
+  "internal",
+  "unavailable",
+  "data_loss",
+  "unauthenticated",
+];
+
+const STATUS_CODE_TO_WIRE_NUMBER: Readonly<Record<RpcStatusCode, number>> = {
+  ok: 0,
+  cancelled: 1,
+  unknown: 2,
+  invalid_argument: 3,
+  deadline_exceeded: 4,
+  not_found: 5,
+  already_exists: 6,
+  permission_denied: 7,
+  resource_exhausted: 8,
+  failed_precondition: 9,
+  aborted: 10,
+  out_of_range: 11,
+  unimplemented: 12,
+  internal: 13,
+  unavailable: 14,
+  data_loss: 15,
+  unauthenticated: 16,
+};
+
+/** Maps an {@link RpcStatusCode} to its compact canonical wire integer (`0`..`16`). */
+export function rpcStatusCodeToWireNumber(code: RpcStatusCode): number {
+  return STATUS_CODE_TO_WIRE_NUMBER[code] ?? 2;
 }
 
-/** Parses a wire status value into a valid {@link RpcCode}. */
-export function parseRpcCode(raw: string | number | undefined): RpcCode {
+/** Parses a wire status value (`0..16`, `"0".."16"`, or status name) into a valid {@link RpcStatusCode}. */
+export function parseRpcStatusCode(
+  raw: string | number | undefined,
+): RpcStatusCode {
   if (raw === undefined || raw === "") {
-    return RpcCode.UNKNOWN;
+    return "unknown";
   }
-  const parsed =
-    typeof raw === "number"
-      ? raw
-      : /^[0-9]+$/.test(raw)
-        ? Number(raw)
-        : Number.NaN;
-  if (
-    Number.isInteger(parsed) &&
-    parsed >= RpcCode.OK &&
-    parsed <= RpcCode.UNAUTHENTICATED
-  ) {
-    return parsed as RpcCode;
+  if (typeof raw === "number") {
+    if (
+      Number.isInteger(raw) &&
+      raw >= 0 &&
+      raw < WIRE_NUMBER_TO_STATUS_CODE.length
+    ) {
+      return WIRE_NUMBER_TO_STATUS_CODE[raw]!;
+    }
+    return "unknown";
   }
-  return RpcCode.UNKNOWN;
+  if (/^[0-9]+$/.test(raw)) {
+    const parsed = Number(raw);
+    if (parsed >= 0 && parsed < WIRE_NUMBER_TO_STATUS_CODE.length) {
+      return WIRE_NUMBER_TO_STATUS_CODE[parsed]!;
+    }
+    return "unknown";
+  }
+  const normalized = raw.trim().toLowerCase() as RpcStatusCode;
+  if (normalized in STATUS_CODE_TO_WIRE_NUMBER) {
+    return normalized;
+  }
+  return "unknown";
 }
 
-/** Maps an HTTP status code (e.g. from a `ServiceError` or proxy) to {@link RpcCode}. */
-export function httpStatusToRpcCode(httpStatus: number): RpcCode {
+/** Maps a non-200 HTTP status code (e.g. from a `ServiceError` or proxy) to {@link RpcErrorCode}. */
+export function httpStatusToRpcErrorCode(httpStatus: number): RpcErrorCode {
   switch (httpStatus) {
-    case 200:
-      return RpcCode.OK;
     case 400:
     case 422:
-      return RpcCode.INVALID_ARGUMENT;
+      return "invalid_argument";
     case 401:
-      return RpcCode.UNAUTHENTICATED;
+      return "unauthenticated";
     case 403:
-      return RpcCode.PERMISSION_DENIED;
+      return "permission_denied";
     case 404:
-      return RpcCode.NOT_FOUND;
+      return "not_found";
     case 409:
-      return RpcCode.ALREADY_EXISTS;
+      return "already_exists";
     case 412:
-      return RpcCode.FAILED_PRECONDITION;
+      return "failed_precondition";
     case 416:
-      return RpcCode.OUT_OF_RANGE;
+      return "out_of_range";
     case 429:
-      return RpcCode.RESOURCE_EXHAUSTED;
+      return "resource_exhausted";
     case 499:
-      return RpcCode.CANCELLED;
+      return "cancelled";
     case 501:
-      return RpcCode.UNIMPLEMENTED;
+      return "unimplemented";
     case 502:
     case 503:
-      return RpcCode.UNAVAILABLE;
+      return "unavailable";
     case 504:
     case 408:
-      return RpcCode.DEADLINE_EXCEEDED;
+      return "deadline_exceeded";
     default:
       return httpStatus >= 400 && httpStatus < 500
-        ? RpcCode.FAILED_PRECONDITION
-        : RpcCode.INTERNAL;
+        ? "failed_precondition"
+        : "internal";
   }
 }
 
-/** Maps an {@link RpcCode} to its closest HTTP status code (used for HTTP/1.1 unary responses). */
-export function rpcCodeToHttpStatus(code: RpcCode): number {
+/** Maps an {@link RpcErrorCode} to its closest HTTP status code (used for HTTP/1.1 unary responses). */
+export function rpcErrorCodeToHttpStatus(code: RpcErrorCode): number {
   switch (code) {
-    case RpcCode.OK:
-      return 200;
-    case RpcCode.CANCELLED:
+    case "cancelled":
       return 499;
-    case RpcCode.UNKNOWN:
+    case "unknown":
       return 500;
-    case RpcCode.INVALID_ARGUMENT:
+    case "invalid_argument":
       return 400;
-    case RpcCode.DEADLINE_EXCEEDED:
+    case "deadline_exceeded":
       return 504;
-    case RpcCode.NOT_FOUND:
+    case "not_found":
       return 404;
-    case RpcCode.ALREADY_EXISTS:
+    case "already_exists":
       return 409;
-    case RpcCode.PERMISSION_DENIED:
+    case "permission_denied":
       return 403;
-    case RpcCode.RESOURCE_EXHAUSTED:
+    case "resource_exhausted":
       return 429;
-    case RpcCode.FAILED_PRECONDITION:
+    case "failed_precondition":
       return 400;
-    case RpcCode.ABORTED:
+    case "aborted":
       return 409;
-    case RpcCode.OUT_OF_RANGE:
+    case "out_of_range":
       return 400;
-    case RpcCode.UNIMPLEMENTED:
+    case "unimplemented":
       return 501;
-    case RpcCode.INTERNAL:
+    case "internal":
       return 500;
-    case RpcCode.UNAVAILABLE:
+    case "unavailable":
       return 503;
-    case RpcCode.DATA_LOSS:
+    case "data_loss":
       return 500;
-    case RpcCode.UNAUTHENTICATED:
+    case "unauthenticated":
       return 401;
   }
 }
@@ -261,7 +316,7 @@ export function getPackedErrorDetails(
 
 /** Converts a {@link ServiceError} (`skir-client`) into an {@link RpcError}. */
 export function serviceErrorToRpcError(err: ServiceError): RpcError {
-  return new RpcError(httpStatusToRpcCode(err.statusCode), err.message, {
+  return new RpcError(httpStatusToRpcErrorCode(err.statusCode), err.message, {
     cause: err,
   });
 }
@@ -290,23 +345,3 @@ export function decodeStatusMessage(encoded: string | undefined): string {
 }
 
 const ERROR_DETAILS_SYMBOL = Symbol.for("skir.rpc.errorDetails");
-
-const RPC_CODE_NAMES: Readonly<Record<RpcCode, string>> = {
-  [RpcCode.OK]: "OK",
-  [RpcCode.CANCELLED]: "CANCELLED",
-  [RpcCode.UNKNOWN]: "UNKNOWN",
-  [RpcCode.INVALID_ARGUMENT]: "INVALID_ARGUMENT",
-  [RpcCode.DEADLINE_EXCEEDED]: "DEADLINE_EXCEEDED",
-  [RpcCode.NOT_FOUND]: "NOT_FOUND",
-  [RpcCode.ALREADY_EXISTS]: "ALREADY_EXISTS",
-  [RpcCode.PERMISSION_DENIED]: "PERMISSION_DENIED",
-  [RpcCode.RESOURCE_EXHAUSTED]: "RESOURCE_EXHAUSTED",
-  [RpcCode.FAILED_PRECONDITION]: "FAILED_PRECONDITION",
-  [RpcCode.ABORTED]: "ABORTED",
-  [RpcCode.OUT_OF_RANGE]: "OUT_OF_RANGE",
-  [RpcCode.UNIMPLEMENTED]: "UNIMPLEMENTED",
-  [RpcCode.INTERNAL]: "INTERNAL",
-  [RpcCode.UNAVAILABLE]: "UNAVAILABLE",
-  [RpcCode.DATA_LOSS]: "DATA_LOSS",
-  [RpcCode.UNAUTHENTICATED]: "UNAUTHENTICATED",
-};

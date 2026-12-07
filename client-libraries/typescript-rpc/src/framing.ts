@@ -4,10 +4,11 @@ import { headersFromWireMultiMap, headersToWireMultiMap } from "./headers.js";
 import {
   decodeErrorDetailsBase64,
   encodeErrorDetailsBase64,
-  parseRpcCode,
-  RpcCode,
+  parseRpcStatusCode,
   RpcError,
+  rpcStatusCodeToWireNumber,
   type PackedErrorDetail,
+  type RpcStatusCode,
 } from "./status.js";
 import { IDENTITY_CODEC, type CompressionCodec } from "./web-compression.js";
 
@@ -31,7 +32,7 @@ export const CONTENT_TYPE_SKIR = "application/skir";
 
 /** Terminal End-Of-Stream status & trailing headers decoded from a `0x02` frame. */
 export interface EndStreamEnvelope {
-  readonly code: RpcCode;
+  readonly code: RpcStatusCode;
   readonly message?: string;
   readonly details?: readonly PackedErrorDetail[];
   readonly trailers: Headers;
@@ -86,7 +87,7 @@ export function deserializeMessage<T>(
     return serializer.fromBytes(ab, keep);
   } catch (err) {
     throw new RpcError(
-      RpcCode.INVALID_ARGUMENT,
+      "invalid_argument",
       `Failed to decode Skir message: ${err}`,
       { cause: err },
     );
@@ -108,7 +109,7 @@ export async function encodeEnvelopeFrame(
   const maxBytes = options.maxSendMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
   if (uncompressedPayload.byteLength > maxBytes) {
     throw new RpcError(
-      RpcCode.RESOURCE_EXHAUSTED,
+      "resource_exhausted",
       `Outbound message size (${uncompressedPayload.byteLength} bytes) exceeds maximum (${maxBytes} bytes)`,
     );
   }
@@ -142,7 +143,7 @@ export async function encodeEndStreamFrame(
   },
 ): Promise<Uint8Array> {
   const wireObj: EndStreamWireJson = {
-    code: envelope.code,
+    code: rpcStatusCodeToWireNumber(envelope.code),
   };
   if (envelope.message !== undefined && envelope.message !== "") {
     wireObj.message = envelope.message;
@@ -159,7 +160,7 @@ export async function encodeEndStreamFrame(
   const maxBytes = options?.maxSendMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
   if (uncompressedPayload.byteLength > maxBytes) {
     throw new RpcError(
-      RpcCode.RESOURCE_EXHAUSTED,
+      "resource_exhausted",
       `End-of-stream frame (${uncompressedPayload.byteLength} bytes) exceeds maximum (${maxBytes} bytes)`,
     );
   }
@@ -188,18 +189,18 @@ export function decodeEndStreamPayload(payload: Uint8Array): EndStreamEnvelope {
     parsed = JSON.parse(decodeUtf8(payload)) as EndStreamWireJson;
   } catch (err) {
     throw new RpcError(
-      RpcCode.INTERNAL,
+      "internal",
       `Invalid JSON in SkirRPC end-of-stream frame: ${err}`,
       { cause: err },
     );
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new RpcError(
-      RpcCode.INTERNAL,
+      "internal",
       "Malformed SkirRPC end-of-stream frame payload",
     );
   }
-  const code = parseRpcCode(parsed.code);
+  const code = parseRpcStatusCode(parsed.code);
   const message =
     typeof parsed.message === "string" ? parsed.message : undefined;
   let details: readonly PackedErrorDetail[] | undefined;
@@ -208,7 +209,7 @@ export function decodeEndStreamPayload(payload: Uint8Array): EndStreamEnvelope {
       details = decodeErrorDetailsBase64(parsed.details);
     } catch (err) {
       throw new RpcError(
-        RpcCode.INTERNAL,
+        "internal",
         `Malformed error details in end-of-stream frame: ${err}`,
         { cause: err },
       );
@@ -265,7 +266,7 @@ export class FrameDecoder {
     while (this.bufferedBytes >= 5) {
       if (this.endStreamReceived) {
         throw new RpcError(
-          RpcCode.INTERNAL,
+          "internal",
           "Received trailing frame after SkirRPC end-of-stream frame",
         );
       }
@@ -281,13 +282,13 @@ export class FrameDecoder {
 
       if ((flags & ~KNOWN_FRAME_FLAGS) !== 0) {
         throw new RpcError(
-          RpcCode.INTERNAL,
+          "internal",
           `Unsupported envelope frame flags: 0x${flags.toString(16)}`,
         );
       }
       if (length > this.maxReceiveMessageBytes) {
         throw new RpcError(
-          RpcCode.RESOURCE_EXHAUSTED,
+          "resource_exhausted",
           `Inbound frame size (${length} bytes) exceeds maximum (${this.maxReceiveMessageBytes} bytes)`,
         );
       }
@@ -302,7 +303,7 @@ export class FrameDecoder {
       if ((flags & FRAME_FLAG_COMPRESSED) !== 0) {
         if (this.codec.name === "identity") {
           throw new RpcError(
-            RpcCode.INTERNAL,
+            "internal",
             "Received compressed frame without a negotiated skir-encoding header",
           );
         }
@@ -334,7 +335,7 @@ export class FrameDecoder {
   finish(): void {
     if (this.bufferedBytes > 0) {
       throw new RpcError(
-        RpcCode.DATA_LOSS,
+        "data_loss",
         `Truncated SkirRPC frame at end of stream (${this.bufferedBytes} trailing bytes)`,
       );
     }
@@ -448,13 +449,13 @@ export class AsyncPushQueue<T> implements AsyncIterable<T> {
     if (signal?.aborted) {
       throw signal.reason instanceof RpcError
         ? signal.reason
-        : new RpcError(RpcCode.CANCELLED, "Stream cancelled");
+        : new RpcError("cancelled", "Stream cancelled");
     }
     if (this.failure !== undefined) {
       throw this.failure;
     }
     if (this.ended) {
-      throw new RpcError(RpcCode.FAILED_PRECONDITION, "Stream already closed");
+      throw new RpcError("failed_precondition", "Stream already closed");
     }
     this.push(item);
     if (!this.paused) {
@@ -479,7 +480,7 @@ export class AsyncPushQueue<T> implements AsyncIterable<T> {
         reject(
           signal?.reason instanceof RpcError
             ? signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Stream cancelled"),
+            : new RpcError("cancelled", "Stream cancelled"),
         );
       };
       this.drainWaiters.push(entry);

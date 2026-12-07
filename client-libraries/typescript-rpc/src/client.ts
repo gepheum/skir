@@ -60,9 +60,8 @@ import {
   attachPackedErrorDetails,
   decodeErrorDetailsWire,
   decodeStatusMessage,
-  httpStatusToRpcCode,
-  parseRpcCode,
-  RpcCode,
+  httpStatusToRpcErrorCode,
+  parseRpcStatusCode,
   RpcError,
 } from "./status.js";
 import { formatTimeoutHeader } from "./timeout.js";
@@ -467,7 +466,7 @@ export class StreamingRpcClient {
       trailers: streamPromise.then((s) => s.trailers),
       cancel: (reason?: string): void => {
         outboundQueue.abort(
-          new RpcError(RpcCode.CANCELLED, reason ?? "Client cancelled stream"),
+          new RpcError("cancelled", reason ?? "Client cancelled stream"),
         );
         void streamPromise.then(
           (s) => s.cancel(reason),
@@ -502,7 +501,7 @@ export class StreamingRpcClient {
       trailers: serverPart.trailers,
       cancel: (reason?: string): void => {
         outboundQueue.abort(
-          new RpcError(RpcCode.CANCELLED, reason ?? "Client cancelled stream"),
+          new RpcError("cancelled", reason ?? "Client cancelled stream"),
         );
         serverPart.cancel(reason);
       },
@@ -516,10 +515,7 @@ export class StreamingRpcClient {
     options?: CallOptions,
   ): Promise<InterceptedClientStream> {
     if (this.closed) {
-      throw new RpcError(
-        RpcCode.FAILED_PRECONDITION,
-        "StreamingRpcClient is closed",
-      );
+      throw new RpcError("failed_precondition", "StreamingRpcClient is closed");
     }
     return executeClientCallPipeline({
       method,
@@ -547,7 +543,7 @@ export class StreamingRpcClient {
         abortController.abort(
           call.signal.reason instanceof RpcError
             ? call.signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Call cancelled by AbortSignal"),
+            : new RpcError("cancelled", "Call cancelled by AbortSignal"),
         );
       } else {
         call.signal.addEventListener(
@@ -556,10 +552,7 @@ export class StreamingRpcClient {
             abortController.abort(
               call.signal?.reason instanceof RpcError
                 ? call.signal.reason
-                : new RpcError(
-                    RpcCode.CANCELLED,
-                    "Call cancelled by AbortSignal",
-                  ),
+                : new RpcError("cancelled", "Call cancelled by AbortSignal"),
             );
           },
           { once: true },
@@ -571,13 +564,13 @@ export class StreamingRpcClient {
       const remainingMs = call.deadlineEpochMs - Date.now();
       if (remainingMs <= 0) {
         abortController.abort(
-          new RpcError(RpcCode.DEADLINE_EXCEEDED, "Deadline already expired"),
+          new RpcError("deadline_exceeded", "Deadline already expired"),
         );
       } else {
         deadlineTimer = setTimeout(() => {
           abortController.abort(
             new RpcError(
-              RpcCode.DEADLINE_EXCEEDED,
+              "deadline_exceeded",
               `Deadline exceeded (${remainingMs}ms)`,
             ),
           );
@@ -641,7 +634,7 @@ export class StreamingRpcClient {
         const reason =
           abortController.signal.reason instanceof RpcError
             ? abortController.signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Call cancelled");
+            : new RpcError("cancelled", "Call cancelled");
         if (h2Stream && !h2Stream.closed && !h2Stream.destroyed) {
           try {
             h2Stream.close(http2.constants.NGHTTP2_CANCEL);
@@ -657,7 +650,7 @@ export class StreamingRpcClient {
     const cancel = (reason?: string): void => {
       if (!abortController.signal.aborted) {
         abortController.abort(
-          new RpcError(RpcCode.CANCELLED, reason ?? "Call cancelled"),
+          new RpcError("cancelled", reason ?? "Call cancelled"),
         );
       }
     };
@@ -676,7 +669,7 @@ export class StreamingRpcClient {
       if (!outboundCodec) {
         settleFailure(
           new RpcError(
-            RpcCode.INVALID_ARGUMENT,
+            "invalid_argument",
             `Unknown request compression codec '${reqEncodingName}'`,
           ),
         );
@@ -698,7 +691,7 @@ export class StreamingRpcClient {
           err instanceof RpcError
             ? err
             : new RpcError(
-                RpcCode.UNAVAILABLE,
+                "unavailable",
                 `Failed to connect HTTP/2 session: ${err}`,
                 { cause: err },
               ),
@@ -737,11 +730,9 @@ export class StreamingRpcClient {
       } catch (err) {
         acquired.release();
         settleFailure(
-          new RpcError(
-            RpcCode.UNAVAILABLE,
-            `Failed to open HTTP/2 stream: ${err}`,
-            { cause: err },
-          ),
+          new RpcError("unavailable", `Failed to open HTTP/2 stream: ${err}`, {
+            cause: err,
+          }),
         );
         return;
       }
@@ -779,7 +770,7 @@ export class StreamingRpcClient {
         if (!inboundCodec) {
           settleFailure(
             new RpcError(
-              RpcCode.INTERNAL,
+              "internal",
               `Server responded with unsupported compression '${respEncoding}'`,
             ),
           );
@@ -820,7 +811,7 @@ export class StreamingRpcClient {
                 responseQueue.push(decoded);
               } else {
                 endStreamEnvelope = frame.envelope;
-                if (frame.envelope.code !== RpcCode.OK) {
+                if (frame.envelope.code !== "ok") {
                   if (!headersSettled) {
                     headersSettled = true;
                     resolveHeaders(
@@ -859,11 +850,9 @@ export class StreamingRpcClient {
       stream.once("error", (err) => {
         if (!abortController.signal.aborted && !trailersSettled) {
           settleFailure(
-            new RpcError(
-              RpcCode.UNAVAILABLE,
-              `HTTP/2 stream error: ${err.message}`,
-              { cause: err },
-            ),
+            new RpcError("unavailable", `HTTP/2 stream error: ${err.message}`, {
+              cause: err,
+            }),
           );
         }
       });
@@ -898,7 +887,7 @@ export class StreamingRpcClient {
                 trailersSettled = true;
                 resolveTrailers(finalTrailers);
               }
-              if (endStreamEnvelope.code !== RpcCode.OK) {
+              if (endStreamEnvelope.code !== "ok") {
                 settleFailure(
                   attachPackedErrorDetails(
                     new RpcError(
@@ -943,7 +932,7 @@ export class StreamingRpcClient {
               if (httpStatus !== 200) {
                 settleFailure(
                   new RpcError(
-                    httpStatusToRpcCode(httpStatus),
+                    httpStatusToRpcErrorCode(httpStatus),
                     `HTTP status ${httpStatus}`,
                     { headers: parsedHeaders },
                   ),
@@ -952,7 +941,7 @@ export class StreamingRpcClient {
               }
               settleFailure(
                 new RpcError(
-                  RpcCode.UNAVAILABLE,
+                  "unavailable",
                   "Stream closed before receiving SkirRPC end-of-stream frame",
                   { headers: parsedHeaders },
                 ),
@@ -960,8 +949,8 @@ export class StreamingRpcClient {
               return;
             }
 
-            const code = parseRpcCode(rawStatus);
-            if (code !== RpcCode.OK) {
+            const code = parseRpcStatusCode(rawStatus);
+            if (code !== "ok") {
               const rawMsg =
                 typeof statusSource["skir-message"] === "string"
                   ? decodeStatusMessage(statusSource["skir-message"])
@@ -999,11 +988,11 @@ export class StreamingRpcClient {
         ) {
           const rstCode = stream.rstCode;
           if (rstCode === http2.constants.NGHTTP2_CANCEL) {
-            settleFailure(new RpcError(RpcCode.CANCELLED, "Stream cancelled"));
+            settleFailure(new RpcError("cancelled", "Stream cancelled"));
           } else {
             settleFailure(
               new RpcError(
-                RpcCode.UNAVAILABLE,
+                "unavailable",
                 `HTTP/2 stream closed prematurely (rstCode=${rstCode})`,
               ),
             );
@@ -1186,7 +1175,7 @@ export class StreamingRpcClient {
             return this.subchannels;
           }
           throw new RpcError(
-            RpcCode.UNAVAILABLE,
+            "unavailable",
             `DNS lookup returned no addresses for '${template.hostname}'`,
           );
         }
@@ -1248,14 +1237,14 @@ export class StreamingRpcClient {
     for (;;) {
       if (this.closed) {
         throw new RpcError(
-          RpcCode.FAILED_PRECONDITION,
+          "failed_precondition",
           "StreamingRpcClient is closed",
         );
       }
       if (params.signal.aborted) {
         throw params.signal.reason instanceof RpcError
           ? params.signal.reason
-          : new RpcError(RpcCode.CANCELLED, "Call cancelled");
+          : new RpcError("cancelled", "Call cancelled");
       }
 
       try {
@@ -1270,7 +1259,7 @@ export class StreamingRpcClient {
           now >= params.deadlineEpochMs
         ) {
           throw new RpcError(
-            RpcCode.DEADLINE_EXCEEDED,
+            "deadline_exceeded",
             "Deadline exceeded while waiting for channel to become ready",
             { cause: err },
           );
@@ -1294,7 +1283,7 @@ export class StreamingRpcClient {
     const entries = await this.ensureSubchannels();
     const n = entries.length;
     if (n === 0) {
-      throw new RpcError(RpcCode.UNAVAILABLE, "No endpoints available");
+      throw new RpcError("unavailable", "No endpoints available");
     }
     if (n === 1) {
       return this.acquireSlotOnSubchannel(entries[0]!, signal);
@@ -1314,7 +1303,7 @@ export class StreamingRpcClient {
     throw lastErr instanceof RpcError
       ? lastErr
       : new RpcError(
-          RpcCode.UNAVAILABLE,
+          "unavailable",
           `All ${n} configured endpoints failed to connect: ${lastErr}`,
           { cause: lastErr },
         );
@@ -1360,7 +1349,7 @@ export class StreamingRpcClient {
       return Promise.reject(
         signal.reason instanceof RpcError
           ? signal.reason
-          : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
+          : new RpcError("cancelled", "Call cancelled"),
       );
     }
     return new Promise<void>((resolve, reject) => {
@@ -1376,7 +1365,7 @@ export class StreamingRpcClient {
         reject(
           signal?.reason instanceof RpcError
             ? signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
+            : new RpcError("cancelled", "Call cancelled"),
         );
       };
       sc.slotWaiters.push(wake);
@@ -1395,7 +1384,7 @@ export class StreamingRpcClient {
 
     for (;;) {
       if (this.closed || sc.evicted) {
-        throw new RpcError(RpcCode.UNAVAILABLE, "Subchannel closed");
+        throw new RpcError("unavailable", "Subchannel closed");
       }
       this.pruneDeadConnections(sc);
 
@@ -1526,9 +1515,7 @@ export class StreamingRpcClient {
           sess.close();
           sess.destroy();
           this.notifySlotWaiters(sc);
-          reject(
-            new RpcError(RpcCode.CANCELLED, "Subchannel closed while dialing"),
-          );
+          reject(new RpcError("cancelled", "Subchannel closed while dialing"));
           return;
         }
         conn.healthy = true;
@@ -1586,7 +1573,7 @@ export class StreamingRpcClient {
           sc.pendingDials.delete(dialEntry);
           reject(
             new RpcError(
-              RpcCode.UNAVAILABLE,
+              "unavailable",
               `Connection closed before HTTP/2 session established (${sc.endpoint.origin})`,
             ),
           );
@@ -1600,7 +1587,7 @@ export class StreamingRpcClient {
           sc.pendingDials.delete(dialEntry);
           reject(
             new RpcError(
-              RpcCode.UNAVAILABLE,
+              "unavailable",
               `HTTP/2 connection error (${sc.endpoint.origin}): ${err.message}`,
               { cause: err },
             ),

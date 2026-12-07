@@ -1,4 +1,4 @@
-import { RpcCode, RpcError } from "./status.js";
+import { RpcError } from "./status.js";
 
 /** Pluggable message compression codec (e.g. `gzip`, `br`, `deflate`, `zstd`). */
 export interface CompressionCodec {
@@ -18,7 +18,7 @@ export const IDENTITY_CODEC: CompressionCodec = {
   ): Promise<Uint8Array> {
     if (data.byteLength > maxOutputBytes) {
       throw new RpcError(
-        RpcCode.RESOURCE_EXHAUSTED,
+        "resource_exhausted",
         `Message size (${data.byteLength} bytes) exceeds maximum (${maxOutputBytes} bytes)`,
       );
     }
@@ -105,7 +105,7 @@ function makeWebStreamCodec(format: "gzip" | "deflate"): CompressionCodec {
     async compress(data: Uint8Array): Promise<Uint8Array> {
       if (typeof CompressionStream === "undefined") {
         throw new RpcError(
-          RpcCode.UNIMPLEMENTED,
+          "unimplemented",
           `Web CompressionStream ('${format}') is not available in this runtime`,
         );
       }
@@ -135,7 +135,7 @@ function makeWebStreamCodec(format: "gzip" | "deflate"): CompressionCodec {
     ): Promise<Uint8Array> {
       if (typeof DecompressionStream === "undefined") {
         throw new RpcError(
-          RpcCode.UNIMPLEMENTED,
+          "unimplemented",
           `Web DecompressionStream ('${format}') is not available in this runtime`,
         );
       }
@@ -159,7 +159,7 @@ function makeWebStreamCodec(format: "gzip" | "deflate"): CompressionCodec {
           if (total > maxOutputBytes) {
             await reader.cancel().catch(() => {});
             throw new RpcError(
-              RpcCode.RESOURCE_EXHAUSTED,
+              "resource_exhausted",
               `Decompressed '${format}' message exceeds maximum size (${maxOutputBytes} bytes)`,
             );
           }
@@ -172,7 +172,7 @@ function makeWebStreamCodec(format: "gzip" | "deflate"): CompressionCodec {
           throw err;
         }
         throw new RpcError(
-          RpcCode.INTERNAL,
+          "internal",
           `Failed to decompress '${format}' message: ${err}`,
           { cause: err },
         );

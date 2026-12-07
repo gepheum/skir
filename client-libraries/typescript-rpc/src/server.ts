@@ -47,11 +47,11 @@ import {
 } from "./node-streams.js";
 import {
   getPackedErrorDetails,
-  RpcCode,
-  rpcCodeToHttpStatus,
   RpcError,
+  rpcErrorCodeToHttpStatus,
   serviceErrorToRpcError,
   type PackedErrorDetail,
+  type RpcStatusCode,
 } from "./status.js";
 import { parseTimeoutHeader } from "./timeout.js";
 
@@ -107,10 +107,71 @@ export type ServerInterceptor<AuthMeta = any> = (
   next: (requests: AsyncIterable<unknown>) => AsyncIterable<unknown>,
 ) => AsyncIterable<unknown>;
 
-/** Push-based writer passed to {@link RpcServer.addMethodWithWriter} handlers. */
+/** Push-based writer passed to {@link usingStreamWriter} handlers. */
 export interface ServerStreamWriter<Response> {
   write(message: Response): Promise<void>;
   close(): void;
+}
+
+const DEFAULT_INBOUND_STREAM_HIGH_WATER_MARK = 16;
+
+/**
+ * Adapts an imperative push-based callback (`await writer.write(msg)`) into a
+ * streaming handler compatible with {@link RpcServer.addMethod} for
+ * response-streaming and bidirectional-streaming methods.
+ *
+ * Useful when pushing messages from event-listener callbacks instead of an
+ * `async function*` generator. When the callback resolves, `writer.close()` is
+ * called automatically; if it throws or rejects, the stream aborts with that
+ * error.
+ *
+ * @example
+ * ```ts
+ * server.addMethod(
+ *   WatchUsers,
+ *   usingStreamWriter(async (req, writer, ctx) => {
+ *     await writer.write(event);
+ *   }),
+ * );
+ * ```
+ */
+export function usingStreamWriter<Input, Response, AuthMeta = any>(
+  handler: (
+    input: Input,
+    writer: ServerStreamWriter<Response>,
+    context: ServerCallContext<AuthMeta>,
+  ) => Promise<void> | void,
+  options?: {
+    /** Outbound message buffer high-water mark before `writer.write()` applies backpressure. Defaults to `16`. */
+    readonly highWaterMark?: number;
+  },
+): (
+  input: Input,
+  context: ServerCallContext<AuthMeta>,
+) => AsyncIterable<Response> {
+  return (
+    input: Input,
+    context: ServerCallContext<AuthMeta>,
+  ): AsyncIterable<Response> => {
+    const queue = new AsyncPushQueue<Response>({
+      highWaterMark: options?.highWaterMark ?? 16,
+    });
+    const writer: ServerStreamWriter<Response> = {
+      write: async (msg: Response): Promise<void> => {
+        await queue.pushAsync(msg, context.signal);
+      },
+      close: (): void => {
+        queue.close();
+      },
+    };
+    Promise.resolve()
+      .then(() => handler(input, writer, context))
+      .then(
+        () => queue.close(),
+        (err: unknown) => queue.abort(err),
+      );
+    return queue;
+  };
 }
 
 /** Configuration options for {@link RpcServer}. */
@@ -190,9 +251,6 @@ export interface RpcServerOptions<AuthMeta = undefined> {
 
   /** Custom compression codecs to register alongside `gzip`, `deflate`, and `br`. */
   readonly compressionCodecs?: readonly CompressionCodec[];
-
-  /** Inbound stream message buffer high-water mark before pausing the stream. Defaults to `16`. */
-  readonly streamHighWaterMark?: number;
 
   /** HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. Defaults to `256`. */
   readonly maxConcurrentStreams?: number;
@@ -354,57 +412,6 @@ export class RpcServer<AuthMeta = undefined> {
         singleValueIterable(
           takeSingleRequest(reqs, method.name).then((req) => handler(req, ctx)),
         ),
-      );
-    }
-  }
-
-  /**
-   * Registers a server-streaming or bidirectional-streaming method using a
-   * push-based {@link ServerStreamWriter} (`writer.write(...)`) instead of an
-   * `async function*` generator (useful when pushing messages from event-listener
-   * callbacks).
-   */
-  addMethodWithWriter<Request, Response>(
-    method: ResponseStreamingMethod<Request, Response>,
-    handler: (
-      request: Request,
-      writer: ServerStreamWriter<Response>,
-      context: ServerCallContext<AuthMeta>,
-    ) => Promise<void>,
-  ): this;
-  addMethodWithWriter<Request, Response>(
-    method: BidiStreamingMethod<Request, Response>,
-    handler: (
-      requests: AsyncIterable<Request>,
-      writer: ServerStreamWriter<Response>,
-      context: ServerCallContext<AuthMeta>,
-    ) => Promise<void>,
-  ): this;
-  addMethodWithWriter(
-    method: ResponseStreamingMethod<any, any> | BidiStreamingMethod<any, any>,
-    handler: (
-      reqOrReqs: any,
-      writer: ServerStreamWriter<any>,
-      context: ServerCallContext<AuthMeta>,
-    ) => Promise<void>,
-  ): this {
-    if (method.requestStream) {
-      return this.addMethod(
-        method as BidiStreamingMethod<any, any>,
-        (reqs, ctx) =>
-          this.runPushWriterHandler(
-            (writer) => handler(reqs, writer, ctx),
-            ctx.signal,
-          ),
-      );
-    } else {
-      return this.addMethod(
-        method as ResponseStreamingMethod<any, any>,
-        (req, ctx) =>
-          this.runPushWriterHandler(
-            (writer) => handler(req, writer, ctx),
-            ctx.signal,
-          ),
       );
     }
   }
@@ -642,28 +649,6 @@ export class RpcServer<AuthMeta = undefined> {
     await closeOuterPromise;
   }
 
-  private runPushWriterHandler<Response>(
-    fn: (writer: ServerStreamWriter<Response>) => Promise<void>,
-    signal: AbortSignal,
-  ): AsyncIterable<Response> {
-    const queue = new AsyncPushQueue<Response>({
-      highWaterMark: this.options.streamHighWaterMark ?? 16,
-    });
-    const writer: ServerStreamWriter<Response> = {
-      write: async (msg: Response): Promise<void> => {
-        await queue.pushAsync(msg, signal);
-      },
-      close: (): void => {
-        queue.close();
-      },
-    };
-    fn(writer).then(
-      () => queue.close(),
-      (err) => queue.abort(err),
-    );
-    return queue;
-  }
-
   private registerInternalMethod(
     method: AnyMethod<any, any>,
     isBuiltin: boolean,
@@ -761,14 +746,14 @@ export class RpcServer<AuthMeta = undefined> {
       const found = this.methodsByNumber.get(methodNumber);
       if (!found) {
         throw new RpcError(
-          RpcCode.UNIMPLEMENTED,
+          "unimplemented",
           `Method not found: ${methodName || "?"} (number: ${methodNumber})`,
         );
       }
       return found;
     }
     if (!methodName) {
-      throw new RpcError(RpcCode.INVALID_ARGUMENT, "Missing method identifier");
+      throw new RpcError("invalid_argument", "Missing method identifier");
     }
     const matches: RegisteredMethod<AuthMeta>[] = [];
     for (const entry of this.methodsByNumber.values()) {
@@ -777,14 +762,11 @@ export class RpcServer<AuthMeta = undefined> {
       }
     }
     if (matches.length === 0) {
-      throw new RpcError(
-        RpcCode.UNIMPLEMENTED,
-        `Method not found: ${methodName}`,
-      );
+      throw new RpcError("unimplemented", `Method not found: ${methodName}`);
     }
     if (matches.length > 1) {
       throw new RpcError(
-        RpcCode.INVALID_ARGUMENT,
+        "invalid_argument",
         `Method name '${methodName}' is ambiguous; specify method number`,
       );
     }
@@ -817,7 +799,7 @@ export class RpcServer<AuthMeta = undefined> {
       const numPart = decoded.slice(colonIdx + 1);
       if (!/^-?[0-9]+$/.test(numPart)) {
         throw new RpcError(
-          RpcCode.INVALID_ARGUMENT,
+          "invalid_argument",
           `Invalid method number in path '${pathname}'`,
         );
       }
@@ -887,7 +869,7 @@ export class RpcServer<AuthMeta = undefined> {
         ? this.options.canSendUnknownErrorMessage(info)
         : Boolean(this.options.canSendUnknownErrorMessage);
     const msg = allow ? `server error: ${err}` : "internal server error";
-    return new RpcError(RpcCode.INTERNAL, msg, { cause: err });
+    return new RpcError("internal", msg, { cause: err });
   }
 
   private buildInterceptorChain(
@@ -1009,10 +991,7 @@ export class RpcServer<AuthMeta = undefined> {
         try {
           reqBody = await this.readFullH2StreamUtf8(stream);
         } catch (err) {
-          if (
-            err instanceof RpcError &&
-            err.code === RpcCode.RESOURCE_EXHAUSTED
-          ) {
+          if (err instanceof RpcError && err.code === "resource_exhausted") {
             this.sendH2PlainResponse(stream, 413, err.message);
             return;
           }
@@ -1076,7 +1055,7 @@ export class RpcServer<AuthMeta = undefined> {
       total += buf.byteLength;
       if (total > maxBytes) {
         throw new RpcError(
-          RpcCode.RESOURCE_EXHAUSTED,
+          "resource_exhausted",
           `Request body exceeds maximum size (${maxBytes} bytes)`,
         );
       }
@@ -1095,7 +1074,7 @@ export class RpcServer<AuthMeta = undefined> {
     if (this.shuttingDown) {
       await this.sendEarlyFramedError(
         adapter,
-        new RpcError(RpcCode.UNAVAILABLE, "Server is shutting down"),
+        new RpcError("unavailable", "Server is shutting down"),
       );
       return;
     }
@@ -1110,7 +1089,7 @@ export class RpcServer<AuthMeta = undefined> {
         const parsedPath = this.parseFramedSubpath(adapter.pathname);
         if (!parsedPath) {
           throw new RpcError(
-            RpcCode.UNIMPLEMENTED,
+            "unimplemented",
             `Invalid SkirRPC endpoint path '${adapter.pathname}'`,
           );
         }
@@ -1122,7 +1101,7 @@ export class RpcServer<AuthMeta = undefined> {
         const rpcErr =
           err instanceof RpcError
             ? err
-            : new RpcError(RpcCode.INVALID_ARGUMENT, String(err));
+            : new RpcError("invalid_argument", String(err));
         await this.sendEarlyFramedError(adapter, rpcErr);
         return;
       }
@@ -1137,7 +1116,7 @@ export class RpcServer<AuthMeta = undefined> {
         await this.sendEarlyFramedError(
           adapter,
           new RpcError(
-            RpcCode.UNIMPLEMENTED,
+            "unimplemented",
             `Unsupported request compression encoding '${reqEncodingHeader}'`,
           ),
         );
@@ -1187,7 +1166,7 @@ export class RpcServer<AuthMeta = undefined> {
         deadlineTimer = setTimeout(() => {
           abortController.abort(
             new RpcError(
-              RpcCode.DEADLINE_EXCEEDED,
+              "deadline_exceeded",
               `Deadline exceeded (${timeoutMs}ms)`,
             ),
           );
@@ -1199,7 +1178,7 @@ export class RpcServer<AuthMeta = undefined> {
       const removePeerCancel = adapter.onPeerCancel(() => {
         if (!responseCompleted && !abortController.signal.aborted) {
           abortController.abort(
-            new RpcError(RpcCode.CANCELLED, "Client cancelled stream"),
+            new RpcError("cancelled", "Client cancelled stream"),
           );
         }
       });
@@ -1292,7 +1271,7 @@ export class RpcServer<AuthMeta = undefined> {
 
       // 5. Wire inbound FrameDecoder -> AsyncPushQueue<Request> with backpressure.
       const requestQueue = new AsyncPushQueue<unknown>({
-        highWaterMark: this.options.streamHighWaterMark ?? 16,
+        highWaterMark: DEFAULT_INBOUND_STREAM_HIGH_WATER_MARK,
         onPause: (): void => {
           if (!adapter.isClosed()) {
             adapter.readable.pause();
@@ -1341,7 +1320,7 @@ export class RpcServer<AuthMeta = undefined> {
       adapter.readable.once("error", (err) => {
         requestQueue.abort(
           new RpcError(
-            RpcCode.UNAVAILABLE,
+            "unavailable",
             `Inbound stream error: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err },
           ),
@@ -1363,7 +1342,7 @@ export class RpcServer<AuthMeta = undefined> {
         requestQueue.abort(
           abortController.signal.reason instanceof RpcError
             ? abortController.signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
+            : new RpcError("cancelled", "Call cancelled"),
         );
       };
       abortController.signal.addEventListener("abort", onAbortQueue, {
@@ -1406,7 +1385,7 @@ export class RpcServer<AuthMeta = undefined> {
         await this.writeTerminalStatusFrame(
           adapter,
           outboundCodec,
-          RpcCode.OK,
+          "ok",
           undefined,
           undefined,
           responseTrailers,
@@ -1462,7 +1441,7 @@ export class RpcServer<AuthMeta = undefined> {
   private async writeTerminalStatusFrame(
     adapter: ServerRpcTransportAdapter,
     codec: CompressionCodec,
-    code: RpcCode,
+    code: RpcStatusCode,
     message: string | undefined,
     details: readonly PackedErrorDetail[] | undefined,
     trailers: Headers,
@@ -1868,10 +1847,7 @@ export class RpcServer<AuthMeta = undefined> {
         hasResponse = true;
       }
       if (!hasResponse) {
-        throw new RpcError(
-          RpcCode.INTERNAL,
-          "Unary handler produced no response",
-        );
+        throw new RpcError("internal", "Unary handler produced no response");
       }
 
       const jsonCode = registered.method.responseSerializer.toJsonCode(
@@ -1914,7 +1890,7 @@ export class RpcServer<AuthMeta = undefined> {
         dummyCtx,
       );
       return {
-        statusCode: rpcCodeToHttpStatus(rpcErr.code),
+        statusCode: rpcErrorCodeToHttpStatus(rpcErr.code),
         contentType: "text/plain; charset=utf-8",
         data: rpcErr.message,
       };
@@ -1991,14 +1967,14 @@ async function takeSingleRequest<T>(
   const first = await iterator.next();
   if (first.done) {
     throw new RpcError(
-      RpcCode.INVALID_ARGUMENT,
+      "invalid_argument",
       `Missing request message for method '${methodName}'`,
     );
   }
   const second = await iterator.next();
   if (!second.done) {
     throw new RpcError(
-      RpcCode.INVALID_ARGUMENT,
+      "invalid_argument",
       `Method '${methodName}' expects a single request message, received multiple`,
     );
   }

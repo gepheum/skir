@@ -34,7 +34,7 @@ import {
   toHeaders,
 } from "../src/headers.js";
 import { HealthRegistry } from "../src/health.js";
-import { RpcCode, RpcError } from "../src/index.js";
+import { RpcError, type RpcErrorCode } from "../src/index.js";
 import {
   attachPackedErrorDetails,
   decodeErrorDetailsWire,
@@ -42,11 +42,11 @@ import {
   encodeErrorDetailsWire,
   encodeStatusMessage,
   getPackedErrorDetails,
-  httpStatusToRpcCode,
+  httpStatusToRpcErrorCode,
   packErrorDetail,
-  parseRpcCode,
-  rpcCodeName,
-  rpcCodeToHttpStatus,
+  parseRpcStatusCode,
+  rpcErrorCodeToHttpStatus,
+  rpcStatusCodeToWireNumber,
   serviceErrorToRpcError,
 } from "../src/status.js";
 import {
@@ -100,16 +100,17 @@ describe("SkirRPC protocol primitives", () => {
     });
   });
 
-  describe("RpcCode, RpcError & typed error details", () => {
+  describe("RpcErrorCode, RpcError & typed error details", () => {
     it("maps HTTP status codes and ServiceError bidirectionally", () => {
-      assert.equal(httpStatusToRpcCode(400), RpcCode.INVALID_ARGUMENT);
-      assert.equal(httpStatusToRpcCode(401), RpcCode.UNAUTHENTICATED);
-      assert.equal(httpStatusToRpcCode(403), RpcCode.PERMISSION_DENIED);
-      assert.equal(httpStatusToRpcCode(404), RpcCode.NOT_FOUND);
-      assert.equal(httpStatusToRpcCode(429), RpcCode.RESOURCE_EXHAUSTED);
-      assert.equal(httpStatusToRpcCode(503), RpcCode.UNAVAILABLE);
-      assert.equal(rpcCodeToHttpStatus(RpcCode.NOT_FOUND), 404);
-      assert.equal(rpcCodeName(RpcCode.DEADLINE_EXCEEDED), "DEADLINE_EXCEEDED");
+      assert.equal(httpStatusToRpcErrorCode(400), "invalid_argument");
+      assert.equal(httpStatusToRpcErrorCode(401), "unauthenticated");
+      assert.equal(httpStatusToRpcErrorCode(403), "permission_denied");
+      assert.equal(httpStatusToRpcErrorCode(404), "not_found");
+      assert.equal(httpStatusToRpcErrorCode(429), "resource_exhausted");
+      assert.equal(httpStatusToRpcErrorCode(503), "unavailable");
+      assert.equal(rpcErrorCodeToHttpStatus("not_found"), 404);
+      assert.equal(rpcStatusCodeToWireNumber("ok"), 0);
+      assert.equal(rpcStatusCodeToWireNumber("deadline_exceeded"), 4);
 
       const svcErr = new ServiceError({
         statusCode: 403,
@@ -117,7 +118,7 @@ describe("SkirRPC protocol primitives", () => {
         message: "admin role required",
       });
       const rpcErr = serviceErrorToRpcError(svcErr);
-      assert.equal(rpcErr.code, RpcCode.PERMISSION_DENIED);
+      assert.equal(rpcErr.code, "permission_denied");
       assert.equal(rpcErr.message, "admin role required");
     });
 
@@ -125,7 +126,7 @@ describe("SkirRPC protocol primitives", () => {
       const strListSer = arraySerializer(primitiveSerializer("string"));
       const intSer = primitiveSerializer("int32");
 
-      const err = new RpcError(RpcCode.INVALID_ARGUMENT, "validation failed")
+      const err = new RpcError("invalid_argument", "validation failed")
         .withDetail(strListSer, ["email invalid", "age negative"])
         .withDetail(intSer, 42);
 
@@ -158,7 +159,7 @@ describe("SkirRPC protocol primitives", () => {
       const f2 = await encodeEnvelopeFrame(p2, {});
       const f3 = await encodeEnvelopeFrame(p3, {});
       const endFrame = await encodeEndStreamFrame({
-        code: RpcCode.ABORTED,
+        code: "aborted",
         message: "stream aborted",
         details: [detail],
         trailers,
@@ -182,8 +183,8 @@ describe("SkirRPC protocol primitives", () => {
       assert.deepEqual(out[1], { kind: "message", payload: p2 });
       assert.deepEqual(out[2], { kind: "message", payload: p3 });
       assert.equal(out[3]?.kind, "end-stream");
-      if (out[3]?.kind === "end-stream") {
-        assert.equal(out[3].envelope.code, RpcCode.ABORTED);
+      if (out[3]?.kind === "end-stream" && out[3].envelope.code !== "ok") {
+        assert.equal(out[3].envelope.code, "aborted");
         assert.equal(out[3].envelope.message, "stream aborted");
         assert.equal(out[3].envelope.trailers.get("x-final"), "done");
         const reconstructedErr = attachPackedErrorDetails(
@@ -199,8 +200,7 @@ describe("SkirRPC protocol primitives", () => {
       // Rejects any frame arriving after 0x02 end-of-stream frame
       await assert.rejects(
         () => decoder.push(f1),
-        (err: unknown) =>
-          err instanceof RpcError && err.code === RpcCode.INTERNAL,
+        (err: unknown) => err instanceof RpcError && err.code === "internal",
       );
     });
 
@@ -253,7 +253,7 @@ describe("SkirRPC protocol primitives", () => {
         await assert.rejects(
           () => strictDecoder.push(compressedFrame),
           (err: unknown) =>
-            err instanceof RpcError && err.code === RpcCode.RESOURCE_EXHAUSTED,
+            err instanceof RpcError && err.code === "resource_exhausted",
         );
       }
     });
@@ -265,8 +265,7 @@ describe("SkirRPC protocol primitives", () => {
       await decoder.push(frame.subarray(0, frame.byteLength - 2));
       assert.throws(
         () => decoder.finish(),
-        (err: unknown) =>
-          err instanceof RpcError && err.code === RpcCode.DATA_LOSS,
+        (err: unknown) => err instanceof RpcError && err.code === "data_loss",
       );
     });
   });
@@ -311,20 +310,22 @@ describe("SkirRPC protocol primitives", () => {
     });
 
     it("handles status parsing, multiple error details, percent-encoded messages, and malformed frames", async () => {
-      assert.equal(parseRpcCode(undefined), RpcCode.UNKNOWN);
-      assert.equal(parseRpcCode(""), RpcCode.UNKNOWN);
-      assert.equal(parseRpcCode("99"), RpcCode.UNKNOWN);
-      assert.equal(parseRpcCode(-1), RpcCode.UNKNOWN);
-      assert.equal(parseRpcCode("abc"), RpcCode.UNKNOWN);
-      assert.equal(parseRpcCode("5"), RpcCode.NOT_FOUND);
-      assert.equal(parseRpcCode(16), RpcCode.UNAUTHENTICATED);
+      assert.equal(parseRpcStatusCode(undefined), "unknown");
+      assert.equal(parseRpcStatusCode(""), "unknown");
+      assert.equal(parseRpcStatusCode("99"), "unknown");
+      assert.equal(parseRpcStatusCode(-1), "unknown");
+      assert.equal(parseRpcStatusCode("abc"), "unknown");
+      assert.equal(parseRpcStatusCode(0), "ok");
+      assert.equal(parseRpcStatusCode("5"), "not_found");
+      assert.equal(parseRpcStatusCode(16), "unauthenticated");
+      assert.equal(parseRpcStatusCode("NOT_FOUND"), "not_found");
 
-      // RpcError(OK) coerces to UNKNOWN; getDetails returns all matching details
+      // Invalid runtime code coerces to "unknown"; getDetails returns all matching details
       const strSer = primitiveSerializer("string");
-      const err = new RpcError(RpcCode.OK, "coerced")
+      const err = new RpcError("ok" as unknown as RpcErrorCode, "coerced")
         .withDetail(strSer, "first")
         .withDetail(strSer, "second");
-      assert.equal(err.code, RpcCode.UNKNOWN);
+      assert.equal(err.code, "unknown");
       assert.deepEqual(err.getDetails(strSer), ["first", "second"]);
 
       // Status message percent-encoding round-trip (UTF-8 + literal '%')
@@ -347,31 +348,31 @@ describe("SkirRPC protocol primitives", () => {
         () =>
           encodeEnvelopeFrame(new Uint8Array(100), { maxSendMessageBytes: 50 }),
         (e: unknown) =>
-          e instanceof RpcError && e.code === RpcCode.RESOURCE_EXHAUSTED,
+          e instanceof RpcError && e.code === "resource_exhausted",
       );
 
       assert.throws(
         () => decodeEndStreamPayload(new TextEncoder().encode("[1,2,3]")),
-        (e: unknown) => e instanceof RpcError && e.code === RpcCode.INTERNAL,
+        (e: unknown) => e instanceof RpcError && e.code === "internal",
       );
       assert.throws(
         () =>
           decodeEndStreamPayload(
             new TextEncoder().encode('{"code":3,"details":"!!!invalid_b64"}'),
           ),
-        (e: unknown) => e instanceof RpcError && e.code === RpcCode.INTERNAL,
+        (e: unknown) => e instanceof RpcError && e.code === "internal",
       );
 
       const unknownFlagFrame = new Uint8Array([0x04, 0, 0, 0, 0]);
       await assert.rejects(
         () => new FrameDecoder({}).push(unknownFlagFrame),
-        (e: unknown) => e instanceof RpcError && e.code === RpcCode.INTERNAL,
+        (e: unknown) => e instanceof RpcError && e.code === "internal",
       );
 
       const unnegotiatedCompressed = new Uint8Array([0x01, 0, 0, 0, 1, 0]);
       await assert.rejects(
         () => new FrameDecoder({}).push(unnegotiatedCompressed),
-        (e: unknown) => e instanceof RpcError && e.code === RpcCode.INTERNAL,
+        (e: unknown) => e instanceof RpcError && e.code === "internal",
       );
     });
 

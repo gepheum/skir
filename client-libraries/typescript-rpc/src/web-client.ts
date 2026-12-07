@@ -41,9 +41,9 @@ import {
 } from "./health.js";
 import {
   attachPackedErrorDetails,
-  httpStatusToRpcCode,
-  RpcCode,
+  httpStatusToRpcErrorCode,
   RpcError,
+  type RpcErrorCode,
 } from "./status.js";
 import { formatTimeoutHeader } from "./timeout.js";
 import {
@@ -51,7 +51,7 @@ import {
   type CompressionCodec,
 } from "./web-compression.js";
 
-export { RpcCode, RpcError, ServiceClient, SimpleRpcClient };
+export { RpcError, ServiceClient, SimpleRpcClient };
 export type {
   CallOptions,
   ClientInterceptCall,
@@ -60,6 +60,7 @@ export type {
   HeadersInit,
   InterceptedClientStream,
   RetryPolicy,
+  RpcErrorCode,
   ServerStreamingCall,
   ServingStatus,
 };
@@ -256,7 +257,7 @@ export class WebStreamingRpcClient {
         abortController.abort(
           call.signal.reason instanceof RpcError
             ? call.signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Call cancelled by AbortSignal"),
+            : new RpcError("cancelled", "Call cancelled by AbortSignal"),
         );
       } else {
         call.signal.addEventListener(
@@ -265,10 +266,7 @@ export class WebStreamingRpcClient {
             abortController.abort(
               call.signal?.reason instanceof RpcError
                 ? call.signal.reason
-                : new RpcError(
-                    RpcCode.CANCELLED,
-                    "Call cancelled by AbortSignal",
-                  ),
+                : new RpcError("cancelled", "Call cancelled by AbortSignal"),
             );
           },
           { once: true },
@@ -280,13 +278,13 @@ export class WebStreamingRpcClient {
       const remainingMs = call.deadlineEpochMs - Date.now();
       if (remainingMs <= 0) {
         abortController.abort(
-          new RpcError(RpcCode.DEADLINE_EXCEEDED, "Deadline already expired"),
+          new RpcError("deadline_exceeded", "Deadline already expired"),
         );
       } else {
         deadlineTimer = setTimeout(() => {
           abortController.abort(
             new RpcError(
-              RpcCode.DEADLINE_EXCEEDED,
+              "deadline_exceeded",
               `Deadline exceeded (${remainingMs}ms)`,
             ),
           );
@@ -340,7 +338,7 @@ export class WebStreamingRpcClient {
         const reason =
           abortController.signal.reason instanceof RpcError
             ? abortController.signal.reason
-            : new RpcError(RpcCode.CANCELLED, "Call cancelled");
+            : new RpcError("cancelled", "Call cancelled");
         if (activeReader) {
           void activeReader.cancel(reason).catch(() => {});
         }
@@ -352,7 +350,7 @@ export class WebStreamingRpcClient {
     const cancel = (reason?: string): void => {
       if (!abortController.signal.aborted) {
         abortController.abort(
-          new RpcError(RpcCode.CANCELLED, reason ?? "Call cancelled"),
+          new RpcError("cancelled", reason ?? "Call cancelled"),
         );
       }
     };
@@ -371,7 +369,7 @@ export class WebStreamingRpcClient {
       if (!outboundCodec) {
         settleFailure(
           new RpcError(
-            RpcCode.INVALID_ARGUMENT,
+            "invalid_argument",
             `Unknown request compression codec '${reqEncodingName}'`,
           ),
         );
@@ -451,7 +449,7 @@ export class WebStreamingRpcClient {
         }
         settleFailure(
           new RpcError(
-            RpcCode.UNAVAILABLE,
+            "unavailable",
             `Fetch network error: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err },
           ),
@@ -464,7 +462,7 @@ export class WebStreamingRpcClient {
         const errText = await response.text().catch(() => "");
         settleFailure(
           new RpcError(
-            httpStatusToRpcCode(response.status),
+            httpStatusToRpcErrorCode(response.status),
             errText || `HTTP status ${response.status}`,
             { headers: respHeaders },
           ),
@@ -477,7 +475,7 @@ export class WebStreamingRpcClient {
       if (!inboundCodec) {
         settleFailure(
           new RpcError(
-            RpcCode.INTERNAL,
+            "internal",
             `Server responded with unsupported compression '${respEncoding}'`,
           ),
         );
@@ -490,7 +488,7 @@ export class WebStreamingRpcClient {
       if (!response.body) {
         settleFailure(
           new RpcError(
-            RpcCode.UNAVAILABLE,
+            "unavailable",
             "Fetch response contained no body stream",
           ),
         );
@@ -539,7 +537,7 @@ export class WebStreamingRpcClient {
         if (!endStreamEnvelope) {
           settleFailure(
             new RpcError(
-              RpcCode.UNAVAILABLE,
+              "unavailable",
               "Stream closed before receiving SkirRPC end-of-stream frame",
             ),
           );
@@ -549,7 +547,7 @@ export class WebStreamingRpcClient {
         trailersSettled = true;
         resolveTrailers(endStreamEnvelope.trailers);
 
-        if (endStreamEnvelope.code !== RpcCode.OK) {
+        if (endStreamEnvelope.code !== "ok") {
           settleFailure(
             attachPackedErrorDetails(
               new RpcError(endStreamEnvelope.code, endStreamEnvelope.message, {
@@ -570,7 +568,7 @@ export class WebStreamingRpcClient {
             err instanceof RpcError
               ? err
               : new RpcError(
-                  RpcCode.UNAVAILABLE,
+                  "unavailable",
                   `Stream read error: ${err instanceof Error ? err.message : String(err)}`,
                   { cause: err },
                 ),

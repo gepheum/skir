@@ -23,10 +23,10 @@ import {
   FrameDecoder,
 } from "../src/framing.js";
 import {
-  RpcCode,
   RpcError,
   RpcServer,
   StreamingRpcClient,
+  usingStreamWriter,
   WebStreamingRpcClient,
   type ClientInterceptor,
   type HeadersInit,
@@ -185,7 +185,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       for (let i = start; i >= 1; i--) {
         if (i === 1 && start === 99) {
           ctx.responseTrailers.set("x-partial-items", "98");
-          throw new RpcError(RpcCode.ABORTED, "aborted at final item");
+          throw new RpcError("aborted", "aborted at final item");
         }
         yield i;
       }
@@ -242,7 +242,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       },
       (err: unknown) =>
         err instanceof RpcError &&
-        err.code === RpcCode.ABORTED &&
+        err.code === "aborted" &&
         err.message === "aborted at final item" &&
         err.headers.get("x-partial-items") === "98",
     );
@@ -260,8 +260,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
           }
         }
       },
-      (err: unknown) =>
-        err instanceof RpcError && err.code === RpcCode.CANCELLED,
+      (err: unknown) => err instanceof RpcError && err.code === "cancelled",
     );
     await serverAbortedPromise;
     assert.equal(serverObservedAbort, true);
@@ -365,10 +364,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       authExtractor: (meta): { user: string } => {
         const token = meta.get("authorization");
         if (token !== "Bearer secret-token") {
-          throw new RpcError(
-            RpcCode.UNAUTHENTICATED,
-            "missing or invalid token",
-          );
+          throw new RpcError("unauthenticated", "missing or invalid token");
         }
         return { user: "alice" };
       },
@@ -377,7 +373,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     server.addMethod(EchoMethod, async (req, ctx) => {
       if (req === "FAIL_DETAIL") {
-        throw new RpcError(RpcCode.INVALID_ARGUMENT, "bad input", {
+        throw new RpcError("invalid_argument", "bad input", {
           headers: { "x-err-hint": "fix-field" },
         }).withDetail(strArraySer, ["field_a", "field_b"]);
       }
@@ -444,7 +440,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     await assert.rejects(
       () => unauthedClient.invokeRemote(EchoMethod, "hi"),
       (err: unknown) =>
-        err instanceof RpcError && err.code === RpcCode.UNAUTHENTICATED,
+        err instanceof RpcError && err.code === "unauthenticated",
     );
 
     // 3. Rich typed error details + custom error trailing metadata
@@ -452,7 +448,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       () => authedClient.invokeRemote(EchoMethod, "FAIL_DETAIL"),
       (err: unknown) => {
         if (!(err instanceof RpcError)) return false;
-        assert.equal(err.code, RpcCode.INVALID_ARGUMENT);
+        assert.equal(err.code, "invalid_argument");
         assert.equal(err.headers.get("x-err-hint"), "fix-field");
         assert.deepEqual(err.getDetail(strArraySer), ["field_a", "field_b"]);
         return true;
@@ -464,7 +460,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       () => authedClient.invokeRemote(EchoMethod, "FAIL_SERVICE_ERR"),
       (err: unknown) =>
         err instanceof RpcError &&
-        err.code === RpcCode.ALREADY_EXISTS &&
+        err.code === "already_exists" &&
         err.message === "duplicate key",
     );
 
@@ -472,7 +468,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     await assert.rejects(
       () => authedClient.invokeRemote(ProxyMethod, 500, { timeoutMs: 60 }),
       (err: unknown) =>
-        err instanceof RpcError && err.code === RpcCode.DEADLINE_EXCEEDED,
+        err instanceof RpcError && err.code === "deadline_exceeded",
     );
   });
 
@@ -500,7 +496,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
 
     server.addMethod(EchoMethod, (req, ctx) => {
       if (req === "WEB_ERR") {
-        throw new RpcError(RpcCode.PERMISSION_DENIED, "web denied", {
+        throw new RpcError("permission_denied", "web denied", {
           headers: { "x-web-err-trailer": "denied-meta" },
         }).withDetail(strArraySer, ["missing_scope"]);
       }
@@ -514,10 +510,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       ctx.flushResponseHeaders();
       for (let i = n; i >= 1; i--) {
         if (i === 2 && n === 50) {
-          throw new RpcError(
-            RpcCode.RESOURCE_EXHAUSTED,
-            "quota hit mid-stream",
-          );
+          throw new RpcError("resource_exhausted", "quota hit mid-stream");
         }
         yield i;
       }
@@ -581,7 +574,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         }),
       (err: unknown) => {
         if (!(err instanceof RpcError)) return false;
-        assert.equal(err.code, RpcCode.PERMISSION_DENIED);
+        assert.equal(err.code, "permission_denied");
         assert.equal(err.message, "web denied");
         assert.equal(err.headers.get("x-web-err-trailer"), "denied-meta");
         assert.deepEqual(err.getDetail(strArraySer), ["missing_scope"]);
@@ -611,7 +604,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       },
       (err: unknown) =>
         err instanceof RpcError &&
-        err.code === RpcCode.RESOURCE_EXHAUSTED &&
+        err.code === "resource_exhausted" &&
         err.message === "quota hit mid-stream",
     );
     assert.equal(partialWeb.length, 48);
@@ -628,8 +621,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
           }
         }
       },
-      (err: unknown) =>
-        err instanceof RpcError && err.code === RpcCode.CANCELLED,
+      (err: unknown) => err instanceof RpcError && err.code === "cancelled",
     );
     await webCancelPromise;
     assert.equal(serverObservedWebCancel, true);
@@ -658,7 +650,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     const flakyHandler = (req: string): string => {
       flakyAttempts++;
       if (flakyAttempts < 3) {
-        throw new RpcError(RpcCode.UNAVAILABLE, "transient overload");
+        throw new RpcError("unavailable", "transient overload");
       }
       return `recovered:${req}`;
     };
@@ -757,8 +749,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     // Without waitForReady, fails fast with UNAVAILABLE
     await assert.rejects(
       () => fastFailClient.invokeRemote(EchoMethod, "fail-fast"),
-      (err: unknown) =>
-        err instanceof RpcError && err.code === RpcCode.UNAVAILABLE,
+      (err: unknown) => err instanceof RpcError && err.code === "unavailable",
     );
 
     // With waitForReady + impossible deadline when server never starts -> DEADLINE_EXCEEDED
@@ -770,7 +761,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     await assert.rejects(
       () => deadClient.invokeRemote(EchoMethod, "never-up", { timeoutMs: 80 }),
       (err: unknown) =>
-        err instanceof RpcError && err.code === RpcCode.DEADLINE_EXCEEDED,
+        err instanceof RpcError && err.code === "deadline_exceeded",
     );
 
     // Start RPC with waitForReady BEFORE server binds, then start server 90ms later!
@@ -1046,19 +1037,25 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       }
     });
 
-    server.addMethodWithWriter(WriterCountdown, async (start, writer) => {
-      for (let i = start; i >= 1; i--) {
-        await writer.write(i);
-      }
-      writer.close();
-    });
+    server.addMethod(
+      WriterCountdown,
+      usingStreamWriter(async (start, writer) => {
+        for (let i = start; i >= 1; i--) {
+          await writer.write(i);
+        }
+        writer.close();
+      }),
+    );
 
-    server.addMethodWithWriter(ChatMethod, async (reqs, writer) => {
-      for await (const msg of reqs) {
-        await writer.write(`writer:${msg}`);
-      }
-      writer.close();
-    });
+    server.addMethod(
+      ChatMethod,
+      usingStreamWriter(async (reqs, writer) => {
+        for await (const msg of reqs) {
+          await writer.write(`writer:${msg}`);
+        }
+        writer.close();
+      }),
+    );
 
     const addr = await server.listen({ port: 0, basePath: "/edge" });
     const client = new StreamingRpcClient(addr.url);

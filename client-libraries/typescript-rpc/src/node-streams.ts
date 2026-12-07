@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { ClientHttp2Stream, ServerHttp2Stream } from "node:http2";
-import { RpcCode, RpcError } from "./status.js";
+import { RpcError } from "./status.js";
 
 export type WritableRpcStream =
   ClientHttp2Stream | ServerHttp2Stream | ServerResponse;
@@ -17,10 +17,10 @@ export async function writeFrameWithBackpressure(
   if (signal?.aborted) {
     throw signal.reason instanceof RpcError
       ? signal.reason
-      : new RpcError(RpcCode.CANCELLED, "Call cancelled");
+      : new RpcError("cancelled", "Call cancelled");
   }
   if (stream.destroyed || stream.closed || stream.writableEnded) {
-    throw new RpcError(RpcCode.CANCELLED, "Stream already closed");
+    throw new RpcError("cancelled", "Stream already closed");
   }
   const canContinue = stream.write(frame);
   if (canContinue) {
@@ -33,20 +33,14 @@ export async function writeFrameWithBackpressure(
     };
     const onClose = (): void => {
       cleanup();
-      reject(
-        new RpcError(RpcCode.CANCELLED, "Stream closed while awaiting drain"),
-      );
+      reject(new RpcError("cancelled", "Stream closed while awaiting drain"));
     };
     const onError = (err: Error): void => {
       cleanup();
       reject(
-        new RpcError(
-          RpcCode.UNAVAILABLE,
-          `Stream write error: ${err.message}`,
-          {
-            cause: err,
-          },
-        ),
+        new RpcError("unavailable", `Stream write error: ${err.message}`, {
+          cause: err,
+        }),
       );
     };
     const onAbort = (): void => {
@@ -54,7 +48,7 @@ export async function writeFrameWithBackpressure(
       reject(
         signal?.reason instanceof RpcError
           ? signal.reason
-          : new RpcError(RpcCode.CANCELLED, "Call cancelled"),
+          : new RpcError("cancelled", "Call cancelled"),
       );
     };
     const cleanup = (): void => {

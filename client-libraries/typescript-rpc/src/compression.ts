@@ -8,7 +8,7 @@ import {
   inflate,
   constants as zlibConstants,
 } from "node:zlib";
-import { RpcCode, RpcError } from "./status.js";
+import { RpcError } from "./status.js";
 import {
   IDENTITY_CODEC,
   WebCompressionRegistry,
@@ -112,13 +112,13 @@ function wrapDecompressError(
   const code = (err as { code?: string })?.code;
   if (code === "ERR_BUFFER_TOO_LARGE") {
     throw new RpcError(
-      RpcCode.RESOURCE_EXHAUSTED,
+      "resource_exhausted",
       `Decompressed '${encoding}' message exceeds maximum size (${maxBytes} bytes)`,
       { cause: err },
     );
   }
   throw new RpcError(
-    RpcCode.INTERNAL,
+    "internal",
     `Failed to decompress '${encoding}' message: ${err}`,
     { cause: err },
   );
