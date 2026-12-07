@@ -178,9 +178,9 @@ export class SimpleRpcClient {
       const jsonCode = await responseData.text();
       return (this.options.keepUnrecognizedValues ?? true)
         ? method.responseSerializer.fromJsonCode(
-          jsonCode,
-          "keep-unrecognized-values",
-        )
+            jsonCode,
+            "keep-unrecognized-values",
+          )
         : method.responseSerializer.fromJsonCode(jsonCode);
     } else {
       let detailText = "";
@@ -197,7 +197,7 @@ export class SimpleRpcClient {
   }
 
   /** No-op close method for lifecycle symmetry with streaming clients. */
-  async close(): Promise<void> { }
+  async close(): Promise<void> {}
 }
 
 /** Configuration options for {@link SimpleRpcClient}. */
@@ -207,8 +207,8 @@ export interface SimpleRpcClientOptions {
    * sent on every outgoing RPC.
    */
   readonly headers?:
-  | HeadersInit
-  | ((method: Method<any, any>) => Promise<HeadersInit> | HeadersInit);
+    | HeadersInit
+    | ((method: Method<any, any>) => Promise<HeadersInit> | HeadersInit);
 
   /** Default per-call timeout in milliseconds if not overridden in {@link SimpleCallOptions}. */
   readonly defaultTimeoutMs?: number;
