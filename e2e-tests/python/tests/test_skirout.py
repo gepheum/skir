@@ -1,10 +1,20 @@
 import unittest
 
+import skir
 from skirout import methods_skir
 from skirout.constants_skir import ONE_CONSTANT
 from skirout.enums_skir import EmptyEnum, JsonValue, Weekday
 from skirout.full_name_skir import FullName
-from skirout.structs_skir import Color, Foo, Item, Items, NameCollision, Triangle, True_
+from skirout.structs_skir import (
+    Color,
+    Foo,
+    Item,
+    Items,
+    NameCollision,
+    Point,
+    Triangle,
+    True_,
+)
 
 
 class SkiroutTestCase(unittest.TestCase):
@@ -121,8 +131,63 @@ class SkiroutTestCase(unittest.TestCase):
         self.assertEqual(s.serializer_, True)
 
     def test_method(self):
+        self.assertIsInstance(methods_skir.MyProcedure, skir.Method)
         self.assertEqual(methods_skir.MyProcedure.name, "MyProcedure")
         self.assertEqual(methods_skir.MyProcedure.doc, "My procedure")
+        self.assertFalse(methods_skir.MyProcedure.request_stream)
+        self.assertFalse(methods_skir.MyProcedure.response_stream)
+
+    def test_streaming_methods(self):
+        self.assertIsInstance(
+            methods_skir.WatchPoints, skir.ResponseStreamingMethod
+        )
+        self.assertEqual(methods_skir.WatchPoints.name, "WatchPoints")
+        self.assertEqual(methods_skir.WatchPoints.number, 78902)
+        self.assertEqual(methods_skir.WatchPoints.doc, "Streams points")
+        self.assertFalse(methods_skir.WatchPoints.request_stream)
+        self.assertTrue(methods_skir.WatchPoints.response_stream)
+        pt = Point(x=3, y=4)
+        self.assertEqual(
+            methods_skir.WatchPoints.response_serializer.from_bytes(
+                methods_skir.WatchPoints.response_serializer.to_bytes(pt)
+            ),
+            pt,
+        )
+
+        self.assertIsInstance(
+            methods_skir.UploadPoints, skir.RequestStreamingMethod
+        )
+        self.assertEqual(methods_skir.UploadPoints.name, "UploadPoints")
+        self.assertEqual(methods_skir.UploadPoints.number, 78903)
+        self.assertEqual(
+            methods_skir.UploadPoints.doc, "Summarizes a stream of points"
+        )
+        self.assertTrue(methods_skir.UploadPoints.request_stream)
+        self.assertFalse(methods_skir.UploadPoints.response_stream)
+
+        self.assertIsInstance(
+            methods_skir.TransformPoints, skir.BidiStreamingMethod
+        )
+        self.assertEqual(methods_skir.TransformPoints.name, "TransformPoints")
+        self.assertEqual(methods_skir.TransformPoints.number, 78904)
+        self.assertEqual(
+            methods_skir.TransformPoints.doc, "Bidirectional stream"
+        )
+        self.assertTrue(methods_skir.TransformPoints.request_stream)
+        self.assertTrue(methods_skir.TransformPoints.response_stream)
+
+        self.assertIsInstance(methods_skir.SyncInline, skir.BidiStreamingMethod)
+        self.assertEqual(methods_skir.SyncInline.name, "SyncInline")
+        self.assertEqual(methods_skir.SyncInline.number, 78905)
+        self.assertTrue(methods_skir.SyncInline.request_stream)
+        self.assertTrue(methods_skir.SyncInline.response_stream)
+        inline_req = methods_skir.SyncInlineRequest(seq=7)
+        self.assertEqual(
+            methods_skir.SyncInline.request_serializer.from_bytes(
+                methods_skir.SyncInline.request_serializer.to_bytes(inline_req)
+            ),
+            inline_req,
+        )
 
     def test_or_mutable_type_is_defined(self):
         _ = FullName.OrMutable

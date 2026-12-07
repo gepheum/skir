@@ -516,13 +516,22 @@ class PythonModuleCodeGenerator {
 
   private writeMethod(method: Method): void {
     const { typeSpeller } = this;
+    const { requestStream, responseStream } = method;
     const methodName = method.name.text;
     const varName = PY_UPPER_CAMEL_KEYWORDS.has(methodName)
       ? `${methodName}_`
       : methodName;
     const requestType = typeSpeller.getPyType(method.requestType!, "frozen");
     const responseType = typeSpeller.getPyType(method.responseType!, "frozen");
-    const methodType = `skir.Method[${requestType}, ${responseType}]`;
+    const methodTypeName =
+      requestStream && responseStream
+        ? "BidiStreamingMethod"
+        : requestStream
+          ? "RequestStreamingMethod"
+          : responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
+    const methodType = `skir.${methodTypeName}[${requestType}, ${responseType}]`;
     this.pushLine();
     this.pushLine(`${varName}: typing.Final[${methodType}] = _`);
     this.pushDocstring(getDocTextForDocstring(method.doc));
@@ -614,7 +623,7 @@ class PythonModuleCodeGenerator {
     this.pushLine(" methods=(");
     for (const method of inModule.methods) {
       const methodName = method.name.text;
-      const { doc } = method;
+      const { doc, requestStream, responseStream } = method;
       this.pushLine("  _spec.Method(");
       this.pushLine(`   name="${methodName}",`);
       this.pushLine(`   number=${method.number},`);
@@ -627,6 +636,12 @@ class PythonModuleCodeGenerator {
       }
       if (PY_UPPER_CAMEL_KEYWORDS.has(methodName)) {
         this.pushLine(`   _var_name="${methodName}_",`);
+      }
+      if (requestStream) {
+        this.pushLine("   request_stream=True,");
+      }
+      if (responseStream) {
+        this.pushLine("   response_stream=True,");
       }
       this.pushLine("  ),");
     }

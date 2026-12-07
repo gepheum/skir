@@ -19,3 +19,21 @@ method GetFoo(
 ): struct {
   name: string;
 } = 12345;
+
+/// Streams points
+method WatchPoints(string): stream Point = 12346;
+
+/// Summarizes a stream of points
+method UploadPoints(stream Point): JsonValue = 12347;
+
+/// Bidirectional stream
+method TransformPoints(stream Point): stream JsonValue? = 12348;
+
+method SyncInline(
+  stream struct {
+    seq: int32;
+  }
+): stream enum {
+  ack;
+  err: string;
+} = 12349;

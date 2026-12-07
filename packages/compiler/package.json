@@ -1,6 +1,6 @@
 {
   "name": "skir",
-  "version": "1.2.44",
+  "version": "1.2.45",
   "description": "Skir schema compiler and multi-language code generator",
   "keywords": [
     "skir",
