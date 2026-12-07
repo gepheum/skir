@@ -2,7 +2,7 @@ import { describe, it } from "mocha";
 import assert from "node:assert/strict";
 import { primitiveSerializer, type ResponseStreamingMethod } from "skir-client";
 import type { Json, MethodList } from "skir-codemirror-plugin";
-import { RpcCode, RpcError, RpcServer } from "skir-rpc";
+import { RpcError, RpcServer } from "skir-rpc";
 import {
   formatStreamingError,
   getMethodStreamingMode,
@@ -31,10 +31,10 @@ describe("studio streaming_client", () => {
   });
 
   it("formats RpcError and generic Error messages cleanly", () => {
-    const rpcErr = new RpcError(RpcCode.PERMISSION_DENIED, "missing token");
+    const rpcErr = new RpcError("permission_denied", "missing token");
     assert.equal(
       formatStreamingError(rpcErr),
-      "PERMISSION_DENIED: missing token",
+      "permission_denied: missing token",
     );
     assert.equal(formatStreamingError(new Error("boom")), "boom");
   });
@@ -78,11 +78,11 @@ describe("studio streaming_client", () => {
 
     server.addMethod(Countdown, async function* (start, ctx) {
       if (ctx.auth.token !== "Bearer studio-secret") {
-        throw new RpcError(RpcCode.UNAUTHENTICATED, "bad auth");
+        throw new RpcError("unauthenticated", "bad auth");
       }
       for (let i = start; i >= 1; i--) {
         if (start === 99 && i === 97) {
-          throw new RpcError(RpcCode.RESOURCE_EXHAUSTED, "stopped mid-stream");
+          throw new RpcError("resource_exhausted", "stopped mid-stream");
         }
         yield `tick-${i}`;
       }
@@ -152,7 +152,7 @@ describe("studio streaming_client", () => {
       assert.deepEqual(partial, ["tick-99", "tick-98"]);
       assert.equal(
         formatStreamingError(caughtError),
-        "RESOURCE_EXHAUSTED: stopped mid-stream",
+        "resource_exhausted: stopped mid-stream",
       );
 
       // 4. Stopping an infinite stream from Studio cancels fetch and aborts server handler

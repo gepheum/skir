@@ -38,7 +38,7 @@
   "dependencies": {
     "lit": "^3.2.0",
     "nanoevents": "^9.1.0",
-    "skir-client": "^1.0.28",
+    "skir-client": "^1.0.29",
     "skir-codemirror-plugin": "^1.0.6",
     "skir-rpc": "^0.1.3"
   },
