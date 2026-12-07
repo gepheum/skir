@@ -8,7 +8,7 @@
 // Demonstrates:
 //   1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
 //      typed `RpcError` validation details (`InvalidUserDetail`)
-//   2. Response-streaming RPC (`WatchUsers`) via `addMethodWithWriter` pushing
+//   2. Response-streaming RPC (`WatchUsers`) via `usingStreamWriter` pushing
 //      live user-creation events until the client cancels (`ctx.signal`)
 //   3. Request-streaming RPC (`BatchAddUsers`) consuming `AsyncIterable<User>`
 //   4. Full-duplex bidirectional-streaming RPC (`SupportChat`) via `async function*`
@@ -23,8 +23,8 @@
 //   npm run streaming-client      # `StreamingRpcClient` (HTTP/2, all 4 modes)
 //   npm run web-streaming-client  # `WebStreamingRpcClient` (Web `fetch()` streaming)
 //   npm run simple-client         # `SimpleRpcClient` (HTTP/1.1 client)
-import { RpcCode, RpcError, Timestamp } from "skir-client";
-import { RpcServer } from "skir-rpc";
+import { RpcError, Timestamp } from "skir-client";
+import { RpcServer, usingStreamWriter } from "skir-rpc";
 import {
   AddUser,
   AddUserResponse,
@@ -58,7 +58,7 @@ export function createUserRpcServer(options?: {
   const storeUser = (user: User): void => {
     if (user.userId <= 0) {
       throw new RpcError(
-        RpcCode.INVALID_ARGUMENT,
+        "invalid_argument",
         `Invalid user_id: ${user.userId}`,
       ).withDetail(
         InvalidUserDetail.serializer,
@@ -120,34 +120,37 @@ export function createUserRpcServer(options?: {
   });
 
   // 3. Response-streaming (push-writer style): WatchUsers
-  // Uses `addMethodWithWriter` because live events are pushed from a callback.
-  server.addMethodWithWriter(WatchUsers, async (req, writer, ctx) => {
-    ctx.responseHeaders.set("x-stream-mode", "live");
-    ctx.flushResponseHeaders();
+  // Uses `usingStreamWriter` because live events are pushed from a callback.
+  server.addMethod(
+    WatchUsers,
+    usingStreamWriter(async (req, writer, ctx) => {
+      ctx.responseHeaders.set("x-stream-mode", "live");
+      ctx.flushResponseHeaders();
 
-    if (req.includeExisting) {
-      for (const existing of users.values()) {
-        await writer.write(
-          UserAddedEvent.create({
-            user: existing,
-            addedAt: Timestamp.now(),
-          }),
-        );
+      if (req.includeExisting) {
+        for (const existing of users.values()) {
+          await writer.write(
+            UserAddedEvent.create({
+              user: existing,
+              addedAt: Timestamp.now(),
+            }),
+          );
+        }
       }
-    }
 
-    const onUserAdded = (event: UserAddedEvent): void => {
-      void writer.write(event).catch(() => {});
-    };
-    watchers.add(onUserAdded);
+      const onUserAdded = (event: UserAddedEvent): void => {
+        void writer.write(event).catch(() => {});
+      };
+      watchers.add(onUserAdded);
 
-    try {
-      // Keep the stream open until the client cancels or disconnects.
-      await waitForAbort(ctx.signal);
-    } finally {
-      watchers.delete(onUserAdded);
-    }
-  });
+      try {
+        // Keep the stream open until the client cancels or disconnects.
+        await waitForAbort(ctx.signal);
+      } finally {
+        watchers.delete(onUserAdded);
+      }
+    }),
+  );
 
   // 4. Request-streaming: BatchAddUsers
   server.addMethod(BatchAddUsers, async (requests, ctx) => {

@@ -16,7 +16,7 @@
 //
 // Then run:
 //   npm run streaming-client
-import { RpcCode, RpcError, StreamingRpcClient } from "skir-rpc";
+import { RpcError, StreamingRpcClient } from "skir-rpc";
 import {
   AddUser,
   AddUserRequest,
@@ -78,10 +78,10 @@ export async function runStreamingClientDemo(
         }),
       );
     } catch (err) {
-      if (err instanceof RpcError && err.code === RpcCode.INVALID_ARGUMENT) {
+      if (err instanceof RpcError && err.code === "invalid_argument") {
         const detail = err.getDetail(InvalidUserDetail.serializer);
         console.log(
-          `3. Caught expected ${err.codeName}: "${err.message}" -> detail: field='${detail?.field}', reason='${detail?.reason}'`,
+          `3. Caught expected ${err.code}: "${err.message}" -> detail: field='${detail?.field}', reason='${detail?.reason}'`,
         );
       } else {
         throw err;

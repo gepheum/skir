@@ -15,7 +15,7 @@
 //   npm run web-streaming-client
 //
 // Or bundle for the browser (`npm run bundle`) and open `static/web-streaming.html`!
-import { RpcCode, RpcError, WebStreamingRpcClient } from "skir-rpc/web";
+import { RpcError, WebStreamingRpcClient } from "skir-rpc/web";
 import {
   AddUser,
   AddUserRequest,
@@ -66,10 +66,10 @@ export async function runWebStreamingClientDemo(
       }),
     );
   } catch (err) {
-    if (err instanceof RpcError && err.code === RpcCode.INVALID_ARGUMENT) {
+    if (err instanceof RpcError && err.code === "invalid_argument") {
       const detail = err.getDetail(InvalidUserDetail.serializer);
       console.log(
-        `WebStreamingRpcClient caught ${err.codeName}: ${detail?.field} (${detail?.reason})`,
+        `WebStreamingRpcClient caught ${err.code}: ${detail?.field} (${detail?.reason})`,
       );
     } else {
       throw err;

@@ -2,7 +2,7 @@
 // `SimpleRpcClient`, `WebStreamingRpcClient`, and `StreamingRpcClient`.
 import { describe, it } from "mocha";
 import assert from "node:assert/strict";
-import { RpcCode, RpcError, Service, SimpleRpcClient } from "skir-client";
+import { RpcError, Service, SimpleRpcClient } from "skir-client";
 import { StreamingRpcClient } from "skir-rpc";
 import { WebStreamingRpcClient } from "skir-rpc/web";
 import {
@@ -122,7 +122,7 @@ describe("SkirRPC examples (Service, RpcServer & RPC clients)", () => {
           ),
         (err: unknown) => {
           if (!(err instanceof RpcError)) return false;
-          assert.equal(err.code, RpcCode.INVALID_ARGUMENT);
+          assert.equal(err.code, "invalid_argument");
           const detail = err.getDetail(InvalidUserDetail.serializer);
           assert.equal(detail?.field, "user_id");
           return true;
