@@ -66,11 +66,20 @@ describe("RPC module integration", () => {
       if (input === "denied") {
         throw new skir.ServiceError({ statusCode: 403, desc: "Forbidden" });
       }
+      if (input === "rpc-not-found") {
+        throw new skir.RpcError("not_found", "item missing");
+      }
       throw new Error("private information");
     });
     const denied = await service.handleRequest('Echo:7::"denied"', undefined);
     assert.equal(denied.statusCode, 403);
     assert.equal(denied.data, "Forbidden");
+    const notFound = await service.handleRequest(
+      'Echo:7::"rpc-not-found"',
+      undefined,
+    );
+    assert.equal(notFound.statusCode, 404);
+    assert.equal(notFound.data, "item missing");
     const unexpected = await service.handleRequest('Echo:7::"fail"', undefined);
     assert.equal(unexpected.statusCode, 500);
     assert.equal(unexpected.data, "server error");
@@ -113,11 +122,7 @@ describe("RPC module integration", () => {
     const service = new skir.Service<{ token: string }>();
     service.addMethod(echo, async (input, meta): Promise<string> => {
       if (input === "forbidden") {
-        throw new skir.ServiceError({
-          statusCode: 403,
-          desc: "Forbidden",
-          message: "no access",
-        });
+        throw new skir.RpcError("permission_denied", "no access");
       }
       return `${meta.token}:${input}`;
     });
@@ -186,22 +191,19 @@ describe("RPC module integration", () => {
       () => client.invokeRemote(echo, "forbidden"),
       (err: unknown) =>
         err instanceof skir.RpcError &&
-        err.code === skir.RpcCode.PERMISSION_DENIED &&
+        err.code === "permission_denied" &&
         err.headers.get("x-reply-header") === "ok-header",
     );
 
     await assert.rejects(
       () => client.invokeRemote(echo, "slow", { timeoutMs: 25 }),
       (err: unknown) =>
-        err instanceof skir.RpcError &&
-        err.code === skir.RpcCode.DEADLINE_EXCEEDED,
+        err instanceof skir.RpcError && err.code === "deadline_exceeded",
     );
 
-    const errWithDetail = new skir.RpcError(
-      skir.RpcCode.INVALID_ARGUMENT,
-      "bad",
-      { headers: { "x-hint": "check-id" } },
-    ).withDetail(skir.primitiveSerializer("int32"), 99);
+    const errWithDetail = new skir.RpcError("invalid_argument", "bad", {
+      headers: { "x-hint": "check-id" },
+    }).withDetail(skir.primitiveSerializer("int32"), 99);
     assert.equal(errWithDetail.headers.get("x-hint"), "check-id");
     assert.equal(
       errWithDetail.getDetail(skir.primitiveSerializer("int32")),

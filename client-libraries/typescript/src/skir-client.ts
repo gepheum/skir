@@ -16,15 +16,11 @@ export type {
   RequestStreamingMethod,
   ResponseStreamingMethod,
 } from "./method.js";
-export {
-  RpcCode,
-  RpcError,
-  ServiceClient,
-  SimpleRpcClient,
-} from "./rpc-client.js";
+export { RpcError, ServiceClient, SimpleRpcClient } from "./rpc-client.js";
 export type {
   HeadersInit,
   RequestMeta,
+  RpcErrorCode,
   SimpleCallOptions,
   SimpleRpcClientOptions,
 } from "./rpc-client.js";

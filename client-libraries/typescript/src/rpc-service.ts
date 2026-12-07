@@ -6,6 +6,7 @@ import type {
   text as ExpressText,
 } from "express";
 import type { Method } from "./method.js";
+import { RpcError, rpcErrorCodeToHttpStatus } from "./rpc-client.js";
 import type { Json } from "./serializers/base.js";
 import type { AnyRecord } from "./serializers/records.js";
 
@@ -50,7 +51,7 @@ import type { AnyRecord } from "./serializers/records.js";
  * const service = new Service<{ isAdmin: boolean }>();
  * service.addMethod(myMethod, async (req, { isAdmin }) => {
  *   // Implementation is framework-agnostic and easy to unit test
- *   if (!isAdmin) throw new ServiceError({ statusCode: 403, desc: "Forbidden" });
+ *   if (!isAdmin) throw new RpcError("permission_denied", "Forbidden");
  *   // ...
  * });
  *
@@ -282,6 +283,11 @@ export class Service<
       this.options.errorLogger(errorInfo);
       if (e instanceof ServiceError) {
         return e.toRawResponse();
+      } else if (e instanceof RpcError) {
+        return makeServerErrorResponse(
+          e.message,
+          rpcErrorCodeToHttpStatus(e.code),
+        );
       } else {
         let { canSendUnknownErrorMessage } = this.options;
         if (typeof canSendUnknownErrorMessage !== "boolean") {
@@ -379,8 +385,10 @@ export function installServiceOnExpressApp(
  * If this error is thrown from a method implementation, the specified status
  * code and message will be returned in the HTTP response.
  *
- * If any other type of exception is thrown, the response status code will be
- * 500 (Internal Server Error).
+ * If any other type of exception is thrown (except {@link RpcError}), the
+ * response status code will be 500 (Internal Server Error).
+ *
+ * @deprecated Throw {@link RpcError} instead.
  */
 export class ServiceError extends Error {
   constructor(

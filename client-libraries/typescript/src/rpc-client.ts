@@ -109,7 +109,7 @@ export class SimpleRpcClient {
     );
     const userSignal = callOptions?.signal ?? legacyMeta.signal ?? undefined;
     if (userSignal?.aborted) {
-      throw new RpcError(RpcCode.CANCELLED, "Call cancelled before start");
+      throw new RpcError("cancelled", "Call cancelled before start");
     }
 
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -118,7 +118,7 @@ export class SimpleRpcClient {
       const remaining = deadlineEpochMs - Date.now();
       if (remaining <= 0) {
         throw new RpcError(
-          RpcCode.DEADLINE_EXCEEDED,
+          "deadline_exceeded",
           `Deadline exceeded before calling ${method.name}`,
         );
       }
@@ -149,16 +149,16 @@ export class SimpleRpcClient {
     } catch (err) {
       if (timedOut) {
         throw new RpcError(
-          RpcCode.DEADLINE_EXCEEDED,
+          "deadline_exceeded",
           `Deadline exceeded calling ${method.name}`,
           { cause: err },
         );
       }
       if (userSignal?.aborted) {
-        throw new RpcError(RpcCode.CANCELLED, "Call cancelled", { cause: err });
+        throw new RpcError("cancelled", "Call cancelled", { cause: err });
       }
       throw new RpcError(
-        RpcCode.UNAVAILABLE,
+        "unavailable",
         `Network error calling ${method.name}: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err },
       );
@@ -189,7 +189,7 @@ export class SimpleRpcClient {
       }
       const suffix = detailText ? `: ${detailText}` : "";
       throw new RpcError(
-        httpStatusToRpcCode(httpResponse.status),
+        httpStatusToRpcErrorCode(httpResponse.status),
         detailText || `HTTP status ${httpResponse.status}${suffix}`,
         { headers: responseHeaders },
       );
@@ -255,20 +255,22 @@ export type HeadersInit =
  * surfaced to callers on the client.
  */
 export class RpcError extends Error {
-  readonly code: RpcCode;
+  readonly code: RpcErrorCode;
   readonly headers: Headers;
   readonly cause?: unknown;
 
   constructor(
-    code: RpcCode,
+    code: RpcErrorCode,
     message?: string,
     options?: {
       readonly headers?: HeadersInit;
       readonly cause?: unknown;
     },
   ) {
-    const resolvedCode = code === RpcCode.OK ? RpcCode.UNKNOWN : code;
-    super(message ?? rpcCodeName(resolvedCode));
+    const resolvedCode: RpcErrorCode = VALID_RPC_ERROR_CODES.has(code)
+      ? code
+      : "unknown";
+    super(message ?? resolvedCode);
     this.name = "RpcError";
     this.code = resolvedCode;
     this.headers = toHeaders(options?.headers);
@@ -281,11 +283,6 @@ export class RpcError extends Error {
       enumerable: false,
       configurable: true,
     });
-  }
-
-  /** Canonical name of {@link code}, e.g. `"NOT_FOUND"`. */
-  get codeName(): string {
-    return rpcCodeName(this.code);
   }
 
   /** Attaches a typed Skir detail payload to this error and returns `this`. */
@@ -336,28 +333,26 @@ export class RpcError extends Error {
 }
 
 /**
- * Canonical RPC status codes for SkirRPC, aligned 1:1 with the 17 canonical
- * gRPC status codes (`0` through `16`).
+ * Canonical error status codes for SkirRPC, aligned 1:1 with the 16 non-OK
+ * gRPC status codes (`1` through `16`).
  */
-export enum RpcCode {
-  OK = 0,
-  CANCELLED = 1,
-  UNKNOWN = 2,
-  INVALID_ARGUMENT = 3,
-  DEADLINE_EXCEEDED = 4,
-  NOT_FOUND = 5,
-  ALREADY_EXISTS = 6,
-  PERMISSION_DENIED = 7,
-  RESOURCE_EXHAUSTED = 8,
-  FAILED_PRECONDITION = 9,
-  ABORTED = 10,
-  OUT_OF_RANGE = 11,
-  UNIMPLEMENTED = 12,
-  INTERNAL = 13,
-  UNAVAILABLE = 14,
-  DATA_LOSS = 15,
-  UNAUTHENTICATED = 16,
-}
+export type RpcErrorCode =
+  | "cancelled"
+  | "unknown"
+  | "invalid_argument"
+  | "deadline_exceeded"
+  | "not_found"
+  | "already_exists"
+  | "permission_denied"
+  | "resource_exhausted"
+  | "failed_precondition"
+  | "aborted"
+  | "out_of_range"
+  | "unimplemented"
+  | "internal"
+  | "unavailable"
+  | "data_loss"
+  | "unauthenticated";
 
 /**
  * Alias for {@link SimpleRpcClient}, retained for backward compatibility.
@@ -384,25 +379,24 @@ const ERROR_DETAILS_SYMBOL = Symbol.for("skir.rpc.errorDetails");
 
 const UTF8_ENCODER = new TextEncoder();
 
-const RPC_CODE_NAMES: Readonly<Record<RpcCode, string>> = {
-  [RpcCode.OK]: "OK",
-  [RpcCode.CANCELLED]: "CANCELLED",
-  [RpcCode.UNKNOWN]: "UNKNOWN",
-  [RpcCode.INVALID_ARGUMENT]: "INVALID_ARGUMENT",
-  [RpcCode.DEADLINE_EXCEEDED]: "DEADLINE_EXCEEDED",
-  [RpcCode.NOT_FOUND]: "NOT_FOUND",
-  [RpcCode.ALREADY_EXISTS]: "ALREADY_EXISTS",
-  [RpcCode.PERMISSION_DENIED]: "PERMISSION_DENIED",
-  [RpcCode.RESOURCE_EXHAUSTED]: "RESOURCE_EXHAUSTED",
-  [RpcCode.FAILED_PRECONDITION]: "FAILED_PRECONDITION",
-  [RpcCode.ABORTED]: "ABORTED",
-  [RpcCode.OUT_OF_RANGE]: "OUT_OF_RANGE",
-  [RpcCode.UNIMPLEMENTED]: "UNIMPLEMENTED",
-  [RpcCode.INTERNAL]: "INTERNAL",
-  [RpcCode.UNAVAILABLE]: "UNAVAILABLE",
-  [RpcCode.DATA_LOSS]: "DATA_LOSS",
-  [RpcCode.UNAUTHENTICATED]: "UNAUTHENTICATED",
-};
+const VALID_RPC_ERROR_CODES: ReadonlySet<string> = new Set<RpcErrorCode>([
+  "cancelled",
+  "unknown",
+  "invalid_argument",
+  "deadline_exceeded",
+  "not_found",
+  "already_exists",
+  "permission_denied",
+  "resource_exhausted",
+  "failed_precondition",
+  "aborted",
+  "out_of_range",
+  "unimplemented",
+  "internal",
+  "unavailable",
+  "data_loss",
+  "unauthenticated",
+]);
 
 function getErrorDetailList(err: RpcError): PackedErrorDetail[] {
   const carrier = err as unknown as Record<
@@ -467,45 +461,76 @@ function overrideHeaders(base: Headers, extra?: HeadersInit): Headers {
   return out;
 }
 
-function rpcCodeName(code: RpcCode): string {
-  return RPC_CODE_NAMES[code] ?? `CODE_${code}`;
-}
-
-function httpStatusToRpcCode(httpStatus: number): RpcCode {
+export function httpStatusToRpcErrorCode(httpStatus: number): RpcErrorCode {
   switch (httpStatus) {
-    case 200:
-      return RpcCode.OK;
     case 400:
     case 422:
-      return RpcCode.INVALID_ARGUMENT;
+      return "invalid_argument";
     case 401:
-      return RpcCode.UNAUTHENTICATED;
+      return "unauthenticated";
     case 403:
-      return RpcCode.PERMISSION_DENIED;
+      return "permission_denied";
     case 404:
-      return RpcCode.NOT_FOUND;
+      return "not_found";
     case 409:
-      return RpcCode.ALREADY_EXISTS;
+      return "already_exists";
     case 412:
-      return RpcCode.FAILED_PRECONDITION;
+      return "failed_precondition";
     case 416:
-      return RpcCode.OUT_OF_RANGE;
+      return "out_of_range";
     case 429:
-      return RpcCode.RESOURCE_EXHAUSTED;
+      return "resource_exhausted";
     case 499:
-      return RpcCode.CANCELLED;
+      return "cancelled";
     case 501:
-      return RpcCode.UNIMPLEMENTED;
+      return "unimplemented";
     case 502:
     case 503:
-      return RpcCode.UNAVAILABLE;
+      return "unavailable";
     case 504:
     case 408:
-      return RpcCode.DEADLINE_EXCEEDED;
+      return "deadline_exceeded";
     default:
       return httpStatus >= 400 && httpStatus < 500
-        ? RpcCode.FAILED_PRECONDITION
-        : RpcCode.INTERNAL;
+        ? "failed_precondition"
+        : "internal";
+  }
+}
+
+export function rpcErrorCodeToHttpStatus(code: RpcErrorCode): number {
+  switch (code) {
+    case "cancelled":
+      return 499;
+    case "unknown":
+      return 500;
+    case "invalid_argument":
+      return 400;
+    case "deadline_exceeded":
+      return 504;
+    case "not_found":
+      return 404;
+    case "already_exists":
+      return 409;
+    case "permission_denied":
+      return 403;
+    case "resource_exhausted":
+      return 429;
+    case "failed_precondition":
+      return 400;
+    case "aborted":
+      return 409;
+    case "out_of_range":
+      return 400;
+    case "unimplemented":
+      return 501;
+    case "internal":
+      return 500;
+    case "unavailable":
+      return 503;
+    case "data_loss":
+      return 500;
+    case "unauthenticated":
+      return 401;
   }
 }
 
