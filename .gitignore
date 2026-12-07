@@ -50,6 +50,7 @@ node_modules/
 /examples/multilingual/**/venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # Rust
 **/rust/target/

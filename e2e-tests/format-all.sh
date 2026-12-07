@@ -64,6 +64,7 @@ if should_run "python"; then
   if command -v black >/dev/null 2>&1; then
     black python/tests
     (cd "$ROOT_DIR/client-libraries/python" && (command -v isort >/dev/null 2>&1 && isort . || true) && black .)
+    (cd "$ROOT_DIR/client-libraries/python-rpc" && (command -v isort >/dev/null 2>&1 && isort . || true) && black .)
     (cd "$ROOT_DIR/client-libraries/python-sqlalchemy" && (command -v isort >/dev/null 2>&1 && isort . || true) && black .)
   fi
 fi

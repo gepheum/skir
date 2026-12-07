@@ -33,6 +33,14 @@ jobs:
           black --check --diff .
           flake8 . --count --ignore=E203,E704,W503 --show-source --max-line-length=127 --statistics
           python3 -m unittest discover -s tests -p "test_*.py"
+      - name: Verify Python SkirRPC library (formatting, flake8 & unit/E2E/interop tests)
+        working-directory: client-libraries/python-rpc
+        run: |
+          pip install -e ../python
+          pip install -e ".[brotli]"
+          black --check --diff src tests
+          flake8 src tests --count --ignore=E203,E704,W503 --show-source --max-line-length=127 --statistics
+          PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py"
       - name: Verify Python SQLAlchemy library (formatting, flake8 & unit tests)
         working-directory: client-libraries/python-sqlalchemy
         run: |

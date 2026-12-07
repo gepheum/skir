@@ -1,0 +1,284 @@
+import asyncio
+import http.server
+import threading
+import unittest
+from urllib.parse import unquote
+
+import skir
+from skir import _module_initializer, _spec
+
+
+class SkirClientRpcTestCase(unittest.TestCase):
+    def test_headers_case_insensitive_and_multi_value(self) -> None:
+        h = skir.Headers({"Authorization": "Bearer tok", "X-Tag": ["alpha", "beta"]})
+        self.assertEqual(h["authorization"], "Bearer tok")
+        self.assertEqual(h.get("AUTHORIZATION"), "Bearer tok")
+        self.assertEqual(h["x-tag"], "alpha, beta")
+        self.assertEqual(h.get_list("X-Tag"), ["alpha", "beta"])
+
+        h.append("x-tag", "gamma")
+        self.assertEqual(h.get_list("x-tag"), ["alpha", "beta", "gamma"])
+
+        h.set("X-Tag", "replaced")
+        self.assertEqual(h["x-tag"], "replaced")
+
+        h.delete("AUTHORIZATION")
+        self.assertNotIn("authorization", h)
+
+    def test_rpc_error_details_and_runtime_error_inheritance(self) -> None:
+        str_ser = skir.primitive_serializer("string")
+        int_arr_ser = skir.array_serializer(skir.primitive_serializer("int32"))
+
+        err = (
+            skir.RpcError(
+                "resource_exhausted",
+                "quota exceeded",
+                headers={"x-retry-after": "5"},
+            )
+            .with_detail(str_ser, "user:42")
+            .with_detail(int_arr_ser, (10, 20))
+            .with_detail(str_ser, "secondary")
+        )
+
+        self.assertIsInstance(err, RuntimeError)
+        self.assertEqual(err.code, "resource_exhausted")
+        self.assertEqual(err.message, "quota exceeded")
+        self.assertEqual(err.headers["X-Retry-After"], "5")
+        self.assertEqual(err.get_detail(str_ser), "user:42")
+        self.assertEqual(err.get_details(str_ser), ["user:42", "secondary"])
+        self.assertEqual(err.get_detail(int_arr_ser), (10, 20))
+
+        # Unrecognized runtime code (e.g. "ok") is normalized to "unknown" on RpcError
+        ok_err = skir.RpcError("ok")  # type: ignore[arg-type]
+        self.assertEqual(ok_err.code, "unknown")
+
+    def test_method_descriptors_and_service_guards(self) -> None:
+        str_ser = skir.primitive_serializer("string")
+        unary = skir.Method("Echo", 101, str_ser, str_ser, "echo doc")
+        resp_stream = skir.ResponseStreamingMethod("Watch", 102, str_ser, str_ser)
+        req_stream = skir.RequestStreamingMethod("Upload", 103, str_ser, str_ser)
+        bidi_stream = skir.BidiStreamingMethod("Chat", 104, str_ser, str_ser)
+
+        self.assertFalse(unary.request_stream)
+        self.assertFalse(unary.response_stream)
+        self.assertFalse(resp_stream.request_stream)
+        self.assertTrue(resp_stream.response_stream)
+        self.assertTrue(req_stream.request_stream)
+        self.assertFalse(req_stream.response_stream)
+        self.assertTrue(bidi_stream.request_stream)
+        self.assertTrue(bidi_stream.response_stream)
+
+        svc = skir.Service[None]()
+        with self.assertRaises(TypeError):
+            svc.add_method(resp_stream, lambda r: r)  # type: ignore[arg-type]
+
+        # Verify _module_initializer.init_module constructs all 4 method descriptor classes
+        ns: dict[str, object] = {}
+        _module_initializer.init_module(
+            records=(),
+            methods=(
+                _spec.Method(
+                    name="UnaryM",
+                    number=1,
+                    request_type=_spec.PrimitiveType.STRING,
+                    response_type=_spec.PrimitiveType.INT32,
+                    doc="unary doc",
+                ),
+                _spec.Method(
+                    name="RespStreamM",
+                    number=2,
+                    request_type=_spec.PrimitiveType.STRING,
+                    response_type=_spec.PrimitiveType.INT32,
+                    response_stream=True,
+                ),
+                _spec.Method(
+                    name="ReqStreamM",
+                    number=3,
+                    request_type=_spec.PrimitiveType.STRING,
+                    response_type=_spec.PrimitiveType.INT32,
+                    request_stream=True,
+                ),
+                _spec.Method(
+                    name="BidiStreamM",
+                    number=4,
+                    request_type=_spec.PrimitiveType.STRING,
+                    response_type=_spec.PrimitiveType.INT32,
+                    request_stream=True,
+                    response_stream=True,
+                    _var_name="BidiStreamM_",
+                ),
+            ),
+            constants=(),
+            globals=ns,
+        )
+        self.assertIsInstance(ns["UnaryM"], skir.Method)
+        self.assertIsInstance(ns["RespStreamM"], skir.ResponseStreamingMethod)
+        self.assertIsInstance(ns["ReqStreamM"], skir.RequestStreamingMethod)
+        self.assertIsInstance(ns["BidiStreamM_"], skir.BidiStreamingMethod)
+
+    def test_simple_rpc_client_sync_and_async_with_embedded_service(self) -> None:
+        str_ser = skir.primitive_serializer("string")
+        echo_method = skir.Method("Echo", 1001, str_ser, str_ser, "Echoes string")
+
+        service = skir.Service[skir.Headers]()
+
+        def handle_echo(req: str, req_headers: skir.Headers) -> str:
+            if req == "DENY":
+                raise skir.RpcError("permission_denied", "not allowed")
+            return f"{req_headers.get('x-caller', '?')}:{req}"
+
+        service.add_method(echo_method, handle_echo)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length).decode("utf-8")
+                raw = service.handle_request(body, skir.Headers(self.headers.items()))
+                data = raw.data.encode("utf-8")
+                self.send_response(raw.status_code)
+                self.send_header("Content-Type", raw.content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Server", "py-http1")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                _, _, query = self.path.partition("?")
+                body = unquote(query)
+                raw = service.handle_request(body, skir.Headers(self.headers.items()))
+                data = raw.data.encode("utf-8")
+                self.send_response(raw.status_code)
+                self.send_header("Content-Type", raw.content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Server", "py-http1")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            url = f"http://127.0.0.1:{port}/api"
+            client = skir.SimpleRpcClient(
+                url,
+                headers={"x-caller": "default-caller"},
+            )
+            self.assertIs(skir.ServiceClient, skir.SimpleRpcClient)
+
+            # 1. Sync POST + on_headers + per-call header override
+            captured_hdrs = skir.Headers()
+            res = client.invoke_remote(
+                echo_method,
+                "hello",
+                headers={"X-Caller": "override-sync"},
+                on_headers=lambda h: captured_hdrs.update(h),
+            )
+            self.assertEqual(res, "override-sync:hello")
+            self.assertEqual(captured_hdrs.get("x-server"), "py-http1")
+
+            # 2. Sync GET
+            res_get = client.invoke_remote(echo_method, "via-get", http_method="GET")
+            self.assertEqual(res_get, "default-caller:via-get")
+
+            # 3. Error mapped to RpcError (also catchable as RuntimeError)
+            with self.assertRaises(skir.RpcError) as ctx:
+                client.invoke_remote(echo_method, "DENY")
+            self.assertEqual(ctx.exception.code, "permission_denied")
+            self.assertIn("not allowed", ctx.exception.message)
+
+            # 4. Zero-dependency async POST & GET + legacy aiohttp session form
+            async def run_async_checks() -> None:
+                async_client = skir.SimpleRpcClient(
+                    url,
+                    headers=lambda _m: self._async_headers(),
+                )
+                r1 = await async_client.invoke_remote_async(echo_method, "async-post")
+                self.assertEqual(r1, "async-provider:async-post")
+
+                r2 = await async_client.invoke_remote_async(
+                    echo_method,
+                    "async-get",
+                    headers={"x-caller": "async-override"},
+                    http_method="GET",
+                )
+                self.assertEqual(r2, "async-override:async-get")
+
+                # Duck-typed legacy aiohttp session (works with zero 3rd-party packages)
+                class _FakeAioResp:
+                    def __init__(
+                        self, status: int, hdrs: dict[str, str], body: str
+                    ) -> None:
+                        self.status = status
+                        self.headers = hdrs
+                        self._body = body
+
+                    async def text(
+                        self, encoding: str = "utf-8", errors: str = "strict"
+                    ) -> str:
+                        return self._body
+
+                    async def __aenter__(self) -> "_FakeAioResp":
+                        return self
+
+                    async def __aexit__(self, *_: object) -> None:
+                        pass
+
+                class _FakeAioSession:
+                    def post(
+                        self,
+                        post_url: str,
+                        *,
+                        data: str | bytes,
+                        headers: dict[str, str],
+                    ) -> _FakeAioResp:
+                        raw_str = (
+                            data.decode("utf-8") if isinstance(data, bytes) else data
+                        )
+                        resp = service.handle_request(raw_str, skir.Headers(headers))
+                        return _FakeAioResp(
+                            resp.status_code,
+                            {"content-type": resp.content_type},
+                            resp.data,
+                        )
+
+                r_fake = await client.invoke_remote_async(
+                    _FakeAioSession(),
+                    echo_method,
+                    "legacy-duck",
+                    {"x-caller": "duck"},
+                )
+                self.assertEqual(r_fake, "duck:legacy-duck")
+
+                try:
+                    import aiohttp  # type: ignore[import-not-found]
+                except ImportError:
+                    aiohttp = None
+
+                if aiohttp is not None:
+                    async with aiohttp.ClientSession() as session:
+                        r3 = await client.invoke_remote_async(
+                            session,
+                            echo_method,
+                            "legacy-aiohttp",
+                            {"x-caller": "aio"},
+                        )
+                        self.assertEqual(r3, "aio:legacy-aiohttp")
+
+            asyncio.run(run_async_checks())
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    @staticmethod
+    async def _async_headers() -> skir.HeadersInit:
+        await asyncio.sleep(0)
+        return {"x-caller": "async-provider"}
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -154,6 +154,8 @@ class Method:
     response_type: Type
     doc: str = ""
     _var_name: str = ""  # If different from 'name'
+    request_stream: bool = False
+    response_stream: bool = False
 
 
 @dataclass(frozen=True)

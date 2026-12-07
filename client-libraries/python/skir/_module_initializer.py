@@ -79,19 +79,28 @@ def init_module(
             gen_class._parent_class = None
         gen_class.serializer = make_serializer(adapter)
 
-    # Now that al the classes have been initialized, create the methods.
+    # Now that all the classes have been initialized, create the methods.
     for method_spec in methods:
         var_name = method_spec._var_name or method_spec.name
         request_serializer = make_serializer(resolve_type(method_spec.request_type))
         response_serializer = make_serializer(resolve_type(method_spec.response_type))
-        globals[var_name] = method.Method(
+        method_cls: Any
+        if method_spec.request_stream and method_spec.response_stream:
+            method_cls = method.BidiStreamingMethod
+        elif method_spec.request_stream:
+            method_cls = method.RequestStreamingMethod
+        elif method_spec.response_stream:
+            method_cls = method.ResponseStreamingMethod
+        else:
+            method_cls = method.Method
+        globals[var_name] = method_cls(
             name=method_spec.name,
             number=method_spec.number,
             request_serializer=request_serializer,
             response_serializer=response_serializer,
             doc=method_spec.doc,
         )
-        del var_name, request_serializer, response_serializer
+        del var_name, request_serializer, response_serializer, method_cls
 
     # Create the constants.
     for constant in constants:

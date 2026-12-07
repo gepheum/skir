@@ -8,6 +8,7 @@ from typing import Any, Final, Generic, Literal, TypeVar, Union, cast
 
 from skir._impl.method import Method, Request, Response
 from skir._impl.never import Never
+from skir._impl.rpc_error import RpcError, rpc_error_code_to_http_status
 
 _logger = logging.getLogger(__name__)
 
@@ -32,8 +33,11 @@ class ServiceError(Exception):
     """If this error is thrown from a method implementation, the specified
     status code and message will be returned in the HTTP response.
 
-    If any other type of exception is thrown, the response status code will be
-    500 (Internal Server Error).
+    If any other type of exception is thrown (except :class:`RpcError`), the
+    response status code will be 500 (Internal Server Error).
+
+    .. deprecated:: 1.1.2
+        Raise :class:`RpcError` instead.
     """
 
     _status_code: Final[int]
@@ -90,7 +94,15 @@ class ServiceError(Exception):
             raise ValueError("Invalid status code format")
         self._status_code = int(parts[0])
         self._message = message or parts[1]
-        super().__init__(message)
+        super().__init__(self._message)
+
+    @property
+    def status_code(self) -> int:
+        return self._status_code
+
+    @property
+    def message(self) -> str:
+        return self._message
 
     def to_raw_response(self) -> RawServiceResponse:
         return _make_server_error_response(
@@ -449,6 +461,11 @@ class _ServiceImpl(Generic[RequestMeta]):
             Callable[[Request, RequestMeta], Awaitable[Response]],
         ],
     ) -> None:
+        if method.request_stream or method.response_stream:
+            raise TypeError(
+                f"Service only supports unary Method descriptors, got streaming method '{method.name}'. "
+                "Use RpcServer from 'skir-rpc' for streaming methods."
+            )
         signature = inspect.Signature.from_callable(impl)
         num_positional_params = 0
         for param in signature.parameters.values():
@@ -536,6 +553,10 @@ class _HandleRequestFlow(Generic[Request, Response, RequestMeta]):
             self.options.error_logger(error_info)
             if isinstance(e, ServiceError):
                 return e.to_raw_response()
+            elif isinstance(e, RpcError):
+                return _make_server_error_response(
+                    e.message, rpc_error_code_to_http_status(e.code)
+                )
             else:
                 message = (
                     f"server error: {e}"
@@ -566,6 +587,10 @@ class _HandleRequestFlow(Generic[Request, Response, RequestMeta]):
             self.options.error_logger(error_info)
             if isinstance(e, ServiceError):
                 return e.to_raw_response()
+            elif isinstance(e, RpcError):
+                return _make_server_error_response(
+                    e.message, rpc_error_code_to_http_status(e.code)
+                )
             else:
                 message = (
                     f"server error: {e}"

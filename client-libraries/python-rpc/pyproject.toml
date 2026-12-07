@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skir-rpc"
+version = "0.1.0"
+description = "High-performance HTTP/2 SkirRPC server and streaming client for Python with unary, response-streaming, request-streaming, and bidirectional-streaming support."
+readme = "README.md"
+authors = [{ name = "Tyler Fibonacci", email = "gepheum@gmail.com" }]
+license = { file = "LICENSE" }
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+]
+keywords = ["skir", "rpc", "grpc", "http2", "streaming", "asyncio"]
+dependencies = [
+    "skir-client>=1.1.2",
+    "h2>=4.1.0",
+]
+requires-python = ">=3.10"
+
+[project.optional-dependencies]
+brotli = ["brotli>=1.1.0"]
+
+[project.urls]
+Homepage = "https://github.com/gepheum/skir/tree/main/client-libraries/python-rpc"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.isort]
+profile = "black"
+line_length = 127
+skip_glob = [".venv/*"]
+
+[tool.black]
+extend-exclude = '''/\.venv/'''
