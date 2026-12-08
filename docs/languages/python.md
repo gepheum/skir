@@ -22,7 +22,7 @@ For more information, see this Python project [example](https://github.com/gephe
 
 ## Generated code guide
 
-The examples below are for the code generated from [this](https://github.com/gepheum/skir-python-example/blob/main/skir_src/user.skir) .skir file.
+The examples below are for the code generated from [this](https://github.com/gepheum/skir-python-example/blob/main/skir-src/user.skir) .skir file.
 
 ### Referring to generated symbols
 
@@ -361,15 +361,9 @@ print(TARZAN)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - examples:
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Flask (`Service`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [Embedded FastAPI (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Embedded Litestar (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py).
 
-• [Flask](https://github.com/gepheum/skir-python-example/blob/main/start_service_flask.py)
-
-• [FastAPI](https://github.com/gepheum/skir-python-example/blob/main/start_service_fastapi.py)
-
-• [Litestar](https://github.com/gepheum/skir-python-example/blob/main/start_service_starlite.py)
-
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-python-example/blob/main/call_service.py).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py), [StreamingRpcClient](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py).
 
 ### Reflection
 

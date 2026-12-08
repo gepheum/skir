@@ -24,3 +24,4 @@ jobs:
         with:
           pylance-version: latest-release
       - run: python snippets.py
+      - run: python -m unittest discover -s . -p "test_*.py"

@@ -10,6 +10,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Coroutine,
     Iterable,
     Sequence,
 )
@@ -377,7 +378,7 @@ class StreamingRpcClient:
         retry: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
-    ) -> Awaitable[Res]: ...
+    ) -> Coroutine[Any, Any, Res]: ...
 
     @overload
     def invoke_remote(
@@ -415,7 +416,7 @@ class StreamingRpcClient:
         retry: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
-    ) -> Awaitable[Res]: ...
+    ) -> Coroutine[Any, Any, Res]: ...
 
     @overload
     def invoke_remote(

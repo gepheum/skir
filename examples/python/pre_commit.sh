@@ -135,4 +135,12 @@ if ! python snippets.py ; then
 fi
 echo "✅ snippets.py executed successfully!"
 
+# Run unit tests
+echo "▶️  Running unit tests..."
+if ! python -m unittest discover -s . -p "test_*.py" ; then
+    echo "❌ Unit tests failed!"
+    exit 1
+fi
+echo "✅ Unit tests passed!"
+
 echo "🎉 All pre-commit checks passed! Ready to commit."
