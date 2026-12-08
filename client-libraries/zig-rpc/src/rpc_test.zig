@@ -319,7 +319,11 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
         // Stream all 10 chunks + END_STREAM immediately while server auth_extractor is still sleeping!
         var k: i32 = 1;
         while (k <= 10) : (k += 1) {
-            try cstream.write(k);
+            const wr = try cstream.write(k);
+            switch (wr) {
+                .ok => {},
+                .err => return error.TestUnexpectedError,
+            }
         }
         const sum_res = try cstream.finish();
         switch (sum_res) {
@@ -333,12 +337,12 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
         var bidi = try client.openBidiStream(alloc, chatBidiMethod(), .{});
         defer bidi.deinit();
 
-        try bidi.write("ping");
+        try std.testing.expect((try bidi.write("ping")) == .ok);
         const r1 = (try bidi.next()).?;
         defer alloc.free(r1.ok);
         try std.testing.expectEqualStrings("PING", r1.ok);
 
-        try bidi.write("zig-0.15");
+        try std.testing.expect((try bidi.write("zig-0.15")) == .ok);
         const r2 = (try bidi.next()).?;
         defer alloc.free(r2.ok);
         try std.testing.expectEqualStrings("ZIG-0.15", r2.ok);
@@ -356,13 +360,11 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
         defer watch.deinit();
 
         const init_st = (try watch.next()).?;
-        defer alloc.free(init_st.ok);
-        try std.testing.expectEqualStrings("SERVING", init_st.ok);
+        try std.testing.expectEqual(ServingStatus.SERVING, init_st.ok);
 
         _ = try srv.setHealthStatus("orders", .NOT_SERVING);
         const next_st = (try watch.next()).?;
-        defer alloc.free(next_st.ok);
-        try std.testing.expectEqualStrings("NOT_SERVING", next_st.ok);
+        try std.testing.expectEqual(ServingStatus.NOT_SERVING, next_st.ok);
     }
 }
 
@@ -989,5 +991,169 @@ test "End-to-end zip-bomb protection enforces max_receive_message_bytes with res
         var res = try strict_client.invokeRemote(alloc, echoMethod(), "hi", .{});
         defer res.err.deinit(alloc);
         try std.testing.expectEqual(RpcErrorCode.resource_exhausted, res.err.code);
+    }
+}
+
+test "StreamingRpcClient.connect pre-warms HTTP/2 session and respects cancel/deadline/closed" {
+    const alloc = std.testing.allocator;
+
+    var srv = try RpcServer(void).init(alloc, .{ .port = 0 });
+    defer srv.deinit();
+
+    _ = try srv.addMethod(echoMethod(), struct {
+        fn h(ctx: *ServerCallContext(void), req: []const u8) !HandlerResult([]const u8) {
+            return .{ .ok = try ctx.allocator.dupe(u8, req) };
+        }
+    }.h);
+    _ = try srv.start();
+    const url = try srv.boundUrl(alloc);
+    defer alloc.free(url);
+
+    var client = try StreamingRpcClient.init(alloc, url, .{});
+    defer client.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), client.activeSessionCount());
+
+    // Cancelled before connect fails immediately with .cancelled
+    {
+        var tok = CancelToken.init();
+        tok.cancel();
+        var res = try client.connect(alloc, .{ .cancel_token = &tok });
+        defer res.err.deinit(alloc);
+        try std.testing.expectEqual(RpcErrorCode.cancelled, res.err.code);
+        try std.testing.expectEqual(@as(usize, 0), client.activeSessionCount());
+    }
+
+    // Expired deadline fails immediately with .deadline_exceeded
+    {
+        var res = try client.connect(alloc, .{ .deadline_ms = std.time.milliTimestamp() - 10 });
+        defer res.err.deinit(alloc);
+        try std.testing.expectEqual(RpcErrorCode.deadline_exceeded, res.err.code);
+        try std.testing.expectEqual(@as(usize, 0), client.activeSessionCount());
+    }
+
+    // Eagerly warms an HTTP/2 session before any RPC
+    {
+        const res = try client.connect(alloc, .{ .timeout_ms = 5000 });
+        try std.testing.expect(res == .ok);
+        try std.testing.expectEqual(@as(usize, 1), client.activeSessionCount());
+    }
+
+    // Subsequent connect reuses warm session
+    try std.testing.expect((try client.connect(alloc, .{})) == .ok);
+    try std.testing.expectEqual(@as(usize, 1), client.activeSessionCount());
+
+    // RPC uses the pre-warmed session
+    {
+        const res = try client.invokeRemote(alloc, echoMethod(), "warm", .{});
+        defer alloc.free(res.ok);
+        try std.testing.expectEqualStrings("warm", res.ok);
+        try std.testing.expectEqual(@as(usize, 1), client.activeSessionCount());
+    }
+
+    // Connect after close fails with .failed_precondition
+    client.close();
+    {
+        var res = try client.connect(alloc, .{});
+        defer res.err.deinit(alloc);
+        try std.testing.expectEqual(RpcErrorCode.failed_precondition, res.err.code);
+    }
+}
+
+test "ClientWritableCall.write & BidiDuplexCall.write surface RpcError immediately and BidiDuplexCall is thread-safe" {
+    const alloc = std.testing.allocator;
+
+    var srv = try RpcServer(void).init(alloc, .{ .port = 0 });
+    defer srv.deinit();
+
+    _ = try srv.addBidiStreamingMethod(chatBidiMethod(), struct {
+        fn h(
+            ctx: *ServerCallContext(void),
+            reader: *RequestStreamReader([]const u8),
+            writer: *ResponseStreamWriter([]const u8),
+        ) !HandlerResult(void) {
+            while (try reader.next()) |msg| {
+                defer ctx.allocator.free(msg);
+                const upper = try std.ascii.allocUpperString(ctx.allocator, msg);
+                defer ctx.allocator.free(upper);
+                try writer.write(upper);
+            }
+            return .{ .ok = {} };
+        }
+    }.h);
+    _ = try srv.start();
+    const url = try srv.boundUrl(alloc);
+    defer alloc.free(url);
+
+    // 1. Immediate `resource_exhausted` error on write() exceeding `max_send_message_bytes`
+    {
+        var small_client = try StreamingRpcClient.init(alloc, url, .{
+            .max_send_message_bytes = 16,
+        });
+        defer small_client.deinit();
+
+        var bidi = try small_client.openBidiStream(alloc, chatBidiMethod(), .{});
+        defer bidi.deinit();
+
+        const big = "X" ** 64;
+        var w_res = try bidi.write(big);
+        defer w_res.err.deinit(alloc);
+        try std.testing.expectEqual(RpcErrorCode.resource_exhausted, w_res.err.code);
+    }
+
+    // 2. Concurrent 2-thread BidiDuplexCall (writer thread + reader thread)
+    {
+        var client = try StreamingRpcClient.init(alloc, url, .{});
+        defer client.deinit();
+
+        var bidi = try client.openBidiStream(alloc, chatBidiMethod(), .{});
+        defer bidi.deinit();
+
+        const WriterArgs = struct {
+            call: *@TypeOf(bidi.*),
+            failed: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        };
+        var wargs: WriterArgs = .{ .call = bidi };
+        const writer_thread = try std.Thread.spawn(.{}, struct {
+            fn run(args: *WriterArgs) void {
+                const msgs = [_][]const u8{ "alpha", "beta", "gamma", "delta", "epsilon" };
+                for (msgs) |m| {
+                    const wr = args.call.write(m) catch {
+                        args.failed.store(true, .release);
+                        return;
+                    };
+                    if (wr == .err) {
+                        var e = wr.err;
+                        e.deinit(args.call.state.allocator);
+                        args.failed.store(true, .release);
+                        return;
+                    }
+                }
+                args.call.closeSend() catch {
+                    args.failed.store(true, .release);
+                };
+            }
+        }.run, .{&wargs});
+
+        var received: usize = 0;
+        const expected = [_][]const u8{ "ALPHA", "BETA", "GAMMA", "DELTA", "EPSILON" };
+        while (try bidi.next()) |item| {
+            switch (item) {
+                .ok => |val| {
+                    defer alloc.free(val);
+                    try std.testing.expect(received < expected.len);
+                    try std.testing.expectEqualStrings(expected[received], val);
+                    received += 1;
+                },
+                .err => |re| {
+                    var mutable_re = re;
+                    mutable_re.deinit(alloc);
+                    return error.TestUnexpectedError;
+                },
+            }
+        }
+        writer_thread.join();
+        try std.testing.expect(!wargs.failed.load(.acquire));
+        try std.testing.expectEqual(expected.len, received);
     }
 }

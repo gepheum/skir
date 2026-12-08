@@ -1,6 +1,7 @@
 # typed: strict
 # frozen_string_literal: true
 
+require "base64"
 require "net/http"
 require "openssl"
 require "socket"
@@ -219,15 +220,26 @@ module Skir
           keep_unrecognized_values: @keep_unrecognized_values
         )
       else
-        message = "HTTP status #{status_code}"
-        if content_type.match?(/\Atext\/plain\b/i) && !response_data.empty?
-          message = "#{message}: #{response_data}"
+        raw_status = resp_headers.get("skir-status") || resp_headers.get("x-skir-rpc-code")
+        code = parse_header_error_code(raw_status) || RpcError.http_status_to_rpc_error_code(status_code)
+
+        raw_msg = resp_headers.get("skir-message")
+        message =
+          if !raw_msg.nil? && !raw_msg.empty?
+            decode_status_message(raw_msg)
+          elsif content_type.match?(/\Atext\/plain\b/i) && !response_data.empty?
+            "HTTP status #{status_code}: #{response_data}"
+          else
+            "HTTP status #{status_code}"
+          end
+
+        err = RpcError.new(code, message, headers: resp_headers)
+        raw_details = resp_headers.get("skir-error-details-bin") || resp_headers.get("skir-status-details-bin")
+        if !raw_details.nil? && !raw_details.empty?
+          details = decode_error_details_base64(raw_details)
+          err.with_packed_details(details) unless details.empty?
         end
-        raise RpcError.new(
-          RpcError.http_status_to_rpc_error_code(status_code),
-          message,
-          headers: resp_headers
-        )
+        raise err
       end
     end
 
@@ -310,6 +322,82 @@ module Skir
 
       hours = [99_999_999, (minutes / 60.0).ceil].min
       "#{hours}H"
+    end
+
+    WIRE_NUMBER_TO_ERROR_CODE = T.let(
+      {
+        1 => "cancelled",
+        2 => "unknown",
+        3 => "invalid_argument",
+        4 => "deadline_exceeded",
+        5 => "not_found",
+        6 => "already_exists",
+        7 => "permission_denied",
+        8 => "resource_exhausted",
+        9 => "failed_precondition",
+        10 => "aborted",
+        11 => "out_of_range",
+        12 => "unimplemented",
+        13 => "internal",
+        14 => "unavailable",
+        15 => "data_loss",
+        16 => "unauthenticated"
+      }.transform_values(&:freeze).freeze,
+      T::Hash[Integer, String]
+    )
+    private_constant :WIRE_NUMBER_TO_ERROR_CODE
+
+    sig { params(raw: T.nilable(String)).returns(T.nilable(RpcErrorCode)) }
+    def parse_header_error_code(raw)
+      return nil if raw.nil?
+
+      stripped = raw.strip
+      return nil if stripped.empty?
+
+      if stripped.match?(/\A[0-9]+\z/)
+        return WIRE_NUMBER_TO_ERROR_CODE[stripped.to_i]
+      end
+
+      normalized = stripped.downcase
+      VALID_RPC_ERROR_CODES.include?(normalized) ? normalized : nil
+    end
+
+    sig { params(encoded: String).returns(String) }
+    def decode_status_message(encoded)
+      URI.decode_www_form_component(encoded.gsub("+", "%2B")).scrub("\uFFFD")
+    rescue ArgumentError
+      encoded
+    end
+
+    sig { params(b64: String).returns(T::Array[PackedErrorDetail]) }
+    def decode_error_details_base64(b64)
+      cleaned = b64.strip
+      pad_len = (4 - (cleaned.length % 4)) % 4
+      padded = pad_len.zero? ? cleaned : "#{cleaned}#{'=' * pad_len}"
+      raw = Base64.decode64(padded).b
+      return [] if raw.bytesize < 2
+
+      count = T.cast(raw.unpack1("n"), Integer)
+      offset = 2
+      out = T.let([], T::Array[PackedErrorDetail])
+      count.times do
+        break if offset + 2 > raw.bytesize
+
+        id_len = T.cast(T.must(raw.byteslice(offset, 2)).unpack1("n"), Integer)
+        offset += 2
+        break if offset + id_len + 4 > raw.bytesize
+
+        type_id = T.must(raw.byteslice(offset, id_len)).force_encoding(Encoding::UTF_8).scrub("\uFFFD")
+        offset += id_len
+        payload_len = T.cast(T.must(raw.byteslice(offset, 4)).unpack1("N"), Integer)
+        offset += 4
+        break if offset + payload_len > raw.bytesize
+
+        payload = T.must(raw.byteslice(offset, payload_len))
+        offset += payload_len
+        out << PackedErrorDetail.new(type_id: type_id, payload: payload)
+      end
+      out
     end
 
     sig { params(response: Net::HTTPResponse).returns(Headers) }

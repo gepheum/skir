@@ -69,7 +69,7 @@ final class ClientWritableCall
      */
     public function headers(): Headers
     {
-        return $this->stream->headers->await();
+        return $this->stream->headers();
     }
 
     /**
@@ -77,7 +77,7 @@ final class ClientWritableCall
      */
     public function trailers(): Headers
     {
-        return $this->stream->trailers->await();
+        return $this->stream->trailers();
     }
 
     /**

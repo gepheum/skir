@@ -40,7 +40,7 @@ final class ServerStreamingCall implements \IteratorAggregate
      */
     public function headers(): Headers
     {
-        return $this->ensureStarted()->headers->await();
+        return $this->ensureStarted()->headers();
     }
 
     /**
@@ -48,7 +48,7 @@ final class ServerStreamingCall implements \IteratorAggregate
      */
     public function trailers(): Headers
     {
-        return $this->ensureStarted()->trailers->await();
+        return $this->ensureStarted()->trailers();
     }
 
     /**

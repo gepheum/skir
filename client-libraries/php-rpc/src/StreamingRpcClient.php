@@ -362,7 +362,8 @@ final class StreamingRpcClient
      */
     private function invokeUnaryWithRetry(AnyMethod $method, mixed $request, ?CallOptions $options): mixed
     {
-        $policy = $options->retryPolicy ?? $this->retryPolicy;
+        $optRetry = $options?->retryPolicy;
+        $policy = $optRetry === false ? null : ($optRetry ?? $this->retryPolicy);
         $maxAttempts = $policy !== null ? \max(1, $policy->maxAttempts) : 1;
 
         $effectiveDeadlineMs = Timeout::resolveEffectiveDeadlineMs(

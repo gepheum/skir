@@ -192,6 +192,7 @@ const ActiveStreamState = struct {
     decoded_frames: std.ArrayList(framing.DecodedFrame) = .empty,
     frame_idx: usize = 0,
 
+    state_mutex: std.Thread.Mutex = .{},
     send_closed: bool = false,
     eos_received: bool = false,
     terminal_emitted: bool = false,
@@ -201,7 +202,10 @@ const ActiveStreamState = struct {
     fn deinit(self: *ActiveStreamState) void {
         // CRITICAL: If consumer exits stream before receiving End-Of-Stream,
         // automatically send `RST_STREAM(CANCEL)` so server aborts immediately!
-        if (!self.eos_received and !self.rst_sent) {
+        self.state_mutex.lock();
+        const need_rst = !self.eos_received and !self.rst_sent;
+        self.state_mutex.unlock();
+        if (need_rst) {
             self.sendCancelRst();
         }
         if (self.stream) |s| s.release();
@@ -217,10 +221,38 @@ const ActiveStreamState = struct {
         if (self.startup_error) |*se| se.deinit(self.allocator);
     }
 
+    fn takeStartupError(self: *ActiveStreamState) ?RpcError {
+        self.state_mutex.lock();
+        defer self.state_mutex.unlock();
+        if (self.startup_error) |se| {
+            self.startup_error = null;
+            self.eos_received = true;
+            return se;
+        }
+        return null;
+    }
+
+    fn stashStartupError(self: *ActiveStreamState, re: RpcError) void {
+        self.state_mutex.lock();
+        defer self.state_mutex.unlock();
+        if (self.startup_error) |*old| old.deinit(self.allocator);
+        self.startup_error = re;
+        self.eos_received = false;
+    }
+
+    fn markEosReceived(self: *ActiveStreamState) void {
+        self.state_mutex.lock();
+        self.eos_received = true;
+        self.state_mutex.unlock();
+    }
+
     fn sendCancelRst(self: *ActiveStreamState) void {
         self.combined_cancel.local.cancel();
-        if (!self.rst_sent) {
-            self.rst_sent = true;
+        self.state_mutex.lock();
+        const already_sent = self.rst_sent;
+        self.rst_sent = true;
+        self.state_mutex.unlock();
+        if (!already_sent) {
             if (self.conn) |c| {
                 if (self.stream) |s| {
                     c.sendRstStream(s.stream_id, h2.H2Error.CANCEL);
@@ -230,15 +262,13 @@ const ActiveStreamState = struct {
     }
 
     fn ensureResponseHeaders(self: *ActiveStreamState) !?RpcError {
-        if (self.startup_error) |se| {
-            self.startup_error = null;
-            self.eos_received = true;
+        if (self.takeStartupError()) |se| {
             return se;
         }
         if (self.headers_loaded) return null;
 
         const strm = self.stream orelse {
-            self.eos_received = true;
+            self.markEosReceived();
             return try RpcError.initOwned(self.allocator, .unavailable, "Stream failed to open");
         };
 
@@ -248,12 +278,12 @@ const ActiveStreamState = struct {
             .ok => {},
             .cancelled => {
                 self.sendCancelRst();
-                self.eos_received = true;
+                self.markEosReceived();
                 return try RpcError.initOwned(self.allocator, .cancelled, "Call cancelled");
             },
             .deadline_exceeded => {
                 self.sendCancelRst();
-                self.eos_received = true;
+                self.markEosReceived();
                 const msg = try std.fmt.allocPrint(self.allocator, "Deadline exceeded calling {s}", .{self.method.name});
                 return .{
                     .code = .deadline_exceeded,
@@ -263,7 +293,7 @@ const ActiveStreamState = struct {
                 };
             },
             .reset => {
-                self.eos_received = true;
+                self.markEosReceived();
                 strm.inbound_mutex.lock();
                 const rcode = strm.rst_error_code orelse h2.H2Error.INTERNAL_ERROR;
                 strm.inbound_mutex.unlock();
@@ -279,7 +309,7 @@ const ActiveStreamState = struct {
                 };
             },
             .connection_closed => {
-                self.eos_received = true;
+                self.markEosReceived();
                 return try RpcError.initOwned(self.allocator, .unavailable, "HTTP/2 connection closed before response headers");
             },
         }
@@ -301,7 +331,7 @@ const ActiveStreamState = struct {
         const resp_enc = raw_resp_hdrs.getFirst("skir-encoding");
         const inbound_codec = self.client.compression_registry.get(resp_enc) orelse {
             self.sendCancelRst();
-            self.eos_received = true;
+            self.markEosReceived();
             const msg = try std.fmt.allocPrint(self.allocator, "Server responded with unsupported compression '{s}'", .{resp_enc.?});
             return .{
                 .code = .internal,
@@ -317,7 +347,7 @@ const ActiveStreamState = struct {
 
         // Check for Trailers-Only `skir-status` in initial headers
         if (raw_resp_hdrs.getFirst("skir-status")) |raw_status| {
-            self.eos_received = true;
+            self.markEosReceived();
             return try self.decodeHeaderFallbackStatus(&raw_resp_hdrs, raw_status);
         }
 
@@ -394,12 +424,13 @@ const ActiveStreamState = struct {
     }
 
     fn writeSerializedMessage(self: *ActiveStreamState, raw_json: []const u8, end_stream: bool) !?RpcError {
-        if (self.startup_error) |se| {
-            self.startup_error = null;
-            self.eos_received = true;
+        if (self.takeStartupError()) |se| {
             return se;
         }
-        if (self.send_closed) {
+        self.state_mutex.lock();
+        const is_send_closed = self.send_closed;
+        self.state_mutex.unlock();
+        if (is_send_closed) {
             return try RpcError.initOwned(self.allocator, .failed_precondition, "Request stream is already closed");
         }
         if (self.combined_cancel.isCancelled()) {
@@ -425,7 +456,11 @@ const ActiveStreamState = struct {
             },
             .ok => |frame_bytes| {
                 defer self.allocator.free(frame_bytes);
-                if (end_stream) self.send_closed = true;
+                if (end_stream) {
+                    self.state_mutex.lock();
+                    self.send_closed = true;
+                    self.state_mutex.unlock();
+                }
                 const conn = self.conn orelse return try RpcError.initOwned(self.allocator, .unavailable, "Connection unavailable");
                 const strm = self.stream orelse return try RpcError.initOwned(self.allocator, .unavailable, "Stream unavailable");
                 const tok = self.combined_cancel.syncLocal();
@@ -448,8 +483,13 @@ const ActiveStreamState = struct {
     }
 
     fn closeSendHalf(self: *ActiveStreamState) !void {
-        if (self.send_closed or self.rst_sent) return;
+        self.state_mutex.lock();
+        if (self.send_closed or self.rst_sent) {
+            self.state_mutex.unlock();
+            return;
+        }
         self.send_closed = true;
+        self.state_mutex.unlock();
         if (self.conn) |c| {
             if (self.stream) |s| {
                 const tok = self.combined_cancel.syncLocal();
@@ -492,7 +532,7 @@ const ActiveStreamState = struct {
                     else => break,
                 }
             }
-            self.eos_received = true;
+            self.markEosReceived();
             self.terminal_emitted = true;
             self.fireOnHeadersIfNeeded();
             self.fireOnTrailersIfNeeded();
@@ -524,7 +564,7 @@ const ActiveStreamState = struct {
                             .{ .keepUnrecognizedValues = self.keep_unrecognized_values },
                         ) catch |err| {
                             self.sendCancelRst();
-                            self.eos_received = true;
+                            self.markEosReceived();
                             self.terminal_emitted = true;
                             const msg = try std.fmt.allocPrint(
                                 self.allocator,
@@ -541,7 +581,7 @@ const ActiveStreamState = struct {
                         return .{ .ok = val };
                     },
                     .end_stream => |*env| {
-                        self.eos_received = true;
+                        self.markEosReceived();
                         self.terminal_emitted = true;
 
                         // Merge any HTTP/2 trailing headers with `0x02` envelope trailers
@@ -585,13 +625,13 @@ const ActiveStreamState = struct {
                     defer self.allocator.free(chunk);
                     if (try self.decoder.push(chunk, &self.decoded_frames)) |frame_err| {
                         self.sendCancelRst();
-                        self.eos_received = true;
+                        self.markEosReceived();
                         self.terminal_emitted = true;
                         return .{ .err = frame_err };
                     }
                 },
                 .eof => {
-                    self.eos_received = true;
+                    self.markEosReceived();
                     self.terminal_emitted = true;
                     if (try self.decoder.finish()) |loss_err| {
                         return .{ .err = loss_err };
@@ -624,13 +664,13 @@ const ActiveStreamState = struct {
                 },
                 .cancelled => {
                     self.sendCancelRst();
-                    self.eos_received = true;
+                    self.markEosReceived();
                     self.terminal_emitted = true;
                     return .{ .err = try RpcError.initOwned(self.allocator, .cancelled, "Call cancelled") };
                 },
                 .deadline_exceeded => {
                     self.sendCancelRst();
-                    self.eos_received = true;
+                    self.markEosReceived();
                     self.terminal_emitted = true;
                     const msg = try std.fmt.allocPrint(self.allocator, "Deadline exceeded calling {s}", .{self.method.name});
                     return .{ .err = .{
@@ -641,7 +681,7 @@ const ActiveStreamState = struct {
                     } };
                 },
                 .reset => |rcode| {
-                    self.eos_received = true;
+                    self.markEosReceived();
                     self.terminal_emitted = true;
                     if (rcode == h2.H2Error.CANCEL) {
                         return .{ .err = try RpcError.initOwned(self.allocator, .cancelled, "Stream cancelled") };
@@ -655,7 +695,7 @@ const ActiveStreamState = struct {
                     } };
                 },
                 .connection_closed => {
-                    self.eos_received = true;
+                    self.markEosReceived();
                     self.terminal_emitted = true;
                     return .{ .err = try RpcError.initOwned(self.allocator, .unavailable, "HTTP/2 connection closed mid-stream") };
                 },
@@ -674,11 +714,24 @@ pub fn ServerStreamingCall(comptime Resp: type) type {
         const Self = @This();
 
         state: ActiveStreamState,
-        resp_serializer: skir_client.Serializer(Resp),
+        resp_serializer: if (Resp == ServingStatus) void else skir_client.Serializer(Resp),
 
         /// Reads the next streamed `RpcResult(Resp)` (`.ok` message or terminal `.err`),
         /// or returns `null` when the stream finishes cleanly.
         pub fn next(self: *Self) !?RpcResult(Resp) {
+            if (comptime Resp == ServingStatus) {
+                const raw_opt = try self.state.nextTyped([]const u8, skir_client.stringSerializer());
+                if (raw_opt) |item| {
+                    switch (item) {
+                        .err => |re| return .{ .err = re },
+                        .ok => |status_str| {
+                            defer self.state.allocator.free(status_str);
+                            return .{ .ok = ServingStatus.fromStr(status_str) orelse .UNKNOWN };
+                        },
+                    }
+                }
+                return null;
+            }
             return self.state.nextTyped(Resp, self.resp_serializer);
         }
 
@@ -686,8 +739,7 @@ pub fn ServerStreamingCall(comptime Resp: type) type {
         pub fn headers(self: *Self) !*const Headers {
             if (try self.state.ensureResponseHeaders()) |re| {
                 // Re-stash startup/header error so `next()` surfaces it cleanly
-                self.state.startup_error = re;
-                self.state.eos_received = false;
+                self.state.stashStartupError(re);
             }
             return &self.state.initial_headers;
         }
@@ -714,7 +766,7 @@ pub fn ServerStreamingCall(comptime Resp: type) type {
 
 /// Active client-streaming RPC call handle returned by `StreamingRpcClient.openClientStream`.
 ///
-/// Push zero or more request messages via `try call.write(req);`, then call
+/// Push zero or more request messages via `const w = try call.write(req);`, then call
 /// `const res = try call.finish();` to half-close the request stream and await the
 /// server's unary `RpcResult(Resp)`. Always `defer call.deinit();`.
 pub fn ClientWritableCall(comptime Req: type, comptime Resp: type) type {
@@ -724,17 +776,17 @@ pub fn ClientWritableCall(comptime Req: type, comptime Resp: type) type {
         state: ActiveStreamState,
         req_serializer: skir_client.Serializer(Req),
         resp_serializer: skir_client.Serializer(Resp),
-        pending_write_error: ?RpcError = null,
         finished: bool = false,
 
-        /// Serializes and sends `req` on the outbound HTTP/2 stream.
-        pub fn write(self: *Self, req: Req) !void {
-            if (self.pending_write_error != null) return;
+        /// Serializes and sends `req` on the outbound HTTP/2 stream, immediately surfacing
+        /// any `RpcError` (such as `resource_exhausted`, `cancelled`, or `deadline_exceeded`).
+        pub fn write(self: *Self, req: Req) !RpcResult(void) {
             const raw_json = try self.req_serializer.serialize(self.state.allocator, req, .{ .format = .denseJson });
             defer self.state.allocator.free(raw_json);
             if (try self.state.writeSerializedMessage(raw_json, false)) |re| {
-                self.pending_write_error = re;
+                return .{ .err = re };
             }
+            return .{ .ok = {} };
         }
 
         /// Half-closes the outbound request stream (`END_STREAM`) and awaits the server's
@@ -744,11 +796,6 @@ pub fn ClientWritableCall(comptime Req: type, comptime Resp: type) type {
                 return .{ .err = try RpcError.initOwned(self.state.allocator, .failed_precondition, "ClientWritableCall.finish already called") };
             }
             self.finished = true;
-
-            if (self.pending_write_error) |we| {
-                self.pending_write_error = null;
-                return .{ .err = we };
-            }
 
             try self.state.closeSendHalf();
 
@@ -794,8 +841,7 @@ pub fn ClientWritableCall(comptime Req: type, comptime Resp: type) type {
 
         pub fn headers(self: *Self) !*const Headers {
             if (try self.state.ensureResponseHeaders()) |re| {
-                self.state.startup_error = re;
-                self.state.eos_received = false;
+                self.state.stashStartupError(re);
             }
             return &self.state.initial_headers;
         }
@@ -810,7 +856,6 @@ pub fn ClientWritableCall(comptime Req: type, comptime Resp: type) type {
 
         pub fn deinit(self: *Self) void {
             const a = self.state.allocator;
-            if (self.pending_write_error) |*pe| pe.deinit(a);
             self.state.deinit();
             a.destroy(self);
         }
@@ -830,16 +875,16 @@ pub fn BidiDuplexCall(comptime Req: type, comptime Resp: type) type {
         state: ActiveStreamState,
         req_serializer: skir_client.Serializer(Req),
         resp_serializer: skir_client.Serializer(Resp),
-        pending_write_error: ?RpcError = null,
 
-        /// Serializes and sends `req` immediately on the outbound HTTP/2 stream.
-        pub fn write(self: *Self, req: Req) !void {
-            if (self.pending_write_error != null) return;
+        /// Serializes and sends `req` immediately on the outbound HTTP/2 stream, immediately
+        /// surfacing any `RpcError` (such as `resource_exhausted`, `cancelled`, or `deadline_exceeded`).
+        pub fn write(self: *Self, req: Req) !RpcResult(void) {
             const raw_json = try self.req_serializer.serialize(self.state.allocator, req, .{ .format = .denseJson });
             defer self.state.allocator.free(raw_json);
             if (try self.state.writeSerializedMessage(raw_json, false)) |re| {
-                self.pending_write_error = re;
+                return .{ .err = re };
             }
+            return .{ .ok = {} };
         }
 
         /// Half-closes the client request stream (`END_STREAM`) while continuing to read
@@ -853,19 +898,12 @@ pub fn BidiDuplexCall(comptime Req: type, comptime Resp: type) type {
 
         /// Reads the next streamed `RpcResult(Resp)` from the server, or `null` at clean End-Of-Stream.
         pub fn next(self: *Self) !?RpcResult(Resp) {
-            if (self.pending_write_error) |we| {
-                self.pending_write_error = null;
-                self.state.terminal_emitted = true;
-                self.state.eos_received = true;
-                return .{ .err = we };
-            }
             return self.state.nextTyped(Resp, self.resp_serializer);
         }
 
         pub fn headers(self: *Self) !*const Headers {
             if (try self.state.ensureResponseHeaders()) |re| {
-                self.state.startup_error = re;
-                self.state.eos_received = false;
+                self.state.stashStartupError(re);
             }
             return &self.state.initial_headers;
         }
@@ -880,7 +918,6 @@ pub fn BidiDuplexCall(comptime Req: type, comptime Resp: type) type {
 
         pub fn deinit(self: *Self) void {
             const a = self.state.allocator;
-            if (self.pending_write_error) |*pe| pe.deinit(a);
             self.state.deinit();
             a.destroy(self);
         }
@@ -1159,6 +1196,44 @@ pub const StreamingRpcClient = struct {
         return total;
     }
 
+    /// Eagerly establishes and warms an HTTP/2 session to the configured endpoint
+    /// before the first RPC (respecting `timeout_ms`, `deadline_ms`, `cancel_token`,
+    /// `parent_context`, and `wait_for_ready`).
+    pub fn connect(
+        self: *StreamingRpcClient,
+        allocator: std.mem.Allocator,
+        opts: CallOptions,
+    ) !RpcResult(void) {
+        if (self.closed.load(.acquire)) {
+            return .{ .err = try RpcError.initOwned(allocator, .failed_precondition, "StreamingRpcClient is closed") };
+        }
+        const deadline_ms = self.resolveEffectiveDeadlineMs(opts);
+        var combined_cancel: CombinedCancel = .{
+            .a = opts.cancel_token,
+            .b = if (opts.parent_context) |pc| pc.cancel_token else null,
+        };
+        if (combined_cancel.isCancelled()) {
+            return .{ .err = try RpcError.initOwned(allocator, .cancelled, "Connect cancelled before start") };
+        }
+        if (deadline_ms) |dl| {
+            if (std.time.milliTimestamp() >= dl) {
+                return .{ .err = try RpcError.initOwned(allocator, .deadline_exceeded, "Deadline already expired") };
+            }
+        }
+        const wait_for_ready = opts.wait_for_ready orelse self.options.wait_for_ready;
+        const acquired = try self.acquirePooledConnection(allocator, wait_for_ready, deadline_ms, &combined_cancel);
+        switch (acquired) {
+            .rpc_err => |re| return .{ .err = re },
+            .ok => |acq| {
+                // Release our caller ref and temporary strings; the pooled session stays warm in the subchannel.
+                acq.conn.release();
+                allocator.free(acq.authority);
+                allocator.free(acq.base_path);
+                return .{ .ok = {} };
+            },
+        }
+    }
+
     /// Triggers an immediate DNS re-resolution when configured with a `dns:///` target.
     pub fn refreshDns(self: *StreamingRpcClient) !void {
         if (!self.is_dns_target or self.closed.load(.acquire)) return;
@@ -1193,8 +1268,20 @@ pub const StreamingRpcClient = struct {
         allocator: std.mem.Allocator,
         service_name: []const u8,
         call_opts: CallOptions,
-    ) !*ServerStreamingCall([]const u8) {
-        return self.openStream(allocator, health.healthWatchMethod(), service_name, call_opts);
+    ) !*ServerStreamingCall(ServingStatus) {
+        const method = health.healthWatchMethod();
+        const req_json = try method.request_serializer.serialize(allocator, service_name, .{ .format = .denseJson });
+        defer allocator.free(req_json);
+
+        const handle = try allocator.create(ServerStreamingCall(ServingStatus));
+        errdefer allocator.destroy(handle);
+
+        const state = try self.startStreamingPipeline(allocator, AnyMethod.from(method), call_opts, req_json, true);
+        handle.* = .{
+            .state = state,
+            .resp_serializer = {},
+        };
+        return handle;
     }
 
     // =========================================================================

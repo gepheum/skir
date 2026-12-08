@@ -542,7 +542,7 @@ module SkirRpc
     # for a `Skir::RequestStreamingMethod` or `Skir::BidiStreamingMethod`.
     #
     # Call `#write(msg)` to send messages and `#end_stream` (aliased as
-    # `#close_write`, `#finish`, `#end_writes`, `#close_send`) to half-close.
+    # `#close_send`) to half-close.
     sig do
       params(
         method: T.any(

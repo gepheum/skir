@@ -234,11 +234,17 @@ class RpcE2ETest < Minitest::Test
           writable.end_stream
           assert_equal 24, writable.response
 
-          # Verify aliases on ClientWritableCall (`close_write`, `finish`)
+          # Verify `close_send` alias on ClientWritableCall
           w2 = client.open_stream(SumStreamMethod)
           w2.write(5)
-          w2.close_write
+          w2.close_send
           assert_equal 5, w2.response
+
+          # Verify calling `response` without manually calling `end_stream` auto-closes the write side
+          w3 = client.open_stream(SumStreamMethod)
+          w3.write(11)
+          w3.write(12)
+          assert_equal 23, w3.response
 
           # 4. Bidirectional streaming (Enumerable AND interactive full-duplex BidiDuplexCall)
           bidi_enum = client.invoke_remote(ChatBidiMethod, %w[one two])

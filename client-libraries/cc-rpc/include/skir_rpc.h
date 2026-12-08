@@ -418,6 +418,18 @@ RpcResult<T> DeserializePayload(absl::string_view payload,
   return *std::move(parsed);
 }
 
+template <>
+inline RpcResult<ServingStatus>
+DeserializePayload<ServingStatus>(absl::string_view payload,
+                                  bool keep_unrecognized_values) {
+  RpcResult<std::string> raw =
+      DeserializePayload<std::string>(payload, keep_unrecognized_values);
+  if (!raw.ok()) {
+    return std::move(raw).error();
+  }
+  return ParseServingStatus(*raw).value_or(ServingStatus::kUnknown);
+}
+
 } // namespace internal
 
 // =============================================================================
@@ -1834,6 +1846,11 @@ public:
   // endpoints.
   size_t active_session_count() const;
 
+  // Eagerly establishes and warms an HTTP/2 session to the configured endpoint
+  // before the first RPC (respecting `timeout`, `deadline`, `cancel_token`,
+  // `parent_context`, and `wait_for_ready`).
+  RpcResult<void> Connect(const CallOptions &options = {});
+
   // Triggers an immediate DNS re-resolution when configured with a `dns:///` or
   // `dns+https:///` target.
   RpcResult<void> RefreshDns();
@@ -2030,8 +2047,8 @@ public:
                                        const CallOptions &options = {});
 
   // Opens a real-time `skir.health.Watch` stream (`number = -2`).
-  ServerStreamingCall<std::string> WatchHealth(absl::string_view service = "",
-                                               const CallOptions &options = {});
+  ServerStreamingCall<ServingStatus>
+  WatchHealth(absl::string_view service = "", const CallOptions &options = {});
 
 private:
   PayloadFormat payload_format() const;

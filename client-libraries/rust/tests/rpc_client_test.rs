@@ -417,3 +417,86 @@ async fn simple_rpc_client_post_headers_timeout_and_errors() {
     client.close().await;
     server_task.abort();
 }
+
+fn encode_base64_for_test(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn simple_rpc_client_decodes_structured_http1_error_headers() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://127.0.0.1:{}/api", addr.port());
+
+    // Wire-pack two typed details: ("primitive:string", "\"field:state\"") and ("primitive:int32", "42")
+    let mut wire = Vec::new();
+    wire.extend_from_slice(&2u16.to_be_bytes());
+    for (type_id, payload) in [
+        ("primitive:string", b"\"field:state\"".as_slice()),
+        ("primitive:int32", b"42".as_slice()),
+    ] {
+        wire.extend_from_slice(&(type_id.len() as u16).to_be_bytes());
+        wire.extend_from_slice(type_id.as_bytes());
+        wire.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        wire.extend_from_slice(payload);
+    }
+    let details_b64 = encode_base64_for_test(&wire);
+
+    let server_task = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener.accept().await {
+            let mut tmp = [0u8; 4096];
+            let _ = sock.read(&mut tmp).await;
+            let body = "fallback body";
+            let resp = format!(
+                "HTTP/1.1 400 Bad Request\r\n\
+                 Content-Type: text/plain; charset=utf-8\r\n\
+                 skir-status: failed_precondition\r\n\
+                 skir-message: state%20conflict%20100%25%20%F0%9F%94%92\r\n\
+                 skir-error-details-bin: {details_b64}\r\n\
+                 Content-Length: {}\r\n\
+                 Connection: close\r\n\r\n\
+                 {body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let echo = Method::new("Echo", 10, Serializer::string(), Serializer::string(), "");
+    let client = SimpleRpcClient::new(&url).unwrap();
+    let err = client
+        .invoke_remote(&echo, &"check".to_owned())
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code, RpcErrorCode::FailedPrecondition);
+    assert_eq!(err.status_code, 400);
+    assert_eq!(err.message, "state conflict 100% 🔒");
+    assert_eq!(
+        err.get_detail(&Serializer::string()).as_deref(),
+        Some("field:state")
+    );
+    assert_eq!(err.get_detail(&Serializer::int32()), Some(42));
+
+    server_task.abort();
+}

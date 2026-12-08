@@ -208,4 +208,14 @@ class RpcClientAndTypesTest {
                 server.stop(0)
             }
         }
+
+    @Test
+    fun `SimpleRpcClient implements AutoCloseable and supports use`() {
+        val result =
+            SimpleRpcClient("http://127.0.0.1:1/api").use { client ->
+                assertThat(client).isInstanceOf(AutoCloseable::class.java)
+                "closed-ok"
+            }
+        assertThat(result).isEqualTo("closed-ok")
+    }
 }

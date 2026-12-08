@@ -488,12 +488,7 @@ pub const SimpleRpcClient = struct {
         deadline_ms: ?i64,
         cancel_token: ?*const CancelToken,
     ) !RawHttpResult {
-        if (cancel_token) |tok| {
-            if (tok.isCancelled()) return error.Cancelled;
-        }
-        if (deadline_ms) |dl| {
-            if (std.time.milliTimestamp() >= dl) return error.DeadlineExceeded;
-        }
+        try checkCancelOrDeadline(deadline_ms, cancel_token);
 
         const full_url = if (self.port == 443)
             try std.fmt.allocPrint(allocator, "https://{s}{s}", .{ self.host, self.path })
@@ -512,24 +507,61 @@ pub const SimpleRpcClient = struct {
             try extra_list.append(allocator, .{ .name = entry.name, .value = entry.value });
         }
 
-        var req = try client.request(.POST, uri, .{
+        // Note: `std.http.Client.request` performs TCP connect and TLS handshake before
+        // returning `req.connection`, so `SO_RCVTIMEO`/`SO_SNDTIMEO` are applied to the
+        // underlying socket immediately after connection establishment to bound all
+        // subsequent request write, response head, and response body I/O.
+        var req = client.request(.POST, uri, .{
             .extra_headers = extra_list.items,
             .headers = .{
                 .content_type = .{ .override = "text/plain; charset=utf-8" },
             },
             .keep_alive = false,
             .redirect_behavior = .unhandled,
-        });
+        }) catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            return err;
+        };
         defer req.deinit();
 
+        try checkCancelOrDeadline(deadline_ms, cancel_token);
+        if (req.connection) |conn| {
+            try applySocketTimeouts(conn.stream_reader.getStream().handle, deadline_ms);
+        }
+
         req.transfer_encoding = .{ .content_length = wire_body.len };
-        var body_w = try req.sendBodyUnflushed(&.{});
-        try body_w.writer.writeAll(wire_body);
-        try body_w.end();
-        try req.connection.?.flush();
+        var body_w = req.sendBodyUnflushed(&.{}) catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            return err;
+        };
+        body_w.writer.writeAll(wire_body) catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            return err;
+        };
+        body_w.end() catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            return err;
+        };
+        req.connection.?.flush() catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            return err;
+        };
+
+        try checkCancelOrDeadline(deadline_ms, cancel_token);
+        if (req.connection) |conn| {
+            try applySocketTimeouts(conn.stream_reader.getStream().handle, deadline_ms);
+        }
 
         var head_buf: [8192]u8 = undefined;
-        var response = try req.receiveHead(&head_buf);
+        var response = req.receiveHead(&head_buf) catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            return err;
+        };
+
+        try checkCancelOrDeadline(deadline_ms, cancel_token);
+        if (req.connection) |conn| {
+            try applySocketTimeouts(conn.stream_reader.getStream().handle, deadline_ms);
+        }
 
         var resp_headers: Headers = .{};
         errdefer resp_headers.deinit(allocator);
@@ -543,10 +575,15 @@ pub const SimpleRpcClient = struct {
 
         var transfer_buf: [4096]u8 = undefined;
         const body_reader = response.reader(&transfer_buf);
-        _ = body_reader.streamRemaining(&body_allocating.writer) catch |err| switch (err) {
-            error.ReadFailed => return response.bodyErr() orelse err,
-            else => |e| return e,
+        _ = body_reader.streamRemaining(&body_allocating.writer) catch |err| {
+            try checkCancelOrDeadline(deadline_ms, cancel_token);
+            switch (err) {
+                error.ReadFailed => return response.bodyErr() orelse err,
+                else => |e| return e,
+            }
         };
+
+        try checkCancelOrDeadline(deadline_ms, cancel_token);
 
         return .{
             .status_code = @intFromEnum(response.head.status),
@@ -555,6 +592,30 @@ pub const SimpleRpcClient = struct {
         };
     }
 };
+
+fn checkCancelOrDeadline(deadline_ms: ?i64, cancel_token: ?*const CancelToken) !void {
+    if (cancel_token) |tok| {
+        if (tok.isCancelled()) return error.Cancelled;
+    }
+    if (deadline_ms) |dl| {
+        if (std.time.milliTimestamp() >= dl) return error.DeadlineExceeded;
+    }
+}
+
+fn applySocketTimeouts(handle: std.net.Stream.Handle, deadline_ms: ?i64) !void {
+    const dl = deadline_ms orelse return;
+    const rem_ms = dl - std.time.milliTimestamp();
+    if (rem_ms <= 0) return error.DeadlineExceeded;
+    if (comptime @import("builtin").os.tag != .windows) {
+        const tv: std.posix.timeval = .{
+            .sec = @intCast(@divTrunc(rem_ms, 1000)),
+            .usec = @intCast(@rem(rem_ms, 1000) * 1000),
+        };
+        const bytes = std.mem.asBytes(&tv);
+        std.posix.setsockopt(handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, bytes) catch {};
+        std.posix.setsockopt(handle, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, bytes) catch {};
+    }
+}
 
 const ParsedUrl = struct {
     scheme: SimpleRpcClient.Scheme,

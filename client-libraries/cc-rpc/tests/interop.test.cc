@@ -918,10 +918,16 @@ TEST(CrossLanguageInteropTest, CppClientsAgainstTypeScriptServers) {
     EXPECT_EQ(*err.GetDetail<FullName>(), (FullName{"Ada", "Lovelace"}));
     EXPECT_EQ(err.headers().GetFirst("x-ts-err-trl"), "t1");
 
-    // Built-in health check
+    // Built-in health check & watch
     auto hc = client.CheckHealth("interop");
     ASSERT_TRUE(hc.ok()) << hc.error();
     EXPECT_EQ(*hc, ServingStatus::kServing);
+
+    auto hw = client.WatchHealth("interop");
+    auto hw_first = hw.Next();
+    ASSERT_TRUE(hw_first.ok() && hw_first->has_value());
+    EXPECT_EQ(**hw_first, ServingStatus::kServing);
+    hw.Cancel();
   }
 
   // 2. Early stream destruction in C++ sends RST_STREAM(CANCEL) -> aborts TS

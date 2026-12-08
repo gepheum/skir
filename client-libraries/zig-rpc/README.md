@@ -199,8 +199,8 @@ pub fn runClient(allocator: std.mem.Allocator) !void {
         var call = try client.openClientStream(rpc_alloc, service_mod.upload_logs_method(), .{});
         defer call.deinit();
 
-        try call.write(log1);
-        try call.write(log2);
+        if ((try call.write(log1)) == .err) return error.WriteFailed;
+        if ((try call.write(log2)) == .err) return error.WriteFailed;
         const summary = try call.finish();
         _ = summary;
     }
@@ -210,7 +210,7 @@ pub fn runClient(allocator: std.mem.Allocator) !void {
         var duplex = try client.openBidiStream(rpc_alloc, service_mod.chat_method(), .{});
         defer duplex.deinit();
 
-        try duplex.write(.{ .text = "hello" });
+        if ((try duplex.write(.{ .text = "hello" })) == .err) return error.WriteFailed;
         try duplex.closeSend();
         while (try duplex.next()) |reply| {
             switch (reply) {
@@ -323,5 +323,5 @@ var client = try skir_rpc.StreamingRpcClient.init(allocator, "https://rpc.exampl
 ## Interceptors, Health Checking & Custom Compression
 
 - **Interceptors:** Register `ServerInterceptor`s via `try server.use(...)` and `ClientInterceptor`s via `try client.use(...)` to inject headers, enforce policies, or record latency across all 4 RPC modes.
-- **Built-in Health Service:** Update per-service status via `_ = try server.setHealthStatus("orders", .SERVING);` and query via `client.checkHealth(alloc, "orders", .{})`, streaming `client.watchHealth(alloc, "orders", .{})`, or HTTP `GET /healthz?service=orders`.
+- **Built-in Health Service:** Update per-service status via `_ = try server.setHealthStatus("orders", .SERVING);` and query via `client.checkHealth(alloc, "orders", .{})`, streaming `client.watchHealth(alloc, "orders", .{})` (returning `*ServerStreamingCall(ServingStatus)`), or HTTP `GET /healthz?service=orders`.
 - **Custom Compression Codecs:** Implement `skir_rpc.CompressionCodec` (`name`, `compress_fn`, `decompress_fn`) and pass `.compression_codecs = &.{my_codec}` to both `RpcServer` and `StreamingRpcClient`.

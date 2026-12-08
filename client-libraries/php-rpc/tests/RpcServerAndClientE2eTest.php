@@ -575,6 +575,16 @@ final class RpcServerAndClientE2eTest extends TestCase
             $dnsClient->refreshDns();
             self::assertSame('ok-on-attempt-3', $dnsClient->invokeRemote($flakyMethod, 0));
 
+            // 2b. Per-call retryPolicy: false disables client-level retries
+            $flakyCalls = 0;
+            try {
+                $dnsClient->invokeRemote($flakyMethod, 0, new CallOptions(retryPolicy: false));
+                self::fail('Expected Unavailable when retryPolicy is false');
+            } catch (RpcError $e) {
+                self::assertSame(RpcErrorCode::Unavailable, $e->code);
+                self::assertSame(1, $flakyCalls);
+            }
+
             // 3. Graceful GOAWAY drain: start an in-flight RPC on srv1, call srv1->shutdown(1.0), verify RPC completes!
             /** @var Deferred<string> $inFlight */
             $inFlight = new Deferred();

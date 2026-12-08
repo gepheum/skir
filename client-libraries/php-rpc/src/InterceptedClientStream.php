@@ -15,6 +15,7 @@ use SkirRpc\Internal\Deferred;
 final readonly class InterceptedClientStream
 {
     /**
+     * @internal
      * @param iterable<int, Resp> $messages
      * @param Deferred<Headers> $headers
      * @param Deferred<Headers> $trailers
@@ -22,10 +23,26 @@ final readonly class InterceptedClientStream
      */
     public function __construct(
         public iterable $messages,
-        public Deferred $headers,
-        public Deferred $trailers,
+        private Deferred $headers,
+        private Deferred $trailers,
         private \Closure $cancelFn,
     ) {}
+
+    /**
+     * Awaits and returns the initial HTTP response {@see Headers}.
+     */
+    public function headers(): Headers
+    {
+        return $this->headers->await();
+    }
+
+    /**
+     * Awaits and returns the trailing response {@see Headers} delivered in the terminal End-Of-Stream frame.
+     */
+    public function trailers(): Headers
+    {
+        return $this->trailers->await();
+    }
 
     public function cancel(string $reason = 'Cancelled by client'): void
     {

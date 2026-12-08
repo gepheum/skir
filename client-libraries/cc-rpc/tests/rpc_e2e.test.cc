@@ -969,12 +969,12 @@ TEST(RpcE2eTest, HealthWatchCorsListStudioAndSimpleRpcClientHttp1Compat) {
   auto hw = h2_client.WatchHealth("orders");
   auto initial = hw.Next();
   ASSERT_TRUE(initial.ok() && initial->has_value());
-  EXPECT_EQ(**initial, "SERVING");
+  EXPECT_EQ(**initial, ServingStatus::kServing);
 
   server.SetHealthStatus("orders", ServingStatus::kNotServing);
   auto updated = hw.Next();
   ASSERT_TRUE(updated.ok() && updated->has_value());
-  EXPECT_EQ(**updated, "NOT_SERVING");
+  EXPECT_EQ(**updated, ServingStatus::kNotServing);
   hw.Cancel();
 
   // 2. Plain HTTP/1.1 GET /healthz, OPTIONS CORS preflight, ?list, ?studio
@@ -1045,6 +1045,65 @@ TEST(RpcE2eTest, HealthWatchCorsListStudioAndSimpleRpcClientHttp1Compat) {
   EXPECT_TRUE(absl::StrContains(framed_h1_resp, "200 OK"));
   EXPECT_TRUE(absl::StrContains(absl::AsciiStrToLower(framed_h1_resp),
                                 "content-type: application/skir"));
+}
+
+TEST(SkirRpcE2ETest, ConnectPrewarmsSessionAndRespectsOptions) {
+  const Method<std::string, std::string> kEcho{"Echo", 199, ""};
+  RpcServer<> server;
+  server.AddMethod(kEcho,
+                   [](const std::string &req, ServerCallContext<> &)
+                       -> RpcResult<std::string> { return req; });
+  ASSERT_TRUE(server.Start("127.0.0.1", 0).ok());
+
+  StreamingRpcClient client(server.url());
+  EXPECT_EQ(client.active_session_count(), 0u);
+
+  // Cancelled before start fails immediately with kCancelled.
+  {
+    CancellationSource cancel_src;
+    cancel_src.Cancel("already cancelled");
+    CallOptions opts;
+    opts.cancel_token = cancel_src.token();
+    auto res = client.Connect(opts);
+    ASSERT_FALSE(res.ok());
+    EXPECT_EQ(res.error().code(), RpcErrorCode::kCancelled);
+    EXPECT_EQ(client.active_session_count(), 0u);
+  }
+
+  // Expired deadline fails immediately with kDeadlineExceeded.
+  {
+    CallOptions opts;
+    opts.deadline = absl::Now() - absl::Milliseconds(10);
+    auto res = client.Connect(opts);
+    ASSERT_FALSE(res.ok());
+    EXPECT_EQ(res.error().code(), RpcErrorCode::kDeadlineExceeded);
+    EXPECT_EQ(client.active_session_count(), 0u);
+  }
+
+  // Eagerly warms an HTTP/2 session before the first RPC.
+  {
+    CallOptions opts;
+    opts.timeout = absl::Seconds(5);
+    auto res = client.Connect(opts);
+    ASSERT_TRUE(res.ok()) << res.error();
+    EXPECT_EQ(client.active_session_count(), 1u);
+  }
+
+  // Calling Connect() again reuses the existing warm session.
+  ASSERT_TRUE(client.Connect().ok());
+  EXPECT_EQ(client.active_session_count(), 1u);
+
+  // Subsequent RPC uses the pre-warmed session.
+  auto echo = client.InvokeRemote(kEcho, std::string("warmed"));
+  ASSERT_TRUE(echo.ok()) << echo.error();
+  EXPECT_EQ(*echo, "warmed");
+  EXPECT_EQ(client.active_session_count(), 1u);
+
+  // Connect() on a closed client fails with kFailedPrecondition.
+  client.Close();
+  auto after_close = client.Connect();
+  ASSERT_FALSE(after_close.ok());
+  EXPECT_EQ(after_close.error().code(), RpcErrorCode::kFailedPrecondition);
 }
 
 } // namespace

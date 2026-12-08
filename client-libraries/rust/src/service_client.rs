@@ -332,15 +332,35 @@ impl SimpleRpcClient {
             } else {
                 String::new()
             };
-            let code = RpcErrorCode::from_http_status(http_status);
-            let message = if detail_text.is_empty() {
-                format!("HTTP status {http_status}")
-            } else {
-                detail_text
-            };
-            Err(RpcError::new(code, message)
+            let code = resp_headers
+                .get_first("skir-status")
+                .or_else(|| resp_headers.get_first("x-skir-rpc-code"))
+                .and_then(parse_header_error_code)
+                .unwrap_or_else(|| RpcErrorCode::from_http_status(http_status));
+            let message = resp_headers
+                .get_first("skir-message")
+                .filter(|m| !m.is_empty())
+                .map(percent_decode_status_message)
+                .unwrap_or_else(|| {
+                    if detail_text.is_empty() {
+                        format!("HTTP status {http_status}")
+                    } else {
+                        detail_text
+                    }
+                });
+            let details = resp_headers
+                .get_first("skir-error-details-bin")
+                .or_else(|| resp_headers.get_first("skir-status-details-bin"))
+                .and_then(decode_base64)
+                .map(|raw| decode_error_details_wire(&raw))
+                .unwrap_or_default();
+            let mut err = RpcError::new(code, message)
                 .with_status_code(http_status)
-                .with_headers(resp_headers))
+                .with_headers(resp_headers);
+            if !details.is_empty() {
+                err = err.with_packed_details(details);
+            }
+            Err(err)
         }
     }
 
@@ -585,4 +605,107 @@ pub(crate) fn format_timeout_header(duration: Duration) -> String {
     }
     let hours = minutes.div_ceil(60).min(99_999_999);
     format!("{hours}H")
+}
+
+fn parse_header_error_code(raw: &str) -> Option<RpcErrorCode> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return trimmed
+            .parse::<i64>()
+            .ok()
+            .and_then(RpcErrorCode::from_wire_number);
+    }
+    RpcErrorCode::from_code_str(trimmed)
+}
+
+fn percent_decode_status_message(encoded: &str) -> String {
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return encoded.to_owned();
+            }
+            let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) else {
+                return encoded.to_owned();
+            };
+            let Ok(val) = u8::from_str_radix(hex_str, 16) else {
+                return encoded.to_owned();
+            };
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| encoded.to_owned())
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val: u32 = match b {
+            b'A'..=b'Z' => (b - b'A') as u32,
+            b'a'..=b'z' => (b - b'a' + 26) as u32,
+            b'0'..=b'9' => (b - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn decode_error_details_wire(buf: &[u8]) -> Vec<PackedErrorDetail> {
+    if buf.len() < 2 {
+        return Vec::new();
+    }
+    let count = u16::from_be_bytes([buf[0], buf[1]]) as usize;
+    let mut offset = 2usize;
+    let mut out = Vec::with_capacity(count.min(16));
+    for _ in 0..count {
+        if offset + 2 > buf.len() {
+            break;
+        }
+        let id_len = u16::from_be_bytes([buf[offset], buf[offset + 1]]) as usize;
+        offset += 2;
+        if offset + id_len + 4 > buf.len() {
+            break;
+        }
+        let type_id = String::from_utf8_lossy(&buf[offset..offset + id_len]).into_owned();
+        offset += id_len;
+        let payload_len = u32::from_be_bytes([
+            buf[offset],
+            buf[offset + 1],
+            buf[offset + 2],
+            buf[offset + 3],
+        ]) as usize;
+        offset += 4;
+        if offset + payload_len > buf.len() {
+            break;
+        }
+        let payload = buf[offset..offset + payload_len].to_vec();
+        offset += payload_len;
+        out.push(PackedErrorDetail { type_id, payload });
+    }
+    out
 }

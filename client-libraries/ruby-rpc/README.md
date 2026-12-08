@@ -174,7 +174,7 @@ summary = client.invoke_remote(Skirout::ServiceSkir::UploadLogs, [log1, log2, lo
 writable = client.open_stream(Skirout::ServiceSkir::UploadLogs)
 writable.write(log1)
 writable.write(log2)
-writable.end_stream # Half-closes client requests (`end` is a reserved Ruby keyword; aliased as `close_write`, `finish`, `end_writes`, `close_send`)
+writable.end_stream # Half-closes client requests (`end` is a reserved Ruby keyword; aliased as `close_send`, and called automatically by `writable.response`)
 summary2 = writable.response
 
 # 4. Full-duplex bidirectional streaming

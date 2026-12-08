@@ -97,7 +97,7 @@ final class BidiDuplexCall implements \IteratorAggregate
      */
     public function headers(): Headers
     {
-        return $this->stream->headers->await();
+        return $this->stream->headers();
     }
 
     /**
@@ -105,7 +105,7 @@ final class BidiDuplexCall implements \IteratorAggregate
      */
     public function trailers(): Headers
     {
-        return $this->stream->trailers->await();
+        return $this->stream->trailers();
     }
 
     /**

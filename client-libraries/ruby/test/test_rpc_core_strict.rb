@@ -342,4 +342,61 @@ class RpcCoreStrictTest < Minitest::Test
       thread.join(2)
     end
   end
+
+  sig { void }
+  def test_simple_rpc_client_decodes_structured_http1_error_headers
+    echo_method = Skir::Method.new(
+      name: "Echo",
+      number: 3002,
+      request_serializer: Skir.primitive_serializer("string"),
+      response_serializer: Skir.primitive_serializer("string")
+    )
+
+    wire = +[2].pack("n")
+    [
+      ["primitive:string", '"field:state"'],
+      ["primitive:int32", "42"]
+    ].each do |type_id, payload|
+      wire << [type_id.bytesize].pack("n") << type_id.b
+      wire << [payload.bytesize].pack("N") << payload.b
+    end
+    details_b64 = Base64.strict_encode64(wire)
+
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    thread = Thread.new do
+      sock = server.accept
+      while (line = sock.gets)
+        break if line.chomp.empty?
+      end
+      body = "fallback body"
+      sock.write("HTTP/1.1 400 Bad Request\r\n")
+      sock.write("Content-Type: text/plain; charset=utf-8\r\n")
+      sock.write("skir-status: failed_precondition\r\n")
+      sock.write("skir-message: state%20conflict%20100%25%20%F0%9F%94%92\r\n")
+      sock.write("skir-error-details-bin: #{details_b64}\r\n")
+      sock.write("Content-Length: #{body.bytesize}\r\n")
+      sock.write("Connection: close\r\n\r\n")
+      sock.write(body)
+      sock.close
+    end
+
+    begin
+      client = Skir::SimpleRpcClient.new("http://127.0.0.1:#{port}/rpc")
+      err = T.let(nil, T.nilable(Skir::RpcError))
+      begin
+        client.invoke_remote(echo_method, "check")
+      rescue Skir::RpcError => e
+        err = e
+      end
+      refute_nil err
+      assert_equal "failed_precondition", T.must(err).code
+      assert_equal "state conflict 100% 🔒", T.must(err).message
+      assert_equal "field:state", T.must(err).get_detail(Skir.primitive_serializer("string"))
+      assert_equal 42, T.must(err).get_detail(Skir.primitive_serializer("int32"))
+    ensure
+      server.close
+      thread.join(2)
+    end
+  end
 end

@@ -386,8 +386,8 @@ server.SetHealthStatus("orders", ServingStatus::kServing);
 RpcResult<ServingStatus> status = client.CheckHealth("orders");
 
 // 2. Real-time streaming health watch:
-auto watch = client.WatchHealth("orders");
-auto first = watch.Next();  // "SERVING"
+ServerStreamingCall<ServingStatus> watch = client.WatchHealth("orders");
+auto first = watch.Next();  // ServingStatus::kServing
 
 // 3. Plain HTTP probe for Kubernetes / ALB load balancers:
 // GET http://127.0.0.1:8787/healthz?service=orders -> 200 "SERVING" or 503 "NOT_SERVING"

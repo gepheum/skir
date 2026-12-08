@@ -509,4 +509,30 @@ class RpcEndToEndTest {
                 dir.toFile().deleteRecursively()
             }
         }
+
+    @Test
+    fun `StreamingRpcClient implements AutoCloseable and supports use`() =
+        runBlocking {
+            val server =
+                RpcServer.create()
+                    .addMethod(echoMethod) { req, _ -> "echo:$req" }
+            val addr = server.listen(port = 0, host = "127.0.0.1")
+            try {
+                var capturedClient: StreamingRpcClient? = null
+                val reply =
+                    StreamingRpcClient(addr.url).use { client ->
+                        capturedClient = client
+                        assertThat(client).isInstanceOf(AutoCloseable::class.java)
+                        client.invokeRemote(echoMethod, "via-use")
+                    }
+                assertThat(reply).isEqualTo("echo:via-use")
+                val err =
+                    assertThrows<RpcException> {
+                        capturedClient!!.invokeRemote(echoMethod, "after-use")
+                    }
+                assertThat(err.code).isEqualTo(RpcErrorCode.FAILED_PRECONDITION)
+            } finally {
+                server.shutdown(Duration.ofMillis(100))
+            }
+        }
 }

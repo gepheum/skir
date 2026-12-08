@@ -990,8 +990,8 @@ module SkirRpc
   # push-based request streaming (`call.write(...)`, `call.end_stream`, `call.response`).
   #
   # Note: Because `end` is a reserved keyword in Ruby, {#end_stream} (aliased as
-  # {#close_write}, {#finish}, {#end_writes}, and {#close_send}) is used to
-  # half-close the request stream.
+  # {#close_send}) is used to half-close the request stream. Calling {#response}
+  # automatically calls {#end_stream} before awaiting the server's reply.
   class ClientWritableCall
     extend T::Sig
     extend T::Generic
@@ -1033,21 +1033,20 @@ module SkirRpc
 
     # Signals half-close (end of client requests) so the server can finish and respond.
     #
-    # Provided as `#end_stream` (with aliases `#close_write`, `#finish`,
-    # `#end_writes`, `#close_send`) because `end` is a reserved keyword in Ruby.
+    # Provided as `#end_stream` (with alias `#close_send`) because `end` is a
+    # reserved keyword in Ruby.
     sig { void }
     def end_stream
       @end_fn.call
     end
 
-    alias close_write end_stream
-    alias finish end_stream
-    alias end_writes end_stream
     alias close_send end_stream
 
-    # Blocks until the server's unary response arrives and returns it.
+    # Half-closes the request stream if still open, then blocks until the
+    # server's unary response arrives and returns it.
     sig { returns(Res) }
     def response
+      end_stream
       @response_future.value
     end
 
@@ -1075,8 +1074,7 @@ module SkirRpc
   # concurrently reading responses via `call.each { |reply| ... }`.
   #
   # Note: Because `end` is a reserved keyword in Ruby, {#end_stream} (aliased as
-  # {#close_write}, {#finish}, {#end_writes}, and {#close_send}) is used to
-  # half-close the outbound request stream.
+  # {#close_send}) is used to half-close the outbound request stream.
   class BidiDuplexCall < ServerStreamingCall
     extend T::Sig
     extend T::Generic
@@ -1106,17 +1104,14 @@ module SkirRpc
 
     # Signals half-close (end of client requests) while continuing to read server responses.
     #
-    # Provided as `#end_stream` (with aliases `#close_write`, `#finish`,
-    # `#end_writes`, `#close_send`) because `end` is a reserved keyword in Ruby.
+    # Provided as `#end_stream` (with alias `#close_send`) because `end` is a
+    # reserved keyword in Ruby.
     sig { void }
     def end_stream
       ensure_started
       @end_fn.call
     end
 
-    alias close_write end_stream
-    alias finish end_stream
-    alias end_writes end_stream
     alias close_send end_stream
   end
 

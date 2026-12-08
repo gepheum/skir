@@ -42,7 +42,7 @@ open class SimpleRpcClient
         private val defaultTimeout: Duration? = null,
         private val unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.KEEP,
         private val httpClient: HttpClient = HttpClient.newBuilder().build(),
-    ) {
+    ) : AutoCloseable {
         private val serviceUri: URI = URI(serviceUrl)
 
         init {
@@ -175,6 +175,9 @@ open class SimpleRpcClient
                     onHeaders = onHeaders,
                 )
             }
+
+        /** No-op close method for [AutoCloseable] and lifecycle symmetry with `StreamingRpcClient`. */
+        override fun close() {}
 
         companion object {
             private val DISALLOWED_JDK_HEADERS =

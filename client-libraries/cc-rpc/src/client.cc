@@ -1878,6 +1878,82 @@ size_t StreamingRpcClient::active_session_count() const {
   return count;
 }
 
+RpcResult<void> StreamingRpcClient::Connect(const CallOptions &options) {
+  if (impl_->init_error.has_value()) {
+    return *impl_->init_error;
+  }
+  {
+    std::lock_guard<std::mutex> lock(impl_->pool_mu);
+    if (impl_->closed) {
+      return RpcError(RpcErrorCode::kFailedPrecondition,
+                      "StreamingRpcClient is closed");
+    }
+  }
+
+  if (options.cancel_token.IsCancelled()) {
+    return RpcError(RpcErrorCode::kCancelled,
+                    options.cancel_token.reason().empty()
+                        ? "Connect cancelled before start"
+                        : options.cancel_token.reason());
+  }
+  if (options.parent_context.has_value() &&
+      options.parent_context->cancel_token.IsCancelled()) {
+    return RpcError(RpcErrorCode::kCancelled,
+                    "Parent call context already cancelled");
+  }
+
+  absl::optional<absl::Time> effective_deadline = options.deadline;
+  if (options.parent_context.has_value() &&
+      options.parent_context->deadline.has_value()) {
+    effective_deadline =
+        effective_deadline.has_value()
+            ? std::min(*effective_deadline, *options.parent_context->deadline)
+            : options.parent_context->deadline;
+  }
+  const absl::optional<absl::Duration> effective_timeout =
+      options.timeout.has_value() ? options.timeout
+                                  : impl_->options.default_timeout;
+  if (effective_timeout.has_value()) {
+    const absl::Time d = absl::Now() + *effective_timeout;
+    effective_deadline =
+        effective_deadline.has_value() ? std::min(*effective_deadline, d) : d;
+  }
+  if (effective_deadline.has_value() && absl::Now() >= *effective_deadline) {
+    return RpcError(RpcErrorCode::kDeadlineExceeded,
+                    "Deadline exceeded before Connect()");
+  }
+
+  CancellationSource cancel_src;
+  CancellationToken::Registration user_reg;
+  CancellationToken::Registration parent_reg;
+  if (options.cancel_token.HasState()) {
+    CancellationToken ut = options.cancel_token;
+    user_reg = CancellationToken::Registration(ut, [cancel_src, ut]() {
+      cancel_src.Cancel(ut.reason().empty() ? "Connect cancelled"
+                                            : ut.reason());
+    });
+  }
+  if (options.parent_context.has_value() &&
+      options.parent_context->cancel_token.HasState()) {
+    CancellationToken pt = options.parent_context->cancel_token;
+    parent_reg = CancellationToken::Registration(pt, [cancel_src, pt]() {
+      cancel_src.Cancel(pt.reason().empty() ? "Parent context cancelled"
+                                            : pt.reason());
+    });
+  }
+
+  const bool wait_for_ready = options.wait_for_ready.has_value()
+                                  ? *options.wait_for_ready
+                                  : impl_->options.wait_for_ready;
+  RpcResult<Impl::AcquiredSessionSlot> slot = impl_->AcquireSessionSlot(
+      wait_for_ready, effective_deadline, cancel_src.token());
+  if (!slot.ok()) {
+    return std::move(slot).error();
+  }
+  slot->conn->ReleaseStreamSlot();
+  return RpcResult<void>::Ok();
+}
+
 RpcResult<void> StreamingRpcClient::RefreshDns() {
   auto res = impl_->PerformDnsRefresh();
   if (!res.ok()) {
@@ -1899,10 +1975,22 @@ StreamingRpcClient::CheckHealth(absl::string_view service,
   return ParseServingStatus(*raw).value_or(ServingStatus::kUnknown);
 }
 
-ServerStreamingCall<std::string>
+ServerStreamingCall<ServingStatus>
 StreamingRpcClient::WatchHealth(absl::string_view service,
                                 const CallOptions &options) {
-  return OpenStream(HealthWatchMethod(), std::string(service), options);
+  const auto method = HealthWatchMethod();
+  const MethodMetadata meta =
+      MethodTraits<decltype(method)>::GetMetadata(method);
+  const std::string req_payload =
+      internal::SerializePayload(std::string(service), payload_format());
+  RpcResult<std::shared_ptr<internal::RawClientStreamHandle>> handle =
+      StartRawStream(meta, options, req_payload, /*close_send_initial=*/true);
+  if (!handle.ok()) {
+    return ServerStreamingCall<ServingStatus>(
+        nullptr, keep_unrecognized_values(), std::move(handle).error());
+  }
+  return ServerStreamingCall<ServingStatus>(std::move(handle).value(),
+                                            keep_unrecognized_values());
 }
 
 RpcResult<std::shared_ptr<internal::RawClientStreamHandle>>

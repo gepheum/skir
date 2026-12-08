@@ -57,7 +57,6 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -173,7 +172,7 @@ class StreamingRpcClient(
     private val maxReceiveMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
     private val maxSendMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
     private val maxConnectionsPerEndpoint: Int = 4,
-) {
+) : AutoCloseable {
     /** Single-endpoint convenience constructor for [StreamingRpcClient]. */
     constructor(
         url: String,
@@ -319,7 +318,7 @@ class StreamingRpcClient(
     }
 
     /** Closes all pooled HTTP/2 sessions, stops background DNS/keepalive tasks, and releases Netty threads. */
-    suspend fun close() {
+    override fun close() {
         if (!closed.compareAndSet(false, true)) return
         dnsRefreshJob?.cancel()
         dnsRefreshJob = null
@@ -335,7 +334,7 @@ class StreamingRpcClient(
     }
 
     /** Blocking convenience wrapper around [close]. */
-    fun closeBlocking() = runBlocking { close() }
+    fun closeBlocking() = close()
 
     /** Executes [block] with this client and guarantees [close] is called afterwards. */
     suspend fun <R> useAsync(block: suspend (StreamingRpcClient) -> R): R {
@@ -1026,7 +1025,7 @@ class StreamingRpcClient(
         }
     }
 
-    private suspend fun closeSubchannel(
+    private fun closeSubchannel(
         sc: EndpointSubchannel,
         destroyImmediately: Boolean,
     ) {

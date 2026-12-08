@@ -376,9 +376,9 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with TypeScript Rp
     {
         var cstream = try client.openClientStream(alloc, interopSum(), .{});
         defer cstream.deinit();
-        try cstream.write(7);
-        try cstream.write(8);
-        try cstream.write(9);
+        try std.testing.expect((try cstream.write(7)) == .ok);
+        try std.testing.expect((try cstream.write(8)) == .ok);
+        try std.testing.expect((try cstream.write(9)) == .ok);
         const sum_res = try cstream.finish();
         try std.testing.expectEqual(@as(i32, 24), sum_res.ok);
     }
@@ -387,8 +387,8 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with TypeScript Rp
     {
         var bidi = try client.openBidiStream(alloc, interopUpper(), .{});
         defer bidi.deinit();
-        try bidi.write("hello");
-        try bidi.write("typescript");
+        try std.testing.expect((try bidi.write("hello")) == .ok);
+        try std.testing.expect((try bidi.write("typescript")) == .ok);
         try bidi.closeSend();
 
         const up1 = (try bidi.next()).?;
@@ -704,9 +704,9 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with Python RpcSer
     {
         var cstream = try client.openClientStream(alloc, interopSum(), .{});
         defer cstream.deinit();
-        try cstream.write(10);
-        try cstream.write(20);
-        try cstream.write(30);
+        try std.testing.expect((try cstream.write(10)) == .ok);
+        try std.testing.expect((try cstream.write(20)) == .ok);
+        try std.testing.expect((try cstream.write(30)) == .ok);
         const sum_res = try cstream.finish();
         try std.testing.expectEqual(@as(i32, 60), sum_res.ok);
     }
@@ -715,8 +715,8 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with Python RpcSer
     {
         var bidi = try client.openBidiStream(alloc, interopUpper(), .{});
         defer bidi.deinit();
-        try bidi.write("hello");
-        try bidi.write("python");
+        try std.testing.expect((try bidi.write("hello")) == .ok);
+        try std.testing.expect((try bidi.write("python")) == .ok);
         try bidi.closeSend();
 
         const up1 = (try bidi.next()).?;
