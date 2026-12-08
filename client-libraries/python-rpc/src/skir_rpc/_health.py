@@ -12,6 +12,7 @@ from skir import (
 from skir_rpc._framing import AsyncPushQueue
 
 ServingStatus = Literal["SERVING", "NOT_SERVING", "UNKNOWN", "SERVICE_UNKNOWN"]
+"""Serving status values reported by SkirRPC's built-in health service."""
 
 _STR_SER: Final = primitive_serializer("string")
 
@@ -22,6 +23,9 @@ HealthCheckMethod: Final[Method[str, str]] = Method(
     response_serializer=_STR_SER,
     doc="Checks the serving health status of a named service (or '' for the overall server).",
 )
+"""Built-in Health Check unary method (``service_name: str -> ServingStatus``).
+Method number ``-1`` is reserved for SkirRPC health checks.
+"""
 
 HealthWatchMethod: Final[ResponseStreamingMethod[str, str]] = ResponseStreamingMethod(
     name="skir.health.Watch",
@@ -30,6 +34,11 @@ HealthWatchMethod: Final[ResponseStreamingMethod[str, str]] = ResponseStreamingM
     response_serializer=_STR_SER,
     doc="Streams serving health status updates for a named service (or '' for the overall server).",
 )
+"""Built-in Health Watch server-streaming method
+(``service_name: str -> stream ServingStatus``). Method number ``-2`` is
+reserved for SkirRPC health watches; immediately emits the current status and
+streams updates whenever health changes.
+"""
 
 
 class HealthRegistry:

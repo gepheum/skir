@@ -24,6 +24,9 @@ RpcErrorCode: TypeAlias = Literal[
     "data_loss",
     "unauthenticated",
 ]
+"""Canonical error status codes for SkirRPC, aligned 1:1 with the 16 non-OK
+gRPC status codes (``1`` through ``16``).
+"""
 
 VALID_RPC_ERROR_CODES: Final[frozenset[str]] = frozenset(
     {
@@ -69,8 +72,14 @@ class RpcError(RuntimeError):
     """
 
     code: Final[RpcErrorCode]
+    """Canonical :data:`RpcErrorCode` status string."""
+
     message: Final[str]
+    """Human-readable error message (defaults to ``code`` when omitted)."""
+
     headers: Final[Headers]
+    """Response headers or trailers associated with this error."""
+
     _skir_error_details: list[tuple[str, bytes]]
 
     def __init__(

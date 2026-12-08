@@ -87,11 +87,18 @@ _DEFAULT_MAX_SESSIONS_PER_ENDPOINT: Final[int] = 4
 
 @dataclass(frozen=True)
 class DnsRecord:
-    """Resolved address entry returned by `dns_lookup` for `dns:///` targets."""
+    """Resolved address entry returned by ``dns_lookup`` for ``dns:///`` and
+    ``dns+https:///`` targets.
+    """
 
     address: str
+    """Resolved IPv4/IPv6 literal or hostname."""
+
     family: int = socket.AF_INET
+    """Socket address family (e.g. ``socket.AF_INET`` or ``socket.AF_INET6``)."""
+
     port: int | None = None
+    """Optional per-record port override (e.g. from SRV records or custom service discovery)."""
 
 
 @dataclass(frozen=True)
@@ -128,9 +135,13 @@ class _AcquiredStreamSlot:
 
 
 class StreamingRpcClient:
-    """Multiplexed HTTP/2 SkirRPC client supporting unary and all 3 streaming RPC modes.
+    """Multiplexed ``asyncio`` HTTP/2 SkirRPC client supporting all 4 RPC modes
+    (unary, response-streaming, request-streaming, and full-duplex bidirectional
+    streaming), session pooling, ``dns:///`` load balancing, ``wait_for_ready``,
+    ``PING`` keepalives, deadlines, retries, ``gzip``/``deflate``/``br``
+    compression, mTLS, and interceptors.
 
-    Compatible with HTTP/2 SkirRPC services (`RpcServer`).
+    Compatible with HTTP/2 SkirRPC services (:class:`RpcServer`).
     """
 
     def __init__(
@@ -163,6 +174,60 @@ class StreamingRpcClient:
         keepalive_interval_secs: float | None = None,
         keepalive_timeout_secs: float = 5.0,
     ) -> None:
+        """Initializes a :class:`StreamingRpcClient`.
+
+        Args:
+            target: Single ``http://`` or ``https://`` endpoint URL, a sequence
+                of static endpoint URLs, or a ``dns:///host:port/path`` /
+                ``dns+https:///host:port/path`` dynamic discovery URI.
+            headers: Default HTTP headers (or sync/async provider, e.g. OAuth
+                bearer token refresh) attached to every outgoing RPC.
+            default_timeout_secs: Default per-call timeout in seconds if not
+                overridden in :class:`CallOptions`.
+            request_compression: Request payload compression (``"gzip"``,
+                ``"deflate"``, ``"br"``, ``"identity"``, or ``None``). Defaults
+                to ``"identity"``.
+            min_compression_bytes: Minimum bytes before compressing a request
+                message. Defaults to ``256``.
+            compression_codecs: Custom :class:`CompressionCodec` implementations
+                to register alongside ``gzip``, ``deflate``, and optional ``br``.
+            keep_unrecognized_values: Whether to retain unrecognized schema
+                fields/variants in responses. Defaults to ``True``.
+            tls: TLS / mTLS options (:class:`TlsClientOptions`) when connecting
+                to ``https://`` or ``dns+https:///`` endpoints.
+            max_receive_message_bytes: Maximum inbound uncompressed response
+                message size in bytes. Defaults to 4 MiB.
+            max_send_message_bytes: Maximum outbound uncompressed request
+                message size in bytes. Defaults to 4 MiB.
+            stream_high_water_mark: Inbound stream message buffer high-water
+                mark before applying HTTP/2 flow-control backpressure. Defaults
+                to ``16``.
+            interceptors: Client interceptors executed in registration order
+                around every RPC.
+            retry_policy: Default unary :class:`RetryPolicy`. Disabled unless
+                configured.
+            load_balancing_policy: Load-balancing policy when multiple endpoints
+                (or ``dns:///``) are configured (``"round_robin"`` or
+                ``"pick_first"``). Defaults to ``"round_robin"``.
+            max_sessions_per_endpoint: Maximum HTTP/2 sessions opened to a
+                single endpoint when active streams reach the server's
+                ``MAX_CONCURRENT_STREAMS`` limit. Defaults to ``4``.
+            wait_for_ready: When ``True``, RPC calls made while the server is
+                temporarily unreachable wait and retry connection establishment
+                with backoff until connected, the call ``deadline`` expires, or
+                ``cancel_event`` cancels the call. Defaults to ``False`` (fail
+                fast with ``"unavailable"``).
+            dns_refresh_interval_secs: Periodic background re-resolution
+                interval in seconds for ``dns:///`` and ``dns+https:///``
+                targets. Defaults to ``30.0`` (``<= 0`` disables periodic
+                refresh).
+            dns_lookup: Optional custom DNS / service-discovery resolver
+                function for ``dns:///`` and ``dns+https:///`` targets.
+            keepalive_interval_secs: Interval in seconds between HTTP/2 ``PING``
+                keepalive frames on idle/active sessions. Disabled if ``None``.
+            keepalive_timeout_secs: Timeout in seconds waiting for an HTTP/2
+                ``PING`` ACK before closing a dead session. Defaults to ``5.0``.
+        """
         self._default_headers = headers
         self._default_timeout_secs = default_timeout_secs
         self._request_compression = request_compression
@@ -454,7 +519,10 @@ class StreamingRpcClient:
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> Any:
-        """Invokes a unary, response-streaming, request-streaming, or bidi-streaming RPC."""
+        """Invokes an RPC method (unary, response-streaming, request-streaming,
+        or bidirectional-streaming), inferring request and response types from
+        the method descriptor.
+        """
         merged_opts = _merge_call_options(
             options,
             headers=headers,
@@ -541,7 +609,10 @@ class StreamingRpcClient:
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> Any:
-        """Opens a push-based stream (`await call.write(msg)`, `call.end()`) for request- or bidi-streaming RPCs."""
+        """Opens an imperative push-based stream (``await call.write(msg)``,
+        ``call.end()``) for a request-streaming (:class:`ClientWritableCall`) or
+        bidirectional-streaming (:class:`BidiDuplexCall`) method.
+        """
         if not method.request_stream:
             raise TypeError(
                 f"open_stream requires a request-streaming or bidi-streaming method, got '{method.name}'"

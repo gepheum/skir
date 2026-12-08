@@ -9,7 +9,7 @@ Batteries-included HTTP/2 server and streaming clients for [Skir](https://skir.b
 
 - **All 4 RPC modes:** Unary, response-streaming, request-streaming, and full-duplex bidirectional streaming.
 - **Consistent client ladder (`invokeRemote` + standard Web `Headers` everywhere):**
-  - `SimpleRpcClient` (`skir-client`, aliased as `ServiceClient`) — HTTP/1.1 client (`POST` & cacheable `GET`) compatible with both HTTP/1.1 services (`Service`) and HTTP/2 services (`RpcServer`).
+  - `SimpleRpcClient` (`skir-client`, aliased by deprecated `ServiceClient`) — HTTP/1.1 client (`POST` & cacheable `GET`) compatible with both HTTP/1.1 services (`Service`) and HTTP/2 services (`RpcServer`).
   - `WebStreamingRpcClient` (`skir-rpc/web` & `skir-rpc`) — zero-Node-dependency browser & Edge streaming client (`fetch()` + `ReadableStream` + `CompressionStream`) for HTTP/2 services (`RpcServer`), without an Envoy / `grpc-web` proxy.
   - `StreamingRpcClient` (`skir-rpc` & `skir-rpc/client`) — full-duplex Node.js HTTP/2 client for HTTP/2 services (`RpcServer`), supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `waitForReady`, `PING` keepalives, `gzip`/`br`/`deflate`, and mTLS.
 - **Self-hosted HTTP/2 server (`RpcServer`):** Wraps `node:http2` and `node:http` on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).

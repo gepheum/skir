@@ -356,8 +356,15 @@ export type RpcErrorCode =
 
 /**
  * Alias for {@link SimpleRpcClient}, retained for backward compatibility.
+ *
+ * @deprecated Use {@link SimpleRpcClient} instead.
  */
 export const ServiceClient = SimpleRpcClient;
+/**
+ * Alias for {@link SimpleRpcClient}, retained for backward compatibility.
+ *
+ * @deprecated Use {@link SimpleRpcClient} instead.
+ */
 export type ServiceClient = SimpleRpcClient;
 
 /**

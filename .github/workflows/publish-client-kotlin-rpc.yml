@@ -1,0 +1,57 @@
+name: "Publish Client: Kotlin RPC (Maven Central)"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: client-libraries/kotlin-rpc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "zulu"
+          java-version: "17"
+      - name: Install GPG
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          python3 -c '
+          import os, base64, re, pathlib
+          raw = os.environ.get("SIGNING_KEY", "").strip()
+          if not raw:
+              raise SystemExit("Error: SIGNING_KEY secret is empty")
+          lines = [
+              l.strip() for l in raw.splitlines()
+              if l.strip()
+              and not l.strip().startswith("-----")
+              and ":" not in l
+              and not re.match(r"^=[A-Za-z0-9+/]{4}$", l.strip())
+          ]
+          b64 = re.sub(r"=[A-Za-z0-9+/]{4}$", "", "".join(lines))
+          b64 = re.sub(r"[^A-Za-z0-9+/=]", "", b64)
+          if len(b64) % 4:
+              b64 += "=" * (4 - len(b64) % 4)
+          data = base64.b64decode(b64)
+          out = pathlib.Path.home() / "secring.gpg"
+          out.write_bytes(data)
+          print(f"Wrote {len(data)} bytes to {out}")
+          '
+      - uses: gradle/actions/setup-gradle@v3
+      - name: Add Gradle Properties
+        env:
+          MAVEN_CENTRAL_USER_NAME: ${{ secrets.MAVEN_CENTRAL_USER_NAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          echo "mavenCentralUsername=${MAVEN_CENTRAL_USER_NAME}" >> gradle.properties
+          echo "mavenCentralPassword=${MAVEN_CENTRAL_PASSWORD}" >> gradle.properties
+          echo "signing.keyId=${SIGNING_KEY_ID}" >> gradle.properties
+          echo "signing.password=${SIGNING_KEY_PASSWORD}" >> gradle.properties
+          echo "signing.secretKeyRingFile=${HOME}/secring.gpg" >> gradle.properties
+      - name: Publish To Maven Central
+        run: ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache

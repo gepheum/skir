@@ -1,89 +1,57 @@
 package build.skir.service
 
-import build.skir.UnrecognizedValuesPolicy
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.time.Duration
 
-/** Sends RPCs to a SkirRPC service. */
+/**
+ * Backwards-compatible subclass of [SimpleRpcClient], retained for existing
+ * callers using `Map<String, List<String>>` header maps.
+ *
+ * Compatible with both HTTP/1.1 ([Service]) and HTTP/2 (`RpcServer` in
+ * `build.skir:skir-rpc`) SkirRPC services.
+ *
+ * @deprecated Use [SimpleRpcClient] (or `StreamingRpcClient` in
+ *     `build.skir:skir-rpc`) instead.
+ */
+@Deprecated("Use SimpleRpcClient instead.", ReplaceWith("SimpleRpcClient"))
 class ServiceClient
     @JvmOverloads
     constructor(
         serviceUrl: String,
-        private val defaultRequestHeaders: Map<String, List<String>> = emptyMap(),
-        private val httpClient: HttpClient = HttpClient.newBuilder().build(),
-    ) {
-        private val serviceUri = URI(serviceUrl)
-
-        init {
-            if (serviceUri.query != null) {
-                throw IllegalArgumentException("Service URL must not contain a query string")
-            }
-        }
-
-        /** Invokes the given method on the remote server through an RPC. */
+        defaultRequestHeaders: Map<String, List<String>> = emptyMap(),
+        httpClient: HttpClient = HttpClient.newBuilder().build(),
+    ) : SimpleRpcClient(
+            serviceUrl = serviceUrl,
+            defaultHeaders = Headers.fromMultiMap(defaultRequestHeaders),
+            httpClient = httpClient,
+        ) {
+        /** Invokes the given method on the remote server with `Map<String, List<String>>` headers. */
         @JvmOverloads
         suspend fun <Request, Response> invokeRemote(
             method: Method<Request, Response>,
             request: Request,
-            requestHeaders: Map<String, List<String>> = defaultRequestHeaders,
+            requestHeaders: Map<String, List<String>>,
             timeout: Duration = MAX_DURATION,
         ): Response =
-            withContext(Dispatchers.IO) {
-                val requestJson = method.requestSerializer.toJsonCode(request)
-                val requestBody = listOf(method.name, method.number.toString(), "", requestJson).joinToString(":")
-
-                val httpRequestBuilder =
-                    HttpRequest.newBuilder()
-                        .header("Content-Type", "text/plain; charset=utf-8")
-
-                // Add headers from metadata
-                for ((name, values) in requestHeaders) {
-                    for (value in values) {
-                        httpRequestBuilder.header(name, value)
-                    }
-                }
-
-                // Set timeout if provided
-                if (timeout != MAX_DURATION) {
-                    httpRequestBuilder.timeout(timeout)
-                }
-
-                httpRequestBuilder
-                    .uri(serviceUri)
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-
-                val httpRequest = httpRequestBuilder.build()
-                val httpResponse = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString())
-
-                if (httpResponse.statusCode() in 200..299) {
-                    val jsonCode = httpResponse.body()
-                    method.responseSerializer.fromJsonCode(jsonCode, UnrecognizedValuesPolicy.KEEP)
-                } else {
-                    var message = ""
-                    val contentType = httpResponse.headers().firstValue("content-type").orElse("")
-                    if (contentType.contains("text/plain", ignoreCase = true)) {
-                        message = ": ${httpResponse.body()}"
-                    }
-                    throw IOException("HTTP status ${httpResponse.statusCode()}$message")
-                }
-            }
+            super.invokeRemote(
+                method = method,
+                request = request,
+                headers = Headers.fromMultiMap(requestHeaders),
+                httpMethod = HttpMethod.POST,
+                timeout = if (timeout == MAX_DURATION) null else timeout,
+                deadline = null,
+                onHeaders = null,
+            )
 
         /**
-         * Invokes the given method on the remote server through an RPC.
-         * This is a blocking version suitable for calling from Java.
+         * Blocking overload accepting `Map<String, List<String>>` headers, suitable for calling from Java.
          */
         @JvmOverloads
         fun <Request, Response> invokeRemoteBlocking(
             method: Method<Request, Response>,
             request: Request,
-            requestHeaders: Map<String, List<String>> = defaultRequestHeaders,
+            requestHeaders: Map<String, List<String>>,
             timeout: Duration = MAX_DURATION,
         ): Response =
             runBlocking {
@@ -91,6 +59,6 @@ class ServiceClient
             }
 
         companion object {
-            private val MAX_DURATION = Duration.ofNanos(Long.MAX_VALUE)
+            private val MAX_DURATION: Duration = Duration.ofNanos(Long.MAX_VALUE)
         }
     }

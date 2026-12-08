@@ -12,17 +12,94 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.net.URI
 
 /**
- * Implementation of a SkirRPC service.
+ * Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+ * existing HTTP/1.1 server, router, or serverless handler.
+ * For a standalone HTTP/2 + streaming server, see `RpcServer` in
+ * `build.skir:skir-rpc`.
+ *
+ * Usage: use [Service.Builder] and call [Builder.addMethod] to register method
+ * implementations, then mount the service on your HTTP framework by calling
+ * [handleRequest] from your route handler and writing the returned
+ * [RawResponse] (`statusCode`, `contentType`, `data`).
+ *
+ * ## Handling Request Metadata
+ *
+ * The [RequestMeta] type parameter specifies what metadata (authentication,
+ * headers, etc.) your method implementations receive. There are two approaches:
+ *
+ * ### Approach 1: Use the framework's request or headers type directly
+ *
+ * Set `RequestMeta` to your framework's request type (e.g. Ktor
+ * `ApplicationCall` or `HttpServletRequest`). All method implementations will
+ * receive the full framework request object:
+ *
+ * ```kotlin
+ * val service = Service.Builder<ApplicationCall>()
+ *     .addMethod(MyMethod) { req, call ->
+ *         val authHeader = call.request.headers["Authorization"]
+ *         // ...
+ *     }
+ *     .build()
+ * ```
+ *
+ * ### Approach 2: Use a simplified custom type
+ *
+ * Set `RequestMeta` to a minimal type containing only what your service needs,
+ * and extract it in your route handler before calling [handleRequest]:
+ *
+ * ```kotlin
+ * data class RequestMeta(val isAdmin: Boolean)
+ *
+ * val service = Service.Builder<RequestMeta>()
+ *     .addMethod(MyMethod) { req, meta ->
+ *         // Implementation is framework-agnostic and easy to unit test
+ *         if (!meta.isAdmin) {
+ *             throw RpcException(RpcErrorCode.PERMISSION_DENIED, "Forbidden")
+ *         }
+ *         // ...
+ *     }
+ *     .build()
+ * ```
+ *
+ * This approach decouples your service from the HTTP framework, making it
+ * easier to test and clearer about what request data it actually uses.
+ *
+ * ## Embedded `Service` (`build.skir:skir-client`) vs Standalone `RpcServer` (`build.skir:skir-rpc`)
+ *
+ * Both `Service` and `RpcServer` (from `build.skir:skir-rpc`) register the same
+ * generated [Method] descriptors, route by stable method numbers, and expose
+ * built-in `?list` reflection and the interactive `?studio` Skir Studio web UI.
+ * `RpcServer` is an unconditional wire superset of `Service`: existing
+ * [SimpleRpcClient] / [ServiceClient] callers (`GET` and `POST`) continue to
+ * work unchanged against an `RpcServer`, and [ServiceException] thrown inside
+ * `RpcServer` handlers is automatically translated.
+ *
+ * When to use which:
+ * - **Use `Service` (`build.skir:skir-client`)** when you want a
+ *   framework-agnostic dispatcher (`handleRequest(requestBody, requestMeta) -> RawResponse`)
+ *   that embeds into an existing HTTP app, router, or serverless handler (Ktor,
+ *   Spring Boot, Vert.x, `HttpServlet`, AWS Lambda, etc.) and you only need
+ *   unary JSON RPCs.
+ * - **Use `RpcServer` (`build.skir:skir-rpc`)** when you want an opinionated,
+ *   standalone HTTP/2 + HTTP/1.1 server (`server.listen(port = ...)`) offering
+ *   gRPC feature parity: unary, response-streaming, request-streaming, and
+ *   bidirectional-streaming RPCs (for `StreamingRpcClient` and browser
+ *   `WebStreamingRpcClient`), length-prefixed framing, message compression
+ *   (`gzip`/`deflate`), deadlines & cooperative cancellation, interceptors,
+ *   initial/trailing headers, typed [RpcException] details, TLS/mTLS, built-in
+ *   health checking (`Check`/`Watch`/`/healthz`), and graceful `GOAWAY`
+ *   connection draining.
  *
  * @param RequestMeta A custom type containing the information you wish to pass
- *     from the HTTP request (typically headers) to your service methods.
+ *     from the HTTP request (typically headers or auth claims) to your service
+ *     methods.
  */
 class Service<in RequestMeta> private constructor(private val impl: Impl<RequestMeta>) {
     /**
      * Parses the content of a user request and invokes the appropriate method.
      *
-     * If the request is a GET request, pass in the decoded query string as the
-     * request's body. The query string is the part of the URL after '?'.
+     * If the request is a `GET` request, pass in the URL-decoded query string
+     * (the part of the URL after `'?'`) as [requestBody].
      */
     suspend fun handleRequest(
         requestBody: String,
@@ -31,7 +108,13 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
         return impl.handleRequest(requestBody, requestMeta)
     }
 
-    /** Raw response returned by the server. */
+    /**
+     * Raw HTTP response payload returned by [handleRequest].
+     *
+     * @property data Serialized response body string.
+     * @property statusCode HTTP status code (e.g. `200`, `400`, `500`).
+     * @property contentType HTTP `Content-Type` header value.
+     */
     data class RawResponse(
         @get:JvmName("data")
         val data: String,
@@ -103,11 +186,13 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
         /**
          * Whether to keep unrecognized values when deserializing requests.
          *
-         * Only enable this for data from trusted sources. Malicious actors could
-         * inject fields with IDs not yet defined in your schema. If you preserve
-         * this data and later define those IDs in a future schema version, the
-         * injected data could be deserialized as valid fields, leading to security
-         * vulnerabilities or data corruption.
+         * **WARNING:** Only enable this for data from trusted sources. Malicious
+         * actors could inject fields with IDs not yet defined in your schema. If
+         * you preserve this data and later define those IDs in a future schema
+         * version, the injected data could be deserialized as valid fields,
+         * leading to security vulnerabilities or data corruption.
+         *
+         * Defaults to `false`.
          *
          * @return `this` builder
          */
@@ -128,16 +213,18 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
         }
 
         /**
-         * Determines whether the message of an unknown error (i.e. not a
-         * [ServiceException]) can be sent to the client in the response body.
-         * Can help with debugging.
+         * Determines whether the message of an unknown error (i.e. not an
+         * [RpcException] or [ServiceException]) can be sent to the client in the
+         * response body, which can help with debugging.
          *
          * By default, unknown errors are masked and the client receives a generic
-         * 'server error' message with status 500. This is to prevent leaking
+         * `'server error'` message with status 500. This is to prevent leaking
          * sensitive information to the client.
          *
          * You can enable this if your server is internal or if you are sure that
          * your error messages are safe to expose.
+         *
+         * Defaults to `false`.
          *
          * @return `this` builder
          */
@@ -146,19 +233,19 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
         }
 
         /**
-         * A predicate which determines whether the message of an unknown error (i.e.
-         * not a [ServiceException]) can be sent to the client in the response body.
-         * Can help with debugging.
+         * A predicate which determines whether the message of an unknown error
+         * (i.e. not an [RpcException] or [ServiceException]) can be sent to the
+         * client in the response body, which can help with debugging.
          *
          * By default, unknown errors are masked and the client receives a generic
-         * 'server error' message with status 500. This is to prevent leaking
+         * `'server error'` message with status 500. This is to prevent leaking
          * sensitive information to the client.
          *
          * You can enable this if your server is internal or if you are sure that
          * your error messages are safe to expose. By passing a predicate instead of
-         * true or false, you can control on a per-error basis whether to expose the
-         * error message; for example, you can send error messages only if the user
-         * is an admin.
+         * `true` or `false`, you can control on a per-error basis whether to expose
+         * the error message; for example, you can send error messages only if the
+         * user is an admin.
          *
          * @return `this` builder
          */
@@ -424,16 +511,19 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
                             requestMeta = requestMeta,
                         )
                     options.errorLogger(errorContext)
-                    return if (e is ServiceException) {
-                        e.toRawResponse()
-                    } else {
-                        val message =
-                            if (options.canSendUnknownErrorMessage(errorContext)) {
-                                "server error: ${e.message}"
-                            } else {
-                                "server error"
-                            }
-                        RawResponse.serverError(message)
+                    @Suppress("DEPRECATION")
+                    return when (e) {
+                        is RpcException -> RawResponse.serverError(e.message, e.code.httpStatus)
+                        is ServiceException -> e.toRawResponse()
+                        else -> {
+                            val message =
+                                if (options.canSendUnknownErrorMessage(errorContext)) {
+                                    "server error: ${e.message}"
+                                } else {
+                                    "server error"
+                                }
+                            RawResponse.serverError(message)
+                        }
                     }
                 }
 

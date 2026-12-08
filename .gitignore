@@ -61,6 +61,8 @@ __pycache__/
 .kotlin/
 /client-libraries/kotlin/build/
 /client-libraries/kotlin/secring.gpg
+/client-libraries/kotlin-rpc/build/
+/client-libraries/kotlin-rpc/secring.gpg
 /e2e-tests/java/build/
 /e2e-tests/kotlin/build/
 /e2e-tests/scala/build/

@@ -167,7 +167,28 @@ def using_stream_writer(
     *,
     high_water_mark: int = 16,
 ) -> Callable[[Any, ServerCallContext[Any]], AsyncIterable[Any]]:
-    """Adapts a push-based callback (`await writer.write(msg)`) into a streaming handler for `RpcServer.add_method`."""
+    """Adapts an imperative push-based callback (``await writer.write(msg)``)
+    into a streaming handler compatible with :meth:`RpcServer.add_method` for
+    response-streaming and bidirectional-streaming methods.
+
+    Useful when pushing messages from event-listener callbacks instead of an
+    ``async def`` generator (``yield``). When ``handler`` returns normally,
+    ``writer.close()`` is called automatically; if it raises, the stream aborts
+    with that error.
+
+    Example::
+
+        async def watch_users(req: WatchRequest, writer: ServerStreamWriter[UserEvent], ctx: ServerCallContext[None]) -> None:
+            await writer.write(event)
+
+        server.add_method(WatchUsers, using_stream_writer(watch_users))
+
+    Args:
+        handler: Sync or async callback accepting ``(input, writer)`` or
+            ``(input, writer, context)``.
+        high_water_mark: Outbound message buffer high-water mark before
+            ``await writer.write(...)`` applies backpressure. Defaults to ``16``.
+    """
     arity = _inspect_handler_arity(handler, min_args=2, max_args=3)
     hwm = max(1, high_water_mark)
 
@@ -197,7 +218,23 @@ def using_stream_writer(
 
 
 class RpcServer(Generic[AuthMeta]):
-    """Standalone HTTP/2 + HTTP/1.1 SkirRPC server supporting unary and streaming RPCs."""
+    """Standalone HTTP/2 SkirRPC server built on ``asyncio`` and ``h2``, with
+    full single-port backward compatibility for HTTP/1.1 SkirRPC clients
+    (``SimpleRpcClient`` / ``ServiceClient``).
+
+    Supports:
+
+    - HTTP/2 (``h2`` with TLS/mTLS ALPN and cleartext ``h2c`` prior knowledge)
+    - Browser / Edge ``fetch()`` streaming over HTTP/1.1 & HTTP/2 via ``0x02``
+      End-Of-Stream frames
+    - Unary, response-streaming, request-streaming, and bidirectional-streaming
+      RPCs
+    - HTTP/1.1 unary client compatibility (``POST`` & ``GET``) on the same port
+    - Built-in Health Checking (``skir.health.Check``, ``skir.health.Watch``,
+      ``GET /healthz``), Server Reflection (``?list``), interactive Skir Studio
+      (``?studio``), compression, deadlines, cooperative cancellation,
+      interceptors, and graceful ``GOAWAY`` drain.
+    """
 
     def __init__(
         self,
@@ -227,6 +264,55 @@ class RpcServer(Generic[AuthMeta]):
         enable_cors: bool = True,
         studio_app_js_url: str = _DEFAULT_STUDIO_URL,
     ) -> None:
+        """Initializes an :class:`RpcServer`.
+
+        Args:
+            base_path: URL path prefix where RPC endpoints are mounted (e.g.
+                ``"/myapi"`` or ``"/"``). Defaults to ``"/"``.
+            auth_extractor: Extracts typed ``AuthMeta`` from incoming request
+                headers and call context before invoking method handlers. May
+                raise an :class:`skir.RpcError` (e.g. ``"unauthenticated"`` or
+                ``"permission_denied"``).
+            interceptors: Server-side interceptors executed in registration
+                order around every RPC.
+            response_compression: Default server response compression when
+                accepted by the client (``"gzip"``, ``"deflate"``, ``"br"``,
+                ``"identity"``, or ``None``).
+            min_compression_bytes: Minimum bytes before compressing a response
+                message. Defaults to ``256``.
+            compression_codecs: Custom :class:`CompressionCodec` implementations
+                to register alongside built-in ``gzip``, ``deflate``, and
+                optional ``br``.
+            keep_unrecognized_values: Whether to keep unrecognized values when
+                deserializing requests.
+                **WARNING:** Only enable this for data from trusted sources.
+                Malicious actors could inject fields with IDs not yet defined in
+                your schema. If you preserve this data and later define those
+                IDs in a future schema version, the injected data could be
+                deserialized as valid fields, leading to security
+                vulnerabilities or data corruption. Defaults to ``False``.
+            can_send_unknown_error_message: Whether unexpected (non-``RpcError``,
+                non-``ServiceError``) error messages may be exposed to clients.
+                Defaults to ``False`` (masks as ``"internal server error"``).
+            error_logger: Callback invoked when an unexpected error is raised in
+                a method handler.
+            tls: Optional TLS / mTLS configuration (:class:`TlsServerOptions`).
+                When ``None``, runs cleartext ``h2c`` + HTTP/1.1.
+            max_receive_message_bytes: Maximum inbound uncompressed message size
+                in bytes. Defaults to 4 MiB.
+            max_send_message_bytes: Maximum outbound uncompressed message size
+                in bytes. Defaults to 4 MiB.
+            max_concurrent_streams: HTTP/2 ``SETTINGS_MAX_CONCURRENT_STREAMS``
+                per connection. Defaults to ``256``.
+            enable_health_service: Enables built-in Health Check
+                (``skir.health.Check``, ``skir.health.Watch``, ``GET /healthz``).
+                Defaults to ``True``.
+            enable_cors: Enables permissive CORS headers for browser /
+                ``WebStreamingRpcClient`` / Skir Studio clients. Defaults to
+                ``True``.
+            studio_app_js_url: Custom URL for the Skir Studio standalone JS
+                bundle.
+        """
         self._base_path = _normalize_base_path(base_path)
         self._auth_extractor = auth_extractor
         self._interceptors: list[ServerInterceptor] = list(interceptors)
@@ -2307,9 +2393,12 @@ def _inspect_handler_arity(
     return positional
 
 
+T_Req = TypeVar("T_Req")
+
+
 async def _take_single_request(
     requests: AsyncIterable[T_Req], method_name: str
-) -> "T_Req":
+) -> T_Req:
     aiter = requests.__aiter__()
     try:
         first = await aiter.__anext__()
@@ -2326,9 +2415,6 @@ async def _take_single_request(
         )
     except StopAsyncIteration:
         return first
-
-
-T_Req = TypeVar("T_Req")
 
 
 async def _single_value_async_iter(val: T_Req) -> AsyncIterator[T_Req]:

@@ -34,11 +34,18 @@ class _AiohttpClientSession(Protocol):
 
 
 class SimpleRpcClient:
-    """HTTP/1.1 SkirRPC client compatible with both HTTP/1.1 (`Service`) and HTTP/2 (`RpcServer`) services.
+    """Simple HTTP/1.1 SkirRPC unary client built on the Python standard library.
 
-    Zero third-party dependencies: supports synchronous `invoke_remote(...)` via `http.client`
-    and asynchronous `await invoke_remote_async(...)` via stdlib `asyncio` (while remaining
-    backwards-compatible with callers passing an `aiohttp.ClientSession` as the first argument).
+    Compatible with both HTTP/1.1 (:class:`Service` / :class:`ServiceAsync`) and
+    HTTP/2 (``RpcServer`` in ``skir-rpc``) SkirRPC services. For streaming RPCs,
+    HTTP/2 multiplexing, ``dns:///`` load balancing, message compression,
+    interceptors, trailing headers, and typed :class:`RpcError` details, use
+    ``StreamingRpcClient`` (in the ``skir-rpc`` package).
+
+    Zero third-party dependencies: supports synchronous :meth:`invoke_remote`
+    via :mod:`http.client` and asynchronous :meth:`invoke_remote_async` via
+    stdlib :mod:`asyncio` (while remaining backwards-compatible with callers
+    passing an ``aiohttp.ClientSession`` as the first argument).
     """
 
     _scheme: Final[str]
@@ -60,6 +67,21 @@ class SimpleRpcClient:
         keep_unrecognized_values: bool = True,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
+        """Initializes a :class:`SimpleRpcClient`.
+
+        Args:
+            url: Base ``http://`` or ``https://`` URL of the SkirRPC service
+                (must not contain a query string or fragment).
+            headers: Default HTTP headers (or sync/async header provider
+                receiving the :class:`Method`, e.g. for OAuth bearer token
+                refresh) sent on every outgoing RPC.
+            default_timeout_secs: Default per-call timeout in seconds if neither
+                ``timeout_secs`` nor ``deadline`` is supplied on the call.
+            keep_unrecognized_values: Whether to retain unrecognized schema
+                fields/variants in responses. Defaults to ``True``.
+            ssl_context: Optional custom :class:`ssl.SSLContext` for ``https://``
+                requests.
+        """
         parsed_url = urlparse(url)
         if parsed_url.query or parsed_url.fragment:
             raise ValueError("Service URL must not contain a query string or fragment")
@@ -89,7 +111,21 @@ class SimpleRpcClient:
         deadline: DeadlineInput | None = None,
         on_headers: Callable[[Headers], None] | None = None,
     ) -> Response:
-        """Synchronously invokes `method` on the remote server over HTTP/1.1 (`POST` or `GET`)."""
+        """Synchronously invokes ``method`` on the remote server over HTTP/1.1.
+
+        Args:
+            method: Generated unary :class:`Method` descriptor.
+            request: Request payload to serialize and send.
+            headers: Additional per-call HTTP headers overriding matching client
+                default header keys.
+            http_method: HTTP method (``"POST"`` by default, or ``"GET"`` for
+                cacheable query-string requests).
+            timeout_secs: Relative timeout in seconds for this call.
+            deadline: Absolute deadline (``datetime``, Skir ``Timestamp``, or
+                Unix epoch seconds ``float``).
+            on_headers: Optional callback invoked once HTTP response headers
+                arrive.
+        """
         _ensure_unary_method(method)
         effective_timeout = _resolve_timeout_secs(
             method_name=method.name,
@@ -196,12 +232,21 @@ class SimpleRpcClient:
         deadline: DeadlineInput | None = None,
         on_headers: Callable[[Headers], None] | None = None,
     ) -> Any:
-        """Asynchronously invokes `method` on the remote server over HTTP/1.1.
+        """Asynchronously invokes ``method`` on the remote server over HTTP/1.1
+        (``"POST"`` by default, or ``"GET"`` via ``http_method="GET"``).
 
-        Can be called directly with zero third-party dependencies:
-            response = await client.invoke_remote_async(method, request, headers=...)
+        Can be called directly with zero third-party dependencies::
 
-        Also accepts the legacy `aiohttp.ClientSession` first-argument form:
+            response = await client.invoke_remote_async(
+                method,
+                request,
+                headers=...,
+                http_method="POST",
+                timeout_secs=5.0,
+            )
+
+        Also accepts the legacy ``aiohttp.ClientSession`` first-argument form::
+
             response = await client.invoke_remote_async(session, method, request, headers)
         """
         if len(args) < 2:
@@ -503,6 +548,11 @@ class SimpleRpcClient:
 
 
 ServiceClient = SimpleRpcClient
+"""Alias for :class:`SimpleRpcClient`, retained for backward compatibility.
+
+.. deprecated:: 1.1.2
+    Use :class:`SimpleRpcClient` instead.
+"""
 
 
 def _ensure_unary_method(method: Any) -> None:

@@ -138,9 +138,7 @@ class SkiroutTestCase(unittest.TestCase):
         self.assertFalse(methods_skir.MyProcedure.response_stream)
 
     def test_streaming_methods(self):
-        self.assertIsInstance(
-            methods_skir.WatchPoints, skir.ResponseStreamingMethod
-        )
+        self.assertIsInstance(methods_skir.WatchPoints, skir.ResponseStreamingMethod)
         self.assertEqual(methods_skir.WatchPoints.name, "WatchPoints")
         self.assertEqual(methods_skir.WatchPoints.number, 78902)
         self.assertEqual(methods_skir.WatchPoints.doc, "Streams points")
@@ -154,25 +152,17 @@ class SkiroutTestCase(unittest.TestCase):
             pt,
         )
 
-        self.assertIsInstance(
-            methods_skir.UploadPoints, skir.RequestStreamingMethod
-        )
+        self.assertIsInstance(methods_skir.UploadPoints, skir.RequestStreamingMethod)
         self.assertEqual(methods_skir.UploadPoints.name, "UploadPoints")
         self.assertEqual(methods_skir.UploadPoints.number, 78903)
-        self.assertEqual(
-            methods_skir.UploadPoints.doc, "Summarizes a stream of points"
-        )
+        self.assertEqual(methods_skir.UploadPoints.doc, "Summarizes a stream of points")
         self.assertTrue(methods_skir.UploadPoints.request_stream)
         self.assertFalse(methods_skir.UploadPoints.response_stream)
 
-        self.assertIsInstance(
-            methods_skir.TransformPoints, skir.BidiStreamingMethod
-        )
+        self.assertIsInstance(methods_skir.TransformPoints, skir.BidiStreamingMethod)
         self.assertEqual(methods_skir.TransformPoints.name, "TransformPoints")
         self.assertEqual(methods_skir.TransformPoints.number, 78904)
-        self.assertEqual(
-            methods_skir.TransformPoints.doc, "Bidirectional stream"
-        )
+        self.assertEqual(methods_skir.TransformPoints.doc, "Bidirectional stream")
         self.assertTrue(methods_skir.TransformPoints.request_stream)
         self.assertTrue(methods_skir.TransformPoints.response_stream)
 

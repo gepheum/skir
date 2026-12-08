@@ -136,13 +136,18 @@ HeadersInit: TypeAlias = Union[
     Iterable[tuple[str, str]],
     None,
 ]
+"""Accepted initializer forms for HTTP/RPC :class:`Headers`."""
 
 
 def to_headers(init: HeadersInit = None) -> Headers:
+    """Converts any :data:`HeadersInit` value into a fresh :class:`Headers` instance."""
     return Headers(init)
 
 
 def override_headers(base: Headers, extra: HeadersInit = None) -> Headers:
+    """Returns a copy of ``base`` where any key present in ``extra`` replaces
+    matching keys from ``base`` (preserving multi-values within ``extra``).
+    """
     out = base.copy()
     if extra is None:
         return out
@@ -155,6 +160,7 @@ def override_headers(base: Headers, extra: HeadersInit = None) -> Headers:
 
 
 def merge_headers(base: Headers, extra: HeadersInit = None) -> Headers:
+    """Returns a copy of ``base`` with all entries from ``extra`` appended."""
     out = base.copy()
     if extra is None:
         return out

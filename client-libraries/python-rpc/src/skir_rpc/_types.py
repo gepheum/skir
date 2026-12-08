@@ -14,31 +14,70 @@ AuthMeta = TypeVar("AuthMeta")
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    """Automatic retry configuration for idempotent unary RPCs."""
+    """Policy controlling automatic client retries on transient unary RPC failures."""
 
     max_attempts: int = 3
+    """Maximum total attempts (including the initial attempt). Defaults to ``3``."""
+
     initial_backoff_secs: float = 0.1
+    """Initial backoff delay in seconds before attempt #2. Defaults to ``0.1``."""
+
     max_backoff_secs: float = 5.0
+    """Maximum backoff cap in seconds. Defaults to ``5.0``."""
+
     backoff_multiplier: float = 2.0
+    """Exponential backoff multiplier. Defaults to ``2.0``."""
+
     jitter_ratio: float = 0.2
+    """Symmetric random jitter ratio applied to backoff delays (``0.2`` adds +/-20% jitter). Defaults to ``0.2``."""
+
     retryable_status_codes: Sequence[RpcErrorCode] = ("unavailable",)
+    """Status codes eligible for automatic retry. Defaults to ``("unavailable",)``."""
 
 
 @dataclass
 class ServerCallContext(Generic[AuthMeta]):
-    """Server-side per-call context passed to method handlers and server interceptors."""
+    """Server-side per-call context passed to every method handler and server interceptor."""
 
     method: AnyMethod[Any, Any]
+    """The RPC method descriptor being invoked."""
+
     request_headers: Headers
+    """Incoming HTTP request headers."""
+
     response_headers: Headers
+    """Mutable initial response headers. Populate before yielding/returning the
+    first response message (or call :meth:`flush_response_headers` to send them
+    immediately on streaming RPCs).
+    """
+
     response_trailers: Headers
+    """Mutable trailing response headers sent in the terminal End-Of-Stream
+    envelope when the call finishes (both on success and when raising an
+    :class:`skir.RpcError`).
+    """
+
     cancelled: asyncio.Event
+    """Cooperative cancellation event set on client stream cancellation or deadline expiry."""
+
     deadline_epoch_ms: float | None
+    """Absolute deadline in Unix epoch milliseconds, if a timeout was set."""
+
     peer: str
+    """Remote peer address (``ip:port``)."""
+
     authority: str
+    """Target ``:authority`` / ``Host`` header."""
+
     protocol: Literal["framed", "simple"]
+    """Wire protocol over which this call arrived (``"framed"`` or ``"simple"``)."""
+
     tls_peer_certificate: dict[str, Any] | bytes | None
+    """Verified peer TLS certificate when running with TLS/mTLS, or ``None``."""
+
     auth: AuthMeta
+    """Custom authentication/application context produced by ``auth_extractor``."""
+
     _flush_headers_fn: Callable[[], None] = field(repr=False, default=lambda: None)
     _cancel_callbacks: list[Callable[[], None]] = field(
         repr=False, default_factory=list
@@ -50,9 +89,11 @@ class ServerCallContext(Generic[AuthMeta]):
 
     @property
     def is_cancelled(self) -> bool:
+        """``True`` once the client cancels/disconnects or the call deadline expires."""
         return self.cancelled.is_set()
 
     def add_cancel_callback(self, callback: Callable[[], None]) -> None:
+        """Registers a callback invoked immediately if already cancelled, or when cancelled."""
         if self.cancelled.is_set():
             callback()
         else:
@@ -88,6 +129,8 @@ class RpcServerErrorInfo(Generic[AuthMeta]):
 
 @dataclass(frozen=True)
 class ServerInterceptCall(Generic[AuthMeta]):
+    """Call descriptor passed into :data:`ServerInterceptor` functions."""
+
     context: ServerCallContext[AuthMeta]
     requests: AsyncIterable[Any]
 
@@ -99,46 +142,76 @@ ServerInterceptor: TypeAlias = Callable[
     ],
     AsyncIterable[Any],
 ]
+"""Unified server-side interceptor supporting all 4 RPC cardinalities."""
 
 
 class ServerStreamWriter(Protocol[Res]):
-    """Push-based writer passed to `using_stream_writer` handlers."""
+    """Push-based writer passed to :func:`using_stream_writer` handlers."""
 
-    async def write(self, message: Res) -> None: ...
+    async def write(self, message: Res) -> None:
+        """Writes a response message to the outbound stream, awaiting backpressure if full."""
+        ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Closes the outbound response stream early."""
+        ...
 
 
 @dataclass(frozen=True)
 class BoundServerAddress:
-    """Bound address returned by `await RpcServer.listen(...)`."""
+    """Bound address returned by ``await RpcServer.listen(...)``."""
 
     host: str
     port: int
     base_path: str
     protocol: Literal["http", "https"]
     url: str
+    """Full base URL suitable for passing directly to ``StreamingRpcClient(addr.url)``
+    or ``SimpleRpcClient(addr.url)``.
+    """
 
 
 @dataclass(frozen=True)
 class CallOptions:
-    """Per-call options shared across `StreamingRpcClient` calls."""
+    """Per-call options accepted by :class:`StreamingRpcClient` calls."""
 
     headers: HeadersInit = None
+    """Additional per-call HTTP headers overriding matching client default header keys."""
+
     timeout_secs: float | None = None
+    """Relative timeout in seconds for this call."""
+
     deadline: DeadlineInput | None = None
+    """Absolute deadline (``datetime``, Skir ``Timestamp``, or Unix epoch seconds ``float``)."""
+
     cancel_event: asyncio.Event | None = None
+    """External :class:`asyncio.Event` to cancel the RPC (sends HTTP/2 ``RST_STREAM``)."""
+
     parent_context: ServerCallContext[Any] | None = None
+    """Propagates remaining deadline budget and cooperative cancellation
+    (``cancelled``) from an incoming server handler context to a downstream
+    outgoing RPC.
+    """
+
     request_compression: str | None = None
+    """Per-call request compression override (``"identity"``, ``"gzip"``, ``"deflate"``, ``"br"``, etc.)."""
+
     wait_for_ready: bool | None = None
+    """Per-call ``wait_for_ready`` override."""
+
     retry: Union[RetryPolicy, bool, None] = None
+    """Per-call unary retry policy override (``False`` disables retries for this call)."""
+
     on_headers: Callable[[Headers], None] | None = None
+    """Invoked once initial response headers arrive."""
+
     on_trailers: Callable[[Headers], None] | None = None
+    """Invoked once trailing headers arrive at the end of the call."""
 
 
 @dataclass
 class ClientInterceptCall:
-    """Call descriptor passed to `ClientInterceptor`."""
+    """Call descriptor passed to :data:`ClientInterceptor`."""
 
     method: AnyMethod[Any, Any]
     headers: Headers
@@ -149,6 +222,8 @@ class ClientInterceptCall:
 
 @dataclass(frozen=True)
 class InterceptedClientStream(Generic[Res]):
+    """Low-level duplex stream abstraction returned through the client interceptor chain."""
+
     responses: AsyncIterable[Res]
     headers: Awaitable[Headers]
     trailers: Awaitable[Headers]
@@ -165,10 +240,17 @@ ClientInterceptor: TypeAlias = Callable[
     ],
     InterceptedClientStream[Any],
 ]
+"""Unified client-side interceptor wrapping unary, response-streaming,
+request-streaming, and bidirectional-streaming RPCs.
+"""
 
 
 class ServerStreamingCall(Generic[Res]):
-    """Async-iterable handle returned by response-streaming and bidi-streaming RPCs."""
+    """Returned by response-streaming (and iterable-input bidi-streaming) client
+    calls. Can be consumed directly via ``async for msg in call:`` while
+    exposing :attr:`headers`, :attr:`trailers`, and :meth:`cancel`. Exiting the
+    async iterator early automatically cancels the underlying HTTP/2 stream.
+    """
 
     def __init__(
         self,
@@ -188,13 +270,16 @@ class ServerStreamingCall(Generic[Res]):
 
     @property
     def headers(self) -> Awaitable[Headers]:
+        """Awaitable resolving when initial response headers are received from the server."""
         return self._ensure_started().headers
 
     @property
     def trailers(self) -> Awaitable[Headers]:
+        """Awaitable resolving when response trailers are received at stream completion."""
         return self._ensure_started().trailers
 
     def cancel(self, reason: str | None = None) -> None:
+        """Cancels the in-flight stream immediately (sends HTTP/2 ``RST_STREAM``)."""
         self._cancelled = True
         self._cancel_reason = reason
         if self._started is not None:
@@ -223,7 +308,10 @@ class ServerStreamingCall(Generic[Res]):
 
 
 class ClientWritableCall(Generic[Req, Res]):
-    """Push-based handle returned by `client.open_stream(request_streaming_method)`."""
+    """Returned by ``client.open_stream(request_streaming_method)`` for
+    imperative push-based request streaming (``await call.write(...)``,
+    ``call.end()``, ``await call.response``).
+    """
 
     def __init__(
         self,
@@ -242,24 +330,30 @@ class ClientWritableCall(Generic[Req, Res]):
         self._cancel_fn = cancel_fn
 
     async def write(self, message: Req) -> None:
+        """Writes a request message to the outbound stream (respecting stream backpressure)."""
         await self._write_fn(message)
 
     def end(self) -> None:
+        """Signals half-close (end of client requests) so the server can finish and respond."""
         self._end_fn()
 
     @property
     def response(self) -> Awaitable[Res]:
+        """Awaitable resolving to the server's unary response once the call completes."""
         return self._response_fut
 
     @property
     def headers(self) -> Awaitable[Headers]:
+        """Awaitable resolving when initial response headers arrive."""
         return self._headers_fut
 
     @property
     def trailers(self) -> Awaitable[Headers]:
+        """Awaitable resolving when response trailers arrive at stream completion."""
         return self._trailers_fut
 
     def cancel(self, reason: str | None = None) -> None:
+        """Cancels the in-flight stream immediately (sends HTTP/2 ``RST_STREAM``)."""
         self._cancel_fn(reason)
 
     async def __aenter__(self) -> "ClientWritableCall[Req, Res]":
@@ -273,7 +367,10 @@ class ClientWritableCall(Generic[Req, Res]):
 
 
 class BidiDuplexCall(ServerStreamingCall[Res], Generic[Req, Res]):
-    """Full-duplex handle returned by `client.open_stream(bidi_streaming_method)`."""
+    """Returned by ``client.open_stream(bidi_streaming_method)`` for full-duplex
+    bidirectional streaming: push requests via :meth:`write` / :meth:`end` while
+    concurrently reading responses via ``async for reply in call:``.
+    """
 
     def __init__(
         self,
@@ -286,10 +383,12 @@ class BidiDuplexCall(ServerStreamingCall[Res], Generic[Req, Res]):
         self._end_fn = end_fn
 
     async def write(self, message: Req) -> None:
+        """Writes a request message to the outbound stream (respecting stream backpressure)."""
         self._ensure_started()
         await self._write_fn(message)
 
     def end(self) -> None:
+        """Signals half-close (end of client requests) while continuing to read server responses."""
         self._ensure_started()
         self._end_fn()
 

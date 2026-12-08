@@ -22,11 +22,18 @@ RequestMeta = TypeVar("RequestMeta")
 
 @dataclass(frozen=True)
 class RawServiceResponse:
-    """Raw response returned by the server."""
+    """Raw HTTP response payload returned by :meth:`Service.handle_request` and
+    :meth:`ServiceAsync.handle_request`.
+    """
 
     data: str
+    """Serialized response body string."""
+
     status_code: int
+    """HTTP status code (e.g. ``200``, ``400``, ``500``)."""
+
     content_type: str
+    """HTTP ``Content-Type`` header value."""
 
 
 class ServiceError(Exception):
@@ -131,6 +138,8 @@ class MethodErrorInfo(Generic[RequestMeta]):
 
 
 class ServiceOptions(Generic[RequestMeta]):
+    """Configuration options for a SkirRPC :class:`Service` or :class:`ServiceAsync`."""
+
     keep_unrecognized_values = False
     """Whether to keep unrecognized values when deserializing requests.
 
@@ -139,23 +148,28 @@ class ServiceOptions(Generic[RequestMeta]):
     preserve this data and later define those IDs in a future schema version,
     the injected data could be deserialized as valid fields, leading to
     security vulnerabilities or data corruption.
+
+    Defaults to ``False``.
     """
 
     can_send_unknown_error_message: Union[bool, Callable[[MethodErrorInfo], bool]] = (
         False
     )
-    """Whether the message of an unknown error (i.e. not a ServiceError) can be
-    sent to the client in the response body, which can help with debugging.
+    """Whether the message of an unknown error (i.e. not an :class:`RpcError` or
+    :class:`ServiceError`) can be sent to the client in the response body, which
+    can help with debugging.
 
     By default, unknown errors are masked and the client receives a generic
-    'server error' message with status 500. This is to prevent leaking
+    ``'server error'`` message with status 500. This is to prevent leaking
     sensitive information to the client.
 
     You can enable this if your server is internal or if you are sure that your
-    error messages are safe to expose. By passing a predicate instead of true
-    or false, you can control on a per-error basis whether to expose the error
-    message; for example, you can send error messages only if the user is an
-    admin.
+    error messages are safe to expose. By passing a predicate instead of ``True``
+    or ``False``, you can control on a per-error basis whether to expose the
+    error message; for example, you can send error messages only if the user is
+    an admin.
+
+    Defaults to ``False``.
     """
 
     error_logger: Callable[[MethodErrorInfo[RequestMeta]], None]
@@ -203,23 +217,85 @@ class ServiceOptions(Generic[RequestMeta]):
 
 
 class Service(Generic[RequestMeta]):
-    """Wraps around the implementation of a SkirRPC service on the server side.
+    """Framework-agnostic synchronous SkirRPC dispatcher for embedding unary
+    JSON RPCs into an existing HTTP/1.1 WSGI server, router, or serverless
+    handler.
 
-    Usage: call '.add_method()' to register method implementations, then call
-    '.handle_request()' from the function called by your web framework when an
-    HTTP request is received at your service's endpoint.
+    For asynchronous ASGI frameworks (FastAPI, Litestar, Starlette, etc.), see
+    :class:`ServiceAsync`. For a standalone HTTP/2 + streaming server, see
+    ``RpcServer`` in ``skir-rpc``.
 
-    The service can be configured by setting properties on the 'options'
-    attribute (e.g., error_logger, studio_app_js_url, etc.).
+    Usage: call :meth:`add_method` to register method implementations, then call
+    :meth:`handle_request` from your web framework's route handler when an HTTP
+    request is received at your service's endpoint. Configure behavior via the
+    :attr:`options` attribute (:class:`ServiceOptions`).
 
-    Example with Flask:
+    Handling Request Metadata
+    -------------------------
+    The ``RequestMeta`` type parameter specifies what metadata (authentication,
+    headers, etc.) your method implementations receive as their optional second
+    parameter. There are two approaches:
 
+    1. **Use the framework's request or headers type directly:**
+       Set ``RequestMeta`` to your framework's request/headers object (e.g.
+       Werkzeug ``Headers`` in Flask) and pass it straight into
+       ``handle_request(req_body, request.headers)``.
+
+    2. **Use a simplified custom type:**
+       Set ``RequestMeta`` to a minimal type containing only what your service
+       needs (e.g. ``@dataclass class RequestMeta: is_admin: bool``) and extract
+       it in your route handler before calling ``handle_request``. Method
+       implementations stay framework-agnostic and easy to unit test::
+
+           @dataclass(frozen=True)
+           class RequestMeta:
+               is_admin: bool
+
+           s = skir.Service[RequestMeta]()
+
+           def delete_user(req: DeleteUserRequest, meta: RequestMeta) -> DeleteUserResponse:
+               if not meta.is_admin:
+                   raise skir.RpcError("permission_denied", "Forbidden")
+               ...
+
+           s.add_method(DeleteUser, delete_user)
+
+    Embedded ``Service`` (``skir-client``) vs Standalone ``RpcServer`` (``skir-rpc``)
+    ---------------------------------------------------------------------------------
+    Both ``Service`` / ``ServiceAsync`` and ``RpcServer`` (from the ``skir-rpc``
+    package) register the same generated :class:`Method` descriptors, route by
+    stable method numbers, and expose built-in ``?list`` reflection and the
+    interactive ``?studio`` Skir Studio web UI. ``RpcServer`` is an
+    unconditional wire superset of ``Service``: existing ``SimpleRpcClient`` /
+    ``ServiceClient`` callers (``GET`` and ``POST``) continue to work unchanged
+    against an ``RpcServer``, and deprecated :class:`ServiceError` raised inside
+    ``RpcServer`` handlers is automatically translated.
+
+    When to use which:
+
+    - **Use ``Service`` or ``ServiceAsync`` (``skir-client``)** when you want a
+      framework-agnostic dispatcher (``handle_request(req_body, req_meta) -> RawServiceResponse``)
+      that embeds into an existing HTTP app, router, or serverless function
+      (Flask, FastAPI, Litestar, Django, AWS Lambda, etc.) and you only need
+      unary JSON RPCs.
+    - **Use ``RpcServer`` (``skir-rpc``)** when you want an opinionated,
+      standalone HTTP/2 + HTTP/1.1 ``asyncio`` server (``await server.listen(port=...)``)
+      offering gRPC feature parity: unary, response-streaming,
+      request-streaming, and bidirectional-streaming RPCs (for
+      ``StreamingRpcClient`` and browser ``WebStreamingRpcClient``),
+      length-prefixed framing, message compression (``gzip``/``deflate``/``br``),
+      deadlines & cooperative cancellation, interceptors, initial/trailing
+      headers, typed ``RpcError`` details, TLS/mTLS, built-in health checking
+      (``Check``/``Watch``/``/healthz``), and graceful ``GOAWAY`` connection
+      draining.
+
+    Example with Flask::
+
+        import urllib.parse
         from flask import Response, request
         from werkzeug.datastructures import Headers
 
-
         s = skir.Service[Headers]()
-        s.add_method(...)
         s.add_method(...)
 
         @app.route("/myapi", methods=["GET", "POST"])
@@ -229,8 +305,7 @@ class Service(Generic[RequestMeta]):
             else:
                 query_string = request.query_string.decode("utf-8")
                 req_body = urllib.parse.unquote(query_string)
-            req_meta = request.headers
-            raw_response = s.handle_request(req_body, req_meta)
+            raw_response = s.handle_request(req_body, request.headers)
             return Response(
                 raw_response.data,
                 status=raw_response.status_code,
@@ -253,6 +328,7 @@ class Service(Generic[RequestMeta]):
             Callable[[Request, RequestMeta], Response],
         ],
     ) -> "Service[RequestMeta]":
+        """Registers a synchronous implementation for a unary :class:`Method`."""
         self._impl.add_method(method, impl)
         return self
 
@@ -261,6 +337,12 @@ class Service(Generic[RequestMeta]):
         req_body: str,
         req_meta: RequestMeta,
     ) -> RawServiceResponse:
+        """Parses the content of a user request and invokes the matching method.
+
+        If the HTTP request is a ``GET`` request, pass the URL-decoded query
+        string (the part of the URL after ``'?'``, decoded with
+        ``urllib.parse.unquote``) as ``req_body``.
+        """
         return self._impl.handle_request(
             req_body,
             req_meta,
@@ -269,23 +351,26 @@ class Service(Generic[RequestMeta]):
 
 
 class ServiceAsync(Generic[RequestMeta]):
-    """Asynchronous version of Service.
+    """Framework-agnostic asynchronous SkirRPC dispatcher for embedding unary
+    JSON RPCs into an existing HTTP/1.1 ASGI server, router, or serverless
+    handler (asynchronous counterpart to :class:`Service`).
 
-    Usage: call '.add_method()' to register async method implementations, then
-    call 'await .handle_request()' from the async function called by your web
-    framework when an HTTP request is received at your service's endpoint.
+    For a standalone HTTP/2 + streaming server, see ``RpcServer`` in
+    ``skir-rpc``. See :class:`Service` for guidance on *Handling Request
+    Metadata* and *Embedded Service (skir-client) vs Standalone RpcServer
+    (skir-rpc)*.
 
-    The service can be configured by setting properties on the 'options'
-    attribute (e.g., error_logger, studio_app_js_url, etc.).
+    Usage: call :meth:`add_method` to register sync or async method
+    implementations, then call ``await service.handle_request(...)`` from the
+    async route handler of your web framework. Configure behavior via the
+    :attr:`options` attribute (:class:`ServiceOptions`).
 
-    Example with FastAPI:
+    Example with FastAPI::
 
         import urllib.parse
-
         from fastapi import FastAPI, Request, Response
 
         s = skir.ServiceAsync[dict[str, str]]()
-        s.add_method(...)
         s.add_method(...)
 
         app = FastAPI()
@@ -306,14 +391,12 @@ class ServiceAsync(Generic[RequestMeta]):
                 media_type=raw_response.content_type,
             )
 
-    Example with Litestar:
+    Example with Litestar::
 
         import urllib.parse
-
         from litestar import Litestar, Request, Response, route
 
         s = skir.ServiceAsync[dict[str, str]]()
-        s.add_method(...)
         s.add_method(...)
 
         @route("/myapi", http_method=["GET", "POST"])
@@ -353,6 +436,7 @@ class ServiceAsync(Generic[RequestMeta]):
             Callable[[Request, RequestMeta], Awaitable[Response]],
         ],
     ) -> "ServiceAsync[RequestMeta]":
+        """Registers a synchronous or asynchronous implementation for a unary :class:`Method`."""
         self._impl.add_method(method, impl)
         return self
 
@@ -361,6 +445,12 @@ class ServiceAsync(Generic[RequestMeta]):
         req_body: str,
         req_meta: RequestMeta,
     ) -> RawServiceResponse:
+        """Parses the content of a user request and awaits the matching method.
+
+        If the HTTP request is a ``GET`` request, pass the URL-decoded query
+        string (the part of the URL after ``'?'``, decoded with
+        ``urllib.parse.unquote``) as ``req_body``.
+        """
         return await self._impl.handle_request_async(
             req_body,
             req_meta,

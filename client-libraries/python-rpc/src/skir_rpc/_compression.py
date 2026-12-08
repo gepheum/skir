@@ -12,16 +12,27 @@ except ImportError:  # pragma: no cover
 
 
 class CompressionCodec(Protocol):
-    """Pluggable payload compression codec for SkirRPC frames."""
+    """Pluggable per-message compression codec negotiated via ``skir-encoding``
+    and ``skir-accept-encoding`` headers.
+    """
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Wire encoding name (e.g. ``"gzip"``, ``"deflate"``, ``"br"``, ``"zstd"``)."""
+        ...
 
-    def compress(self, payload: bytes) -> Union[bytes, Awaitable[bytes]]: ...
+    def compress(self, payload: bytes) -> Union[bytes, Awaitable[bytes]]:
+        """Compresses an uncompressed frame payload (sync or async)."""
+        ...
 
     def decompress(
         self, payload: bytes, max_output_bytes: int
-    ) -> Union[bytes, Awaitable[bytes]]: ...
+    ) -> Union[bytes, Awaitable[bytes]]:
+        """Decompresses a compressed frame payload, raising
+        ``RpcError("resource_exhausted", ...)`` if the output exceeds
+        ``max_output_bytes``.
+        """
+        ...
 
 
 class _IdentityCodec:

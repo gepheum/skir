@@ -1,0 +1,212 @@
+package build.skir.service
+
+import build.skir.Serializers
+import com.google.common.truth.Truth.assertThat
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.net.InetSocketAddress
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.time.Instant
+
+class RpcClientAndTypesTest {
+    private val echoMethod =
+        Method(
+            name = "Echo",
+            number = 100L,
+            requestSerializer = Serializers.string,
+            responseSerializer = Serializers.string,
+            doc = "Unary echo",
+        )
+
+    private val failMethod =
+        Method(
+            name = "Fail",
+            number = 101L,
+            requestSerializer = Serializers.string,
+            responseSerializer = Serializers.string,
+            doc = "Throws RpcException",
+        )
+
+    @Test
+    fun `streaming method descriptors expose exact requestStream and responseStream flags`() {
+        val watch = ResponseStreamingMethod("Watch", 201L, Serializers.string, Serializers.int32, "watch doc")
+        val upload = RequestStreamingMethod("Upload", 202L, Serializers.bytes, Serializers.int64, "upload doc")
+        val chat = BidiStreamingMethod("Chat", 203L, Serializers.string, Serializers.string, "chat doc")
+
+        val all: List<AnyMethod<*, *>> = listOf(echoMethod, watch, upload, chat)
+        assertThat(all.map { it.requestStream to it.responseStream })
+            .containsExactly(
+                false to false,
+                false to true,
+                true to false,
+                true to true,
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `Headers stores case-insensitive multi-values and supports copy, merge, and override`() {
+        val h =
+            Headers.of("X-Trace" to "abc", "x-trace" to "def")
+                .append("Authorization", "Bearer t1")
+
+        assertThat(h.has("X-TRACE")).isTrue()
+        assertThat("authorization" in h).isTrue()
+        assertThat(h.get("x-trace")).isEqualTo("abc, def")
+        assertThat(h.getAll("X-Trace")).containsExactly("abc", "def").inOrder()
+
+        val overridden = h.overriddenWith(Headers.of("x-trace" to "xyz", "x-extra" to "1"))
+        assertThat(overridden.getAll("x-trace")).containsExactly("xyz")
+        assertThat(overridden.get("authorization")).isEqualTo("Bearer t1")
+        assertThat(overridden.get("x-extra")).isEqualTo("1")
+        // Original untouched
+        assertThat(h.getAll("x-trace")).containsExactly("abc", "def").inOrder()
+
+        val merged = h.mergedWith(Headers.of("x-trace" to "ghi"))
+        assertThat(merged.getAll("x-trace")).containsExactly("abc", "def", "ghi").inOrder()
+
+        merged.delete("X-TRACE")
+        assertThat(merged.has("x-trace")).isFalse()
+    }
+
+    @Test
+    fun `RpcException attaches and decodes typed Skir error details`() {
+        val err =
+            RpcException(RpcErrorCode.INVALID_ARGUMENT, "bad input")
+                .withDetail(Serializers.string, "field:user_id")
+                .withDetail(Serializers.int32, 42)
+                .withDetail(Serializers.string, "reason:must be positive")
+
+        assertThat(err.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
+        assertThat(err.code.code).isEqualTo("invalid_argument")
+        assertThat(err.code.wireNumber).isEqualTo(3)
+        assertThat(err.getDetail(Serializers.string)).isEqualTo("field:user_id")
+        assertThat(err.getDetail(Serializers.int32)).isEqualTo(42)
+        assertThat(err.getDetail(Serializers.bool)).isNull()
+        assertThat(err.getDetails(Serializers.string))
+            .containsExactly("field:user_id", "reason:must be positive")
+            .inOrder()
+    }
+
+    @Test
+    fun `Service maps RpcException to corresponding HTTP status without masking message`() =
+        runBlocking {
+            val svc =
+                Service.Builder<Headers>()
+                    .addMethod(echoMethod) { req, hdrs -> "${hdrs.get("x-caller") ?: "anon"}:$req" }
+                    .addMethod(failMethod) { codeStr, _ ->
+                        val code = RpcErrorCode.fromCode(codeStr) ?: RpcErrorCode.INTERNAL
+                        throw RpcException(code, "failed with ${code.code}")
+                    }
+                    .build()
+
+            val notFoundResp = svc.handleRequest("Fail:101::\"not_found\"", Headers())
+            assertThat(notFoundResp.statusCode).isEqualTo(404)
+            assertThat(notFoundResp.data).isEqualTo("failed with not_found")
+
+            val unauthResp = svc.handleRequest("Fail:101::\"unauthenticated\"", Headers())
+            assertThat(unauthResp.statusCode).isEqualTo(401)
+            assertThat(unauthResp.data).isEqualTo("failed with unauthenticated")
+        }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun `SimpleRpcClient and ServiceClient support POST, GET, headers, and RpcException over HTTP 1_1`() =
+        runBlocking {
+            val svc =
+                Service.Builder<Headers>()
+                    .addMethod(echoMethod) { req, hdrs ->
+                        val caller = hdrs.get("x-caller") ?: "anon"
+                        val token = hdrs.get("x-token") ?: "none"
+                        "$caller/$token:$req"
+                    }
+                    .addMethod(failMethod) { _, _ ->
+                        throw RpcException(RpcErrorCode.PERMISSION_DENIED, "no access")
+                    }
+                    .build()
+
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/myapi") { exchange ->
+                val body =
+                    if (exchange.requestMethod.equals("POST", ignoreCase = true)) {
+                        exchange.requestBody.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
+                    } else {
+                        val rawQuery = exchange.requestURI.rawQuery ?: ""
+                        URLDecoder.decode(rawQuery.replace("+", "%2B"), StandardCharsets.UTF_8)
+                    }
+                val reqHeaders = Headers.fromMultiMap(exchange.requestHeaders)
+                val raw = runBlocking { svc.handleRequest(body, reqHeaders) }
+                val bytes = raw.data.toByteArray(StandardCharsets.UTF_8)
+                exchange.responseHeaders.set("Content-Type", raw.contentType)
+                exchange.responseHeaders.set("X-Server-Tag", "jdk-http")
+                exchange.sendResponseHeaders(raw.statusCode, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            server.start()
+
+            try {
+                val url = "http://127.0.0.1:${server.address.port}/myapi"
+                val client =
+                    SimpleRpcClient(
+                        serviceUrl = url,
+                        defaultHeaders = Headers.of("x-caller" to "simple"),
+                        headerProvider = { Headers.of("x-token" to "dyn") },
+                    )
+
+                var seenServerTag: String? = null
+                val postRes =
+                    client.invokeRemote(
+                        echoMethod,
+                        "hello post",
+                        onHeaders = { seenServerTag = it.get("x-server-tag") },
+                    )
+                assertThat(postRes).isEqualTo("simple/dyn:hello post")
+                assertThat(seenServerTag).isEqualTo("jdk-http")
+
+                val getRes =
+                    client.invokeRemote(
+                        echoMethod,
+                        "hello + world?",
+                        headers = Headers.of("x-caller" to "override"),
+                        httpMethod = SimpleRpcClient.HttpMethod.GET,
+                    )
+                assertThat(getRes).isEqualTo("override/dyn:hello + world?")
+
+                val rpcErr =
+                    assertThrows<RpcException> {
+                        client.invokeRemote(failMethod, "boom")
+                    }
+                assertThat(rpcErr.code).isEqualTo(RpcErrorCode.PERMISSION_DENIED)
+                assertThat(rpcErr.message).isEqualTo("no access")
+
+                val expiredErr =
+                    assertThrows<RpcException> {
+                        client.invokeRemote(
+                            echoMethod,
+                            "late",
+                            deadline = Instant.now().minusSeconds(1),
+                        )
+                    }
+                assertThat(expiredErr.code).isEqualTo(RpcErrorCode.DEADLINE_EXCEEDED)
+
+                // Backwards-compatible ServiceClient
+                val legacy = ServiceClient(url, mapOf("x-caller" to listOf("legacy")))
+                assertThat(legacy.invokeRemoteBlocking(echoMethod, "from-legacy"))
+                    .isEqualTo("legacy/none:from-legacy")
+                assertThat(
+                    legacy.invokeRemoteBlocking(
+                        echoMethod,
+                        "from-legacy-map",
+                        mapOf("x-caller" to listOf("map-override")),
+                        Duration.ofSeconds(5),
+                    ),
+                ).isEqualTo("map-override/none:from-legacy-map")
+            } finally {
+                server.stop(0)
+            }
+        }
+}
