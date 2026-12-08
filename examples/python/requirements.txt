@@ -1,5 +1,5 @@
 skir-client >= 1.1.2
-skir-rpc >= 0.1.0
+skir-rpc >= 0.1.1
 flask >= 3.1.0
 fastapi >= 0.115.0
 uvicorn >= 0.32.0

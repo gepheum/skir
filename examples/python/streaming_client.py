@@ -120,14 +120,15 @@ async def run_streaming_client_demo(
         await watch_call.headers
 
         # Trigger a live user insertion concurrently
-        insert_task = asyncio.create_task(
-            client.invoke_remote(
+        async def add_live_user() -> None:
+            await client.invoke_remote(
                 service_skir.AddUser,
                 service_skir.AddUserRequest(
                     user=user_skir.User.partial(user_id=99, name="Tantor")
                 ),
             )
-        )
+
+        insert_task = asyncio.create_task(add_live_user())
 
         async for event in watch_call:
             added_iso = event.added_at.to_datetime_or_limit().isoformat()

@@ -157,14 +157,15 @@ class SkirRpcExampleTests(unittest.IsolatedAsyncioTestCase):
             )
             await live_stream.headers
 
-            add_task = asyncio.create_task(
-                streaming_client.invoke_remote(
+            async def add_live_user() -> None:
+                await streaming_client.invoke_remote(
                     service_skir.AddUser,
                     service_skir.AddUserRequest(
                         user=user_skir.User.partial(user_id=88, name="Tantor")
                     ),
                 )
-            )
+
+            add_task = asyncio.create_task(add_live_user())
 
             streamed_name = ""
             async for ev in live_stream:
