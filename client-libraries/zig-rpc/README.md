@@ -92,20 +92,20 @@ pub fn main() !void {
     });
     defer server.deinit();
 
-    // 1. Unary RPC (Request -> Response)
+    // 1. Unary RPC (Request -> Response): fn (req, ctx)
     _ = try server.addMethod(service_mod.get_user_method(), getUser);
 
-    // 2. Response-Streaming RPC (Request -> stream Response)
-    _ = try server.addResponseStreamingMethod(
+    // 2. Response-Streaming RPC (Request -> stream Response): fn (req, writer, ctx)
+    _ = try server.addMethod(
         service_mod.watch_users_method(),
         skir_rpc.usingStreamWriter(AuthContext, service_mod.WatchRequest, service_mod.UserEvent, watchUsers),
     );
 
-    // 3. Request-Streaming RPC (stream Request -> Response)
-    _ = try server.addRequestStreamingMethod(service_mod.upload_logs_method(), uploadLogs);
+    // 3. Request-Streaming RPC (stream Request -> Response): fn (reader, ctx)
+    _ = try server.addMethod(service_mod.upload_logs_method(), uploadLogs);
 
-    // 4. Bidirectional-Streaming RPC (stream Request -> stream Response)
-    _ = try server.addBidiStreamingMethod(service_mod.chat_method(), chat);
+    // 4. Bidirectional-Streaming RPC (stream Request -> stream Response): fn (reader, writer, ctx)
+    _ = try server.addMethod(service_mod.chat_method(), chat);
 
     _ = try server.start();
     // Interactive Skir Studio UI is served at http://127.0.0.1:8787/myapi?studio

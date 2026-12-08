@@ -99,7 +99,7 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
     defer srv.deinit();
 
     _ = try srv.addMethod(interopEcho(), struct {
-        fn h(ctx: *ServerCallContext([]const u8), req: []const u8) !HandlerResult([]const u8) {
+        fn h(req: []const u8, ctx: *ServerCallContext([]const u8)) !HandlerResult([]const u8) {
             if (std.mem.eql(u8, req, "fail")) {
                 var err = RpcError.init(.invalid_argument, "zig rejected");
                 err = try err.withDetail(ctx.allocator, skir_client.stringSerializer(), "detail:from-zig");
@@ -111,8 +111,8 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
         }
     }.h);
 
-    _ = try srv.addResponseStreamingMethod(interopRange(), struct {
-        fn h(_: *ServerCallContext([]const u8), n: i32, writer: *ResponseStreamWriter(i32)) !HandlerResult(void) {
+    _ = try srv.addMethod(interopRange(), struct {
+        fn h(n: i32, writer: *ResponseStreamWriter(i32), _: *ServerCallContext([]const u8)) !HandlerResult(void) {
             var i: i32 = 1;
             while (i <= n) : (i += 1) {
                 try writer.write(i);
@@ -121,16 +121,16 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
         }
     }.h);
 
-    _ = try srv.addRequestStreamingMethod(interopSum(), struct {
-        fn h(_: *ServerCallContext([]const u8), reader: *RequestStreamReader(i32)) !HandlerResult(i32) {
+    _ = try srv.addMethod(interopSum(), struct {
+        fn h(reader: *RequestStreamReader(i32), _: *ServerCallContext([]const u8)) !HandlerResult(i32) {
             var s: i32 = 0;
             while (try reader.next()) |v| s += v;
             return .{ .ok = s };
         }
     }.h);
 
-    _ = try srv.addBidiStreamingMethod(interopUpper(), struct {
-        fn h(ctx: *ServerCallContext([]const u8), reader: *RequestStreamReader([]const u8), writer: *ResponseStreamWriter([]const u8)) !HandlerResult(void) {
+    _ = try srv.addMethod(interopUpper(), struct {
+        fn h(reader: *RequestStreamReader([]const u8), writer: *ResponseStreamWriter([]const u8), ctx: *ServerCallContext([]const u8)) !HandlerResult(void) {
             while (try reader.next()) |msg| {
                 const up = try ctx.allocator.alloc(u8, msg.len);
                 for (msg, 0..) |ch, idx| up[idx] = std.ascii.toUpper(ch);
@@ -430,7 +430,7 @@ test "Python (SimpleRpcClient and StreamingRpcClient) interoperates with Zig Rpc
     defer srv.deinit();
 
     _ = try srv.addMethod(interopEcho(), struct {
-        fn h(ctx: *ServerCallContext([]const u8), req: []const u8) !HandlerResult([]const u8) {
+        fn h(req: []const u8, ctx: *ServerCallContext([]const u8)) !HandlerResult([]const u8) {
             if (std.mem.eql(u8, req, "fail")) {
                 var err = RpcError.init(.resource_exhausted, "zig quota exceeded");
                 err = try err.withDetail(ctx.allocator, skir_client.stringSerializer(), "detail:zig-to-py");
@@ -442,24 +442,24 @@ test "Python (SimpleRpcClient and StreamingRpcClient) interoperates with Zig Rpc
         }
     }.h);
 
-    _ = try srv.addResponseStreamingMethod(interopRange(), struct {
-        fn h(_: *ServerCallContext([]const u8), n: i32, writer: *ResponseStreamWriter(i32)) !HandlerResult(void) {
+    _ = try srv.addMethod(interopRange(), struct {
+        fn h(n: i32, writer: *ResponseStreamWriter(i32), _: *ServerCallContext([]const u8)) !HandlerResult(void) {
             var i: i32 = 1;
             while (i <= n) : (i += 1) try writer.write(i);
             return .{ .ok = {} };
         }
     }.h);
 
-    _ = try srv.addRequestStreamingMethod(interopSum(), struct {
-        fn h(_: *ServerCallContext([]const u8), reader: *RequestStreamReader(i32)) !HandlerResult(i32) {
+    _ = try srv.addMethod(interopSum(), struct {
+        fn h(reader: *RequestStreamReader(i32), _: *ServerCallContext([]const u8)) !HandlerResult(i32) {
             var s: i32 = 0;
             while (try reader.next()) |v| s += v;
             return .{ .ok = s };
         }
     }.h);
 
-    _ = try srv.addBidiStreamingMethod(interopUpper(), struct {
-        fn h(ctx: *ServerCallContext([]const u8), reader: *RequestStreamReader([]const u8), writer: *ResponseStreamWriter([]const u8)) !HandlerResult(void) {
+    _ = try srv.addMethod(interopUpper(), struct {
+        fn h(reader: *RequestStreamReader([]const u8), writer: *ResponseStreamWriter([]const u8), ctx: *ServerCallContext([]const u8)) !HandlerResult(void) {
             while (try reader.next()) |msg| {
                 const up = try ctx.allocator.alloc(u8, msg.len);
                 for (msg, 0..) |ch, idx| up[idx] = std.ascii.toUpper(ch);

@@ -107,7 +107,7 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
 
     // 1. Unary handler
     _ = try srv.addMethod(echoMethod(), struct {
-        fn handle(ctx: *ServerCallContext(AppAuth), req: []const u8) !HandlerResult([]const u8) {
+        fn handle(req: []const u8, ctx: *ServerCallContext(AppAuth)) !HandlerResult([]const u8) {
             try ctx.response_headers.set(ctx.allocator, "x-served-by", "zig-rpc");
             try ctx.response_trailers.set(ctx.allocator, "x-caller", ctx.auth.user);
             const reply = try std.fmt.allocPrint(ctx.allocator, "{s}:{s}", .{ ctx.auth.user, req });
@@ -116,10 +116,10 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
     }.handle);
 
     // 2. Response-streaming handler via `usingStreamWriter` (also supports infinitewatch when req < 0 to test RST_STREAM cancel!)
-    _ = try srv.addResponseStreamingMethod(
+    _ = try srv.addMethod(
         countUpMethod(),
         usingStreamWriter(AppAuth, i32, i32, struct {
-            fn stream(ctx: *ServerCallContext(AppAuth), n: i32, writer: *ResponseStreamWriter(i32)) !void {
+            fn stream(n: i32, writer: *ResponseStreamWriter(i32), ctx: *ServerCallContext(AppAuth)) !void {
                 if (n < 0) {
                     try writer.write(1);
                     while (!ctx.isCancelled()) {
@@ -137,8 +137,8 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
     );
 
     // 3. Request-streaming handler
-    _ = try srv.addRequestStreamingMethod(sumStreamMethod(), struct {
-        fn handle(_: *ServerCallContext(AppAuth), reader: *RequestStreamReader(i32)) !HandlerResult(i32) {
+    _ = try srv.addMethod(sumStreamMethod(), struct {
+        fn handle(reader: *RequestStreamReader(i32), _: *ServerCallContext(AppAuth)) !HandlerResult(i32) {
             var total: i32 = 0;
             while (try reader.next()) |v| {
                 total += v;
@@ -148,11 +148,11 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
     }.handle);
 
     // 4. Real-time full-duplex bidi-streaming handler
-    _ = try srv.addBidiStreamingMethod(chatBidiMethod(), struct {
+    _ = try srv.addMethod(chatBidiMethod(), struct {
         fn handle(
-            ctx: *ServerCallContext(AppAuth),
             reader: *RequestStreamReader([]const u8),
             writer: *ResponseStreamWriter([]const u8),
+            ctx: *ServerCallContext(AppAuth),
         ) !HandlerResult(void) {
             while (try reader.next()) |msg| {
                 const upper = try ctx.allocator.alloc(u8, msg.len);
@@ -400,7 +400,7 @@ test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, i
     defer downstream.deinit();
 
     _ = try downstream.addMethod(code_method, struct {
-        fn handle(ctx: *ServerCallContext(*std.atomic.Value(i32)), req: i32) !HandlerResult(i32) {
+        fn handle(req: i32, ctx: *ServerCallContext(*std.atomic.Value(i32))) !HandlerResult(i32) {
             if (req >= 1 and req <= 16) {
                 const code = RpcErrorCode.fromWireNumber(req).?;
                 var err = RpcError.init(code, code.asStr());
@@ -476,7 +476,7 @@ test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, i
     });
 
     _ = try gateway.addMethod(cascade_method, struct {
-        fn handle(ctx: *ServerCallContext(*StreamingRpcClient), req: i32) !HandlerResult(i32) {
+        fn handle(req: i32, ctx: *ServerCallContext(*StreamingRpcClient)) !HandlerResult(i32) {
             const res = try ctx.auth.invokeRemote(ctx.allocator, testCodeMethod(), req, .{
                 .parent_context = ParentContext.fromServerContext(ctx),
             });
@@ -581,7 +581,7 @@ test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, i
         defer delayed_srv.deinit();
 
         _ = try delayed_srv.addMethod(code_method, struct {
-            fn h(_: *ServerCallContext(void), req: i32) !HandlerResult(i32) {
+            fn h(req: i32, _: *ServerCallContext(void)) !HandlerResult(i32) {
                 return .{ .ok = req + 1 };
             }
         }.h);
@@ -620,7 +620,7 @@ test "dns:/// round-robin load balancing and dynamic DNS refresh" {
     var srv1 = try RpcServer(i32).init(alloc, .{ .port = 0, .default_auth = 1 });
     defer srv1.deinit();
     _ = try srv1.addMethod(id_method, struct {
-        fn h(ctx: *ServerCallContext(i32), _: i32) !HandlerResult(i32) {
+        fn h(_: i32, ctx: *ServerCallContext(i32)) !HandlerResult(i32) {
             return .{ .ok = ctx.auth };
         }
     }.h);
@@ -629,7 +629,7 @@ test "dns:/// round-robin load balancing and dynamic DNS refresh" {
     var srv2 = try RpcServer(i32).init(alloc, .{ .port = 0, .default_auth = 2 });
     defer srv2.deinit();
     _ = try srv2.addMethod(id_method, struct {
-        fn h(ctx: *ServerCallContext(i32), _: i32) !HandlerResult(i32) {
+        fn h(_: i32, ctx: *ServerCallContext(i32)) !HandlerResult(i32) {
             return .{ .ok = ctx.auth };
         }
     }.h);
@@ -704,7 +704,7 @@ test "TLS and mutual TLS (mTLS) with ALPN h2 and verified client certificate sub
     defer srv.deinit();
 
     _ = try srv.addMethod(echoMethod(), struct {
-        fn handle(ctx: *ServerCallContext(void), req: []const u8) !HandlerResult([]const u8) {
+        fn handle(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
             const subj = ctx.tls_peer_subject orelse "no-cert";
             const out = try std.fmt.allocPrint(ctx.allocator, "{s}=>{s}", .{ subj, req });
             return .{ .ok = out };
@@ -942,7 +942,7 @@ test "End-to-end zip-bomb protection enforces max_receive_message_bytes with res
         defer strict_srv.deinit();
 
         _ = try strict_srv.addMethod(echoMethod(), struct {
-            fn h(ctx: *ServerCallContext(void), req: []const u8) !HandlerResult([]const u8) {
+            fn h(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
                 return .{ .ok = try ctx.allocator.dupe(u8, req) };
             }
         }.h);
@@ -973,7 +973,7 @@ test "End-to-end zip-bomb protection enforces max_receive_message_bytes with res
         defer zip_srv.deinit();
 
         _ = try zip_srv.addMethod(echoMethod(), struct {
-            fn h(ctx: *ServerCallContext(void), _: []const u8) !HandlerResult([]const u8) {
+            fn h(_: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
                 const big = try ctx.allocator.alloc(u8, 4096);
                 @memset(big, 'R');
                 return .{ .ok = big };
@@ -1001,7 +1001,7 @@ test "StreamingRpcClient.connect pre-warms HTTP/2 session and respects cancel/de
     defer srv.deinit();
 
     _ = try srv.addMethod(echoMethod(), struct {
-        fn h(ctx: *ServerCallContext(void), req: []const u8) !HandlerResult([]const u8) {
+        fn h(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
             return .{ .ok = try ctx.allocator.dupe(u8, req) };
         }
     }.h);
@@ -1066,11 +1066,11 @@ test "ClientWritableCall.write & BidiDuplexCall.write surface RpcError immediate
     var srv = try RpcServer(void).init(alloc, .{ .port = 0 });
     defer srv.deinit();
 
-    _ = try srv.addBidiStreamingMethod(chatBidiMethod(), struct {
+    _ = try srv.addMethod(chatBidiMethod(), struct {
         fn h(
-            ctx: *ServerCallContext(void),
             reader: *RequestStreamReader([]const u8),
             writer: *ResponseStreamWriter([]const u8),
+            ctx: *ServerCallContext(void),
         ) !HandlerResult(void) {
             while (try reader.next()) |msg| {
                 defer ctx.allocator.free(msg);

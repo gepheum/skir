@@ -14,10 +14,7 @@ export {
   SimpleRpcClient,
   StreamingRpcClient,
 } from "./client.js";
-export type {
-  StreamingRpcClientOptions,
-  TlsClientOptions,
-} from "./client.js";
+export type { StreamingRpcClientOptions, TlsClientOptions } from "./client.js";
 
 export type { CompressionCodec } from "./compression.js";
 
