@@ -120,7 +120,7 @@ class ServerCallContext(Generic[AuthMeta]):
 
 
 @dataclass(frozen=True)
-class RpcServerErrorInfo(Generic[AuthMeta]):
+class ServerErrorInfo(Generic[AuthMeta]):
     """Error details passed to `RpcServer` `error_logger` and `can_send_unknown_error_message`."""
 
     error: BaseException
@@ -200,7 +200,7 @@ class CallOptions:
     wait_for_ready: bool | None = None
     """Per-call ``wait_for_ready`` override."""
 
-    retry: Union[RetryPolicy, bool, None] = None
+    retry_policy: Union[RetryPolicy, bool, None] = None
     """Per-call unary retry policy override (``False`` disables retries for this call)."""
 
     on_headers: Callable[[Headers], None] | None = None

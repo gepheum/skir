@@ -134,7 +134,7 @@ const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", {
   keepaliveIntervalMs: 30_000,
   retryPolicy: {
     maxAttempts: 3,
-    initialBackoffMs: 50,
+    initialBackoffMs: 100,
     retryableStatusCodes: ["unavailable"],
   },
 });

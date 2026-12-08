@@ -80,7 +80,7 @@ fn headers_case_insensitive_multivalue_operations() {
     assert_eq!(h.get("X-TAG").as_deref(), Some("alpha, beta"));
     assert_eq!(h.get_all("X-Tag"), &["alpha".to_owned(), "beta".to_owned()]);
 
-    h.insert("X-TAG", "replaced");
+    h.set("X-TAG", "replaced");
     assert_eq!(h.get_all("x-tag"), &["replaced".to_owned()]);
 
     let extra = Headers::from([("x-tag", "override-1"), ("x-extra", "yes")]);

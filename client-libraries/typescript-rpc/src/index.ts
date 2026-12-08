@@ -28,6 +28,7 @@ export type {
   BoundServerAddress,
   RpcServerOptions,
   ServerCallContext,
+  ServerErrorInfo,
   ServerInterceptor,
   ServerStreamWriter,
 } from "./server.js";

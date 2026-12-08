@@ -9,7 +9,7 @@ namespace SkirRpc;
  *
  * @template AuthMeta = mixed
  */
-final readonly class ServerInterceptorCall
+final readonly class ServerInterceptCall
 {
     /**
      * @param ServerCallContext<AuthMeta> $context

@@ -27,7 +27,7 @@ use SkirRpc\Internal\Framing;
 use SkirRpc\RetryPolicy;
 use SkirRpc\RpcServer;
 use SkirRpc\ServerCallContext;
-use SkirRpc\ServerInterceptorCall;
+use SkirRpc\ServerInterceptCall;
 use SkirRpc\ServerStreamWriter;
 use SkirRpc\ServingStatus;
 use SkirRpc\StreamingRpcClient;
@@ -89,7 +89,7 @@ final class RpcServerAndClientE2eTest extends TestCase
             compressionCodecs: [$xorCodec],
         );
 
-        $server->use(static function (ServerInterceptorCall $call, \Closure $next) use (&$serverInterceptorLog): \Generator {
+        $server->use(static function (ServerInterceptCall $call, \Closure $next) use (&$serverInterceptorLog): \Generator {
             $serverInterceptorLog[] = $call->context->method->name;
             $call->context->responseHeaders->set('x-intercepted-by', 'php-srv');
             yield from $next($call->requests);
@@ -176,7 +176,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 $echoMethod,
                 $bigMsg,
                 new CallOptions(
-                    compression: 'x-xor',
+                    requestCompression: 'x-xor',
                     onHeaders: static function (Headers $h) use (&$seenHdr): void {
                         $seenHdr = $h;
                     },
@@ -535,7 +535,7 @@ final class RpcServerAndClientE2eTest extends TestCase
             target: 'dns:///cluster.internal:80/',
             loadBalancingPolicy: 'round_robin',
             maxSessionsPerEndpoint: 3,
-            dnsLookup: static function (string $host) use (&$activeDnsRecords): array {
+            dnsResolver: static function (string $host) use (&$activeDnsRecords): array {
                 self::assertSame('cluster.internal', $host);
                 return $activeDnsRecords;
             },

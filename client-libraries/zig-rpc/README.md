@@ -85,7 +85,7 @@ pub fn main() !void {
         .host = "0.0.0.0",
         .port = 8787,
         .base_path = "/myapi",
-        .send_compression = "gzip",
+        .response_compression = "gzip",
         .auth_extractor = .{
             .extract_fn = extractAuth,
         },
@@ -150,14 +150,13 @@ pub fn runClient(allocator: std.mem.Allocator) !void {
 
     var client = try skir_rpc.StreamingRpcClient.init(allocator, "http://127.0.0.1:8787/myapi", .{
         .default_headers = default_headers,
-        .send_compression = "gzip",
+        .request_compression = "gzip",
         .default_timeout_ms = 5_000,
         .wait_for_ready = true,
         .keepalive_interval_ms = 30_000,
         .retry_policy = .{
             .max_attempts = 3,
-            .initial_backoff_ms = 50,
-            .retryable_codes = &.{ .unavailable, .resource_exhausted },
+            .initial_backoff_ms = 100,
         },
     });
     defer client.deinit();

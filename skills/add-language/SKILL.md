@@ -466,10 +466,21 @@ Because `packages/compiler` generates `.skir` output referencing `ResponseStream
    - Primary clients are `SimpleRpcClient` (in `skir-client`) and `StreamingRpcClient` (in `skir-rpc`, plus `WebStreamingRpcClient` in TS). Deprecate `ServiceClient` as an alias/subclass of `SimpleRpcClient`.
    - Every client uses `invokeRemote` (`invoke_remote` in snake_case languages) as its primary invocation method.
    - `StreamingRpcClient` additionally exposes `openStream` (`open_stream`) for imperative push-based request-streaming (`ClientWritableCall`: `write`, `end`, `response`, `headers`, `trailers`, `cancel`) and full-duplex bidi-streaming (`BidiDuplexCall`: `write`, `end` + async stream iteration).
-   - **`Headers` Immutability (Idiomatic Per Language Family):**
+   - **`Headers` Immutability & Method Naming (Idiomatic Per Language Family):**
+     - **Standard mutator/builder names:** Always use `set` (replace) and `append` (add); **never** expose an `insert` alias (different languages disagree on whether `insert` replaces or appends).
      - **Reference-type OOP languages (Kotlin/JVM, Python, PHP, Ruby, C#, Dart):** Make `Headers` an **immutable value object** (e.g., `data class Headers` in Kotlin, `final readonly class Headers` in PHP, immutable `Mapping` in Python, frozen `Skir::Headers` in Ruby) with static factory methods (`empty`, `of`, `fromMap`/`fromMultiMap`/`from_dict`), non-mutating copy helpers (`withSet`, `withAppended`, `without`, `overriddenWith`, `mergedWith`), and a mutable **`Headers.Builder` / `HeadersBuilder`**. Use immutable `Headers` for `defaultHeaders`, per-call `headers`, `ctx.requestHeaders`, `RpcError.headers`, `onHeaders`, `onTrailers`, and `ClientInterceptCall.headers` (with `call.withHeader(k, v)` / `call.withHeaders(h)`), and use `Headers.Builder` for mutable `ctx.responseHeaders` and `ctx.responseTrailers` on `ServerCallContext`.
      - **Value-semantics languages (Rust, C++, Zig, Swift):** `Headers` is a value struct/class where immutability is already enforced via `const`/`&` bindings (`&Headers`, `const HttpHeaders&`, `*const Headers`).
      - **TypeScript / JavaScript:** Use the built-in Web Fetch `globalThis.Headers` directly.
+   - **Standard Cross-Language Option & Type Names and Defaults:**
+     - Client outbound compression: `requestCompression` / `request_compression` (on both `StreamingRpcClient` and `CallOptions`, default `"identity"`).
+     - Server outbound compression: `responseCompression` / `response_compression` (explicit opt-in; defaults to `"identity"` when unset).
+     - Minimum compression threshold: `minCompressionBytes` / `min_compression_bytes` (default `256`).
+     - Custom DNS resolver: `dnsResolver` / `dns_resolver`.
+     - Per-call retry override: `retryPolicy` / `retry_policy` (matching `StreamingRpcClient`'s `retryPolicy`).
+     - Server error info & interceptor call types: `ServerErrorInfo`, `ServerInterceptCall`, `ClientInterceptCall`.
+     - `RpcServer.listen` defaults: `port = 0`, `host = "127.0.0.1"`.
+     - `keepaliveTimeout` default: `5s`.
+     - `RetryPolicy` defaults (opt-in on client/call): `maxAttempts = 3`, `initialBackoff = 100ms`, `maxBackoff = 5s`, `jitter = 0.2` (+/-20%), `retryableStatusCodes = [UNAVAILABLE]`.
    - **Client Default Headers Option (NEVER Expose Both `defaultHeaders` *and* `headerProvider`):**
      - Do **not** expose two separate constructor/options parameters (`defaultHeaders` *and* `headerProvider`) on `SimpleRpcClient` or `StreamingRpcClient`.
      - If the target language has ergonomic union types or dynamic typing that makes passing either static headers or a header-provider callback in a **single** parameter trivial (TypeScript, Python, PHP, Ruby), accept a single `headers: HeadersInit | HeaderProvider` option.

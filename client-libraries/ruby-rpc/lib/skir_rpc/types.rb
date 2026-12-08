@@ -555,7 +555,7 @@ module SkirRpc
   end
 
   # Error details passed to {RpcServer} `error_logger` and `can_send_unknown_error_message`.
-  class RpcServerErrorInfo
+  class ServerErrorInfo
     extend T::Sig
     extend T::Generic
 

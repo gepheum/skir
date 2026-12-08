@@ -18,7 +18,7 @@ require_relative "tls"
 require_relative "types"
 
 module SkirRpc
-  # DNS lookup record returned by custom `dns_lookup` resolvers on {StreamingRpcClient}.
+  # DNS lookup record returned by custom `dns_resolver` resolvers on {StreamingRpcClient}.
   class DnsRecord
     extend T::Sig
 
@@ -246,7 +246,7 @@ module SkirRpc
     #   to a single endpoint when active streams reach `MAX_CONCURRENT_STREAMS`. Defaults to `4`.
     # @param dns_refresh_interval_secs [Numeric] Periodic background re-resolution
     #   interval in seconds for `dns:///` targets. Defaults to `30.0` (`0` disables).
-    # @param dns_lookup [Proc, nil] Optional custom DNS / service-discovery
+    # @param dns_resolver [Proc, nil] Optional custom DNS / service-discovery
     #   resolver for `dns:///` targets.
     # @param wait_for_ready [Boolean] When `true`, RPC calls wait and retry
     #   connection establishment with backoff until connected, deadline expiry, or
@@ -273,7 +273,7 @@ module SkirRpc
         load_balancing_policy: String,
         max_sessions_per_endpoint: Integer,
         dns_refresh_interval_secs: Numeric,
-        dns_lookup: T.nilable(DnsLookupFn),
+        dns_resolver: T.nilable(DnsLookupFn),
         wait_for_ready: T::Boolean,
         retry_policy: T.nilable(RetryPolicy),
         keepalive_interval_secs: T.nilable(Numeric),
@@ -296,7 +296,7 @@ module SkirRpc
       load_balancing_policy: "round_robin",
       max_sessions_per_endpoint: DEFAULT_MAX_SESSIONS_PER_ENDPOINT,
       dns_refresh_interval_secs: DEFAULT_DNS_REFRESH_INTERVAL_SECS,
-      dns_lookup: nil,
+      dns_resolver: nil,
       wait_for_ready: false,
       retry_policy: nil,
       keepalive_interval_secs: nil,
@@ -316,7 +316,7 @@ module SkirRpc
       @lb_policy = T.let(load_balancing_policy, String)
       @max_sessions_per_endpoint = T.let([1, max_sessions_per_endpoint].max, Integer)
       @dns_refresh_interval_secs = T.let(dns_refresh_interval_secs.to_f, Float)
-      @dns_lookup = T.let(dns_lookup, T.nilable(DnsLookupFn))
+      @dns_resolver = T.let(dns_resolver, T.nilable(DnsLookupFn))
       @wait_for_ready = T.let(wait_for_ready, T::Boolean)
       @retry_policy = T.let(retry_policy, T.nilable(RetryPolicy))
       @keepalive_interval_secs = T.let(keepalive_interval_secs&.to_f, T.nilable(Float))
@@ -1786,8 +1786,8 @@ module SkirRpc
 
       @dns_mutex.synchronize do
         raw_records =
-          if !@dns_lookup.nil?
-            @dns_lookup.call(template.hostname)
+          if !@dns_resolver.nil?
+            @dns_resolver.call(template.hostname)
           else
             default_dns_lookup(template.hostname)
           end

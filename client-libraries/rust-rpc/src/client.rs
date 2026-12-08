@@ -152,9 +152,9 @@ pub struct RetryPolicy {
     /// Maximum total attempts (including the initial attempt). Defaults to `3`
     /// when constructed via [`RetryPolicy::new`].
     pub max_attempts: usize,
-    /// Initial backoff delay before attempt #2. Defaults to `50ms`.
+    /// Initial backoff delay before attempt #2. Defaults to `100ms`.
     pub initial_backoff: Duration,
-    /// Maximum backoff cap. Defaults to `2s`.
+    /// Maximum backoff cap. Defaults to `5s`.
     pub max_backoff: Duration,
     /// Exponential backoff multiplier. Defaults to `2.0`.
     pub backoff_multiplier: f64,
@@ -172,13 +172,13 @@ impl Default for RetryPolicy {
 
 impl RetryPolicy {
     /// Creates a [`RetryPolicy`] with the given `max_attempts` and standard
-    /// exponential backoff defaults (`50ms` initial, `2s` max, `2.0x` multiplier,
+    /// exponential backoff defaults (`100ms` initial, `5s` max, `2.0x` multiplier,
     /// `jitter = true`, retrying [`RpcErrorCode::Unavailable`]).
     pub fn new(max_attempts: usize) -> Self {
         Self {
             max_attempts: max_attempts.max(1),
-            initial_backoff: Duration::from_millis(50),
-            max_backoff: Duration::from_millis(2_000),
+            initial_backoff: Duration::from_millis(100),
+            max_backoff: Duration::from_secs(5),
             backoff_multiplier: 2.0,
             retryable_status_codes: vec![RpcErrorCode::Unavailable],
             jitter: true,
@@ -1878,11 +1878,11 @@ impl StreamingRpcClient {
         let mut backoff_ms = retry_policy
             .as_ref()
             .map(|p| p.initial_backoff.as_millis() as f64)
-            .unwrap_or(50.0);
+            .unwrap_or(100.0);
         let max_backoff_ms = retry_policy
             .as_ref()
             .map(|p| p.max_backoff.as_millis() as f64)
-            .unwrap_or(2_000.0);
+            .unwrap_or(5_000.0);
         let multiplier = retry_policy
             .as_ref()
             .map(|p| p.backoff_multiplier)

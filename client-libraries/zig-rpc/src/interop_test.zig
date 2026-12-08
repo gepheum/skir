@@ -84,8 +84,8 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
         .host = "127.0.0.1",
         .port = 0,
         .base_path = "/interop",
-        .send_compression = "gzip",
-        .compression_min_bytes = 16,
+        .response_compression = "gzip",
+        .min_compression_bytes = 16,
         .default_auth = "anon",
         .auth_extractor = .{
             .extract_fn = struct {
@@ -318,8 +318,8 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with TypeScript Rp
 
     // 2. Zig StreamingRpcClient -> TypeScript RpcServer (all 4 modes + deflate/gzip + headers/trailers + typed details!)
     var client = try StreamingRpcClient.init(alloc, ts_url, .{
-        .send_compression = "deflate",
-        .compression_min_bytes = 16,
+        .request_compression = "deflate",
+        .min_compression_bytes = 16,
     });
     defer client.deinit();
 
@@ -415,8 +415,8 @@ test "Python (SimpleRpcClient and StreamingRpcClient) interoperates with Zig Rpc
         .host = "127.0.0.1",
         .port = 0,
         .base_path = "/py-interop",
-        .send_compression = "gzip",
-        .compression_min_bytes = 16,
+        .response_compression = "gzip",
+        .min_compression_bytes = 16,
         .default_auth = "anon",
         .auth_extractor = .{
             .extract_fn = struct {
@@ -647,8 +647,8 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with Python RpcSer
 
     // 2. Zig StreamingRpcClient -> Python RpcServer
     var client = try StreamingRpcClient.init(alloc, py_url, .{
-        .send_compression = "gzip",
-        .compression_min_bytes = 16,
+        .request_compression = "gzip",
+        .min_compression_bytes = 16,
     });
     defer client.deinit();
 

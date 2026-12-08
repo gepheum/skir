@@ -1027,6 +1027,11 @@ public:
   // empty vector.
   const std::vector<std::string> &Get(absl::string_view name) const;
 
+  // Alias for Get(), returning all values associated with `name`.
+  const std::vector<std::string> &GetAll(absl::string_view name) const {
+    return Get(name);
+  }
+
   // Returns the first value associated with the given name (case-insensitive),
   // or an empty string_view if there is none.
   absl::string_view GetFirst(absl::string_view name) const;

@@ -458,7 +458,7 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
 
             async with StreamingRpcClient(
                 "dns:///my-cluster.internal:80",
-                dns_lookup=lambda _host: list(active_records),
+                dns_resolver=lambda _host: list(active_records),
                 load_balancing_policy="round_robin",
                 keepalive_interval_secs=0.05,
                 keepalive_timeout_secs=1.0,

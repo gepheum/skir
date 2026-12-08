@@ -16,18 +16,18 @@ final readonly class RetryPolicy
 
     /**
      * @param int $maxAttempts Total attempts including the initial call (`>= 1`). Defaults to `3`.
-     * @param float $initialBackoffSecs Initial retry delay in seconds. Defaults to `0.05` (50ms).
-     * @param float $maxBackoffSecs Maximum retry delay cap in seconds. Defaults to `2.0`.
+     * @param float $initialBackoffSecs Initial retry delay in seconds. Defaults to `0.1` (100ms).
+     * @param float $maxBackoffSecs Maximum retry delay cap in seconds. Defaults to `5.0` (5000ms).
      * @param float $backoffMultiplier Exponential multiplier per retry. Defaults to `2.0`.
-     * @param bool $jitter Whether to apply uniform jitter (`[0.5x, 1.0x]`) to retry backoff delays. Defaults to `true`.
+     * @param float|bool $jitter Symmetric random jitter ratio applied to backoff delays (`0.2` adds +/-20% jitter; `false` or `0.0` disables jitter; `true` is equivalent to `0.2`). Defaults to `0.2`.
      * @param list<RpcErrorCode|string> $retryableStatusCodes Error codes eligible for retry. Defaults to `[RpcErrorCode::Unavailable]`.
      */
     public function __construct(
         public int $maxAttempts = 3,
-        public float $initialBackoffSecs = 0.05,
-        public float $maxBackoffSecs = 2.0,
+        public float $initialBackoffSecs = 0.1,
+        public float $maxBackoffSecs = 5.0,
         public float $backoffMultiplier = 2.0,
-        public bool $jitter = true,
+        public float|bool $jitter = 0.2,
         array $retryableStatusCodes = [RpcErrorCode::Unavailable],
     ) {
         $codes = [];

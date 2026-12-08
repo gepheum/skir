@@ -478,9 +478,9 @@ pub fn RpcServerOptions(comptime AuthMeta: type) type {
         /// Maximum outbound uncompressed message size in bytes. Defaults to 4 MiB.
         max_send_message_bytes: usize = framing.DEFAULT_MAX_MESSAGE_BYTES,
         /// Preferred server response compression when accepted by the client (`"gzip"`, `"deflate"`, `"identity"`, or `null` for auto-negotiation).
-        send_compression: ?[]const u8 = null,
+        response_compression: ?[]const u8 = null,
         /// Minimum payload size in bytes before compressing an outbound frame. Defaults to `256`.
-        compression_min_bytes: usize = framing.DEFAULT_MIN_COMPRESSION_BYTES,
+        min_compression_bytes: usize = framing.DEFAULT_MIN_COMPRESSION_BYTES,
         /// Additional custom `CompressionCodec`s to register alongside built-in `gzip` and `deflate`.
         compression_codecs: []const CompressionCodec = &.{},
         /// HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. Defaults to `256`.
@@ -557,7 +557,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
         configured_port: u16,
         base_path: []u8,
         studio_app_js_url: []u8,
-        send_compression: ?[]u8,
+        response_compression: ?[]u8,
         options: Options,
         tls_ctx: ?tls.TlsServerContext = null,
         compression_registry: compression.CompressionRegistry,
@@ -589,8 +589,8 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             errdefer allocator.free(norm_base);
             const studio_copy = try allocator.dupe(u8, options.studio_app_js_url);
             errdefer allocator.free(studio_copy);
-            const send_comp_copy: ?[]u8 = if (options.send_compression) |sc| try allocator.dupe(u8, sc) else null;
-            errdefer if (send_comp_copy) |sc| allocator.free(sc);
+            const resp_comp_copy: ?[]u8 = if (options.response_compression) |rc| try allocator.dupe(u8, rc) else null;
+            errdefer if (resp_comp_copy) |rc| allocator.free(rc);
 
             var tls_server_ctx: ?tls.TlsServerContext = null;
             if (options.tls) |tls_opts| {
@@ -614,7 +614,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 .configured_port = options.port,
                 .base_path = norm_base,
                 .studio_app_js_url = studio_copy,
-                .send_compression = send_comp_copy,
+                .response_compression = resp_comp_copy,
                 .options = options,
                 .tls_ctx = tls_server_ctx,
                 .compression_registry = comp_reg,
@@ -650,7 +650,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             self.health_registry.deinit();
             self.compression_registry.deinit();
             if (self.tls_ctx) |*tc| tc.deinit();
-            if (self.send_compression) |sc| self.allocator.free(sc);
+            if (self.response_compression) |rc| self.allocator.free(rc);
             self.allocator.free(self.studio_app_js_url);
             self.allocator.free(self.base_path);
             self.allocator.free(self.host);
@@ -1344,7 +1344,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 .serializer = resp_ser,
                 .encode_opts = .{
                     .codec = params.outbound_codec,
-                    .min_compression_bytes = self.options.compression_min_bytes,
+                    .min_compression_bytes = self.options.min_compression_bytes,
                     .max_send_message_bytes = self.options.max_send_message_bytes,
                 },
                 .sink = params.sink,
@@ -2376,7 +2376,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             };
 
             const accept_enc = raw_headers.getFirst("skir-accept-encoding");
-            const outbound_codec: CompressionCodec = if (self.send_compression) |pref_name| blk: {
+            const outbound_codec: CompressionCodec = if (self.response_compression) |pref_name| blk: {
                 if (std.ascii.eqlIgnoreCase(pref_name, "identity")) break :blk compression.identity_codec;
                 if (self.compression_registry.get(pref_name)) |pref_codec| {
                     if (compression.CompressionRegistry.accepts(accept_enc, pref_codec.name)) {
@@ -2548,7 +2548,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 call_ctx.response_trailers,
                 .{
                     .codec = outbound_codec,
-                    .min_compression_bytes = self.options.compression_min_bytes,
+                    .min_compression_bytes = self.options.min_compression_bytes,
                     .max_send_message_bytes = self.options.max_send_message_bytes,
                 },
             ) catch return;
@@ -2573,7 +2573,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 merged_trailers,
                 .{
                     .codec = outbound_codec,
-                    .min_compression_bytes = self.options.compression_min_bytes,
+                    .min_compression_bytes = self.options.min_compression_bytes,
                     .max_send_message_bytes = self.options.max_send_message_bytes,
                 },
             ) catch return;

@@ -353,8 +353,8 @@ struct RawServerConfig {
       auth_extractor;
   size_t max_receive_message_bytes = kDefaultMaxMessageBytes;
   size_t max_send_message_bytes = kDefaultMaxMessageBytes;
-  std::string send_compression;
-  size_t compression_min_bytes = kDefaultCompressionMinBytes;
+  std::string response_compression;
+  size_t min_compression_bytes = kDefaultCompressionMinBytes;
   std::vector<std::shared_ptr<CompressionCodec>> compression_codecs;
   PayloadFormat payload_format = PayloadFormat::kJson;
   uint32_t max_concurrent_streams = 256;
@@ -689,11 +689,11 @@ template <typename AuthMeta = Headers> struct RpcServerOptions {
 
   // Preferred server response compression when accepted by client (`"gzip"`,
   // `"deflate"`, `"identity"`, or custom codec name).
-  std::string send_compression;
+  std::string response_compression;
 
   // Minimum uncompressed payload bytes before compressing a message frame.
   // Defaults to `256`.
-  size_t compression_min_bytes = kDefaultCompressionMinBytes;
+  size_t min_compression_bytes = kDefaultCompressionMinBytes;
 
   // Custom compression codecs registered alongside built-in `gzip` and
   // `deflate`.
@@ -1119,8 +1119,8 @@ private:
     raw.can_send_unknown_error_message = opts.can_send_unknown_error_message;
     raw.max_receive_message_bytes = opts.max_receive_message_bytes;
     raw.max_send_message_bytes = opts.max_send_message_bytes;
-    raw.send_compression = std::move(opts.send_compression);
-    raw.compression_min_bytes = opts.compression_min_bytes;
+    raw.response_compression = std::move(opts.response_compression);
+    raw.min_compression_bytes = opts.min_compression_bytes;
     raw.compression_codecs = std::move(opts.compression_codecs);
     raw.payload_format = opts.payload_format;
     raw.max_concurrent_streams = opts.max_concurrent_streams;
@@ -1224,13 +1224,13 @@ using DnsResolverFn =
 struct RetryPolicy {
   // Maximum total attempts including the initial attempt (`<= 1` disables
   // retries).
-  int max_attempts = 1;
+  int max_attempts = 3;
 
   // Initial backoff delay before the first retry.
-  absl::Duration initial_backoff = absl::Milliseconds(50);
+  absl::Duration initial_backoff = absl::Milliseconds(100);
 
   // Upper bound on exponential backoff delay.
-  absl::Duration max_backoff = absl::Seconds(2);
+  absl::Duration max_backoff = absl::Seconds(5);
 
   // Exponential multiplier applied after each retry attempt.
   double backoff_multiplier = 2.0;
@@ -1245,7 +1245,6 @@ struct RetryPolicy {
   // Error codes eligible for automatic unary retry.
   absl::flat_hash_set<RpcErrorCode> retryable_codes = {
       RpcErrorCode::kUnavailable,
-      RpcErrorCode::kResourceExhausted,
   };
 };
 
@@ -1283,8 +1282,8 @@ struct CallOptions {
   // `parent_context->cancel_token` to cancel the downstream call!
   absl::optional<ParentCallContext> parent_context;
 
-  // Overrides client-level `send_compression` for this call.
-  absl::optional<std::string> send_compression;
+  // Overrides client-level `request_compression` for this call.
+  absl::optional<std::string> request_compression;
 
   // Overrides client-level `wait_for_ready` for this call.
   absl::optional<bool> wait_for_ready;
@@ -1328,7 +1327,7 @@ struct ClientInterceptCall {
   Headers headers;
   absl::optional<absl::Time> deadline;
   CancellationToken cancel_token;
-  std::string send_compression;
+  std::string request_compression;
   bool wait_for_ready = false;
   PayloadFormat payload_format = PayloadFormat::kJson;
 };
@@ -1734,11 +1733,11 @@ struct StreamingRpcClientOptions {
 
   // Outbound request compression (`"identity"`, `"gzip"`, `"deflate"`, or
   // custom codec name). Defaults to `"identity"`.
-  std::string send_compression = "identity";
+  std::string request_compression = "identity";
 
   // Minimum uncompressed bytes before compressing a request message. Defaults
   // to `256`.
-  size_t compression_min_bytes = kDefaultCompressionMinBytes;
+  size_t min_compression_bytes = kDefaultCompressionMinBytes;
 
   // Custom compression codecs registered alongside built-in `gzip` and
   // `deflate`.
@@ -1789,8 +1788,8 @@ struct StreamingRpcClientOptions {
   // Defaults to `false` (fail fast with `RpcErrorCode::kUnavailable`).
   bool wait_for_ready = false;
 
-  // Default unary retry policy. Disabled unless `max_attempts > 1`.
-  RetryPolicy retry_policy;
+  // Default unary retry policy. Disabled when `absl::nullopt`.
+  absl::optional<RetryPolicy> retry_policy;
 
   // Optional interval between HTTP/2 `PING` keepalive frames on pooled
   // sessions. Disabled when `absl::nullopt`.

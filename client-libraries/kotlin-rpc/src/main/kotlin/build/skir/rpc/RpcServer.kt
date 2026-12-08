@@ -169,8 +169,8 @@ class RpcServer<AuthMeta>(
     private val minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
     compressionCodecs: List<CompressionCodec> = emptyList(),
     private val keepUnrecognizedValues: Boolean = false,
-    private val canSendUnknownErrorMessage: (RpcServerErrorInfo<AuthMeta>) -> Boolean = { false },
-    private val errorLogger: ((RpcServerErrorInfo<AuthMeta>) -> Unit)? = null,
+    private val canSendUnknownErrorMessage: (ServerErrorInfo<AuthMeta>) -> Boolean = { false },
+    private val errorLogger: ((ServerErrorInfo<AuthMeta>) -> Unit)? = null,
     private val tls: TlsServerOptions? = null,
     private val maxReceiveMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
     private val maxSendMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
@@ -752,7 +752,7 @@ class RpcServer<AuthMeta>(
             return abortReason ?: RpcException(RpcErrorCode.CANCELLED, "Call cancelled", cause = err)
         }
 
-        val info = RpcServerErrorInfo(err, method, ctx)
+        val info = ServerErrorInfo(err, method, ctx)
         if (errorLogger != null) {
             try {
                 errorLogger.invoke(info)
@@ -2108,8 +2108,8 @@ class RpcServer<AuthMeta>(
             minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
             compressionCodecs: List<CompressionCodec> = emptyList(),
             keepUnrecognizedValues: Boolean = false,
-            canSendUnknownErrorMessage: (RpcServerErrorInfo<Unit>) -> Boolean = { false },
-            errorLogger: ((RpcServerErrorInfo<Unit>) -> Unit)? = null,
+            canSendUnknownErrorMessage: (ServerErrorInfo<Unit>) -> Boolean = { false },
+            errorLogger: ((ServerErrorInfo<Unit>) -> Unit)? = null,
             tls: TlsServerOptions? = null,
             maxReceiveMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
             maxSendMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,

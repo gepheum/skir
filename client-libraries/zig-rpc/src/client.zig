@@ -50,18 +50,18 @@ pub const DnsResolver = struct {
 
 /// Policy controlling automatic client retries on transient unary RPC failures.
 pub const RetryPolicy = struct {
-    /// Maximum total attempts (including the initial attempt). Defaults to `1` (no retries).
-    max_attempts: u32 = 1,
-    /// Initial backoff delay in milliseconds before attempt #2. Defaults to `50`.
-    initial_backoff_ms: u64 = 50,
-    /// Maximum backoff cap in milliseconds. Defaults to `2000`.
-    max_backoff_ms: u64 = 2000,
+    /// Maximum total attempts (including the initial attempt). Defaults to `3`.
+    max_attempts: u32 = 3,
+    /// Initial backoff delay in milliseconds before attempt #2. Defaults to `100`.
+    initial_backoff_ms: u64 = 100,
+    /// Maximum backoff cap in milliseconds. Defaults to `5000`.
+    max_backoff_ms: u64 = 5000,
     /// Exponential backoff multiplier. Defaults to `2.0`.
     backoff_multiplier: f64 = 2.0,
     /// Adds +/-20% random jitter to backoff intervals. Defaults to `true`.
     jitter: bool = true,
-    /// Status codes eligible for retry. Defaults to `&.{ .unavailable, .resource_exhausted }`.
-    retryable_codes: []const RpcErrorCode = &.{ .unavailable, .resource_exhausted },
+    /// Status codes eligible for retry. Defaults to `&.{.unavailable}`.
+    retryable_codes: []const RpcErrorCode = &.{.unavailable},
     /// When `true`, only retries calls whose `CallOptions.idempotent` flag is `true`.
     idempotent_only: bool = false,
 };
@@ -100,7 +100,7 @@ pub const CallOptions = struct {
     /// Marks whether this unary call is idempotent (consulted when `RetryPolicy.idempotent_only == true`).
     idempotent: bool = false,
     /// Per-call request compression override (`"identity"`, `"gzip"`, `"deflate"`, or custom codec name).
-    send_compression: ?[]const u8 = null,
+    request_compression: ?[]const u8 = null,
     /// Per-call `wait_for_ready` override.
     wait_for_ready: ?bool = null,
     /// Invoked once initial response headers arrive.
@@ -900,9 +900,9 @@ pub const StreamingRpcClient = struct {
         /// Client interceptors executed in registration order around every RPC.
         interceptors: []const ClientInterceptor = &.{},
         /// Default request payload compression (`"identity"`, `"gzip"`, `"deflate"`, or custom codec name).
-        send_compression: ?[]const u8 = null,
+        request_compression: ?[]const u8 = null,
         /// Minimum payload size in bytes before compressing an outbound frame. Defaults to `256`.
-        compression_min_bytes: usize = framing.DEFAULT_MIN_COMPRESSION_BYTES,
+        min_compression_bytes: usize = framing.DEFAULT_MIN_COMPRESSION_BYTES,
         /// Additional custom `CompressionCodec`s to register alongside built-in `gzip` and `deflate`.
         compression_codecs: []const CompressionCodec = &.{},
         /// Whether to retain unrecognized schema fields and enum variants when deserializing responses.
@@ -970,7 +970,7 @@ pub const StreamingRpcClient = struct {
     allocator: std.mem.Allocator,
     options: Options,
     default_headers: Headers,
-    send_compression: ?[]u8,
+    request_compression: ?[]u8,
     interceptors: std.ArrayList(ClientInterceptor) = .empty,
     compression_registry: compression.CompressionRegistry,
     tls_ctx: ?tls.TlsClientContext = null,
@@ -1009,8 +1009,8 @@ pub const StreamingRpcClient = struct {
         var hdrs_copy = try options.default_headers.clone(allocator);
         errdefer hdrs_copy.deinit(allocator);
 
-        const send_comp_copy: ?[]u8 = if (options.send_compression) |sc| try allocator.dupe(u8, sc) else null;
-        errdefer if (send_comp_copy) |sc| allocator.free(sc);
+        const req_comp_copy: ?[]u8 = if (options.request_compression) |rc| try allocator.dupe(u8, rc) else null;
+        errdefer if (req_comp_copy) |rc| allocator.free(rc);
 
         var ints: std.ArrayList(ClientInterceptor) = .empty;
         errdefer ints.deinit(allocator);
@@ -1045,7 +1045,7 @@ pub const StreamingRpcClient = struct {
             .allocator = allocator,
             .options = options,
             .default_headers = hdrs_copy,
-            .send_compression = send_comp_copy,
+            .request_compression = req_comp_copy,
             .interceptors = ints,
             .compression_registry = comp_reg,
             .tls_ctx = tls_client_ctx,
@@ -1107,7 +1107,7 @@ pub const StreamingRpcClient = struct {
         self.compression_registry.deinit();
         if (self.tls_ctx) |*tc| tc.deinit();
         if (self.dns_template) |*dt| dt.deinit(self.allocator);
-        if (self.send_compression) |sc| self.allocator.free(sc);
+        if (self.request_compression) |rc| self.allocator.free(rc);
         self.default_headers.deinit(self.allocator);
         self.subchannels.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -1582,7 +1582,7 @@ pub const StreamingRpcClient = struct {
             .client = self,
             .method = any_m,
             .outbound_codec = compression.identity_codec,
-            .min_compression_bytes = self.options.compression_min_bytes,
+            .min_compression_bytes = self.options.min_compression_bytes,
             .max_send_message_bytes = self.options.max_send_message_bytes,
             .max_receive_message_bytes = self.options.max_receive_message_bytes,
             .keep_unrecognized_values = self.options.keep_unrecognized_values,
@@ -1625,7 +1625,7 @@ pub const StreamingRpcClient = struct {
             }
         }
 
-        const req_comp_name = call_opts.send_compression orelse self.send_compression orelse "identity";
+        const req_comp_name = call_opts.request_compression orelse self.request_compression orelse "identity";
         const outbound_codec = self.compression_registry.get(req_comp_name) orelse {
             state.rst_sent = true;
             const msg = try std.fmt.allocPrint(allocator, "Unknown request compression codec '{s}'", .{req_comp_name});
@@ -1645,7 +1645,7 @@ pub const StreamingRpcClient = struct {
         if (initial_req_json) |rj| {
             const enc = try framing.encodeEnvelopeFrame(allocator, rj, .{
                 .codec = outbound_codec,
-                .min_compression_bytes = self.options.compression_min_bytes,
+                .min_compression_bytes = self.options.min_compression_bytes,
                 .max_send_message_bytes = self.options.max_send_message_bytes,
             });
             switch (enc) {

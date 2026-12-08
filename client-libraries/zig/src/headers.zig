@@ -205,9 +205,6 @@ pub const Headers = struct {
         try self.entries_list.append(allocator, .{ .name = key_owned, .value = val_owned });
     }
 
-    /// Alias for `append`.
-    pub const insert = append;
-
     /// Removes all values associated with `name` (case-insensitive).
     pub fn delete(self: *Headers, allocator: std.mem.Allocator, name: []const u8) void {
         const trimmed = std.mem.trim(u8, name, " \t");

@@ -72,28 +72,18 @@ final class CompressionRegistry
      */
     public function negotiateResponseCodec(?string $preferredEncoding, ?string $acceptEncodingHeader): CompressionCodec
     {
-        if ($preferredEncoding !== null && \strtolower(\trim($preferredEncoding)) === 'identity') {
+        if ($preferredEncoding === null || \trim($preferredEncoding) === '' || \strtolower(\trim($preferredEncoding)) === 'identity') {
             return $this->identity;
         }
         if ($acceptEncodingHeader === null || \trim($acceptEncodingHeader) === '') {
             return $this->identity;
         }
         $accepted = [];
-        $orderedAccepted = [];
         foreach (\explode(',', $acceptEncodingHeader) as $token) {
             $base = \strtolower(\trim(\explode(';', $token, 2)[0]));
             if ($base !== '') {
                 $accepted[$base] = true;
-                $orderedAccepted[] = $base;
             }
-        }
-        if ($preferredEncoding === null || \trim($preferredEncoding) === '') {
-            foreach ($orderedAccepted as $candidate) {
-                if ($candidate !== 'identity' && isset($this->codecs[$candidate])) {
-                    return $this->codecs[$candidate];
-                }
-            }
-            return $this->identity;
         }
         $pref = \strtolower(\trim($preferredEncoding));
         if ((isset($accepted[$pref]) || isset($accepted['*'])) && isset($this->codecs[$pref])) {

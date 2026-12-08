@@ -7,18 +7,22 @@ import { resolveEffectiveDeadlineMs } from "./timeout.js";
  * Policy controlling automatic client retries on transient unary RPC failures.
  */
 export interface RetryPolicy {
-  /** Maximum total attempts (including the initial attempt). Defaults to `1` (no retries). */
-  readonly maxAttempts: number;
-  /** Initial backoff delay in milliseconds before attempt #2. Defaults to `50`. */
+  /** Maximum total attempts (including the initial attempt). Defaults to `3`. */
+  readonly maxAttempts?: number;
+  /** Initial backoff delay in milliseconds before attempt #2. Defaults to `100`. */
   readonly initialBackoffMs?: number;
-  /** Maximum backoff cap in milliseconds. Defaults to `2000`. */
+  /** Maximum backoff cap in milliseconds. Defaults to `5000`. */
   readonly maxBackoffMs?: number;
   /** Exponential backoff multiplier. Defaults to `2`. */
   readonly backoffMultiplier?: number;
   /** Status codes eligible for retry. Defaults to `["unavailable"]`. */
   readonly retryableStatusCodes?: readonly RpcErrorCode[];
-  /** Adds +/-20% random jitter to backoff intervals. Defaults to `true`. */
-  readonly jitter?: boolean;
+  /**
+   * Symmetric random jitter ratio applied to backoff intervals (`0.2` adds +/-20%
+   * jitter; `false` or `0` disables jitter; `true` is equivalent to `0.2`).
+   * Defaults to `0.2`.
+   */
+  readonly jitter?: number | boolean;
 }
 
 /** Per-call options accepted by `WebStreamingRpcClient` and `StreamingRpcClient`. */
@@ -394,14 +398,22 @@ export async function invokeUnaryWithRetry<Request, Response>(params: {
       ? undefined
       : (callOptions?.retryPolicy ?? defaultRetryPolicy);
 
-  const maxAttempts = Math.max(1, retryPolicy?.maxAttempts ?? 1);
+  const maxAttempts = retryPolicy
+    ? Math.max(1, retryPolicy.maxAttempts ?? 3)
+    : 1;
   const retryable = new Set<RpcErrorCode>(
     retryPolicy?.retryableStatusCodes ?? ["unavailable"],
   );
-  let backoffMs = retryPolicy?.initialBackoffMs ?? 50;
-  const maxBackoffMs = retryPolicy?.maxBackoffMs ?? 2_000;
+  let backoffMs = retryPolicy?.initialBackoffMs ?? 100;
+  const maxBackoffMs = retryPolicy?.maxBackoffMs ?? 5_000;
   const multiplier = retryPolicy?.backoffMultiplier ?? 2;
-  const useJitter = retryPolicy?.jitter ?? true;
+  const rawJitter = retryPolicy?.jitter ?? 0.2;
+  const jitterRatio =
+    rawJitter === false
+      ? 0
+      : rawJitter === true
+        ? 0.2
+        : Math.max(0, Math.min(1, rawJitter));
 
   const overallDeadlineEpochMs = resolveEffectiveDeadlineMs({
     timeoutMs: callOptions?.timeoutMs ?? defaultTimeoutMs,
@@ -436,7 +448,8 @@ export async function invokeUnaryWithRetry<Request, Response>(params: {
       ) {
         throw err;
       }
-      const jitterFactor = useJitter ? 0.8 + Math.random() * 0.4 : 1;
+      const jitterFactor =
+        jitterRatio > 0 ? 1 + (Math.random() * 2 - 1) * jitterRatio : 1;
       const waitMs = Math.min(
         maxBackoffMs,
         Math.round(backoffMs * jitterFactor),

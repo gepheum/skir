@@ -178,7 +178,7 @@ class ServerCallContext<AuthMeta>(
 /**
  * Error context passed to [RpcServer]'s `errorLogger` and `canSendUnknownErrorMessage` callbacks.
  */
-data class RpcServerErrorInfo<AuthMeta>(
+data class ServerErrorInfo<AuthMeta>(
     val error: Throwable,
     val method: AnyMethod<*, *>,
     val context: ServerCallContext<AuthMeta>,
@@ -288,7 +288,7 @@ fun <TInput, Res, AuthMeta> usingStreamWriter(
  * @property requestCompression Per-call request compression override
  *     (`"identity"`, `"gzip"`, `"deflate"`, etc.).
  * @property waitForReady Per-call `waitForReady` override.
- * @property retry Per-call unary [RetryPolicy] override.
+ * @property retryPolicy Per-call unary [RetryPolicy] override.
  * @property disableRetry When `true`, disables unary retries for this call even
  *     if the client has a default retry policy.
  * @property onHeaders Callback invoked once initial response headers arrive.
@@ -302,7 +302,7 @@ data class CallOptions(
     val parentContext: ServerCallContext<*>? = null,
     val requestCompression: String? = null,
     val waitForReady: Boolean? = null,
-    val retry: RetryPolicy? = null,
+    val retryPolicy: RetryPolicy? = null,
     val disableRetry: Boolean = false,
     val onHeaders: ((Headers) -> Unit)? = null,
     val onTrailers: ((Headers) -> Unit)? = null,

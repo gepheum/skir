@@ -139,7 +139,7 @@ internal data class ParsedEndpoint(
  * @param keepaliveInterval Interval between HTTP/2 `PING` keepalive frames on
  *     idle/active sessions. Disabled when `null`.
  * @param keepaliveTimeout Timeout waiting for an HTTP/2 `PING` ACK before
- *     closing a dead session. Defaults to 10 seconds.
+ *     closing a dead session. Defaults to 5 seconds.
  * @param tls TLS / mTLS options when connecting to `https://` or `dnss:///`
  *     endpoints.
  * @param unrecognizedValues Whether to retain unrecognized schema
@@ -167,7 +167,7 @@ class StreamingRpcClient(
     private val dnsRefreshInterval: Duration = Duration.ofSeconds(30),
     private val dnsResolver: (suspend (String) -> List<DnsRecord>)? = null,
     private val keepaliveInterval: Duration? = null,
-    private val keepaliveTimeout: Duration = Duration.ofSeconds(10),
+    private val keepaliveTimeout: Duration = Duration.ofSeconds(5),
     private val tls: TlsClientOptions? = null,
     private val unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.KEEP,
     private val maxReceiveMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
@@ -189,7 +189,7 @@ class StreamingRpcClient(
         dnsRefreshInterval: Duration = Duration.ofSeconds(30),
         dnsResolver: (suspend (String) -> List<DnsRecord>)? = null,
         keepaliveInterval: Duration? = null,
-        keepaliveTimeout: Duration = Duration.ofSeconds(10),
+        keepaliveTimeout: Duration = Duration.ofSeconds(5),
         tls: TlsClientOptions? = null,
         unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.KEEP,
         maxReceiveMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
@@ -582,7 +582,7 @@ class StreamingRpcClient(
         request: Req,
         options: CallOptions,
     ): Res {
-        val policy = if (options.disableRetry) null else (options.retry ?: defaultRetryPolicy)
+        val policy = if (options.disableRetry) null else (options.retryPolicy ?: defaultRetryPolicy)
         val maxAttempts = max(1, policy?.maxAttempts ?: 1)
 
         val fixedDeadlineEpochMs =

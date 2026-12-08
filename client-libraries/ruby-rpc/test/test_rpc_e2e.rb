@@ -522,7 +522,7 @@ class RpcE2ETest < Minitest::Test
         load_balancing_policy: "round_robin",
         dns_refresh_interval_secs: 0,
         keepalive_interval_secs: 0.15,
-        dns_lookup: lambda do |_host|
+        dns_resolver: lambda do |_host|
           ports_mutex.synchronize do
             active_ports.map { |p| SkirRpc::DnsRecord.new(address: "127.0.0.1", family: 4, port: p) }
           end

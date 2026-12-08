@@ -68,8 +68,8 @@ from skir_rpc._timeout import parse_timeout_header
 from skir_rpc._tls import TlsServerOptions, build_server_ssl_context
 from skir_rpc._types import (
     BoundServerAddress,
-    RpcServerErrorInfo,
     ServerCallContext,
+    ServerErrorInfo,
     ServerInterceptCall,
     ServerInterceptor,
     ServerStreamWriter,
@@ -253,9 +253,9 @@ class RpcServer(Generic[AuthMeta]):
         compression_codecs: Sequence[CompressionCodec] = (),
         keep_unrecognized_values: bool = False,
         can_send_unknown_error_message: Union[
-            bool, Callable[[RpcServerErrorInfo[AuthMeta]], bool]
+            bool, Callable[[ServerErrorInfo[AuthMeta]], bool]
         ] = False,
-        error_logger: Callable[[RpcServerErrorInfo[AuthMeta]], None] | None = None,
+        error_logger: Callable[[ServerErrorInfo[AuthMeta]], None] | None = None,
         tls: TlsServerOptions | None = None,
         max_receive_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
         max_send_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
@@ -786,7 +786,7 @@ class RpcServer(Generic[AuthMeta]):
         if isinstance(err, asyncio.CancelledError) and ctx.is_cancelled:
             return abort_reason or RpcError("cancelled", "Call cancelled")
 
-        info = RpcServerErrorInfo(error=err, method=method, context=ctx)
+        info = ServerErrorInfo(error=err, method=method, context=ctx)
         if self._error_logger is not None:
             try:
                 self._error_logger(info)

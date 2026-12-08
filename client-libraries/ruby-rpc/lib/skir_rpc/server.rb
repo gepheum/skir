@@ -233,9 +233,9 @@ module SkirRpc
         keep_unrecognized_values: T::Boolean,
         can_send_unknown_error_message: T.any(
           T::Boolean,
-          T.proc.params(arg0: RpcServerErrorInfo[AuthMeta]).returns(T::Boolean)
+          T.proc.params(arg0: ServerErrorInfo[AuthMeta]).returns(T::Boolean)
         ),
-        error_logger: T.nilable(T.proc.params(arg0: RpcServerErrorInfo[AuthMeta]).void),
+        error_logger: T.nilable(T.proc.params(arg0: ServerErrorInfo[AuthMeta]).void),
         max_receive_message_bytes: Integer,
         max_send_message_bytes: Integer,
         response_compression: T.nilable(String),
@@ -281,14 +281,14 @@ module SkirRpc
       @keep_unrecognized_values = T.let(keep_unrecognized_values, T::Boolean)
       @can_send_unknown_error_message = T.let(
         can_send_unknown_error_message,
-        T.any(T::Boolean, T.proc.params(arg0: RpcServerErrorInfo[AuthMeta]).returns(T::Boolean))
+        T.any(T::Boolean, T.proc.params(arg0: ServerErrorInfo[AuthMeta]).returns(T::Boolean))
       )
       default_logger = Logger.new($stderr)
       @error_logger = T.let(
         error_logger || lambda do |info|
           default_logger.error("Error in method #{info.method.name}: #{info.error}")
         end,
-        T.proc.params(arg0: RpcServerErrorInfo[AuthMeta]).void
+        T.proc.params(arg0: ServerErrorInfo[AuthMeta]).void
       )
       @max_receive_message_bytes = T.let(max_receive_message_bytes, Integer)
       @max_send_message_bytes = T.let(max_send_message_bytes, Integer)
@@ -2011,7 +2011,7 @@ module SkirRpc
       cancel_reason = ctx.cancel_token.reason
       return cancel_reason if ctx.cancelled? && !cancel_reason.nil?
 
-      info = RpcServerErrorInfo[AuthMeta].new(error: err, method: method, context: ctx)
+      info = ServerErrorInfo[AuthMeta].new(error: err, method: method, context: ctx)
       @error_logger.call(info)
 
       pred = @can_send_unknown_error_message

@@ -83,7 +83,7 @@ struct AuthContext {
 int main() {
   RpcServerOptions<AuthContext> opts;
   opts.base_path = "/myapi";
-  opts.send_compression = "gzip";
+  opts.response_compression = "gzip";
   opts.auth_extractor = [](const Headers& headers) -> RpcResult<AuthContext> {
     absl::string_view auth = headers.GetFirst("authorization");
     if (!absl::StartsWith(auth, "Bearer ")) {
@@ -179,13 +179,13 @@ using namespace skir::rpc;
 void RunClient() {
   StreamingRpcClientOptions opts;
   opts.default_headers = Headers{{"authorization", "Bearer " + GetAccessToken()}};
-  opts.send_compression = "gzip";
+  opts.request_compression = "gzip";
   opts.default_timeout = absl::Seconds(5);
   opts.wait_for_ready = true;
   opts.keepalive_interval = absl::Seconds(30);
   opts.retry_policy = RetryPolicy{
       .max_attempts = 3,
-      .initial_backoff = absl::Milliseconds(50),
+      .initial_backoff = absl::Milliseconds(100),
   };
 
   StreamingRpcClient client("http://127.0.0.1:8787/myapi", std::move(opts));
@@ -324,7 +324,7 @@ auto zstd_codec = MakeCompressionCodec(
 
 server_opts.compression_codecs = {zstd_codec};
 client_opts.compression_codecs = {zstd_codec};
-client_opts.send_compression = "zstd";
+client_opts.request_compression = "zstd";
 ```
 
 ---

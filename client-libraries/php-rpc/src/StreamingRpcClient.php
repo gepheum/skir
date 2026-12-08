@@ -77,7 +77,7 @@ final class StreamingRpcClient
      * @param 'round_robin'|'pick_first'|string $loadBalancingPolicy Load-balancing policy when multiple endpoints or `dns:///` are configured. Defaults to `'round_robin'`.
      * @param int $maxSessionsPerEndpoint Maximum HTTP/2 sessions opened to a single endpoint when active streams reach `SETTINGS_MAX_CONCURRENT_STREAMS`. Defaults to `4`.
      * @param float $dnsRefreshIntervalSecs Periodic background DNS re-resolution interval in seconds for `dns:///` targets (`0.0` disables periodic refresh). Defaults to `30.0`.
-     * @param ?\Closure(string): list<DnsRecord|array{address: string, family?: int, port?: int}> $dnsLookup Optional custom DNS / service-discovery resolver function for `dns:///` targets.
+     * @param ?\Closure(string): list<DnsRecord|array{address: string, family?: int, port?: int}> $dnsResolver Optional custom DNS / service-discovery resolver function for `dns:///` targets.
      * @param bool $waitForReady When `true`, RPC calls made while the server is temporarily unreachable wait and retry connection establishment with backoff until connected, deadline expiry, or cancellation. Defaults to `false`.
      * @param ?RetryPolicy $retryPolicy Default unary retry policy. Disabled unless configured.
      * @param ?float $keepaliveIntervalSecs Interval in seconds between HTTP/2 `PING` keepalive frames on sessions. Disabled if `null`.
@@ -99,7 +99,7 @@ final class StreamingRpcClient
         string $loadBalancingPolicy = 'round_robin',
         int $maxSessionsPerEndpoint = 4,
         private readonly float $dnsRefreshIntervalSecs = 30.0,
-        private readonly ?\Closure $dnsLookup = null,
+        private readonly ?\Closure $dnsResolver = null,
         private readonly bool $waitForReady = false,
         private readonly ?RetryPolicy $retryPolicy = null,
         private readonly ?float $keepaliveIntervalSecs = null,
@@ -379,7 +379,7 @@ final class StreamingRpcClient
                 parentContext: $options?->parentContext,
                 cancellationToken: $options?->cancellationToken,
                 waitForReady: $options?->waitForReady,
-                compression: $options?->compression,
+                requestCompression: $options?->requestCompression,
                 retryPolicy: null,
                 onHeaders: $options?->onHeaders,
                 onTrailers: $options?->onTrailers,
@@ -387,7 +387,7 @@ final class StreamingRpcClient
             : $options;
 
         $attempt = 0;
-        $backoff = $policy->initialBackoffSecs ?? 0.05;
+        $backoff = $policy->initialBackoffSecs ?? 0.1;
 
         while (true) {
             $attempt++;
@@ -407,9 +407,12 @@ final class StreamingRpcClient
                 }
 
                 $delay = $backoff;
-                if ($policy->jitter) {
-                    $jitterFactor = 0.5 + (\mt_rand(0, 10_000) / 20_000.0);
-                    $delay *= $jitterFactor;
+                $jitterRatio = \is_bool($policy->jitter)
+                    ? ($policy->jitter ? 0.2 : 0.0)
+                    : \max(0.0, \min(1.0, $policy->jitter));
+                if ($jitterRatio > 0.0) {
+                    $jitterFactor = 1.0 + ((\mt_rand(0, 20_000) / 10_000.0) - 1.0) * $jitterRatio;
+                    $delay = \min($policy->maxBackoffSecs, $delay * $jitterFactor);
                 }
 
                 if ($effectiveDeadlineMs !== null) {
@@ -499,7 +502,7 @@ final class StreamingRpcClient
             throw new RpcError(RpcErrorCode::DeadlineExceeded, "Deadline exceeded before calling {$method->name}");
         }
 
-        $compName = \strtolower(\trim($options->compression ?? $this->requestCompression));
+        $compName = \strtolower(\trim($options->requestCompression ?? $this->requestCompression));
         $reqCodec = $this->compressionRegistry->get($compName);
         if ($reqCodec === null) {
             throw new RpcError(RpcErrorCode::InvalidArgument, "Unknown request compression codec: {$compName}");
@@ -1227,8 +1230,8 @@ final class StreamingRpcClient
         }
 
         $records = [];
-        if ($this->dnsLookup !== null) {
-            $rawList = ($this->dnsLookup)($tpl->host);
+        if ($this->dnsResolver !== null) {
+            $rawList = ($this->dnsResolver)($tpl->host);
             foreach ($rawList as $rec) {
                 if ($rec instanceof DnsRecord) {
                     $records[] = $rec;

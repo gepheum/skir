@@ -825,9 +825,9 @@ TEST(CrossLanguageInteropTest, CppClientsAgainstTypeScriptServers) {
        std::vector<std::string>{"identity", "gzip", "deflate"}) {
     StreamingRpcClientOptions opts;
     if (codec != "identity") {
-      opts.send_compression = codec;
+      opts.request_compression = codec;
     }
-    opts.compression_min_bytes = 16;
+    opts.min_compression_bytes = 16;
     opts.default_headers = {{"x-from-cc", absl::StrCat("cc-", codec)}};
 
     StreamingRpcClient client(ts_url, opts);
@@ -985,7 +985,7 @@ TEST(CrossLanguageInteropTest, TypeScriptClientsAgainstCppServers) {
   std::atomic<bool> cpp_cancelled{false};
 
   RpcServerOptions<> srv_opts;
-  srv_opts.compression_min_bytes = 16;
+  srv_opts.min_compression_bytes = 16;
   RpcServer<> server(std::move(srv_opts));
   server.SetHealthStatus("interop", ServingStatus::kServing);
 

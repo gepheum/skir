@@ -252,7 +252,7 @@ struct H2ClientStreamState {
   std::string accept_encoding;
   Headers outgoing_headers;
   std::shared_ptr<const CompressionCodec> outbound_codec;
-  size_t compression_min_bytes = kDefaultCompressionMinBytes;
+  size_t min_compression_bytes = kDefaultCompressionMinBytes;
   size_t max_send_message_bytes = kDefaultMaxMessageBytes;
   size_t max_receive_message_bytes = kDefaultMaxMessageBytes;
   const CompressionRegistry *compression_registry = nullptr;
@@ -1032,7 +1032,7 @@ public:
     }
     RpcResult<std::string> frame = EncodeEnvelopeFrame(
         uncompressed_payload, state_->outbound_codec.get(),
-        state_->compression_min_bytes, state_->max_send_message_bytes);
+        state_->min_compression_bytes, state_->max_send_message_bytes);
     if (!frame.ok()) {
       Cancel(frame.error().message());
       return std::move(frame).error();
@@ -1991,9 +1991,9 @@ StreamingRpcClient::StartRawStream(
   intercept_call.headers = std::move(merged_headers);
   intercept_call.deadline = effective_deadline;
   intercept_call.cancel_token = cancel_holder->src.token();
-  intercept_call.send_compression = options.send_compression.has_value()
-                                        ? *options.send_compression
-                                        : impl_->options.send_compression;
+  intercept_call.request_compression = options.request_compression.has_value()
+                                           ? *options.request_compression
+                                           : impl_->options.request_compression;
   intercept_call.wait_for_ready = options.wait_for_ready.has_value()
                                       ? *options.wait_for_ready
                                       : impl_->options.wait_for_ready;
@@ -2010,18 +2010,18 @@ StreamingRpcClient::StartRawStream(
       [this, &options, initial_message, close_send_initial,
        cancel_holder](ClientInterceptCall &c)
       -> RpcResult<std::shared_ptr<RawClientStreamHandle>> {
-    const auto out_codec = impl_->compression.Get(c.send_compression);
+    const auto out_codec = impl_->compression.Get(c.request_compression);
     if (!out_codec) {
       return RpcError(RpcErrorCode::kInvalidArgument,
                       absl::StrCat("Unknown request compression codec '",
-                                   c.send_compression, "'"));
+                                   c.request_compression, "'"));
     }
 
     std::string initial_frame;
     if (initial_message.has_value()) {
       RpcResult<std::string> enc =
           EncodeEnvelopeFrame(*initial_message, out_codec.get(),
-                              impl_->options.compression_min_bytes,
+                              impl_->options.min_compression_bytes,
                               impl_->options.max_send_message_bytes);
       if (!enc.ok()) {
         return std::move(enc).error();
@@ -2062,7 +2062,7 @@ StreamingRpcClient::StartRawStream(
     st->accept_encoding = impl_->compression.AcceptEncodingHeaderValue();
     st->outgoing_headers = std::move(final_hdrs);
     st->outbound_codec = out_codec;
-    st->compression_min_bytes = impl_->options.compression_min_bytes;
+    st->min_compression_bytes = impl_->options.min_compression_bytes;
     st->max_send_message_bytes = impl_->options.max_send_message_bytes;
     st->max_receive_message_bytes = impl_->options.max_receive_message_bytes;
     st->compression_registry = &impl_->compression;
@@ -2123,12 +2123,14 @@ RpcResult<std::string>
 StreamingRpcClient::InvokeUnaryRaw(const MethodMetadata &method,
                                    absl::string_view request_payload,
                                    const CallOptions &options) {
-  const RetryPolicy &policy = options.retry_policy.has_value()
-                                  ? *options.retry_policy
-                                  : impl_->options.retry_policy;
-  const int max_attempts = (policy.max_attempts > 1 &&
-                            (!policy.idempotent_only || options.idempotent))
-                               ? policy.max_attempts
+  const RetryPolicy *policy = options.retry_policy.has_value()
+                                  ? &(*options.retry_policy)
+                                  : (impl_->options.retry_policy.has_value()
+                                         ? &(*impl_->options.retry_policy)
+                                         : nullptr);
+  const int max_attempts = (policy != nullptr && policy->max_attempts > 1 &&
+                            (!policy->idempotent_only || options.idempotent))
+                               ? policy->max_attempts
                                : 1;
 
   // Pin a single deadline across all retry attempts if relative `timeout` is
@@ -2153,7 +2155,9 @@ StreamingRpcClient::InvokeUnaryRaw(const MethodMetadata &method,
   }
 
   absl::Duration current_backoff =
-      std::max(absl::Milliseconds(1), policy.initial_backoff);
+      policy != nullptr
+          ? std::max(absl::Milliseconds(1), policy->initial_backoff)
+          : absl::Milliseconds(1);
   thread_local std::mt19937 rng(std::random_device{}());
 
   for (int attempt = 1; attempt <= max_attempts; ++attempt) {
@@ -2191,15 +2195,15 @@ StreamingRpcClient::InvokeUnaryRaw(const MethodMetadata &method,
       }
     }
 
-    if (attempt >= max_attempts ||
-        !policy.retryable_codes.contains(attempt_err.code()) ||
+    if (attempt >= max_attempts || policy == nullptr ||
+        !policy->retryable_codes.contains(attempt_err.code()) ||
         attempt_opts.cancel_token.IsCancelled() ||
         (attempt_opts.parent_context.has_value() &&
          attempt_opts.parent_context->cancel_token.IsCancelled())) {
       return attempt_err;
     }
 
-    const double clamped_jitter = std::min(1.0, std::max(0.0, policy.jitter));
+    const double clamped_jitter = std::min(1.0, std::max(0.0, policy->jitter));
     double factor = 1.0;
     if (clamped_jitter > 0.0) {
       std::uniform_real_distribution<double> dist(1.0 - clamped_jitter,
@@ -2217,8 +2221,8 @@ StreamingRpcClient::InvokeUnaryRaw(const MethodMetadata &method,
       return RpcError(RpcErrorCode::kCancelled, "Parent context cancelled");
     }
 
-    const double mult = std::max(1.0, policy.backoff_multiplier);
-    current_backoff = std::min(policy.max_backoff, current_backoff * mult);
+    const double mult = std::max(1.0, policy->backoff_multiplier);
+    current_backoff = std::min(policy->max_backoff, current_backoff * mult);
   }
 
   return RpcError(RpcErrorCode::kInternal, "Unreachable retry exit");

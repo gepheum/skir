@@ -141,7 +141,7 @@ export interface StreamingRpcClientOptions {
    * Optional custom DNS / service-discovery resolver function for `dns:///`
    * and `dns+https:///` targets. Defaults to `node:dns.promises.lookup`.
    */
-  readonly dnsLookup?: (hostname: string) => Promise<
+  readonly dnsResolver?: (hostname: string) => Promise<
     ReadonlyArray<{
       readonly address: string;
       readonly family: number;
@@ -1167,7 +1167,7 @@ export class StreamingRpcClient {
       try {
         const { template, isHttps } = this.dnsTemplate!;
         const lookupFn =
-          this.options.dnsLookup ??
+          this.options.dnsResolver ??
           ((
             host: string,
           ): Promise<

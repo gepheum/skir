@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace SkirRpc;
 
 /**
- * Resolved endpoint record returned by a custom `$dnsLookup` resolver in {@see StreamingRpcClient}.
+ * Resolved endpoint record returned by a custom `$dnsResolver` resolver in {@see StreamingRpcClient}.
  */
 final readonly class DnsRecord
 {

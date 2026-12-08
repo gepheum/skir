@@ -672,7 +672,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
       {
         loadBalancingPolicy: "round_robin",
         dnsRefreshIntervalMs: 40,
-        dnsLookup: async (): Promise<typeof currentDnsRecords> =>
+        dnsResolver: async (): Promise<typeof currentDnsRecords> =>
           currentDnsRecords,
         keepaliveIntervalMs: 100,
       },

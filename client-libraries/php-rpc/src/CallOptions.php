@@ -20,7 +20,7 @@ final readonly class CallOptions
      * @param ?ServerCallContext<mixed> $parentContext Upstream server call context to cascade remaining deadline budget and cooperative cancellation from.
      * @param ?CancellationToken $cancellationToken External cooperative cancellation token.
      * @param ?bool $waitForReady Overrides client `waitForReady` for this call.
-     * @param ?string $compression Overrides client `requestCompression` for this call (`'gzip'`, `'deflate'`, `'identity'`, etc.).
+     * @param ?string $requestCompression Overrides client `requestCompression` for this call (`'gzip'`, `'deflate'`, `'identity'`, etc.).
      * @param ?RetryPolicy $retryPolicy Overrides client unary `retryPolicy` for this call.
      * @param ?\Closure(Headers): void $onHeaders Callback invoked once initial HTTP response headers arrive.
      * @param ?\Closure(Headers): void $onTrailers Callback invoked once trailing metadata arrives in the terminal End-Of-Stream frame.
@@ -32,7 +32,7 @@ final readonly class CallOptions
         public ?ServerCallContext $parentContext = null,
         public ?CancellationToken $cancellationToken = null,
         public ?bool $waitForReady = null,
-        public ?string $compression = null,
+        public ?string $requestCompression = null,
         public ?RetryPolicy $retryPolicy = null,
         public ?\Closure $onHeaders = null,
         public ?\Closure $onTrailers = null,

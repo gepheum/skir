@@ -1808,7 +1808,7 @@ struct RpcServerEngine::Impl {
       eos.details = err.details();
       eos.trailers = err.headers();
       RpcResult<std::string> frame = EncodeEndStreamFrame(
-          eos, IdentityCompressionCodec().get(), config.compression_min_bytes,
+          eos, IdentityCompressionCodec().get(), config.min_compression_bytes,
           config.max_send_message_bytes);
       if (frame.ok()) {
         (void)write_frame(frame.value(), /*is_final=*/true);
@@ -1856,7 +1856,7 @@ struct RpcServerEngine::Impl {
 
     const auto outbound_codec =
         compression.Negotiate(request_headers.GetFirst("skir-accept-encoding"),
-                              config.send_compression);
+                              config.response_compression);
 
     // 3. Deadline setup.
     absl::optional<absl::Time> deadline;
@@ -1925,7 +1925,7 @@ struct RpcServerEngine::Impl {
           eos.details = details;
           eos.trailers = trailers;
           RpcResult<std::string> end_frame = EncodeEndStreamFrame(
-              eos, outbound_codec.get(), config.compression_min_bytes,
+              eos, outbound_codec.get(), config.min_compression_bytes,
               config.max_send_message_bytes);
           std::lock_guard<std::mutex> lock(out_mu);
           if (end_frame.ok()) {
@@ -2020,7 +2020,7 @@ struct RpcServerEngine::Impl {
                               : cancel_token_.reason());
         }
         RpcResult<std::string> frame = EncodeEnvelopeFrame(
-            payload, codec_.get(), engine_->config.compression_min_bytes,
+            payload, codec_.get(), engine_->config.min_compression_bytes,
             engine_->config.max_send_message_bytes);
         if (!frame.ok()) {
           return std::move(frame).error();

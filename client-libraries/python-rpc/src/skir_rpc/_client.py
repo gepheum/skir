@@ -87,7 +87,7 @@ _DEFAULT_MAX_SESSIONS_PER_ENDPOINT: Final[int] = 4
 
 @dataclass(frozen=True)
 class DnsRecord:
-    """Resolved address entry returned by ``dns_lookup`` for ``dns:///`` and
+    """Resolved address entry returned by ``dns_resolver`` for ``dns:///`` and
     ``dns+https:///`` targets.
     """
 
@@ -168,7 +168,7 @@ class StreamingRpcClient:
         max_sessions_per_endpoint: int = _DEFAULT_MAX_SESSIONS_PER_ENDPOINT,
         wait_for_ready: bool = False,
         dns_refresh_interval_secs: float = _DEFAULT_DNS_REFRESH_SECS,
-        dns_lookup: (
+        dns_resolver: (
             Callable[[str], Union[Sequence[DnsRecord], Awaitable[Sequence[DnsRecord]]]]
             | None
         ) = None,
@@ -222,7 +222,7 @@ class StreamingRpcClient:
                 interval in seconds for ``dns:///`` and ``dns+https:///``
                 targets. Defaults to ``30.0`` (``<= 0`` disables periodic
                 refresh).
-            dns_lookup: Optional custom DNS / service-discovery resolver
+            dns_resolver: Optional custom DNS / service-discovery resolver
                 function for ``dns:///`` and ``dns+https:///`` targets.
             keepalive_interval_secs: Interval in seconds between HTTP/2 ``PING``
                 keepalive frames on idle/active sessions. Disabled if ``None``.
@@ -245,7 +245,7 @@ class StreamingRpcClient:
         self._max_sessions_per_endpoint = max(1, max_sessions_per_endpoint)
         self._wait_for_ready = wait_for_ready
         self._dns_refresh_interval_secs = dns_refresh_interval_secs
-        self._dns_lookup = dns_lookup
+        self._dns_resolver = dns_resolver
         self._keepalive_interval_secs = keepalive_interval_secs
         self._keepalive_timeout_secs = keepalive_timeout_secs
 
@@ -441,7 +441,7 @@ class StreamingRpcClient:
         parent_context: ServerCallContext[Any] | None = None,
         request_compression: str | None = None,
         wait_for_ready: bool | None = None,
-        retry: Union[RetryPolicy, bool, None] = None,
+        retry_policy: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> Coroutine[Any, Any, Res]: ...
@@ -460,7 +460,6 @@ class StreamingRpcClient:
         parent_context: ServerCallContext[Any] | None = None,
         request_compression: str | None = None,
         wait_for_ready: bool | None = None,
-        retry: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> ServerStreamingCall[Res]: ...
@@ -479,7 +478,6 @@ class StreamingRpcClient:
         parent_context: ServerCallContext[Any] | None = None,
         request_compression: str | None = None,
         wait_for_ready: bool | None = None,
-        retry: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> Coroutine[Any, Any, Res]: ...
@@ -498,7 +496,6 @@ class StreamingRpcClient:
         parent_context: ServerCallContext[Any] | None = None,
         request_compression: str | None = None,
         wait_for_ready: bool | None = None,
-        retry: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> ServerStreamingCall[Res]: ...
@@ -516,7 +513,7 @@ class StreamingRpcClient:
         parent_context: ServerCallContext[Any] | None = None,
         request_compression: str | None = None,
         wait_for_ready: bool | None = None,
-        retry: Union[RetryPolicy, bool, None] = None,
+        retry_policy: Union[RetryPolicy, bool, None] = None,
         on_headers: Callable[[Headers], None] | None = None,
         on_trailers: Callable[[Headers], None] | None = None,
     ) -> Any:
@@ -533,7 +530,7 @@ class StreamingRpcClient:
             parent_context=parent_context,
             request_compression=request_compression,
             wait_for_ready=wait_for_ready,
-            retry=retry,
+            retry_policy=retry_policy,
             on_headers=on_headers,
             on_trailers=on_trailers,
         )
@@ -711,11 +708,11 @@ class StreamingRpcClient:
         options: CallOptions,
     ) -> Res:
         policy: RetryPolicy | None = None
-        if options.retry is False:
+        if options.retry_policy is False:
             policy = None
-        elif isinstance(options.retry, RetryPolicy):
-            policy = options.retry
-        elif options.retry is True:
+        elif isinstance(options.retry_policy, RetryPolicy):
+            policy = options.retry_policy
+        elif options.retry_policy is True:
             policy = self._retry_policy or RetryPolicy()
         else:
             policy = self._retry_policy
@@ -1497,8 +1494,8 @@ class StreamingRpcClient:
         async def resolve_impl() -> list[_EndpointSubchannel]:
             assert self._dns_template is not None
             template, is_https = self._dns_template
-            if self._dns_lookup is not None:
-                maybe_recs = self._dns_lookup(template.hostname)
+            if self._dns_resolver is not None:
+                maybe_recs = self._dns_resolver(template.hostname)
                 records = (
                     await maybe_recs
                     if inspect.isawaitable(maybe_recs)
@@ -2376,7 +2373,7 @@ def _merge_call_options(
     parent_context: ServerCallContext[Any] | None = None,
     request_compression: str | None = None,
     wait_for_ready: bool | None = None,
-    retry: Union[RetryPolicy, bool, None] = None,
+    retry_policy: Union[RetryPolicy, bool, None] = None,
     on_headers: Callable[[Headers], None] | None = None,
     on_trailers: Callable[[Headers], None] | None = None,
 ) -> CallOptions:
@@ -2389,7 +2386,7 @@ def _merge_call_options(
             parent_context=parent_context,
             request_compression=request_compression,
             wait_for_ready=wait_for_ready,
-            retry=retry,
+            retry_policy=retry_policy,
             on_headers=on_headers,
             on_trailers=on_trailers,
         )
@@ -2414,7 +2411,7 @@ def _merge_call_options(
         wait_for_ready=(
             wait_for_ready if wait_for_ready is not None else base.wait_for_ready
         ),
-        retry=retry if retry is not None else base.retry,
+        retry_policy=(retry_policy if retry_policy is not None else base.retry_policy),
         on_headers=on_headers if on_headers is not None else base.on_headers,
         on_trailers=on_trailers if on_trailers is not None else base.on_trailers,
     )

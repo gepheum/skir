@@ -141,7 +141,7 @@ $client = new StreamingRpcClient(
     keepaliveIntervalSecs: 30.0,
     retryPolicy: new RetryPolicy(
         maxAttempts: 3,
-        initialBackoffSecs: 0.05,
+        initialBackoffSecs: 0.1,
         retryableStatusCodes: [RpcErrorCode::Unavailable],
     ),
 );
@@ -324,10 +324,10 @@ Both `ServerInterceptor` and `ClientInterceptor` use a single unified streaming 
 ```php
 use SkirRpc\ClientInterceptCall;
 use SkirRpc\InterceptedClientStream;
-use SkirRpc\ServerInterceptorCall;
+use SkirRpc\ServerInterceptCall;
 
 // Server logging & timing interceptor
-$server->use(function (ServerInterceptorCall $call, \Closure $next): \Generator {
+$server->use(function (ServerInterceptCall $call, \Closure $next): \Generator {
     $start = hrtime(true);
     try {
         yield from $next($call->requests);

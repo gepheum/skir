@@ -57,7 +57,7 @@ final class RpcServer
      */
     private array $methodsByNumber = [];
 
-    /** @var list<\Closure(ServerInterceptorCall<AuthMeta>, \Closure(iterable<int, mixed>): iterable<int, mixed>): iterable<int, mixed>> */
+    /** @var list<\Closure(ServerInterceptCall<AuthMeta>, \Closure(iterable<int, mixed>): iterable<int, mixed>): iterable<int, mixed>> */
     private array $interceptors = [];
 
     /** @var resource|null */
@@ -82,7 +82,7 @@ final class RpcServer
      * @param string $basePath URL path prefix where RPC endpoints are mounted (e.g. `'/myapi'` or `'/'`). Defaults to `'/'`.
      * @param ?TlsServerOptions $tls Optional TLS / mTLS configuration. When `null`, runs cleartext `h2c` + HTTP/1.1.
      * @param ?\Closure(Headers, ServerCallContext<AuthMeta>): AuthMeta $authExtractor Extracts typed `AuthMeta` from incoming request headers & call context before invoking method handlers. May throw {@see RpcError}.
-     * @param list<ServerInterceptor<AuthMeta>|\Closure(ServerInterceptorCall<AuthMeta>, \Closure(iterable<int, mixed>): iterable<int, mixed>): iterable<int, mixed>> $interceptors Server-side interceptors executed in registration order around every RPC.
+     * @param list<ServerInterceptor<AuthMeta>|\Closure(ServerInterceptCall<AuthMeta>, \Closure(iterable<int, mixed>): iterable<int, mixed>): iterable<int, mixed>> $interceptors Server-side interceptors executed in registration order around every RPC.
      * @param bool $keepUnrecognizedValues Whether to keep unrecognized values when deserializing requests.
      *
      *   **WARNING:** Only enable this for data from trusted sources. Malicious
@@ -96,7 +96,7 @@ final class RpcServer
      * @param ?\Closure(ServerErrorInfo<AuthMeta>): void $errorLogger Callback invoked when an error is thrown in a handler.
      * @param int $maxReceiveMessageBytes Maximum inbound uncompressed message size in bytes. Defaults to 4 MiB.
      * @param int $maxSendMessageBytes Maximum outbound uncompressed message size in bytes. Defaults to 4 MiB.
-     * @param ?string $responseCompression Preferred server response compression when accepted by client (`'gzip'`, `'deflate'`, `'identity'`, or custom codec name). When `null` (default), automatically negotiates from the client's `skir-accept-encoding` header.
+     * @param ?string $responseCompression Preferred server response compression when accepted by client (`'gzip'`, `'deflate'`, `'identity'`, or custom codec name). When `null` (default), defaults to `'identity'` (no response compression).
      * @param int $minCompressionBytes Minimum uncompressed bytes before compressing a response frame. Defaults to `256`.
      * @param list<CompressionCodec> $compressionCodecs Custom compression codecs registered alongside `'gzip'` and `'deflate'`.
      * @param int $maxConcurrentStreams HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. Defaults to `256`.
@@ -149,13 +149,13 @@ final class RpcServer
     /**
      * Appends a server interceptor at runtime (before or after method registration).
      *
-     * @param ServerInterceptor<AuthMeta>|\Closure(ServerInterceptorCall<AuthMeta>, \Closure(iterable<int, mixed>): iterable<int, mixed>): iterable<int, mixed> $interceptor
+     * @param ServerInterceptor<AuthMeta>|\Closure(ServerInterceptCall<AuthMeta>, \Closure(iterable<int, mixed>): iterable<int, mixed>): iterable<int, mixed> $interceptor
      * @return $this
      */
     public function use(ServerInterceptor|\Closure $interceptor): self
     {
         if ($interceptor instanceof ServerInterceptor) {
-            $this->interceptors[] = static fn(ServerInterceptorCall $call, \Closure $next): iterable => $interceptor->intercept($call, $next);
+            $this->interceptors[] = static fn(ServerInterceptCall $call, \Closure $next): iterable => $interceptor->intercept($call, $next);
         } else {
             $this->interceptors[] = $interceptor;
         }
@@ -1581,7 +1581,7 @@ final class RpcServer
             $interceptor = $this->interceptors[$i];
             $downstream = $next;
             $next = static function (iterable $reqs) use ($interceptor, $downstream, $ctx): iterable {
-                $call = new ServerInterceptorCall($ctx, $reqs);
+                $call = new ServerInterceptCall($ctx, $reqs);
                 return $interceptor($call, $downstream);
             };
         }

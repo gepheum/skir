@@ -118,11 +118,6 @@ impl Headers {
         }
     }
 
-    /// Alias for [`Self::set`], replacing any existing values for `name`.
-    pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) {
-        self.set(name, value);
-    }
-
     /// Appends `value` to the list of values for `name` without removing
     /// existing values.
     pub fn append(&mut self, name: impl Into<String>, value: impl Into<String>) {

@@ -174,6 +174,13 @@ export function usingStreamWriter<Input, Response, AuthMeta = any>(
   };
 }
 
+/** Context passed to `canSendUnknownErrorMessage` and `errorLogger` callbacks on {@link RpcServer}. */
+export interface ServerErrorInfo<AuthMeta = unknown> {
+  readonly error: unknown;
+  readonly method: AnyMethod<any, any>;
+  readonly context: ServerCallContext<AuthMeta>;
+}
+
 /** Configuration options for {@link RpcServer}. */
 export interface RpcServerOptions<AuthMeta = undefined> {
   /**
@@ -222,19 +229,10 @@ export interface RpcServerOptions<AuthMeta = undefined> {
    * be exposed to clients. Defaults to `false` (masks as `"internal server error"`).
    */
   readonly canSendUnknownErrorMessage?:
-    | boolean
-    | ((info: {
-        readonly error: unknown;
-        readonly method: AnyMethod<any, any>;
-        readonly context: ServerCallContext<AuthMeta>;
-      }) => boolean);
+    boolean | ((info: ServerErrorInfo<AuthMeta>) => boolean);
 
   /** Callback invoked when an unexpected error is thrown in a handler. */
-  readonly errorLogger?: (info: {
-    readonly error: unknown;
-    readonly method: AnyMethod<any, any>;
-    readonly context: ServerCallContext<AuthMeta>;
-  }) => void;
+  readonly errorLogger?: (info: ServerErrorInfo<AuthMeta>) => void;
 
   /** Maximum inbound uncompressed message size in bytes. Defaults to 4 MiB. */
   readonly maxReceiveMessageBytes?: number;
@@ -423,9 +421,9 @@ export class RpcServer<AuthMeta = undefined> {
 
   /** Starts listening for HTTP/2 and HTTP/1.1 RPC traffic on the configured port. */
   async listen(options?: {
-    /** TCP port (`0` selects an ephemeral available port). Defaults to `8787`. */
+    /** TCP port (`0` selects an ephemeral available port). Defaults to `0`. */
     readonly port?: number;
-    /** Host/interface to bind. Defaults to `"0.0.0.0"`. */
+    /** Host/interface to bind. Defaults to `"127.0.0.1"`. */
     readonly host?: string;
     /** Overrides `basePath` configured in constructor if provided. */
     readonly basePath?: string;
@@ -438,8 +436,8 @@ export class RpcServer<AuthMeta = undefined> {
     }
     this.shuttingDown = false;
 
-    const port = options?.port ?? 8787;
-    const host = options?.host ?? "0.0.0.0";
+    const port = options?.port ?? 0;
+    const host = options?.host ?? "127.0.0.1";
     const h2Settings: http2.Settings = {
       maxConcurrentStreams: this.options.maxConcurrentStreams ?? 256,
     };

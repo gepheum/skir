@@ -528,8 +528,8 @@ TEST(RpcE2eTest, CompressionJsonFormatInterceptorsRetriesAndWaitForReady) {
   std::mutex trace_mu;
 
   RpcServerOptions<> srv_opts;
-  srv_opts.send_compression = "gzip";
-  srv_opts.compression_min_bytes = 16;
+  srv_opts.response_compression = "gzip";
+  srv_opts.min_compression_bytes = 16;
   srv_opts.compression_codecs = {custom_codec};
   srv_opts.max_receive_message_bytes = 8192;
 
@@ -578,8 +578,8 @@ TEST(RpcE2eTest, CompressionJsonFormatInterceptorsRetriesAndWaitForReady) {
   }
 
   StreamingRpcClientOptions cli_opts;
-  cli_opts.send_compression = "rev";
-  cli_opts.compression_min_bytes = 16;
+  cli_opts.request_compression = "rev";
+  cli_opts.min_compression_bytes = 16;
   cli_opts.compression_codecs = {custom_codec};
   cli_opts.payload_format = PayloadFormat::kJson;
   cli_opts.wait_for_ready = true;
@@ -619,7 +619,7 @@ TEST(RpcE2eTest, CompressionJsonFormatInterceptorsRetriesAndWaitForReady) {
   // 2. Zip-bomb over HTTP/2 (> 8192 bytes compressed with gzip) rejected with
   // kResourceExhausted!
   CallOptions bomb_opts;
-  bomb_opts.send_compression = "gzip";
+  bomb_opts.request_compression = "gzip";
   auto bomb_res =
       client.InvokeRemote(EchoTag{}, std::string(64 * 1024, 'B'), bomb_opts);
   ASSERT_FALSE(bomb_res.ok());

@@ -80,8 +80,8 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
         .host = "127.0.0.1",
         .port = 0,
         .base_path = "/api",
-        .send_compression = "gzip",
-        .compression_min_bytes = 16,
+        .response_compression = "gzip",
+        .min_compression_bytes = 16,
         .auth_extractor = .{
             .ctx = @ptrCast(&flag_ref),
             .extract_fn = struct {
@@ -226,8 +226,8 @@ test "All 4 RPC modes, usingStreamWriter, compression, headers/trailers, SimpleR
 
     var client = try StreamingRpcClient.init(alloc, base_url, .{
         .default_headers = client_hdrs,
-        .send_compression = "gzip",
-        .compression_min_bytes = 16,
+        .request_compression = "gzip",
+        .min_compression_bytes = 16,
         .keepalive_interval_ms = 80,
     });
     defer client.deinit();
@@ -949,8 +949,8 @@ test "End-to-end zip-bomb protection enforces max_receive_message_bytes with res
         defer alloc.free(url);
 
         var zip_client = try StreamingRpcClient.init(alloc, url, .{
-            .send_compression = "gzip",
-            .compression_min_bytes = 16,
+            .request_compression = "gzip",
+            .min_compression_bytes = 16,
         });
         defer zip_client.deinit();
 
@@ -965,8 +965,8 @@ test "End-to-end zip-bomb protection enforces max_receive_message_bytes with res
     {
         var zip_srv = try RpcServer(void).init(alloc, .{
             .port = 0,
-            .send_compression = "gzip",
-            .compression_min_bytes = 16,
+            .response_compression = "gzip",
+            .min_compression_bytes = 16,
         });
         defer zip_srv.deinit();
 
