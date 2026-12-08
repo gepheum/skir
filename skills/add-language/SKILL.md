@@ -1,6 +1,6 @@
 ---
 name: add-language
-description: Complete architectural guide, wire-format specification, design decision matrix, bug prevention checklist, and monorepo integration runbook for adding support for a new programming language (code generator + runtime client library + E2E/golden tests + example + docs) to Skir. Activate this skill whenever creating, auditing, or extending a Skir language code generator or runtime client library.
+description: Complete architectural guide, wire-format specification, SkirRPC two-library split & HTTP/2 streaming protocol specification, design decision matrix, bug prevention checklist, and monorepo integration runbook for adding or upgrading a programming language target (code generator + skir-client + skir-rpc + E2E/golden/interop tests + example + docs) in Skir. Activate this skill whenever creating, auditing, or extending a Skir language code generator, runtime client library, or SkirRPC library.
 ---
 
 # Adding a New Programming Language to Skir
@@ -11,24 +11,34 @@ This guide contains everything an AI agent needs to design, implement, test, doc
 
 ## 1. High-Level Architecture of a Language Target
 
-Adding a language `<lang>` to Skir involves 6 deliverables in the monorepo:
+Adding a language `<lang>` to Skir (and upgrading it to full HTTP/2 streaming SkirRPC) involves the following deliverables in the monorepo:
 
-1. **Runtime Client Library (`client-libraries/<lang>/`)**
-   - Provides primitive serializers (`bool`, `int32`, `int64`, `hash64`, `float32`, `float64`, `timestamp`, `string`, `bytes`), composite serializers (`optional`, `array` / `keyed_array`, `struct`, `enum`, `recursive`), reflection (`TypeDescriptor` + JSON serialization/parsing), and SkirRPC (`Method`, `Service`, `ServiceClient`).
+1. **Core Runtime Client Library (`client-libraries/<lang>/`, published as `skir-client`)**
+   - Imported by **all** generated `.skir` code. Must have **zero (or near-zero) third-party runtime dependencies** so users who only need Skir serialization, persistence, or embedded HTTP/1.1 unary RPCs never pull in heavy networking dependencies.
+   - Provides primitive serializers (`bool`, `int32`, `int64`, `hash64`, `float32`, `float64`, `timestamp`, `string`, `bytes`), composite serializers (`optional`, `array` / `keyed_array`, `struct`, `enum`, `recursive`), reflection (`TypeDescriptor` + JSON serialization/parsing), and core SkirRPC types:
+     - All 4 method descriptor types (`Method`, `ResponseStreamingMethod`, `RequestStreamingMethod`, `BidiStreamingMethod`, plus `AnyMethod` union/sealed base)
+     - Case-insensitive multi-value `Headers`
+     - `RpcError` / `RpcException` + `RpcErrorCode` (with typed Skir error details `withDetail` / `getDetail` / `getDetails`, deprecating `ServiceError` / `ServiceException`)
+     - `Service` (framework-agnostic HTTP/1.1 unary dispatcher for embedding into an existing web framework, router, or serverless handler)
+     - `SimpleRpcClient` (zero-dependency HTTP/1.1 unary client compatible with **both** HTTP/1.1 `Service` and HTTP/2 `RpcServer`, deprecating `ServiceClient`)
    - *Note:* Languages sharing a virtual machine can share a runtime client library (e.g., Java, Kotlin, and Scala all share `client-libraries/kotlin`; C# and F# both share `client-libraries/csharp`).
-2. **Code Generator (`packages/compiler/src/generators/<lang>/`)**
+2. **Full HTTP/2 & Streaming SkirRPC Library (`client-libraries/<lang>-rpc/`, published as `skir-rpc`)**
+   - Separate companion package (`skir-rpc` on npm/PyPI, `build.skir:skir-rpc` on Maven Central, etc.) that depends on `skir-client` plus an HTTP/2 engine when the language's standard library lacks full HTTP/2 client & server support (e.g., `h2` in Python, Netty `netty-codec-http2` in Kotlin/JVM).
+   - Provides `RpcServer` (standalone single-port HTTP/2 + HTTP/1.1 server that is an **unconditional wire superset** of `Service`), `usingStreamWriter` push-writer helper, `StreamingRpcClient` (multiplexed HTTP/2 client supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `waitForReady`, `PING` keepalives, retries, compression, TLS/mTLS, interceptors), and (in JS/TS environments) browser/Edge `WebStreamingRpcClient`.
+3. **Code Generator (`packages/compiler/src/generators/<lang>/`)**
    - A TypeScript module inside `packages/compiler` implementing `CodeGenerator<Config>` from `skir-internal` and registered in `packages/compiler/src/config_parser.ts` under `STATIC_GENERATORS["skir-<lang>-gen"]`.
+   - Emits data types (`struct`, `enum`), `const` definitions, and RPC method descriptors (`Method`, `ResponseStreamingMethod`, `RequestStreamingMethod`, `BidiStreamingMethod` based on `method.requestStream` and `method.responseStream`).
    - Note: Built-in generators do **not** need runtime reflection value-transformation capabilities (`ReflectiveTransformer` / `mapFields` as in Kotlin/Dart)—only `TypeDescriptor` metadata (`asJson` / `parseFromJson`) is required by the golden tests.
-3. **End-to-End & Golden Test Suite (`e2e-tests/<lang>/`)**
+4. **End-to-End & Golden Test Suite (`e2e-tests/<lang>/`)**
    - Compiles all schemas in `e2e-tests/<lang>/skir-src/` plus external dependencies `@gepheum/skir-fantasy-game-example` and `@gepheum/skir-golden-tests`.
-   - Runs every golden test in `UNIT_TESTS` (`goldens.readonly.skir`) plus language-specific tests for structs, enums, keyed arrays, recursive types, constants, methods, and `Service` / `ServiceClient`.
+   - Runs every golden test in `UNIT_TESTS` (`goldens.readonly.skir`) plus language-specific tests for structs, enums, keyed arrays, recursive types, constants, unary & streaming method descriptors, and RPC round-trips.
    - Wired into `e2e-tests/format-all.sh`, `e2e-tests/test.sh`, and `pre_commit.sh`.
-4. **Starter Example Project (`examples/<lang>/`)**
-   - Self-contained starter project (`skir.yml`, `skir-src/service.skir`, `skirout/`, `snippets`, `start_service`, `call_service`, `README.md`, `.github/workflows/ci.yml`), synced to `https://github.com/gepheum/skir-<lang>-example` via `.github/workflows/sync-examples.yml`.
-5. **Documentation & Website (`docs/languages/<lang>.md` & `packages/website/`)**
-   - Comprehensive user guide in `docs/languages/<lang>.md`, sidebar & homepage integration in `packages/website/`, and LLM bundle updates (`llms.txt`, `llms-full.txt`, `README.md`, `skills/skir/SKILL.md`).
-6. **Publishing Workflow (`.github/workflows/publish-client-<lang>.yml`)**
-   - Manual `workflow_dispatch` GitHub Actions workflow that publishes to the language's package registry (npm, PyPI, crates.io, NuGet, Maven Central, Hex.pm, RubyGems, pub.dev) or mirrors `client-libraries/<lang>` to `https://github.com/gepheum/skir-<lang>-client.git` with a `release_version` input (`default: "patch"`).
+5. **Starter Example Project (`examples/<lang>/`)**
+   - Self-contained starter project (`skir.yml`, `skir-src/user.skir`, `skir-src/service.skir`, `skirout/`, `snippets`, embedded HTTP/1.1 framework examples using `Service`, standalone HTTP/2 `RpcServer`, `SimpleRpcClient`, `StreamingRpcClient`, automated `test_rpc`, `README.md`, `.github/workflows/ci.yml`), synced to `https://github.com/gepheum/skir-<lang>-example` via `.github/workflows/sync-examples.yml`.
+6. **Documentation & Website (`docs/languages/<lang>.md` & `packages/website/`)**
+   - Comprehensive user guide in `docs/languages/<lang>.md`, thorough inline docstrings/KDoc/JSDoc + `README.md` matching TypeScript's clarifying docs, sidebar & homepage integration in `packages/website/`, and LLM bundle updates (`llms.txt`, `llms-full.txt`, `README.md`, `skills/skir/SKILL.md`).
+7. **Publishing Workflows (`.github/workflows/publish-client-<lang>.yml` & `.github/workflows/publish-client-<lang>-rpc.yml`)**
+   - Manual `workflow_dispatch` GitHub Actions workflows that publish `skir-client` and `skir-rpc` to the language's package registry (npm, PyPI, crates.io, NuGet, Maven Central, Hex.pm, RubyGems, pub.dev) or mirror to GitHub with a `release_version` input (`default: "patch"`).
 
 ---
 
@@ -370,36 +380,204 @@ Every `Serializer<T>` exposes `.typeDescriptor` returning a `TypeDescriptor` tha
 
 ---
 
-## 6. SkirRPC Service & ServiceClient Specification
+## 6. Complete SkirRPC Architecture, Design Choices & Wire Specification
 
-Every runtime client library implements `Method<Req, Resp>`, `Service<Meta>`, and `ServiceClient`:
+SkirRPC provides **two complementary tiers** across every fully supported language (see reference implementations in `client-libraries/typescript` + `client-libraries/typescript-rpc`, `client-libraries/python` + `client-libraries/python-rpc`, and `client-libraries/kotlin` + `client-libraries/kotlin-rpc`). Follow every architectural choice and wire rule below identically when adding or upgrading a language.
 
-1. **`Method<Req, Resp>`:**
-   - Holds `name: string`, `number: uint32` (`int64`), `requestSerializer: Serializer<Req>`, `responseSerializer: Serializer<Resp>`, `doc: string`.
-2. **`Service<Meta>` (Server Router):**
-   - Built via builder/registration pattern mapping `Method<Req, Resp>` to an async/sync handler `(req: Req, meta: Meta) -> Resp`.
-   - `handleRequest(rawBody: string, meta: Meta) -> RawResponse(data: string, statusCode: int, contentType: string)`:
-     - **Built-in Studio / Discovery bodies:**
-       - `rawBody == ""` or `rawBody == "studio"` $\rightarrow$ HTTP `200`, `text/html; charset=utf-8`, HTML page loading Skir Studio JS from `studioAppJsUrl` (default `"https://cdn.jsdelivr.net/npm/skir-studio-app@latest/dist/skir-studio-app.js"`).
-       - `rawBody == "list"` $\rightarrow$ HTTP `200`, `application/json`, JSON object `{"methods": [ { "method": "...", "number": 123, "request": <TypeDescriptor>, "response": <TypeDescriptor>, "doc": "..." } ]}`.
-     - **Two RPC Request Formats:**
-       1. **Colon-separated format (`<methodName>:<methodNumber>:<format>:<requestJson>`):**
-          - Split on `:` into at most **4** parts (`split(':', 4)` so colons inside `<requestJson>` are preserved!).
-          - Lookup method by `<methodNumber>` (or by `<methodName>` if `<methodNumber>` is empty).
-          - `<format>` is `"readable"` (respond with readable JSON) or `""` / `"dense"` (respond with dense JSON).
-       2. **JSON object format (starts with `{` or whitespace before `{`):**
-          - Parse JSON object `{"method": <string or int>, "request": <any JSON value>}`.
-          - If `"method"` is an integer (or numeric string), look up by number; if string, look up by name.
-          - **CRITICAL BUG PREVENTION (C# Bug #6, Dart Bug #6):** A method's request type can be an optional `T?`, so `{"method": "MyMethod", "request": null}` is a **100% valid request**! Check that the `"request"` key exists in the JSON object (`obj.containsKey("request")`), **NOT** `obj["request"] != null`! When its value is JSON `null`, pass `"null"` (or `JsonNull`) to `requestSerializer.fromJson`.
-          - JSON-object requests always serialize their response in **readable** JSON (`readable = true`).
-     - **Error Handling & `errorLogger` (Gleam Bug #7):**
-       - Bad request format / unknown method / request JSON parse failure $\rightarrow$ HTTP `400` (`text/plain; charset=utf-8`, `"bad request: ..."`).
-       - Handler throws/returns `ServiceError(statusCode, message)` $\rightarrow$ invoke `errorLogger` and return HTTP `statusCode` (`400..599`, `text/plain; charset=utf-8`, `message`).
-       - Handler throws unexpected exception $\rightarrow$ invoke `errorLogger` and return HTTP `500` (`text/plain; charset=utf-8`, message if `canSendUnknownErrorMessage` is true, else `"internal server error"`).
-3. **`ServiceClient` (HTTP Client):**
-   - Validates `serviceUrl` (must be a valid `http://` or `https://` URL without a query string `?`).
-   - Sends `POST` to `serviceUrl` with body `<method.name>:<method.number>::<requestDenseJson>`, plus custom headers and deadline/timeout support.
-   - If response status is `200`, parses body with `method.responseSerializer.fromJsonCode(respBody)`. Otherwise throws/returns `RpcError(statusCode, body)`.
+---
+
+### 6.1 Why SkirRPC Is Split Into Two Libraries (`client-libraries/<lang>` vs `client-libraries/<lang>-rpc`)
+
+We intentionally split the runtime into **two separate packages**:
+
+1. **`client-libraries/<lang>` (`skir-client` / `build.skir:skir-client`):**
+   - **Zero (or near-zero) third-party dependencies.** Every `.skir`-generated file imports *only* `skir-client`.
+   - Users who use Skir solely for data serialization, caching, message queues, database columns, or lightweight HTTP/1.1 unary endpoints embedded inside an existing web framework (`Service`) never pull in an HTTP/2 networking stack (such as `h2` in Python or `io.netty:netty-codec-http2` on the JVM).
+   - **Crucial Boundary Rule — What MUST live in `skir-client`:**
+     - All **4** method descriptor types: `Method<Req, Res>`, `ResponseStreamingMethod<Req, Res>`, `RequestStreamingMethod<Req, Res>`, `BidiStreamingMethod<Req, Res>`, and the union / sealed base `AnyMethod<Req, Res>`. *(Because generated `.skir` files emit constants of these types and must only depend on `skir-client`, never on `skir-rpc`!)*
+     - Case-insensitive multi-value `Headers` container.
+     - `RpcError` (or `RpcException` on JVM) + `RpcErrorCode`, **including** typed error details (`withDetail`, `getDetail`, `getDetails`) and `httpStatus <-> RpcErrorCode` mapping helpers. *(So both `Service` and `RpcServer` handlers throw the exact same `RpcError` / `RpcException` class!)*
+     - `Service<RequestMeta>` (and `ServiceAsync<RequestMeta>` in Python where WSGI sync vs ASGI async are distinct) — framework-agnostic HTTP/1.1 unary dispatcher (`handleRequest(reqBody, reqMeta) -> RawResponse`).
+     - `SimpleRpcClient` — zero-extra-dependency HTTP/1.1 unary client (`POST` and cacheable `GET`) built on the language's standard HTTP/1.1 client (`fetch`, Python `http.client` + `asyncio`, JDK `java.net.http.HttpClient`), compatible with **both** HTTP/1.1 `Service` and HTTP/2 `RpcServer`.
+     - Deprecated backward-compatibility shims (in languages that previously shipped them): `@deprecated ServiceClient` (alias/subclass of `SimpleRpcClient`) and `@deprecated ServiceError` / `ServiceException` (replaced by `RpcError` / `RpcException`).
+
+2. **`client-libraries/<lang>-rpc` (`skir-rpc` / `build.skir:skir-rpc`):**
+   - Depends on `skir-client` (and re-exports `SimpleRpcClient`, `RpcError`, `RpcErrorCode`, `Headers`, and method descriptors for convenience) plus an HTTP/2 engine if not in the standard library (e.g. `node:http2` in Node.js, `h2` in Python, Netty HTTP/2 in Kotlin/JVM).
+   - **Why `StreamingRpcClient` lives in `skir-rpc` rather than `skir-client`:** Full-duplex streaming, single-connection stream multiplexing, `SETTINGS_MAX_CONCURRENT_STREAMS` session scaling, `PING` keepalives, `GOAWAY` draining, and `RST_STREAM` cancellation require an HTTP/2 framing stack whose dependencies don't belong in `skir-client`.
+   - **What lives in `skir-rpc`:**
+     - `RpcServer<AuthMeta>` — standalone single-port HTTP/2 + HTTP/1.1 server (an **unconditional wire superset** of `Service`).
+     - `usingStreamWriter` (`using_stream_writer`) — push-writer adapter turning `(reqOrReqs, writer, ctx) -> void` into a streaming handler.
+     - `StreamingRpcClient` — multiplexed HTTP/2 client supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `waitForReady`, `PING` keepalives, unary retries, per-message compression, TLS/mTLS, and interceptors.
+     - `WebStreamingRpcClient` *(TypeScript `skir-rpc/web`)* — zero-Node-dependency browser & Edge streaming client (`fetch()` + `ReadableStream` + `CompressionStream`) for unary and response-streaming RPCs directly against `RpcServer` with no Envoy / `grpc-web` proxy.
+     - `ServerCallContext`, `CallOptions`, `RetryPolicy`, `ServerStreamingCall`, `ClientWritableCall`, `BidiDuplexCall`, `ServerInterceptor`, `ClientInterceptor`, `CompressionCodec` (`gzip`, `deflate`, `br`), `TlsServerOptions`, `TlsClientOptions`, and built-in health descriptors (`HealthCheckMethod`, `HealthWatchMethod`, `ServingStatus`).
+
+#### Staged Release Order When Upgrading an Existing Language
+Because `packages/compiler` generates `.skir` output referencing `ResponseStreamingMethod`, `RequestStreamingMethod`, and `BidiStreamingMethod` from `skir-client`, always roll out in this order:
+1. Implement & publish `skir-client` (with the 4 method descriptors, `Headers`, `RpcError`, `SimpleRpcClient`, updated `Service`) and `skir-rpc` (`RpcServer`, `StreamingRpcClient`).
+2. Update `packages/compiler/src/generators/<lang>/` to emit all 4 method descriptor types from `method.requestStream` / `method.responseStream`, then bump & publish the `skir` compiler.
+3. Update `e2e-tests/<lang>/skir-src/methods.skir` (check for symlinks from other `e2e-tests/<other>/skir-src` first!), `examples/<lang>/`, and `docs/languages/<lang>.md`.
+
+---
+
+### 6.2 Core API Design Choices & Idiomatic Conventions
+
+1. **Four Compile-Time Method Descriptor Types (Not Just Runtime Booleans):**
+   - In the compiler IR (`MutableMethod` in `packages/compiler-internal/src/types.ts`), each method has `name.text`, `number` (explicit `= N` or hashed `uint32`), `requestType`, `responseType`, `requestStream: boolean`, `responseStream: boolean`, and `doc.text`.
+   - Codegen emits one of 4 distinct generic types based on `(requestStream, responseStream)`:
+     - `(false, false)` $\rightarrow$ `Method<Req, Res>`
+     - `(false, true)` $\rightarrow$ `ResponseStreamingMethod<Req, Res>`
+     - `(true, false)` $\rightarrow$ `RequestStreamingMethod<Req, Res>`
+     - `(true, true)` $\rightarrow$ `BidiStreamingMethod<Req, Res>`
+   - **Why 4 distinct types:** Static overload resolution on `RpcServer.addMethod(...)`, `StreamingRpcClient.invokeRemote(...)`, and `StreamingRpcClient.openStream(...)` infers exact handler/return signatures automatically, AND passing a streaming method to unary-only `Service.addMethod(...)` or `SimpleRpcClient.invokeRemote(...)` is caught at **compile time**!
+   - All 4 share `name`, `number`, `requestSerializer`, `responseSerializer`, `doc`, `requestStream`, and `responseStream`.
+
+2. **Canonical Error Model (`RpcError` / `RpcException` + `RpcErrorCode`):**
+   - **16 non-OK error codes** aligned 1:1 with gRPC status codes `1..16` (wire `0` is internal `"ok"`):
+
+     | Wire `#` | Canonical String Code | Enum Name (JVM/Nominal) | HTTP Status Mapping (`rpcErrorCodeToHttpStatus`) | Reverse HTTP Mapping (`httpStatusToRpcErrorCode`) |
+     | :---: | :--- | :--- | :---: | :--- |
+     | `1` | `"cancelled"` | `CANCELLED` | `499` | `499` |
+     | `2` | `"unknown"` | `UNKNOWN` | `500` | — |
+     | `3` | `"invalid_argument"` | `INVALID_ARGUMENT` | `400` | `400`, `422` |
+     | `4` | `"deadline_exceeded"` | `DEADLINE_EXCEEDED` | `504` | `408`, `504` |
+     | `5` | `"not_found"` | `NOT_FOUND` | `404` | `404` |
+     | `6` | `"already_exists"` | `ALREADY_EXISTS` | `409` | `409` |
+     | `7` | `"permission_denied"` | `PERMISSION_DENIED` | `403` | `403` |
+     | `8` | `"resource_exhausted"` | `RESOURCE_EXHAUSTED` | `429` | `429` |
+     | `9` | `"failed_precondition"` | `FAILED_PRECONDITION` | `400` | `412`, other `4xx` |
+     | `10` | `"aborted"` | `ABORTED` | `409` | — |
+     | `11` | `"out_of_range"` | `OUT_OF_RANGE` | `400` | `416` |
+     | `12` | `"unimplemented"` | `UNIMPLEMENTED` | `501` | `501` |
+     | `13` | `"internal"` | `INTERNAL` | `500` | `500`, other `5xx` |
+     | `14` | `"unavailable"` | `UNAVAILABLE` | `503` | `502`, `503` |
+     | `15` | `"data_loss"` | `DATA_LOSS` | `500` | — |
+     | `16` | `"unauthenticated"` | `UNAUTHENTICATED` | `401` | `401` |
+
+   - **Language Idiom for `RpcErrorCode`:**
+     - In **TypeScript & Python** (languages with structural string literal unions): define `RpcErrorCode` as a **string literal union** (`"cancelled" | "unknown" | ... | "unauthenticated"`), *not* an `enum` class — string literals are far nicer ergonomically (`throw new RpcError("not_found", "...")`).
+     - In **Kotlin/Java** (and other nominal-enum languages like C#, Rust, Swift, Dart): define a proper `enum class RpcErrorCode` (`RpcErrorCode.NOT_FOUND`) exposing `.code` (`"not_found"`), `.wireNumber` (`5`), and `.httpStatus` (`404`).
+   - **Typed Skir Error Details (`withDetail` / `getDetail` / `getDetails`):**
+     - Any Skir record or primitive can be attached to an `RpcError` via `err.withDetail(MyDetail.serializer, detail)` (fluent, returns `this`) and decoded on the client via `err.getDetail(MyDetail.serializer)` / `err.getDetails(MyDetail.serializer)`.
+     - **Deterministic Cross-Language `typeId`:** Inspect `serializer.typeDescriptor.asJson()["type"]` (`{ "kind": k, "value": v }`). If `v` is a string, `typeId = "${k}:${v}"` (e.g. `"record:errors.skir:QuotaFailure"` or `"primitive:string"`); otherwise `typeId = "${k}:${compactJsonWithoutSpaces(v)}"`.
+     - **Detail Payload Encoding:** Serialize `value` with UTF-8 `serializer.toJsonCode(value)` (dense JSON) and decode with `serializer.fromBytes(payload, keepUnrecognizedValues = true)`.
+     - **Binary Wire Packing of Details List:** `[count: u16 BE]` followed by `count` entries of `[typeIdLen: u16 BE][typeId UTF-8 bytes][payloadLen: u32 BE][payload bytes]`, then Base64-encoded for the `"details"` field of the `0x02` End-Of-Stream JSON envelope (or `skir-status-details-bin` header).
+
+3. **Consistent Client Naming (`invokeRemote` + `Headers` Everywhere):**
+   - Primary clients are `SimpleRpcClient` (in `skir-client`) and `StreamingRpcClient` (in `skir-rpc`, plus `WebStreamingRpcClient` in TS). Deprecate `ServiceClient` as an alias/subclass of `SimpleRpcClient`.
+   - Every client uses `invokeRemote` (`invoke_remote` in snake_case languages) as its primary invocation method.
+   - `StreamingRpcClient` additionally exposes `openStream` (`open_stream`) for imperative push-based request-streaming (`ClientWritableCall`: `write`, `end`, `response`, `headers`, `trailers`, `cancel`) and full-duplex bidi-streaming (`BidiDuplexCall`: `write`, `end` + async stream iteration).
+
+4. **`keepUnrecognizedValues` Default & Warning Asymmetry (CRITICAL):**
+   - **Servers (`Service` and `RpcServer`):** Defaults to **`false`** (`UnrecognizedValuesPolicy.DROP` in Kotlin). Its docstring **MUST** include the security warning:
+     > `**WARNING:** Only enable this for data from trusted sources. Malicious actors could inject fields with IDs not yet defined in your schema. If you preserve this data and later define those IDs in a future schema version, the injected data could be deserialized as valid fields, leading to security vulnerabilities or data corruption.`
+   - **Clients (`SimpleRpcClient`, `StreamingRpcClient`, `WebStreamingRpcClient`):** Defaults to **`true`** (`UnrecognizedValuesPolicy.KEEP` in Kotlin), and **does NOT carry the security warning** (`"Whether to keep unrecognized values when deserializing responses. Defaults to true."`).
+
+---
+
+### 6.3 HTTP/1.1 Simple Unary Wire Protocol (`Service` & `SimpleRpcClient`)
+
+Supported by `Service` (in `skir-client`) **and** unconditionally on the same port by `RpcServer` (in `skir-rpc`):
+
+1. **Request Transport:**
+   - `POST {serviceUrl}` with UTF-8 body (default in `SimpleRpcClient`), or `GET {serviceUrl}?{encodeURIComponent(body)}` for cacheable read queries (`httpMethod: "GET"`).
+   - `serviceUrl` passed to `SimpleRpcClient` must be a valid `http://` or `https://` URL with **no query string or fragment**.
+2. **Built-in Discovery & Studio Bodies:**
+   - `rawBody == ""` or `rawBody == "studio"` $\rightarrow$ HTTP `200`, `text/html; charset=utf-8`, HTML page loading Skir Studio standalone JS from `studioAppJsUrl` (default `"https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"`).
+   - `rawBody == "list"` $\rightarrow$ HTTP `200`, `application/json`, pretty-printed JSON `{"methods": [ { "method": "...", "number": 123, "request": <TypeDescriptor>, "response": <TypeDescriptor>, "doc"?: "..." } ]}` (in `RpcServer`, each entry also includes `"requestStream": boolean` and `"responseStream": boolean`, excluding built-in health methods `-1`/`-2`).
+3. **Two Unary Invocation Body Formats:**
+   - **Colon-separated format (`<methodName>:<methodNumber>:<format>:<requestJson>`):**
+     - Split on `:` into at most **4** parts so colons inside `<requestJson>` are preserved!
+     - Resolve method by `<methodNumber>` (signed integer `^-?[0-9]+$`) when non-empty; otherwise resolve by `<methodName>` (returning `400` if ambiguous or not found).
+     - `<format>` is `"readable"` (serialize response as readable JSON) or `""` / `"dense"` (serialize response as dense JSON).
+   - **JSON object format (starts with `{` or whitespace):**
+     - Parse JSON object `{"method": <string or int>, "request": <any JSON value>}`.
+     - **CRITICAL BUG PREVENTION (C# Bug #6, Dart Bug #6):** A method's request type can be `T?` (`optional`), so `{"method": "MyMethod", "request": null}` is **100% valid**! Check key existence (`"request" in obj`), **NEVER** `obj["request"] != null`!
+     - JSON-object requests always serialize their response in **readable** JSON.
+4. **Error Handling in `Service`:**
+   - Malformed format / unknown or ambiguous method / request JSON parse failure $\rightarrow$ HTTP `400` (`text/plain; charset=utf-8`, `"bad request: ..."`).
+   - Handler throws `RpcError` / `RpcException` $\rightarrow$ invoke `errorLogger`, return HTTP `rpcErrorCodeToHttpStatus(err.code)` (`text/plain; charset=utf-8`) with `err.message` (never masked by `canSendUnknownErrorMessage`!).
+   - Handler throws deprecated `ServiceError` / `ServiceException` $\rightarrow$ invoke `errorLogger`, return `err.statusCode` (`text/plain; charset=utf-8`) with `err.message`.
+   - Handler throws any other unexpected error $\rightarrow$ invoke `errorLogger`, return HTTP `500` (`text/plain; charset=utf-8`) with `"server error: <msg>"` if `canSendUnknownErrorMessage` (boolean or predicate `(MethodErrorInfo) -> boolean`, default `false`) permits, else `"server error"`.
+
+---
+
+### 6.4 SkirRPC Framed Streaming Wire Protocol (`RpcServer`, `StreamingRpcClient`, `WebStreamingRpcClient`)
+
+1. **Single-Port HTTP/2 + HTTP/1.1 Demultiplexing (`RpcServer`):**
+   - **With TLS (`tls` configured):** Configure ALPN protocols `["h2", "http/1.1"]`. Route `"h2"` connections to the HTTP/2 session handler and `"http/1.1"` connections to the HTTP/1.1 handler. Support mutual TLS (`requireClientCert = true`) and expose verified client cert(s) on `ServerCallContext`.
+   - **Cleartext (no `tls`):** Peek the first 4 bytes of each accepted TCP socket. If they equal `0x50 0x52 0x49 0x20` (`"PRI "`, start of `"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"`), route to HTTP/2 (`h2c` prior knowledge); otherwise route to HTTP/1.1!
+   - On **both** HTTP/2 and HTTP/1.1, `RpcServer` dispatches:
+     - `OPTIONS` preflight (when `enableCors = true`) $\rightarrow$ `204` with CORS headers allowing/exposing `content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-status-details-bin` and `*` custom headers.
+     - `GET {basePath}/healthz?service=<name>` (when `enableHealthService = true`) $\rightarrow$ `200 "SERVING"`, `503 "NOT_SERVING"`, or `404` if service name is unregistered.
+     - `POST {basePath}/{urlEncodedMethodName}:{methodNumber}` with `content-type: application/skir` $\rightarrow$ **Framed SkirRPC stream** (all 4 modes over HTTP/2; unary & response-streaming over HTTP/1.1 chunked for `WebStreamingRpcClient`).
+     - `GET` or `POST` to `{basePath}` (without `content-type: application/skir`) $\rightarrow$ **Simple HTTP/1.1 Unary Protocol** (Section 6.3: `?studio`, `?list`, `GET` query RPCs, `POST` colon/JSON RPCs).
+
+2. **5-Byte Length-Prefixed Envelope Framing (`application/skir`):**
+   - Every request message, response message, and terminal End-Of-Stream status envelope is framed as:
+     ```text
+     +---------------+-----------------------------------+-----------------------+
+     | flags (1B u8) | payload_length (4B u32 big-endian)| payload (length bytes)|
+     +---------------+-----------------------------------+-----------------------+
+     ```
+   - **Frame Flags:**
+     - `0x00`: Uncompressed Skir message frame.
+     - `0x01` (`FRAME_FLAG_COMPRESSED`): Payload is compressed using the stream's `skir-encoding` codec. Only compress outbound frames when `codec.name != "identity"` and `uncompressedLength >= minCompressionBytes` (default `256`). Reject unknown flag bits (`(flags & ~0x03) != 0`) with `INTERNAL`.
+     - `0x02` (`FRAME_FLAG_END_STREAM`, optionally OR'd with `0x01` if compressed): Terminal **End-Of-Stream** UTF-8 JSON envelope sent by the server as the final frame of every framed response stream:
+       ```json
+       {
+         "code": 0,
+         "message": "optional error message",
+         "details": "optional-base64-packed-error-details",
+         "trailers": { "x-custom-trailer": ["val1", "val2"] }
+       }
+       ```
+       - **Why in-body `0x02` End-Of-Stream frames instead of HTTP/2 trailing `HEADERS`:** HTTP `200` response headers are flushed immediately when streaming begins, and an in-body `0x02` terminal frame works identically across raw HTTP/2 (`StreamingRpcClient`), HTTP/1.1 chunked transfer, and browser `fetch()` `ReadableStream` (`WebStreamingRpcClient`) with **zero proxy translation**, while atomically delivering mid-stream error codes, UTF-8 messages, typed binary error details, and multi-value response trailers!
+       - *(Note: If an intermediary or pre-stream rejection returns non-200 HTTP headers or `skir-status` / percent-encoded `skir-message` / `skir-status-details-bin` headers without a `0x02` frame, clients fall back to decoding status from those headers or `httpStatusToRpcErrorCode(httpStatus)`.)*
+   - **Message Payload Encoding & Format-Agnostic Decoding:**
+     - Outbound messages are serialized as UTF-8 dense JSON (`serializer.toJsonCode(msg)`).
+     - Inbound messages are deserialized via `serializer.fromBytes(uncompressedBytes, keepUnrecognizedValues)` — which accepts **both** UTF-8 JSON and Skir `"skir"` binary payloads transparently!
+   - **Size Limits & Bomb Protection:**
+     - Check `uncompressedBytes.length <= maxSendMessageBytes` (default 4 MiB) before sending (`RESOURCE_EXHAUSTED`).
+     - Check wire `length <= maxReceiveMessageBytes` (default 4 MiB) before allocating, **and** bound streaming decompression (`gzip`, `deflate`, `br`, custom codecs) to `maxReceiveMessageBytes + 1` bytes so zip bombs abort immediately with `RESOURCE_EXHAUSTED`!
+     - Any leftover partial frame bytes at EOF (`1..4` header bytes or `< length` payload bytes) **must** raise `RpcError("data_loss", ...)`!
+
+3. **Deadlines, Cascading `parentContext` & Cooperative Cancellation:**
+   - Wire header: `skir-timeout: <1..8 digits><unit>` where `<unit>` is `H` (hours), `M` (minutes), `S` (seconds), `m` (milliseconds), `u` (microseconds), or `n` (nanoseconds).
+   - Server parses `skir-timeout`, sets `ctx.deadlineEpochMs`, and starts a deadline timer that triggers cooperative cancellation (`ctx.signal` / `ctx.cancelled` / `ctx.isCancelled`) and terminates the call with `DEADLINE_EXCEEDED` if exceeded.
+   - Client HTTP/2 stream reset (`RST_STREAM(CANCEL)`) or TCP disconnect **must** also trigger cooperative cancellation on `ctx` immediately so server streaming loops exit cleanly!
+   - On the client, exiting a response-streaming loop early (`break`, `take(1)`, `first()`, or exception) **must** automatically send `RST_STREAM(CANCEL)`!
+   - Passing `parentContext: ctx` in `CallOptions` automatically propagates `min(callDeadline, ctx.deadlineEpochMs)` **and** links `ctx`'s cancellation to the outgoing downstream RPC.
+
+4. **Built-in Health Service (`enableHealthService = true`):**
+   - `HealthCheckMethod`: `Method<string, string>` with `name = "skir.health.Check"`, **`number = -1`**. Returns `"SERVING"`, `"NOT_SERVING"`, or `"UNKNOWN"` for registered service names (`""` is pre-registered as `"SERVING"`), or throws `RpcError("not_found", ...)` if unregistered.
+   - `HealthWatchMethod`: `ResponseStreamingMethod<string, string>` with `name = "skir.health.Watch"`, **`number = -2`**. Immediately emits current status (or `"SERVICE_UNKNOWN"` if unregistered) and streams deduplicated status changes until client cancellation.
+   - Graceful `server.shutdown(gracePeriod)`: stops accepting new connections, sets `""` health to `"NOT_SERVING"`, sends HTTP/2 `GOAWAY(NO_ERROR)` on all active sessions, waits up to `gracePeriod` for `inFlightCalls == 0`, then closes remaining sockets.
+
+5. **`StreamingRpcClient` Connection Pooling, `dns:///` Discovery, `waitForReady` & Retries:**
+   - Pools HTTP/2 sessions per endpoint, respecting peer `SETTINGS_MAX_CONCURRENT_STREAMS` and scaling up to `maxSessionsPerEndpoint` (default `4`) connections per endpoint under high concurrency.
+   - Handles incoming `GOAWAY` by marking that session draining (no new streams) while allowing open streams on it to finish.
+   - Supports static multi-URL lists and `dns:///host:port/path` (cleartext `h2c`) / `dns+https:///` or `dnss:///` (TLS `h2`) targets with `round_robin` (default) and `pick_first` policies, plus periodic background DNS re-resolution (`dnsRefreshInterval`, default 30s) that diffs resolved `ip:port` endpoints without dropping healthy kept sessions.
+   - Supports `waitForReady` (retries connection establishment with exponential backoff until connected, deadline expiry, or cancellation), optional `PING` keepalives (`keepaliveInterval` / `keepaliveTimeout`), and unary `RetryPolicy` (`maxAttempts`, `initialBackoff`, `maxBackoff`, `backoffMultiplier`, `jitter`, `retryableStatusCodes` defaulting to `["unavailable"]`).
+
+---
+
+### 6.5 Documentation Parity, Examples & Cross-Language Interop Testing Requirements
+
+1. **Mandatory Docstring & `README.md` Parity With TypeScript (Never Skimp on Docs!):**
+   - Every public class, method, option, and `README.md` in `client-libraries/<lang>` and `client-libraries/<lang>-rpc` **must** include all clarifying architectural explanations and accurate **HTTP/1.1 vs HTTP/2** terminology from [rpc-service.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript/src/rpc-service.ts), [rpc-client.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript/src/rpc-client.ts), [server.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript-rpc/src/server.ts), [client.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript-rpc/src/client.ts), and [typescript-rpc/README.md](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript-rpc/README.md):
+     - **Top of `Service`:** Frame it as a *"Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an existing HTTP/1.1 server, router, or serverless handler. For a standalone HTTP/2 + streaming server, see `RpcServer` in `skir-rpc`."* Include both the **"Handling Request Metadata"** section (Approach 1: framework request/headers type directly vs Approach 2: simplified custom metadata type decoupled from the HTTP framework for easy unit testing, throwing `RpcError`/`RpcException`) and the **"Embedded `Service` (`skir-client`) vs Standalone `RpcServer` (`skir-rpc`)"** section ("When to use which").
+     - **Top of `SimpleRpcClient`:** State that it is an HTTP/1.1 client compatible with **both** HTTP/1.1 (`Service`) and HTTP/2 (`RpcServer`) SkirRPC services, and point to `StreamingRpcClient` (in `skir-rpc`) for streaming RPCs, HTTP/2 multiplexing, message compression, interceptors, trailing headers, and typed `RpcError` details.
+     - **Top of `RpcServer` & `StreamingRpcClient`:** Document all constructor options (including the `keepUnrecognizedValues` warning on `RpcServer` and no warning on `StreamingRpcClient`), `usingStreamWriter` with a code example, and `parentContext` cascading deadline/cancellation behavior.
+     - **`client-libraries/<lang>-rpc/README.md`:** Must be a complete multi-section guide (Features, Installation, "Choosing an RPC Client" comparison table, Quick Start for `RpcServer` + `usingStreamWriter` note + `StreamingRpcClient` across all 4 modes, Errors & Typed Error Details, Request Headers & Trailing Headers, Deadlines & Cascading Cancellation, Load Balancing & Dynamic DNS, TLS & mTLS, Interceptors, Built-in Health Checking & Server Reflection, Custom Compression Codecs).
+
+2. **Starter Example Project (`examples/<lang>/`):**
+   - Must showcase **both** embedded HTTP/1.1 `Service` (mounted on popular web frameworks in `<lang>`, e.g. Express/Fastify/Hono in TypeScript, Flask/FastAPI/Litestar in Python) **and** standalone HTTP/2 `RpcServer` (with unary, response-streaming, request-streaming, and bidi-streaming methods), plus both `SimpleRpcClient` and `StreamingRpcClient`, and an automated `test_rpc` test suite executed in `examples/<lang>/.github/workflows/ci.yml`.
+
+3. **Mandatory Bidirectional Cross-Language Interop Tests:**
+   - Every `client-libraries/<lang>-rpc` test suite **must** include an automated cross-language interop test (spawning TypeScript `client-libraries/typescript-rpc` and/or Python `client-libraries/python-rpc` as a subprocess on an ephemeral localhost port) verifying:
+     - `<lang>` `StreamingRpcClient` & `SimpleRpcClient` $\rightarrow$ TypeScript / Python `RpcServer`
+     - TypeScript (`StreamingRpcClient`, `WebStreamingRpcClient`, `SimpleRpcClient`) / Python $\rightarrow$ `<lang>` `RpcServer`
+     - All 4 RPC cardinalities, `gzip` compression, custom request headers & response trailers, typed `RpcError` details (`withDetail` $\leftrightarrow$ `getDetail` across languages!), mid-stream `0x02` errors, and client stream cancellation.
 
 ---
 
@@ -442,22 +620,31 @@ Before declaring a new language generator or client library complete, verify eve
     - When a variant evolved from constant to wrapper, a readable JSON string `"variant_name"` (or `"VARIANT_NAME"`) or a readable JSON object with omitted `"value"` (`{"kind": "variant_name"}`) must decode to the wrapper variant wrapping its payload's default value (note: for an `optional` payload type `T?`, the default value is `null`/`None` / wire `255`, **not** `0`!).
     - When a variant evolved from wrapper to constant, a readable JSON object `{"kind": "variant_name", "value": ...}` must ignore `"value"` and return the constant variant.
     - When `isDefault` is called on a `struct` or `enum`, always verify that `_unrecognized` is also null/empty (`getUnrecognized(value) == null`), and ensure `UNKNOWN` enums with unrecognized payloads still serialize to `"unknown"` in readable JSON.
+12. **SkirRPC Inbound Stream Race Between Event-Loop Frames and Async Handler Setup (`kotlin-rpc` Race Bug):**
+    - On `RpcServer`, an incoming HTTP/2 stream may deliver `DATA` and `END_STREAM` frames on the network I/O thread *while* the server coroutine/promise is still running `authExtractor` before registering `setInboundCallbacks`!
+    - Buffering early `pendingChunks` and `inboundEnded` is not enough unless **draining `pendingChunks`, checking `inboundEnded`, and assigning the live `onData` / `onEnd` callbacks all execute atomically under the same lock (`synchronized`)** — otherwise an `END_STREAM` frame arriving mid-drain runs before the buffered `DATA` chunk is pushed into `FrameDecoder`, causing spurious `Truncated SkirRPC frame (DATA_LOSS)` errors under load.
+13. **Python 3.14 PEP 649 Deferred Annotations Masking Python 3.10–3.13 `NameError` at Import Time:**
+    - Python 3.14 defers function/class annotation evaluation by default (PEP 649), whereas Python 3.10–3.13 evaluates unquoted annotations eagerly top-to-bottom at module import time. Always declare `TypeVar`s and helper types **above** their first unquoted annotation usage, and run Python test suites under Python 3.10–3.12 as well as the latest Python!
+14. **Symlinked `e2e-tests/<other>/skir-src` Directories When Adding Streaming Methods to `methods.skir`:**
+    - Several `e2e-tests/<other>/skir-src` directories are symlinks to another language's `skir-src` (and some tests assert exact method counts on `methods.skir`). Before adding `stream` methods to `e2e-tests/<lang>/skir-src/methods.skir`, run `find e2e-tests -maxdepth 2 -type l -ls` and decouple any symlinked languages that don't yet support streaming method codegen.
 
 ---
 
 ## 8. Complete Monorepo Integration Checklist
 
-When adding a new language `<lang>`, create and update all of the following locations:
+When adding a new language `<lang>` (including `skir-client` and `skir-rpc`), create and update all of the following locations:
 
 1. **Compiler Generator (`packages/compiler/`):**
-   - Create `packages/compiler/src/generators/<lang>/index.ts` (plus `naming.ts`, `type_speller.ts`, etc.).
+   - Create `packages/compiler/src/generators/<lang>/index.ts` (plus `naming.ts`, `type_speller.ts`, etc.), emitting structs, enums, constants, and all 4 RPC method descriptor types (`Method`, `ResponseStreamingMethod`, `RequestStreamingMethod`, `BidiStreamingMethod`).
    - Register `skir-<lang>-gen` in `STATIC_GENERATORS` in [packages/compiler/src/config_parser.ts](file:///Users/clementroux/Documents/Gepheum/skir/packages/compiler/src/config_parser.ts).
-   - Add unit tests in `packages/compiler/src/generators/<lang>/index.test.ts`.
-2. **Runtime Client Library (`client-libraries/<lang>/`):**
-   - Implement serializers, reflection `TypeDescriptor`, `Service`, `ServiceClient`, and comprehensive unit tests.
+   - Add unit tests in `packages/compiler/src/generators/<lang>/index.test.ts` (including streaming method codegen tests).
+2. **Core Runtime Client Library (`client-libraries/<lang>/`) & Full SkirRPC Library (`client-libraries/<lang>-rpc/`):**
+   - In `client-libraries/<lang>/`: implement serializers, reflection `TypeDescriptor`, the 4 method descriptors + `AnyMethod`, `Headers`, `RpcError` / `RpcException` + `RpcErrorCode` (with typed error details), `Service`, `SimpleRpcClient`, thorough docstrings matching TypeScript, and unit tests.
+   - In `client-libraries/<lang>-rpc/`: implement `RpcServer`, `usingStreamWriter`, `StreamingRpcClient`, compression (`gzip`, `deflate`, custom codecs), health service (`Check`, `Watch`, `/healthz`), TLS/mTLS, interceptors, `dns:///` load balancing, thorough docstrings + full `README.md` matching `client-libraries/typescript-rpc/README.md`, unit/E2E tests, and bidirectional cross-language interop tests.
+   - Add build/artifact directories for both libraries to root `.gitignore`.
 3. **End-to-End & Golden Tests (`e2e-tests/<lang>/`):**
    - Create `e2e-tests/<lang>/skir.yml` referencing `@gepheum/skir-fantasy-game-example` and the latest `@gepheum/skir-golden-tests` tag.
-   - Symlink or copy `e2e-tests/<lang>/skir-src/` (`constants.skir`, `enums.skir`, `full_name.skir`, `methods.skir`, `quest_collection.skir`, `schema_change.skir`, `structs.skir`, `user.skir`, `vehicles/car.skir`).
+   - Symlink or copy `e2e-tests/<lang>/skir-src/` (`constants.skir`, `enums.skir`, `full_name.skir`, `methods.skir` including streaming methods, `quest_collection.skir`, `schema_change.skir`, `structs.skir`, `user.skir`, `vehicles/car.skir`).
    - Implement `goldens_test` running all `UNIT_TESTS` from `goldens.readonly.skir` (including `reserialize_value`, `reserialize_large_string`, `reserialize_large_array`, `bytes_equal`, `bytes_in`, `string_equal`, `string_in`, `enum_a_from_json_is_constant`, `enum_a_from_bytes_is_constant`, `enum_b_from_json_is_wrapper_b`, `enum_b_from_bytes_is_wrapper_b`, `expected_type_descriptor`, `alternative_jsons`, `alternative_bytes`, and verifying that every `expected_bytes` payload can be skipped as an unrecognized slot in `Point`).
    - Wire `<lang>` into:
      - [e2e-tests/format-all.sh](file:///Users/clementroux/Documents/Gepheum/skir/e2e-tests/format-all.sh)
@@ -465,9 +652,9 @@ When adding a new language `<lang>`, create and update all of the following loca
      - [pre_commit.sh](file:///Users/clementroux/Documents/Gepheum/skir/pre_commit.sh)
      - [pre_commit_setup.sh](file:///Users/clementroux/Documents/Gepheum/skir/pre_commit_setup.sh)
 4. **Example Project (`examples/<lang>/`) & CI Workflows (`.github/workflows/`):**
-   - Create `examples/<lang>/` (`skir.yml`, `skir-src/service.skir`, `skirout/`, snippets, server, client, `README.md`, `.github/workflows/ci.yml`).
-   - Add `<lang>` to [.github/workflows/ci.yml](file:///Users/clementroux/Documents/Gepheum/skir/.github/workflows/ci.yml) and [.github/workflows/sync-examples.yml](file:///Users/clementroux/Documents/Gepheum/skir/.github/workflows/sync-examples.yml).
-   - Create `.github/workflows/publish-client-<lang>.yml` (if mirrored to a GitHub repo, use a `release_version` input with `default: "patch"`, **not** an input named `tag`, because GitHub's `workflow_dispatch` web UI rejects inputs named `tag`!).
+   - Create `examples/<lang>/` (`skir.yml`, `skir-src/user.skir`, `skir-src/service.skir`, `skirout/`, snippets, embedded HTTP/1.1 `Service` framework example(s), standalone HTTP/2 `RpcServer`, `SimpleRpcClient`, `StreamingRpcClient`, `test_rpc`, `README.md`, `.github/workflows/ci.yml`).
+   - Add `<lang>` (and `<lang>-rpc`) to [.github/workflows/ci.yml](file:///Users/clementroux/Documents/Gepheum/skir/.github/workflows/ci.yml) (or language CI workflow `.github/workflows/ci-<lang>.yml`) and [.github/workflows/sync-examples.yml](file:///Users/clementroux/Documents/Gepheum/skir/.github/workflows/sync-examples.yml).
+   - Create `.github/workflows/publish-client-<lang>.yml` and `.github/workflows/publish-client-<lang>-rpc.yml` (if mirrored to a GitHub repo, use a `release_version` input with `default: "patch"`, **not** an input named `tag`, because GitHub's `workflow_dispatch` web UI rejects inputs named `tag`!).
 5. **Documentation & Website (`docs/`, `packages/website/`, `README.md`, `skills/skir/SKILL.md`):**
    - Write `docs/languages/<lang>.md`.
    - Update [packages/website/.vitepress/config.mts](file:///Users/clementroux/Documents/Gepheum/skir/packages/website/.vitepress/config.mts) and [packages/website/.vitepress/theme/HomePage.vue](file:///Users/clementroux/Documents/Gepheum/skir/packages/website/.vitepress/theme/HomePage.vue) (including the language count badge).
