@@ -364,9 +364,12 @@ class RpcServer(Generic[AuthMeta]):
         self._interceptors.append(interceptor)
         return self
 
-    def set_health_status(self, service: str, status: ServingStatus) -> None:
+    def set_health_status(
+        self, service: str, status: ServingStatus
+    ) -> "RpcServer[AuthMeta]":
         """Updates health status for `service` (`''` for overall server) and notifies watchers."""
         self._health_registry.set_status(service, status)
+        return self
 
     @overload
     def add_method(

@@ -84,6 +84,8 @@ int main() {
   RpcServerOptions<AuthContext> opts;
   opts.base_path = "/myapi";
   opts.response_compression = "gzip";
+  // Or use `opts.auth_extractor_with_context` to inspect `ctx.peer`,
+  // `ctx.tls_peer_subject`, `ctx.method`, `ctx.protocol`, etc.
   opts.auth_extractor = [](const Headers& headers) -> RpcResult<AuthContext> {
     absl::string_view auth = headers.GetFirst("authorization");
     if (!absl::StartsWith(auth, "Bearer ")) {

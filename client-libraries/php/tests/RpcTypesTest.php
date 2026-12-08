@@ -172,7 +172,8 @@ final class RpcTypesTest extends TestCase
             ->withDetail($strSer, 'second');
 
         self::assertInstanceOf(\RuntimeException::class, $err);
-        self::assertSame(RpcErrorCode::ResourceExhausted, $err->code);
+        self::assertSame(RpcErrorCode::ResourceExhausted, $err->errorCode);
+        self::assertSame(RpcErrorCode::ResourceExhausted->wireNumber(), $err->getCode());
         self::assertSame('quota full', $err->getMessage());
         self::assertSame('5', $err->headers->get('X-Retry-After'));
         self::assertSame('first', $err->getDetail($strSer));
@@ -185,7 +186,8 @@ final class RpcTypesTest extends TestCase
         self::assertInstanceOf(PackedErrorDetail::class, $packed[0]);
 
         $rehydrated = (new RpcError('not_found'))->withPackedDetails($packed);
-        self::assertSame(RpcErrorCode::NotFound, $rehydrated->code);
+        self::assertSame(RpcErrorCode::NotFound, $rehydrated->errorCode);
+        self::assertSame(RpcErrorCode::NotFound->wireNumber(), $rehydrated->getCode());
         self::assertSame('not_found', $rehydrated->getMessage());
         self::assertSame(['first', 'second'], $rehydrated->getDetails($strSer));
     }
@@ -261,7 +263,7 @@ final class RpcTypesTest extends TestCase
             );
             self::fail('Expected DeadlineExceeded');
         } catch (RpcError $e) {
-            self::assertSame(RpcErrorCode::DeadlineExceeded, $e->code);
+            self::assertSame(RpcErrorCode::DeadlineExceeded, $e->errorCode);
         }
 
         // Start a lightweight single-request PHP stream_socket_server in a background PHP subprocess
@@ -393,7 +395,7 @@ final class RpcTypesTest extends TestCase
                 $client->invokeRemote($echo, 'missing');
                 self::fail('Expected NotFound RpcError');
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::NotFound, $e->code);
+                self::assertSame(RpcErrorCode::NotFound, $e->errorCode);
                 self::assertSame('item missing', $e->getMessage());
                 self::assertSame('php-test', $e->headers->get('x-server-tag'));
             }

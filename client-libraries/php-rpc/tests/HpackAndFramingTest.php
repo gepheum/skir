@@ -173,7 +173,7 @@ final class HpackAndFramingTest extends TestCase
             $truncDecoder->finish();
             self::fail('Expected DataLoss on truncated frame');
         } catch (RpcError $e) {
-            self::assertSame(RpcErrorCode::DataLoss, $e->code);
+            self::assertSame(RpcErrorCode::DataLoss, $e->errorCode);
         }
     }
 
@@ -188,7 +188,7 @@ final class HpackAndFramingTest extends TestCase
                 $codec->decompress($compressed, maxOutputBytes: 65_536);
                 self::fail("Expected ResourceExhausted zip-bomb rejection for {$codec->name()}");
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::ResourceExhausted, $e->code);
+                self::assertSame(RpcErrorCode::ResourceExhausted, $e->errorCode);
             }
         }
     }

@@ -258,11 +258,11 @@ try {
 All clients and `RpcServer` use the immutable case-insensitive multi-value `Headers` data class (`Headers.of(...)`, `Headers.builder()`, `onHeaders`, `onTrailers`, and `ctx.requestHeaders`, plus `Headers.Builder` on `ctx.responseHeaders` and `ctx.responseTrailers`):
 
 ```kotlin
-val headers = Headers.builder()
-    .set("x-request-id", "req-123")
-    .append("x-tag", "blue")
-    .append("x-tag", "green")
-    .build()
+val headers = Headers.build {
+    set("x-request-id", "req-123")
+    append("x-tag", "blue")
+    append("x-tag", "green")
+}
 
 client.invokeRemote(GetUser, req, CallOptions(headers = headers))
 ```
@@ -331,7 +331,7 @@ import build.skir.rpc.TlsClientOptions
 import build.skir.rpc.TlsServerOptions
 import java.nio.file.Path
 
-val server = RpcServer<Unit>(
+val server = RpcServer(
     tls = TlsServerOptions.fromFiles(
         certChainPath = Path.of("server-cert.pem"),
         privateKeyPath = Path.of("server-key.pem"),

@@ -21,7 +21,7 @@ pub fn Method(comptime Request: type, comptime Response: type) type {
         /// The method name as declared in the `.skir` file.
         name: []const u8,
         /// The stable numeric identifier of the method.
-        number: i32,
+        number: i64,
         /// The documentation comment from the `.skir` file. May be empty.
         doc: []const u8 = "",
         /// Serializer for request values.
@@ -44,7 +44,7 @@ pub fn ResponseStreamingMethod(comptime Request: type, comptime Response: type) 
         /// The method name as declared in the `.skir` file.
         name: []const u8,
         /// The stable numeric identifier of the method.
-        number: i32,
+        number: i64,
         /// The documentation comment from the `.skir` file. May be empty.
         doc: []const u8 = "",
         /// Serializer for request values.
@@ -67,7 +67,7 @@ pub fn RequestStreamingMethod(comptime Request: type, comptime Response: type) t
         /// The method name as declared in the `.skir` file.
         name: []const u8,
         /// The stable numeric identifier of the method.
-        number: i32,
+        number: i64,
         /// The documentation comment from the `.skir` file. May be empty.
         doc: []const u8 = "",
         /// Serializer for individual request stream items.
@@ -90,7 +90,7 @@ pub fn BidiStreamingMethod(comptime Request: type, comptime Response: type) type
         /// The method name as declared in the `.skir` file.
         name: []const u8,
         /// The stable numeric identifier of the method.
-        number: i32,
+        number: i64,
         /// The documentation comment from the `.skir` file. May be empty.
         doc: []const u8 = "",
         /// Serializer for individual request stream items.
@@ -105,7 +105,7 @@ pub fn BidiStreamingMethod(comptime Request: type, comptime Response: type) type
 /// Passed to dynamic header providers, server call contexts, and interceptors.
 pub const AnyMethod = struct {
     name: []const u8,
-    number: i32,
+    number: i64,
     doc: []const u8 = "",
     request_stream: bool = false,
     response_stream: bool = false,
@@ -185,7 +185,7 @@ test "method descriptor types and comptime traits" {
     };
     const erased = AnyMethod.from(m);
     try std.testing.expectEqualStrings("Chat", erased.name);
-    try std.testing.expectEqual(@as(i32, 42), erased.number);
+    try std.testing.expectEqual(@as(i64, 42), erased.number);
     try std.testing.expectEqualStrings("Full duplex chat", erased.doc);
     try std.testing.expect(erased.request_stream);
     try std.testing.expect(erased.response_stream);

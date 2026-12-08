@@ -68,13 +68,31 @@ data class DnsRecord(
     val isIpv6: Boolean = address.contains(":"),
 )
 
+/** Transport scheme for a bound [RpcServer] address. */
+enum class ServerProtocol(val scheme: String) {
+    /** Cleartext HTTP/2 (`h2c`) + HTTP/1.1. */
+    HTTP("http"),
+
+    /** TLS/mTLS HTTP/2 (`h2` ALPN) + HTTP/1.1. */
+    HTTPS("https"),
+}
+
+/** Wire protocol over which an incoming RPC arrived at [RpcServer]. */
+enum class CallProtocol(val wireName: String) {
+    /** Framed SkirRPC (`application/skir`) over HTTP/2 or streaming HTTP/1.1. */
+    FRAMED("framed"),
+
+    /** Simple HTTP/1.1 unary SkirRPC (`POST`/`GET` JSON). */
+    SIMPLE("simple"),
+}
+
 /**
  * Bound server address returned by [RpcServer.listen].
  *
  * @property host Bound IP address or hostname.
  * @property port Bound TCP port.
  * @property basePath Normalized URL path prefix where RPCs are mounted.
- * @property protocol `"http"` or `"https"`.
+ * @property protocol Transport scheme ([ServerProtocol.HTTP] or [ServerProtocol.HTTPS]).
  * @property url Full base URL suitable for passing directly to
  *     `StreamingRpcClient(address.url)` or `SimpleRpcClient(address.url)`.
  */
@@ -82,7 +100,7 @@ data class BoundServerAddress(
     val host: String,
     val port: Int,
     val basePath: String,
-    val protocol: String,
+    val protocol: ServerProtocol,
     val url: String,
 )
 
@@ -102,8 +120,8 @@ data class BoundServerAddress(
  *     `null` if no timeout was set.
  * @property peer Remote peer address (`ip:port`).
  * @property authority Target `:authority` / `Host` header.
- * @property protocol Wire protocol over which this call arrived (`"framed"` or
- *     `"simple"`).
+ * @property protocol Wire protocol over which this call arrived ([CallProtocol.FRAMED] or
+ *     [CallProtocol.SIMPLE]).
  * @property tlsPeerCertificates Verified peer TLS certificate chain when
  *     running with TLS/mTLS, or `null`.
  */
@@ -115,7 +133,7 @@ class ServerCallContext<AuthMeta>(
     val deadlineEpochMs: Long?,
     val peer: String,
     val authority: String,
-    val protocol: String,
+    val protocol: CallProtocol,
     val tlsPeerCertificates: List<Certificate>? = null,
     authInitial: AuthMeta,
     private val flushHeadersFn: () -> Unit = {},

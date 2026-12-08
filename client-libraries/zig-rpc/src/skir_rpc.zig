@@ -44,6 +44,7 @@ pub const ResolvedAddress = client.ResolvedAddress;
 pub const RetryPolicy = client.RetryPolicy;
 pub const ServerStreamingCall = client.ServerStreamingCall;
 pub const StreamingRpcClient = client.StreamingRpcClient;
+pub const StreamingRpcClientOptions = client.StreamingRpcClient.Options;
 
 // Compression, TLS, and Health
 pub const CompressionCodec = compression.CompressionCodec;
@@ -76,6 +77,7 @@ pub const RpcErrorCode = skir_client.RpcErrorCode;
 pub const RpcResult = skir_client.RpcResult;
 pub const ServiceClient = skir_client.ServiceClient;
 pub const SimpleRpcClient = skir_client.SimpleRpcClient;
+pub const SimpleRpcClientOptions = skir_client.SimpleRpcClient.Options;
 
 test {
     _ = client;

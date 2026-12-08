@@ -349,7 +349,7 @@ struct RawServerConfig {
   std::function<void(const RawServerCallContext &, absl::string_view)>
       error_logger;
   std::function<RpcResult<std::shared_ptr<void>>(const Headers &,
-                                                 const RawServerCallContext &)>
+                                                 RawServerCallContext &)>
       auth_extractor;
   size_t max_receive_message_bytes = kDefaultMaxMessageBytes;
   size_t max_send_message_bytes = kDefaultMaxMessageBytes;
@@ -666,6 +666,14 @@ template <typename AuthMeta = Headers> struct RpcServerOptions {
   // `kPermissionDenied`) to reject the call immediately.
   std::function<RpcResult<AuthMeta>(const Headers &)> auth_extractor;
 
+  // Context-aware `auth_extractor` receiving both incoming request headers and
+  // the pre-auth `ServerCallContext<>` (exposing `peer`, `tls_peer_subject`,
+  // `method`, `authority`, `protocol`, `deadline`, etc.). Takes precedence over
+  // `auth_extractor` when set.
+  std::function<RpcResult<AuthMeta>(const Headers &,
+                                    const ServerCallContext<> &)>
+      auth_extractor_with_context;
+
   // Server-side interceptors executed in registration order around every RPC.
   std::vector<std::shared_ptr<ServerInterceptor<AuthMeta>>> interceptors;
 
@@ -870,6 +878,9 @@ public:
   template <typename MethodDesc, typename Handler>
   RpcServer &AddResponseStreamingMethod(MethodDesc method, Handler &&handler) {
     using Traits = MethodTraits<MethodDesc>;
+    static_assert(!Traits::kRequestStream && Traits::kResponseStream,
+                  "AddResponseStreamingMethod requires a "
+                  "ResponseStreamingMethod descriptor.");
     using Req = typename Traits::request_type;
     using Res = typename Traits::response_type;
     MethodMetadata meta = Traits::GetMetadata(method);
@@ -946,6 +957,9 @@ public:
   template <typename MethodDesc, typename Handler>
   RpcServer &AddRequestStreamingMethod(MethodDesc method, Handler &&handler) {
     using Traits = MethodTraits<MethodDesc>;
+    static_assert(Traits::kRequestStream && !Traits::kResponseStream,
+                  "AddRequestStreamingMethod requires a "
+                  "RequestStreamingMethod descriptor.");
     using Req = typename Traits::request_type;
     using Res = typename Traits::response_type;
     MethodMetadata meta = Traits::GetMetadata(method);
@@ -994,6 +1008,9 @@ public:
   template <typename MethodDesc, typename Handler>
   RpcServer &AddBidiStreamingMethod(MethodDesc method, Handler &&handler) {
     using Traits = MethodTraits<MethodDesc>;
+    static_assert(Traits::kRequestStream && Traits::kResponseStream,
+                  "AddBidiStreamingMethod requires a BidiStreamingMethod "
+                  "descriptor.");
     using Req = typename Traits::request_type;
     using Res = typename Traits::response_type;
     MethodMetadata meta = Traits::GetMetadata(method);
@@ -1140,11 +1157,26 @@ private:
     raw.cors = std::move(opts.cors);
     raw.studio_app_js_url = std::move(opts.studio_app_js_url);
 
-    if (opts.auth_extractor) {
-      auto extractor = std::move(opts.auth_extractor);
+    if (opts.auth_extractor_with_context) {
+      auto extractor = std::move(opts.auth_extractor_with_context);
       raw.auth_extractor = [extractor = std::move(extractor)](
                                const Headers &headers,
-                               const internal::RawServerCallContext &)
+                               internal::RawServerCallContext &raw_ctx)
+          -> RpcResult<std::shared_ptr<void>> {
+        Headers pre_auth_headers = headers;
+        ServerCallContext<> ctx(&raw_ctx, &pre_auth_headers);
+        RpcResult<AuthMeta> auth_res = extractor(headers, ctx);
+        if (!auth_res.ok()) {
+          return std::move(auth_res).error();
+        }
+        return std::shared_ptr<void>(
+            std::make_shared<AuthMeta>(std::move(auth_res).value()));
+      };
+    } else if (opts.auth_extractor) {
+      auto extractor = std::move(opts.auth_extractor);
+      raw.auth_extractor =
+          [extractor = std::move(extractor)](const Headers &headers,
+                                             internal::RawServerCallContext &)
           -> RpcResult<std::shared_ptr<void>> {
         RpcResult<AuthMeta> auth_res = extractor(headers);
         if (!auth_res.ok()) {
@@ -1155,13 +1187,12 @@ private:
       };
     } else if constexpr (std::is_same_v<AuthMeta, Headers>) {
       raw.auth_extractor = [](const Headers &headers,
-                              const internal::RawServerCallContext &)
+                              internal::RawServerCallContext &)
           -> RpcResult<std::shared_ptr<void>> {
         return std::shared_ptr<void>(std::make_shared<Headers>(headers));
       };
     } else if constexpr (std::is_default_constructible_v<AuthMeta>) {
-      raw.auth_extractor = [](const Headers &,
-                              const internal::RawServerCallContext &)
+      raw.auth_extractor = [](const Headers &, internal::RawServerCallContext &)
           -> RpcResult<std::shared_ptr<void>> {
         return std::shared_ptr<void>(std::make_shared<AuthMeta>());
       };

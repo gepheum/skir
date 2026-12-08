@@ -87,7 +87,7 @@ pub fn ServerCallContext(comptime AuthMeta: type) type {
         /// Shortcut for `method.name`.
         method_name: []const u8,
         /// Shortcut for `method.number`.
-        method_number: i32,
+        method_number: i64,
         /// Incoming HTTP request headers (excluding reserved protocol headers).
         request_headers: Headers,
         /// Mutable initial response headers. Populate before writing the first response
@@ -347,21 +347,22 @@ pub fn ResponseStreamWriter(comptime Resp: type) type {
 }
 
 /// Adapts a push-based streaming callback (`writer.write(msg)`) into a handler function
-/// compatible with `RpcServer.addResponseStreamingMethod` or `RpcServer.addBidiStreamingMethod`,
+/// compatible with `RpcServer.addMethod` for response-streaming or bidi-streaming methods,
 /// guaranteeing `writer.close()` is invoked on completion and propagating any errors cleanly.
 ///
-/// The wrapped `callback` may return either `!void` or `!HandlerResult(void)`.
+/// The wrapped `callback` takes `(input, writer, ctx)` and may return either `!void` or
+/// `!HandlerResult(void)`.
 pub fn usingStreamWriter(
     comptime AuthMeta: type,
     comptime Input: type,
     comptime Resp: type,
     comptime callback: anytype,
-) *const fn (*ServerCallContext(AuthMeta), Input, *ResponseStreamWriter(Resp)) anyerror!HandlerResult(void) {
+) *const fn (Input, *ResponseStreamWriter(Resp), *ServerCallContext(AuthMeta)) anyerror!HandlerResult(void) {
     return struct {
         fn wrapped(
-            ctx: *ServerCallContext(AuthMeta),
             input: Input,
             writer: *ResponseStreamWriter(Resp),
+            ctx: *ServerCallContext(AuthMeta),
         ) anyerror!HandlerResult(void) {
             defer writer.close();
             const Ret = @typeInfo(@TypeOf(callback)).@"fn".return_type.?;
@@ -370,10 +371,10 @@ pub fn usingStreamWriter(
                 else => Ret,
             };
             if (payload_type == void) {
-                try @call(.auto, callback, .{ ctx, input, writer });
+                try @call(.auto, callback, .{ input, writer, ctx });
                 return .{ .ok = {} };
             } else {
-                return try @call(.auto, callback, .{ ctx, input, writer });
+                return try @call(.auto, callback, .{ input, writer, ctx });
             }
         }
     }.wrapped;
@@ -499,9 +500,8 @@ pub fn RpcServerOptions(comptime AuthMeta: type) type {
 /// `RpcServer` is an unconditional wire superset of `skir_client.Service`:
 /// - Supports TLS/mTLS with ALPN (`"h2"`, `"http/1.1"`) and cleartext `h2c` prior
 ///   knowledge (`"PRI "`) + HTTP/1.1 on a **single TCP port**.
-/// - Supports all 4 RPC modes: unary (`addMethod`), response-streaming
-///   (`addResponseStreamingMethod`), request-streaming (`addRequestStreamingMethod`),
-///   and full-duplex bidirectional streaming (`addBidiStreamingMethod`).
+/// - Supports all 4 RPC modes (unary, response-streaming, request-streaming,
+///   and full-duplex bidirectional streaming) via a single unified `addMethod`.
 /// - Preserves 100% compatibility with `SimpleRpcClient`, `ServiceClient`, and
 ///   browser `WebStreamingRpcClient` on the same port.
 /// - Includes built-in Health Checking (`skir.health.Check` `-1`, `skir.health.Watch` `-2`,
@@ -701,51 +701,51 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             });
         }
 
-        /// Registers a unary `Method(Req, Resp)` handler.
+        /// Computes the expected handler function pointer type for method descriptor `M`.
+        pub fn HandlerFn(comptime M: type) type {
+            const flags = skir_client.methodStreamingFlags(M);
+            if (!flags.request_stream and !flags.response_stream) {
+                return *const fn (M.Req, *CallContext) anyerror!HandlerResult(M.Resp);
+            } else if (!flags.request_stream and flags.response_stream) {
+                return *const fn (M.Req, *ResponseStreamWriter(M.Resp), *CallContext) anyerror!HandlerResult(void);
+            } else if (flags.request_stream and !flags.response_stream) {
+                return *const fn (*RequestStreamReader(M.Req), *CallContext) anyerror!HandlerResult(M.Resp);
+            } else {
+                return *const fn (*RequestStreamReader(M.Req), *ResponseStreamWriter(M.Resp), *CallContext) anyerror!HandlerResult(void);
+            }
+        }
+
+        /// Registers a handler for any SkirRPC method descriptor (`Method`,
+        /// `ResponseStreamingMethod`, `RequestStreamingMethod`, or `BidiStreamingMethod`),
+        /// dispatching automatically on its comptime streaming cardinality flags:
+        /// - Unary: `fn (req: Req, ctx: *CallContext) anyerror!HandlerResult(Resp)`
+        /// - Response-streaming: `fn (req: Req, writer: *ResponseStreamWriter(Resp), ctx: *CallContext) anyerror!HandlerResult(void)`
+        /// - Request-streaming: `fn (reader: *RequestStreamReader(Req), ctx: *CallContext) anyerror!HandlerResult(Resp)`
+        /// - Bidi-streaming: `fn (reader: *RequestStreamReader(Req), writer: *ResponseStreamWriter(Resp), ctx: *CallContext) anyerror!HandlerResult(void)`
         pub fn addMethod(
             self: *Self,
             method: anytype,
-            handler_fn: *const fn (*CallContext, @TypeOf(method).Req) anyerror!HandlerResult(@TypeOf(method).Resp),
+            handler_fn: HandlerFn(@TypeOf(method)),
         ) !*Self {
             const M = @TypeOf(method);
-            comptime {
-                const flags = skir_client.methodStreamingFlags(M);
-                if (flags.request_stream or flags.response_stream) {
-                    @compileError("RpcServer.addMethod expects a unary Method descriptor; use addResponseStreamingMethod, addRequestStreamingMethod, or addBidiStreamingMethod");
-                }
+            const flags = comptime skir_client.methodStreamingFlags(M);
+            if (!flags.request_stream and !flags.response_stream) {
+                return self.registerUnaryInternal(method, false, handler_fn);
+            } else if (!flags.request_stream and flags.response_stream) {
+                return self.registerResponseStreamingInternal(method, false, handler_fn);
+            } else if (flags.request_stream and !flags.response_stream) {
+                return self.registerRequestStreamingInternal(method, handler_fn);
+            } else {
+                return self.registerBidiStreamingInternal(method, handler_fn);
             }
-            return self.registerUnaryInternal(method, false, handler_fn);
         }
 
-        /// Registers a server-streaming `ResponseStreamingMethod(Req, Resp)` handler.
-        pub fn addResponseStreamingMethod(
+        fn registerRequestStreamingInternal(
             self: *Self,
             method: anytype,
-            handler_fn: *const fn (*CallContext, @TypeOf(method).Req, *ResponseStreamWriter(@TypeOf(method).Resp)) anyerror!HandlerResult(void),
+            handler_fn: *const fn (*RequestStreamReader(@TypeOf(method).Req), *CallContext) anyerror!HandlerResult(@TypeOf(method).Resp),
         ) !*Self {
             const M = @TypeOf(method);
-            comptime {
-                const flags = skir_client.methodStreamingFlags(M);
-                if (flags.request_stream or !flags.response_stream) {
-                    @compileError("RpcServer.addResponseStreamingMethod expects a ResponseStreamingMethod descriptor");
-                }
-            }
-            return self.registerResponseStreamingInternal(method, false, handler_fn);
-        }
-
-        /// Registers a client-streaming `RequestStreamingMethod(Req, Resp)` handler.
-        pub fn addRequestStreamingMethod(
-            self: *Self,
-            method: anytype,
-            handler_fn: *const fn (*CallContext, *RequestStreamReader(@TypeOf(method).Req)) anyerror!HandlerResult(@TypeOf(method).Resp),
-        ) !*Self {
-            const M = @TypeOf(method);
-            comptime {
-                const flags = skir_client.methodStreamingFlags(M);
-                if (!flags.request_stream or flags.response_stream) {
-                    @compileError("RpcServer.addRequestStreamingMethod expects a RequestStreamingMethod descriptor");
-                }
-            }
             const Req = M.Req;
             const Resp = M.Resp;
             if (self.methods_by_num.contains(method.number)) return error.DuplicateMethodNumber;
@@ -753,7 +753,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const Bound = struct {
                 req_ser: skir_client.Serializer(Req),
                 resp_ser: skir_client.Serializer(Resp),
-                fn_ptr: *const fn (*CallContext, *RequestStreamReader(Req)) anyerror!HandlerResult(Resp),
+                fn_ptr: *const fn (*RequestStreamReader(Req), *CallContext) anyerror!HandlerResult(Resp),
             };
             const bound = try self.allocator.create(Bound);
             errdefer self.allocator.destroy(bound);
@@ -793,7 +793,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                         };
                         defer reader.deinit();
 
-                        const res = b.fn_ptr(call_ctx, &reader) catch |err| {
+                        const res = b.fn_ptr(&reader, call_ctx) catch |err| {
                             if (reader.takeError()) |re| return re;
                             return try srv.normalizeUnexpectedZigError(err, call_ctx);
                         };
@@ -826,19 +826,12 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             return self;
         }
 
-        /// Registers a full-duplex `BidiStreamingMethod(Req, Resp)` handler.
-        pub fn addBidiStreamingMethod(
+        fn registerBidiStreamingInternal(
             self: *Self,
             method: anytype,
-            handler_fn: *const fn (*CallContext, *RequestStreamReader(@TypeOf(method).Req), *ResponseStreamWriter(@TypeOf(method).Resp)) anyerror!HandlerResult(void),
+            handler_fn: *const fn (*RequestStreamReader(@TypeOf(method).Req), *ResponseStreamWriter(@TypeOf(method).Resp), *CallContext) anyerror!HandlerResult(void),
         ) !*Self {
             const M = @TypeOf(method);
-            comptime {
-                const flags = skir_client.methodStreamingFlags(M);
-                if (!flags.request_stream or !flags.response_stream) {
-                    @compileError("RpcServer.addBidiStreamingMethod expects a BidiStreamingMethod descriptor");
-                }
-            }
             const Req = M.Req;
             const Resp = M.Resp;
             if (self.methods_by_num.contains(method.number)) return error.DuplicateMethodNumber;
@@ -846,7 +839,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const Bound = struct {
                 req_ser: skir_client.Serializer(Req),
                 resp_ser: skir_client.Serializer(Resp),
-                fn_ptr: *const fn (*CallContext, *RequestStreamReader(Req), *ResponseStreamWriter(Resp)) anyerror!HandlerResult(void),
+                fn_ptr: *const fn (*RequestStreamReader(Req), *ResponseStreamWriter(Resp), *CallContext) anyerror!HandlerResult(void),
             };
             const bound = try self.allocator.create(Bound);
             errdefer self.allocator.destroy(bound);
@@ -889,7 +882,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                         var writer = srv.makeStreamWriter(Resp, b.resp_ser, call_ctx, params);
                         defer writer.deinit();
 
-                        const res = b.fn_ptr(call_ctx, &reader, &writer) catch |err| {
+                        const res = b.fn_ptr(&reader, &writer, call_ctx) catch |err| {
                             if (writer.takeError()) |we| return we;
                             if (reader.takeError()) |re| return re;
                             return try srv.normalizeUnexpectedZigError(err, call_ctx);
@@ -920,7 +913,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             self: *Self,
             method: anytype,
             is_builtin: bool,
-            handler_fn: *const fn (*CallContext, @TypeOf(method).Req) anyerror!HandlerResult(@TypeOf(method).Resp),
+            handler_fn: *const fn (@TypeOf(method).Req, *CallContext) anyerror!HandlerResult(@TypeOf(method).Resp),
         ) !*Self {
             const M = @TypeOf(method);
             const Req = M.Req;
@@ -930,7 +923,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const Bound = struct {
                 req_ser: skir_client.Serializer(Req),
                 resp_ser: skir_client.Serializer(Resp),
-                fn_ptr: *const fn (*CallContext, Req) anyerror!HandlerResult(Resp),
+                fn_ptr: *const fn (Req, *CallContext) anyerror!HandlerResult(Resp),
             };
             const bound = try self.allocator.create(Bound);
             errdefer self.allocator.destroy(bound);
@@ -985,7 +978,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                             return try RpcError.initOwned(call_ctx.allocator, .invalid_argument, "Received multiple request messages for unary RPC");
                         }
 
-                        const res = b.fn_ptr(call_ctx, req_val) catch |err| {
+                        const res = b.fn_ptr(req_val, call_ctx) catch |err| {
                             return try srv.normalizeUnexpectedZigError(err, call_ctx);
                         };
                         switch (res) {
@@ -1027,7 +1020,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                             } };
                         };
 
-                        const res = b.fn_ptr(call_ctx, req_val) catch |err| {
+                        const res = b.fn_ptr(req_val, call_ctx) catch |err| {
                             return .{ .rpc_err = try srv.normalizeUnexpectedZigError(err, call_ctx) };
                         };
                         switch (res) {
@@ -1056,7 +1049,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             self: *Self,
             method: anytype,
             is_builtin: bool,
-            handler_fn: *const fn (*CallContext, @TypeOf(method).Req, *ResponseStreamWriter(@TypeOf(method).Resp)) anyerror!HandlerResult(void),
+            handler_fn: *const fn (@TypeOf(method).Req, *ResponseStreamWriter(@TypeOf(method).Resp), *CallContext) anyerror!HandlerResult(void),
         ) !*Self {
             const M = @TypeOf(method);
             const Req = M.Req;
@@ -1066,7 +1059,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const Bound = struct {
                 req_ser: skir_client.Serializer(Req),
                 resp_ser: skir_client.Serializer(Resp),
-                fn_ptr: *const fn (*CallContext, Req, *ResponseStreamWriter(Resp)) anyerror!HandlerResult(void),
+                fn_ptr: *const fn (Req, *ResponseStreamWriter(Resp), *CallContext) anyerror!HandlerResult(void),
             };
             const bound = try self.allocator.create(Bound);
             errdefer self.allocator.destroy(bound);
@@ -1117,7 +1110,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                         var writer = srv.makeStreamWriter(Resp, b.resp_ser, call_ctx, params);
                         defer writer.deinit();
 
-                        const res = b.fn_ptr(call_ctx, req_val, &writer) catch |err| {
+                        const res = b.fn_ptr(req_val, &writer, call_ctx) catch |err| {
                             if (writer.takeError()) |we| return we;
                             return try srv.normalizeUnexpectedZigError(err, call_ctx);
                         };

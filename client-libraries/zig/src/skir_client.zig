@@ -69,6 +69,7 @@ pub const Service = service.Service;
 pub const ServiceClient = service_client.ServiceClient;
 pub const ServiceError = service.ServiceError;
 pub const SimpleRpcClient = simple_rpc_client.SimpleRpcClient;
+pub const SimpleRpcClientOptions = simple_rpc_client.SimpleRpcClient.Options;
 pub const decodeErrorDetailsBase64 = rpc_error.decodeErrorDetailsBase64;
 pub const decodeErrorDetailsWire = rpc_error.decodeErrorDetailsWire;
 pub const encodeErrorDetailsBase64 = rpc_error.encodeErrorDetailsBase64;

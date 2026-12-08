@@ -368,7 +368,7 @@ final class Service implements RequestHandler
                 return $e->toRawResponse();
             }
             if ($e instanceof RpcError) {
-                return self::serverError($e->getMessage(), $e->code->httpStatus());
+                return self::serverError($e->getMessage(), $e->errorCode->httpStatus());
             }
             $canSend = \is_bool($this->canSendUnknownErrorMessage)
                 ? $this->canSendUnknownErrorMessage

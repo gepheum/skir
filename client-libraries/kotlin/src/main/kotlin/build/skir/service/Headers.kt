@@ -240,6 +240,17 @@ data class Headers(
         @JvmStatic
         fun builder(): Builder = Builder()
 
+        /**
+         * Builds an immutable [Headers] instance using a Kotlin DSL block:
+         * ```kotlin
+         * val headers = Headers.build {
+         *     set("authorization", "Bearer $token")
+         *     append("x-tag", "blue")
+         * }
+         * ```
+         */
+        inline fun build(block: Builder.() -> Unit): Headers = Builder().apply(block).build()
+
         /** Creates an immutable [Headers] instance containing a single `(name, value)` entry. */
         @JvmStatic
         fun of(

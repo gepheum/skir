@@ -213,10 +213,10 @@ throw (new RpcError(
 try {
     $client->invokeRemote($getUserMethod, $req);
 } catch (RpcError $err) {
-    if ($err->code === RpcErrorCode::ResourceExhausted) {
+    if ($err->errorCode === RpcErrorCode::ResourceExhausted) {
         $quota = $err->getDetail(QuotaFailure::serializer());
         $retryAfter = $err->headers->get('x-retry-after-ms');
-        error_log("{$err->code->value}: {$err->getMessage()} (retry after {$retryAfter}ms)");
+        error_log("{$err->errorCode->value}: {$err->getMessage()} (retry after {$retryAfter}ms)");
     }
 }
 ```

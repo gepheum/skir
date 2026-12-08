@@ -918,24 +918,9 @@ impl StreamingRpcClientOptions {
         self
     }
 
-    /// Appends a closure [`ClientInterceptor`].
-    pub fn with_interceptor<F>(mut self, interceptor: F) -> Self
-    where
-        F: Fn(
-                ClientInterceptCall,
-                BoxClientRequestStream,
-                ClientInterceptorNext,
-            ) -> InterceptedClientStream
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.interceptors.push(Arc::new(interceptor));
-        self
-    }
-
-    /// Appends a trait-object [`ClientInterceptor`].
-    pub fn with_interceptor_obj(mut self, interceptor: impl ClientInterceptor + 'static) -> Self {
+    /// Appends a [`ClientInterceptor`] (either a closure or a type implementing
+    /// [`ClientInterceptor`]).
+    pub fn with_interceptor(mut self, interceptor: impl ClientInterceptor + 'static) -> Self {
         self.interceptors.push(Arc::new(interceptor));
         self
     }
@@ -1659,28 +1644,9 @@ impl StreamingRpcClient {
         count
     }
 
-    /// Appends a closure [`ClientInterceptor`] to this client.
-    pub fn add_interceptor<F>(&self, interceptor: F) -> &Self
-    where
-        F: Fn(
-                ClientInterceptCall,
-                BoxClientRequestStream,
-                ClientInterceptorNext,
-            ) -> InterceptedClientStream
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.inner
-            .interceptors
-            .lock()
-            .unwrap()
-            .push(Arc::new(interceptor));
-        self
-    }
-
-    /// Appends a trait-object [`ClientInterceptor`] to this client.
-    pub fn add_interceptor_obj(&self, interceptor: impl ClientInterceptor + 'static) -> &Self {
+    /// Appends a [`ClientInterceptor`] (either a closure or a type implementing
+    /// [`ClientInterceptor`]) to this client.
+    pub fn add_interceptor(&self, interceptor: impl ClientInterceptor + 'static) -> &Self {
         self.inner
             .interceptors
             .lock()

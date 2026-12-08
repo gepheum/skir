@@ -11,9 +11,11 @@ use skir_client::{
     SimpleRpcClient, SimpleRpcClientOptions,
 };
 use skir_rpc::{
-    using_stream_writer, using_stream_writer_with_options, CallOptions, LoadBalancingPolicy,
-    RequestStream, ResolvedDnsRecord, RetryPolicy, RpcCancellationToken, RpcServer,
-    RpcServerOptions, ServingStatus, StreamingRpcClient, StreamingRpcClientOptions,
+    using_stream_writer, using_stream_writer_with_options, BoxClientRequestStream, BoxServerStream,
+    CallOptions, ClientInterceptCall, ClientInterceptor, ClientInterceptorNext,
+    InterceptedClientStream, LoadBalancingPolicy, RequestStream, ResolvedDnsRecord, RetryPolicy,
+    RpcCancellationToken, RpcServer, RpcServerOptions, ServerCallContext, ServerInterceptor,
+    ServerInterceptorNext, ServingStatus, StreamingRpcClient, StreamingRpcClientOptions,
     TlsClientOptions, TlsServerOptions,
 };
 use tokio::sync::Notify;
@@ -83,11 +85,15 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
                 ),
             }
         })
-        .with_interceptor(move |reqs, ctx, next| {
-            server_ic_clone.fetch_add(1, Ordering::SeqCst);
-            ctx.response_headers().set("x-server-ic", "1");
-            next(reqs, ctx)
-        });
+        .with_interceptor(
+            move |reqs: BoxServerStream,
+                  ctx: ServerCallContext<AuthUser>,
+                  next: ServerInterceptorNext<AuthUser>| {
+                server_ic_clone.fetch_add(1, Ordering::SeqCst);
+                ctx.response_headers().set("x-server-ic", "1");
+                next(reqs, ctx)
+            },
+        );
 
     let mut server = RpcServer::with_auth_options(opts);
     let echo = echo_method();
@@ -168,11 +174,15 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
             .with_default_header("authorization", "Bearer alice")
             .with_request_compression("gzip")
             .with_min_compression_bytes(16)
-            .with_interceptor(move |mut call, reqs, next| {
-                client_ic_clone.fetch_add(1, Ordering::SeqCst);
-                call.headers.set("x-client-ic", "yes");
-                next(call, reqs)
-            }),
+            .with_interceptor(
+                move |mut call: ClientInterceptCall,
+                      reqs: BoxClientRequestStream,
+                      next: ClientInterceptorNext| {
+                    client_ic_clone.fetch_add(1, Ordering::SeqCst);
+                    call.headers.set("x-client-ic", "yes");
+                    next(call, reqs)
+                },
+            ),
     )
     .unwrap();
 
@@ -1043,6 +1053,197 @@ async fn mutual_tls_exposes_peer_certificates_and_rejects_unauthenticated_client
         .unwrap_err();
     assert_eq!(err.code, RpcErrorCode::Unavailable);
     no_cert_client.close().await;
+
+    server.shutdown(Duration::from_millis(100)).await;
+}
+
+struct StructServerInterceptor {
+    header_name: &'static str,
+    header_value: &'static str,
+}
+
+impl ServerInterceptor<()> for StructServerInterceptor {
+    fn intercept(
+        &self,
+        requests: BoxServerStream,
+        context: ServerCallContext<()>,
+        next: ServerInterceptorNext<()>,
+    ) -> BoxServerStream {
+        context
+            .response_headers()
+            .set(self.header_name, self.header_value);
+        next(requests, context)
+    }
+}
+
+struct StructClientInterceptor {
+    header_name: &'static str,
+    header_value: &'static str,
+}
+
+impl ClientInterceptor for StructClientInterceptor {
+    fn intercept(
+        &self,
+        mut call: ClientInterceptCall,
+        requests: BoxClientRequestStream,
+        next: ClientInterceptorNext,
+    ) -> InterceptedClientStream {
+        call.headers.set(self.header_name, self.header_value);
+        next(call, requests)
+    }
+}
+
+#[tokio::test]
+async fn unified_interceptors_accept_closures_and_structs() {
+    let echo = echo_method();
+    let opts = RpcServerOptions::new()
+        .with_interceptor(StructServerInterceptor {
+            header_name: "x-srv-struct-opt",
+            header_value: "1",
+        })
+        .with_interceptor(
+            |reqs: BoxServerStream, ctx: ServerCallContext<()>, next: ServerInterceptorNext<()>| {
+                ctx.response_headers().set("x-srv-closure-opt", "2");
+                next(reqs, ctx)
+            },
+        );
+    let mut server = RpcServer::with_options(opts);
+    server
+        .add_interceptor(StructServerInterceptor {
+            header_name: "x-srv-struct-add",
+            header_value: "3",
+        })
+        .add_interceptor(
+            |reqs: BoxServerStream, ctx: ServerCallContext<()>, next: ServerInterceptorNext<()>| {
+                ctx.response_headers().set("x-srv-closure-add", "4");
+                next(reqs, ctx)
+            },
+        );
+    server.add_method(&echo, |req, ctx| async move {
+        let a = ctx
+            .request_headers()
+            .get_first("x-cli-struct-opt")
+            .unwrap_or("");
+        let b = ctx
+            .request_headers()
+            .get_first("x-cli-closure-opt")
+            .unwrap_or("");
+        let c = ctx
+            .request_headers()
+            .get_first("x-cli-struct-add")
+            .unwrap_or("");
+        let d = ctx
+            .request_headers()
+            .get_first("x-cli-closure-add")
+            .unwrap_or("");
+        Ok(format!("{req}:{a}{b}{c}{d}"))
+    });
+
+    let addr = server.listen("127.0.0.1", 0).await.unwrap();
+    let client = StreamingRpcClient::with_options(
+        &addr.url,
+        StreamingRpcClientOptions::new()
+            .with_interceptor(StructClientInterceptor {
+                header_name: "x-cli-struct-opt",
+                header_value: "a",
+            })
+            .with_interceptor(
+                |mut call: ClientInterceptCall,
+                 reqs: BoxClientRequestStream,
+                 next: ClientInterceptorNext| {
+                    call.headers.set("x-cli-closure-opt", "b");
+                    next(call, reqs)
+                },
+            ),
+    )
+    .unwrap();
+    client
+        .add_interceptor(StructClientInterceptor {
+            header_name: "x-cli-struct-add",
+            header_value: "c",
+        })
+        .add_interceptor(
+            |mut call: ClientInterceptCall,
+             reqs: BoxClientRequestStream,
+             next: ClientInterceptorNext| {
+                call.headers.set("x-cli-closure-add", "d");
+                next(call, reqs)
+            },
+        );
+
+    let seen_hdr = Arc::new(Mutex::new(Headers::new()));
+    let h_clone = Arc::clone(&seen_hdr);
+    let out = client
+        .invoke_remote_with_options(
+            &echo,
+            "ok".to_owned(),
+            CallOptions::new().with_on_headers(move |h| {
+                *h_clone.lock().unwrap() = h.clone();
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, "ok:abcd");
+    {
+        let hdrs = seen_hdr.lock().unwrap();
+        assert_eq!(hdrs.get_first("x-srv-struct-opt"), Some("1"));
+        assert_eq!(hdrs.get_first("x-srv-closure-opt"), Some("2"));
+        assert_eq!(hdrs.get_first("x-srv-struct-add"), Some("3"));
+        assert_eq!(hdrs.get_first("x-srv-closure-add"), Some("4"));
+    }
+
+    client.close().await;
+    server.shutdown(Duration::from_millis(100)).await;
+}
+
+#[tokio::test]
+async fn simple_http_error_forwards_rpc_error_and_response_headers() {
+    let echo = echo_method();
+    let opts = RpcServerOptions::<String>::new().with_auth_extractor(|headers, ctx| async move {
+        ctx.response_headers().set("x-pre-auth", "seen");
+        match headers.get_first("authorization") {
+            Some("Bearer ok") => Ok("user1".to_owned()),
+            _ => Err(RpcError::new(RpcErrorCode::Unauthenticated, "no token")
+                .with_headers([("x-auth-err", "realm-test")])),
+        }
+    });
+    let mut server = RpcServer::with_auth_options(opts);
+    server.add_method(&echo, |req, ctx| async move {
+        ctx.response_headers().set("x-handler-hdr", "from-ctx");
+        if req == "fail" {
+            return Err(RpcError::new(RpcErrorCode::ResourceExhausted, "quota hit")
+                .with_headers([("x-retry-after", "30")]));
+        }
+        Ok(req)
+    });
+
+    let addr = server.listen("127.0.0.1", 0).await.unwrap();
+    let simple_client = SimpleRpcClient::new(&addr.url).unwrap();
+
+    // 1. Auth error over HTTP/1.1 simple protocol forwards both ctx and rpc_err headers
+    let auth_err = simple_client
+        .invoke_remote(&echo, &"hi".to_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(auth_err.status_code, 401);
+    assert_eq!(auth_err.headers.get_first("x-pre-auth"), Some("seen"));
+    assert_eq!(auth_err.headers.get_first("x-auth-err"), Some("realm-test"));
+
+    // 2. Handler error over HTTP/1.1 simple protocol forwards both ctx and rpc_err headers
+    let handler_err = simple_client
+        .invoke_remote_with_options(
+            &echo,
+            &"fail".to_owned(),
+            SimpleCallOptions::new().with_header("authorization", "Bearer ok"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(handler_err.status_code, 429);
+    assert_eq!(
+        handler_err.headers.get_first("x-handler-hdr"),
+        Some("from-ctx")
+    );
+    assert_eq!(handler_err.headers.get_first("x-retry-after"), Some("30"));
 
     server.shutdown(Duration::from_millis(100)).await;
 }

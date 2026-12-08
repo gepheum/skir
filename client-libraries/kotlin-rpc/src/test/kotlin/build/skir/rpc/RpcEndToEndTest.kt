@@ -57,7 +57,7 @@ class RpcEndToEndTest {
                 )
                     .use { call, next ->
                         synchronized(interceptedMethods) {
-                            interceptedMethods.add("${call.context.protocol}:${call.context.method.name}")
+                            interceptedMethods.add("${call.context.protocol.wireName}:${call.context.method.name}")
                         }
                         next(call.requests)
                     }
@@ -499,7 +499,7 @@ class RpcEndToEndTest {
                             ),
                     )
                 try {
-                    assertThat(addr.protocol).isEqualTo("https")
+                    assertThat(addr.protocol).isEqualTo(ServerProtocol.HTTPS)
                     assertThat(client.invokeRemote(echoMethod, "secure")).isEqualTo("certs=1:secure")
                 } finally {
                     client.close()

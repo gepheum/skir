@@ -133,13 +133,14 @@ private const val DEFAULT_INBOUND_HIGH_WATER_MARK = 16
  *     compressing a response message. Defaults to `256`.
  * @param compressionCodecs Custom [CompressionCodec] implementations to
  *     register alongside built-in `gzip` and `deflate`.
- * @param keepUnrecognizedValues Whether to keep unrecognized values when
- *     deserializing requests.
- *     **WARNING:** Only enable this for data from trusted sources. Malicious
- *     actors could inject fields with IDs not yet defined in your schema. If
- *     you preserve this data and later define those IDs in a future schema
- *     version, the injected data could be deserialized as valid fields, leading
- *     to security vulnerabilities or data corruption. Defaults to `false`.
+ * @param unrecognizedValues Policy controlling whether unrecognized schema
+ *     fields/variants are kept or dropped when deserializing requests.
+ *     **WARNING:** Only enable [UnrecognizedValuesPolicy.KEEP] for data from
+ *     trusted sources. Malicious actors could inject fields with IDs not yet
+ *     defined in your schema. If you preserve this data and later define those
+ *     IDs in a future schema version, the injected data could be deserialized
+ *     as valid fields, leading to security vulnerabilities or data corruption.
+ *     Defaults to [UnrecognizedValuesPolicy.DROP].
  * @param canSendUnknownErrorMessage Predicate determining whether unexpected
  *     (non-[RpcException], non-[ServiceException]) error messages may be
  *     exposed to clients. Defaults to `{ false }` (masks as
@@ -168,7 +169,7 @@ class RpcServer<AuthMeta>(
     private val responseCompression: String? = null,
     private val minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
     compressionCodecs: List<CompressionCodec> = emptyList(),
-    private val keepUnrecognizedValues: Boolean = false,
+    private val unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.DROP,
     private val canSendUnknownErrorMessage: (ServerErrorInfo<AuthMeta>) -> Boolean = { false },
     private val errorLogger: ((ServerErrorInfo<AuthMeta>) -> Unit)? = null,
     private val tls: TlsServerOptions? = null,
@@ -243,8 +244,9 @@ class RpcServer<AuthMeta>(
     fun setHealthStatus(
         service: String,
         status: ServingStatus,
-    ) {
+    ): RpcServer<AuthMeta> {
         healthRegistry.setStatus(service, status)
+        return this
     }
 
     /** Registers a unary method handler. */
@@ -407,15 +409,15 @@ class RpcServer<AuthMeta>(
             } else {
                 resolvedHost
             }
-        val scheme = if (tls != null) "https" else "http"
+        val protocol = if (tls != null) ServerProtocol.HTTPS else ServerProtocol.HTTP
         val pathSuffix = if (normalizedBasePath == "/") "" else normalizedBasePath
         val bound =
             BoundServerAddress(
                 host = resolvedHost,
                 port = local.port,
                 basePath = normalizedBasePath,
-                protocol = scheme,
-                url = "$scheme://$hostLiteral:${local.port}$pathSuffix",
+                protocol = protocol,
+                url = "${protocol.scheme}://$hostLiteral:${local.port}$pathSuffix",
             )
         boundAddress = bound
         return bound
@@ -884,7 +886,7 @@ class RpcServer<AuthMeta>(
                 deadlineEpochMs = deadlineEpochMs,
                 peer = peer,
                 authority = authority,
-                protocol = "framed",
+                protocol = CallProtocol.FRAMED,
                 tlsPeerCertificates = tlsCerts,
                 authInitial = Unit as AuthMeta,
                 flushHeadersFn = {
@@ -939,8 +941,7 @@ class RpcServer<AuthMeta>(
                 }
             }
 
-            val unrecognizedPolicy =
-                if (keepUnrecognizedValues) UnrecognizedValuesPolicy.KEEP else UnrecognizedValuesPolicy.DROP
+            val unrecognizedPolicy = unrecognizedValues
 
             val requestQueue =
                 AsyncPushQueue<Any?>(
@@ -1204,7 +1205,7 @@ class RpcServer<AuthMeta>(
             return SimpleHttpResult(400, "text/plain; charset=utf-8", msg)
         }
 
-        val policy = if (keepUnrecognizedValues) UnrecognizedValuesPolicy.KEEP else UnrecognizedValuesPolicy.DROP
+        val policy = unrecognizedValues
         val decodedReq: Any? =
             try {
                 if (reqJsonCode != null) {
@@ -1231,7 +1232,7 @@ class RpcServer<AuthMeta>(
                 deadlineEpochMs = deadlineEpochMs,
                 peer = peer,
                 authority = authority,
-                protocol = "simple",
+                protocol = CallProtocol.SIMPLE,
                 tlsPeerCertificates = tlsCerts,
                 authInitial = Unit as AuthMeta,
             )
@@ -2107,7 +2108,7 @@ class RpcServer<AuthMeta>(
             responseCompression: String? = null,
             minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
             compressionCodecs: List<CompressionCodec> = emptyList(),
-            keepUnrecognizedValues: Boolean = false,
+            unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.DROP,
             canSendUnknownErrorMessage: (ServerErrorInfo<Unit>) -> Boolean = { false },
             errorLogger: ((ServerErrorInfo<Unit>) -> Unit)? = null,
             tls: TlsServerOptions? = null,
@@ -2125,7 +2126,7 @@ class RpcServer<AuthMeta>(
                 responseCompression = responseCompression,
                 minCompressionBytes = minCompressionBytes,
                 compressionCodecs = compressionCodecs,
-                keepUnrecognizedValues = keepUnrecognizedValues,
+                unrecognizedValues = unrecognizedValues,
                 canSendUnknownErrorMessage = canSendUnknownErrorMessage,
                 errorLogger = errorLogger,
                 tls = tls,
@@ -2177,3 +2178,44 @@ class RpcServer<AuthMeta>(
         }
     }
 }
+
+/**
+ * Convenience top-level factory for an [RpcServer] without custom auth context
+ * (`RpcServer<Unit>`), allowing callers to write `RpcServer(basePath = "/api")`
+ * without specifying `<Unit>`.
+ */
+@Suppress("FunctionName")
+fun RpcServer(
+    basePath: String = "/",
+    interceptors: List<ServerInterceptor> = emptyList(),
+    responseCompression: String? = null,
+    minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
+    compressionCodecs: List<CompressionCodec> = emptyList(),
+    unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.DROP,
+    canSendUnknownErrorMessage: (ServerErrorInfo<Unit>) -> Boolean = { false },
+    errorLogger: ((ServerErrorInfo<Unit>) -> Unit)? = null,
+    tls: TlsServerOptions? = null,
+    maxReceiveMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
+    maxSendMessageBytes: Int = DEFAULT_MAX_MESSAGE_BYTES,
+    maxConcurrentStreams: Int = 256,
+    enableHealthService: Boolean = true,
+    enableCors: Boolean = true,
+    studioAppJsUrl: String = DEFAULT_STUDIO_JS_URL,
+): RpcServer<Unit> =
+    RpcServer.create(
+        basePath = basePath,
+        interceptors = interceptors,
+        responseCompression = responseCompression,
+        minCompressionBytes = minCompressionBytes,
+        compressionCodecs = compressionCodecs,
+        unrecognizedValues = unrecognizedValues,
+        canSendUnknownErrorMessage = canSendUnknownErrorMessage,
+        errorLogger = errorLogger,
+        tls = tls,
+        maxReceiveMessageBytes = maxReceiveMessageBytes,
+        maxSendMessageBytes = maxSendMessageBytes,
+        maxConcurrentStreams = maxConcurrentStreams,
+        enableHealthService = enableHealthService,
+        enableCors = enableCors,
+        studioAppJsUrl = studioAppJsUrl,
+    )

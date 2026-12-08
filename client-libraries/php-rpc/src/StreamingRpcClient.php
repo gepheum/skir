@@ -399,7 +399,7 @@ final class StreamingRpcClient
                 if (
                     $policy === null
                     || $attempt >= $maxAttempts
-                    || !$policy->isRetryable($err->code)
+                    || !$policy->isRetryable($err->errorCode)
                     || $this->isClosed()
                     || ($options?->cancellationToken?->isCancelled() ?? false)
                     || ($options?->parentContext?->isCancelled() ?? false)
@@ -919,7 +919,7 @@ final class StreamingRpcClient
                     $session = $this->acquireSessionOnSubchannel($sc, $deadlineEpochMs, $token, false);
                     return [$sc, $session];
                 } catch (RpcError $e) {
-                    if ($e->code === RpcErrorCode::Cancelled || $e->code === RpcErrorCode::DeadlineExceeded) {
+                    if ($e->errorCode === RpcErrorCode::Cancelled || $e->errorCode === RpcErrorCode::DeadlineExceeded) {
                         throw $e;
                     }
                     $lastErr = $e;
@@ -994,7 +994,7 @@ final class StreamingRpcClient
                 } catch (RpcError $err) {
                     $sc->connectingCount--;
                     $sc->notifySlotAvailable();
-                    if (!$waitForReady || $err->code === RpcErrorCode::DeadlineExceeded || $err->code === RpcErrorCode::Cancelled) {
+                    if (!$waitForReady || $err->errorCode === RpcErrorCode::DeadlineExceeded || $err->errorCode === RpcErrorCode::Cancelled) {
                         throw $err;
                     }
                     $this->sleepWithDeadlineAndCancel($backoffSecs, $deadlineEpochMs, $token);

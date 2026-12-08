@@ -31,7 +31,7 @@ final readonly class DeflateCodec implements CompressionCodec
         try {
             return GzipCodec::incrementalInflate($data, \ZLIB_ENCODING_DEFLATE, 'deflate', $maxOutputBytes);
         } catch (RpcError $e) {
-            if ($e->code === RpcErrorCode::ResourceExhausted) {
+            if ($e->errorCode === RpcErrorCode::ResourceExhausted) {
                 throw $e;
             }
             return GzipCodec::incrementalInflate($data, \ZLIB_ENCODING_RAW, 'deflate', $maxOutputBytes);

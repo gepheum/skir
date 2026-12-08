@@ -19,14 +19,9 @@ final class RpcError extends \RuntimeException
     /**
      * Canonical SkirRPC error code (`RpcErrorCode`).
      *
-     * Note: declared without a native type because PHP's built-in `\Exception::$code`
-     * is untyped and non-readonly; see {@see $errorCode} for a native `readonly` alias.
-     *
-     * @var RpcErrorCode
+     * Note: `\Throwable::getCode()` returns the canonical integer wire number (`1`..`16`)
+     * so standard PHP loggers and exception handlers continue to receive an `int`.
      */
-    public $code;
-
-    /** Native readonly alias for {@see $code}. */
     public readonly RpcErrorCode $errorCode;
 
     public readonly Headers $headers;
@@ -49,8 +44,7 @@ final class RpcError extends \RuntimeException
         $resolved = $code instanceof RpcErrorCode
             ? $code
             : (RpcErrorCode::fromCode($code) ?? RpcErrorCode::Unknown);
-        parent::__construct($message ?? $resolved->value, 0, $previous);
-        $this->code = $resolved;
+        parent::__construct($message ?? $resolved->value, $resolved->wireNumber(), $previous);
         $this->errorCode = $resolved;
         $this->headers = Headers::from($headers);
     }

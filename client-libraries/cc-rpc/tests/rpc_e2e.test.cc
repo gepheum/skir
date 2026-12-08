@@ -1106,4 +1106,59 @@ TEST(SkirRpcE2ETest, ConnectPrewarmsSessionAndRespectsOptions) {
   EXPECT_EQ(after_close.error().code(), RpcErrorCode::kFailedPrecondition);
 }
 
+TEST(SkirRpcE2ETest, AuthExtractorWithContextReceivesPeerMethodAndProtocol) {
+  struct ContextAuth {
+    std::string user;
+    std::string method_name;
+    std::string peer;
+    std::string protocol;
+  };
+
+  const Method<std::string, std::string> kEcho{"EchoCtxAuth", 201, ""};
+  RpcServerOptions<ContextAuth> opts;
+  opts.auth_extractor_with_context =
+      [](const Headers &headers,
+         const ServerCallContext<> &ctx) -> RpcResult<ContextAuth> {
+    absl::string_view token = headers.GetFirst("x-api-key");
+    if (token != "secret-42") {
+      return RpcError(RpcErrorCode::kUnauthenticated,
+                      absl::StrCat("missing key for ", ctx.method_name()));
+    }
+    return ContextAuth{
+        std::string(token),
+        ctx.method.name,
+        ctx.peer,
+        ctx.protocol,
+    };
+  };
+
+  RpcServer<ContextAuth> server(std::move(opts));
+  server.AddMethod(
+      kEcho,
+      [](const std::string &req,
+         ServerCallContext<ContextAuth> &ctx) -> RpcResult<std::string> {
+        return absl::StrCat(req, "|", ctx.auth.user, "|", ctx.auth.method_name,
+                            "|", ctx.auth.protocol, "|",
+                            !ctx.auth.peer.empty() ? "has-peer" : "no-peer");
+      });
+  ASSERT_TRUE(server.Start("127.0.0.1", 0).ok());
+
+  StreamingRpcClient client(server.url());
+
+  // 1. Missing header is rejected with method name from context.
+  auto unauth = client.InvokeRemote(kEcho, std::string("hi"));
+  ASSERT_FALSE(unauth.ok());
+  EXPECT_EQ(unauth.error().code(), RpcErrorCode::kUnauthenticated);
+  EXPECT_NE(unauth.error().message().find("EchoCtxAuth"), std::string::npos);
+
+  // 2. Valid header succeeds and passes context fields into AuthMeta.
+  CallOptions call_opts;
+  call_opts.headers.Set("x-api-key", "secret-42");
+  auto ok = client.InvokeRemote(kEcho, std::string("hi"), call_opts);
+  ASSERT_TRUE(ok.ok()) << ok.error();
+  EXPECT_EQ(*ok, "hi|secret-42|EchoCtxAuth|framed|has-peer");
+
+  client.Close();
+}
+
 } // namespace

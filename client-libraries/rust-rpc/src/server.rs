@@ -779,24 +779,9 @@ impl<AuthMeta> RpcServerOptions<AuthMeta> {
         self
     }
 
-    /// Appends a closure [`ServerInterceptor`].
-    pub fn with_interceptor<F>(mut self, interceptor: F) -> Self
-    where
-        F: Fn(
-                BoxServerStream,
-                ServerCallContext<AuthMeta>,
-                ServerInterceptorNext<AuthMeta>,
-            ) -> BoxServerStream
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.interceptors.push(Arc::new(interceptor));
-        self
-    }
-
-    /// Appends a trait-object [`ServerInterceptor`].
-    pub fn with_interceptor_obj(
+    /// Appends a [`ServerInterceptor`] (either a closure or a type implementing
+    /// [`ServerInterceptor`]).
+    pub fn with_interceptor(
         mut self,
         interceptor: impl ServerInterceptor<AuthMeta> + 'static,
     ) -> Self {
@@ -1332,25 +1317,10 @@ impl<AuthMeta: Send + Sync + 'static> RpcServer<AuthMeta> {
             .insert(health_watch_method().number, Arc::new(watch_reg));
     }
 
-    /// Appends a closure [`ServerInterceptor`] to this server (must be called
-    /// before [`listen`][Self::listen]).
-    pub fn add_interceptor<F>(&mut self, interceptor: F) -> &mut Self
-    where
-        F: Fn(
-                BoxServerStream,
-                ServerCallContext<AuthMeta>,
-                ServerInterceptorNext<AuthMeta>,
-            ) -> BoxServerStream
-            + Send
-            + Sync
-            + 'static,
-    {
-        self.options.interceptors.push(Arc::new(interceptor));
-        self
-    }
-
-    /// Appends a trait-object [`ServerInterceptor`] to this server.
-    pub fn add_interceptor_obj(
+    /// Appends a [`ServerInterceptor`] (either a closure or a type implementing
+    /// [`ServerInterceptor`]) to this server (must be called before
+    /// [`listen`][Self::listen]).
+    pub fn add_interceptor(
         &mut self,
         interceptor: impl ServerInterceptor<AuthMeta> + 'static,
     ) -> &mut Self {
@@ -3863,11 +3833,14 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
                         format!("auth_extractor failed: {msg}"),
                     ),
                 };
+                let extra_headers = pre_auth_ctx
+                    .response_headers()
+                    .merged_with(&rpc_err.headers);
                 return SimpleResponsePayload {
                     status_code: rpc_err.code.http_status(),
                     content_type: "text/plain; charset=utf-8",
                     data: rpc_err.message,
-                    extra_headers: Headers::new(),
+                    extra_headers,
                 };
             }
         };
@@ -3883,11 +3856,12 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
                 Ok(v) => response_val = Some(v),
                 Err(failure) => {
                     let rpc_err = self.normalize_failure(failure, registered.method.as_ref(), &ctx);
+                    let extra_headers = ctx.response_headers().merged_with(&rpc_err.headers);
                     return SimpleResponsePayload {
                         status_code: rpc_err.status_code,
                         content_type: "text/plain; charset=utf-8",
                         data: rpc_err.message,
-                        extra_headers: Headers::new(),
+                        extra_headers,
                     };
                 }
             }

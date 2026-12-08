@@ -75,6 +75,15 @@ export type {
   ServerStreamingCall,
 };
 
+/** TLS / mTLS options when connecting to `https://` endpoints. */
+export interface TlsClientOptions {
+  readonly ca?: string | Buffer | Array<string | Buffer>;
+  readonly cert?: string | Buffer | Array<string | Buffer>;
+  readonly key?: string | Buffer | Array<string | Buffer>;
+  readonly servername?: string;
+  readonly rejectUnauthorized?: boolean;
+}
+
 /** Configuration options for {@link StreamingRpcClient}. */
 export interface StreamingRpcClientOptions {
   /**
@@ -114,13 +123,7 @@ export interface StreamingRpcClientOptions {
   readonly streamHighWaterMark?: number;
 
   /** TLS / mTLS options when connecting to `https://` endpoints. */
-  readonly tls?: {
-    readonly ca?: string | Buffer | Array<string | Buffer>;
-    readonly cert?: string | Buffer | Array<string | Buffer>;
-    readonly key?: string | Buffer | Array<string | Buffer>;
-    readonly servername?: string;
-    readonly rejectUnauthorized?: boolean;
-  };
+  readonly tls?: TlsClientOptions;
 
   /** Load-balancing policy when multiple endpoints (or `dns:///`) are configured. Defaults to `"round_robin"`. */
   readonly loadBalancingPolicy?: "pick_first" | "round_robin";

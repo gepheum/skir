@@ -379,18 +379,29 @@ let client = StreamingRpcClient::with_options(
 Both `ServerInterceptor` and `ClientInterceptor` use a single unified streaming signature that wraps unary and streaming RPCs alike:
 
 ```rust
-// Server header & logging interceptor
-server.add_interceptor(|requests, ctx, next| {
-    println!("Handling {}", ctx.method().name());
-    ctx.response_headers().set("x-intercepted", "true");
-    next(requests, ctx)
-});
+use skir_rpc::{
+    BoxClientRequestStream, BoxServerStream, ClientInterceptCall, ClientInterceptorNext,
+    ServerCallContext, ServerInterceptorNext,
+};
 
-// Client header-injection interceptor
-client.add_interceptor(|mut call, requests, next| {
-    call.headers.set("x-correlation-id", "corr-123");
-    next(call, requests)
-});
+// Server header & logging interceptor (accepts closures or `impl ServerInterceptor`)
+server.add_interceptor(
+    |requests: BoxServerStream, ctx: ServerCallContext<()>, next: ServerInterceptorNext<()>| {
+        println!("Handling {}", ctx.method().name());
+        ctx.response_headers().set("x-intercepted", "true");
+        next(requests, ctx)
+    },
+);
+
+// Client header-injection interceptor (accepts closures or `impl ClientInterceptor`)
+client.add_interceptor(
+    |mut call: ClientInterceptCall,
+     requests: BoxClientRequestStream,
+     next: ClientInterceptorNext| {
+        call.headers.set("x-correlation-id", "corr-123");
+        next(call, requests)
+    },
+);
 ```
 
 ---

@@ -181,6 +181,25 @@ export interface ServerErrorInfo<AuthMeta = unknown> {
   readonly context: ServerCallContext<AuthMeta>;
 }
 
+/** TLS / mTLS configuration for {@link RpcServer}. */
+export interface TlsServerOptions {
+  readonly key: string | Buffer | Array<string | Buffer>;
+  readonly cert: string | Buffer | Array<string | Buffer>;
+  readonly ca?: string | Buffer | Array<string | Buffer>;
+  /** When `true`, requires and verifies client TLS certificates (mTLS). */
+  readonly requireClientCert?: boolean;
+}
+
+/** Binding options for {@link RpcServer.listen}. */
+export interface ListenOptions {
+  /** TCP port (`0` selects an ephemeral available port). Defaults to `0`. */
+  readonly port?: number;
+  /** Host/interface to bind. Defaults to `"127.0.0.1"`. */
+  readonly host?: string;
+  /** Overrides `basePath` configured in constructor if provided. */
+  readonly basePath?: string;
+}
+
 /** Configuration options for {@link RpcServer}. */
 export interface RpcServerOptions<AuthMeta = undefined> {
   /**
@@ -190,13 +209,7 @@ export interface RpcServerOptions<AuthMeta = undefined> {
   readonly basePath?: string;
 
   /** Optional TLS / mTLS configuration. When omitted, runs cleartext `h2c` + HTTP/1.1. */
-  readonly tls?: {
-    readonly key: string | Buffer | Array<string | Buffer>;
-    readonly cert: string | Buffer | Array<string | Buffer>;
-    readonly ca?: string | Buffer | Array<string | Buffer>;
-    /** When `true`, requires and verifies client TLS certificates (mTLS). */
-    readonly requireClientCert?: boolean;
-  };
+  readonly tls?: TlsServerOptions;
 
   /**
    * Extracts typed `AuthMeta` from incoming request headers & call context
@@ -420,14 +433,7 @@ export class RpcServer<AuthMeta = undefined> {
   }
 
   /** Starts listening for HTTP/2 and HTTP/1.1 RPC traffic on the configured port. */
-  async listen(options?: {
-    /** TCP port (`0` selects an ephemeral available port). Defaults to `0`. */
-    readonly port?: number;
-    /** Host/interface to bind. Defaults to `"127.0.0.1"`. */
-    readonly host?: string;
-    /** Overrides `basePath` configured in constructor if provided. */
-    readonly basePath?: string;
-  }): Promise<BoundServerAddress> {
+  async listen(options?: ListenOptions): Promise<BoundServerAddress> {
     if (this.outerServer) {
       throw new Error("RpcServer is already listening");
     }

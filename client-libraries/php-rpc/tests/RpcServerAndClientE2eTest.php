@@ -197,7 +197,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 $client->invokeRemote($echoMethod, 'nope', new CallOptions(headers: ['authorization' => 'invalid']));
                 self::fail('Expected Unauthenticated');
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::Unauthenticated, $e->code);
+                self::assertSame(RpcErrorCode::Unauthenticated, $e->errorCode);
             }
 
             // 2a. Response-streaming via Generator
@@ -245,7 +245,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 $client->invokeRemote($failMethod, 'job-9');
                 self::fail('Expected ResourceExhausted');
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::ResourceExhausted, $e->code);
+                self::assertSame(RpcErrorCode::ResourceExhausted, $e->errorCode);
                 self::assertSame('Quota 100% full 🚀 for job-9', $e->getMessage());
                 self::assertSame('250', $e->headers->get('x-retry-ms'));
                 self::assertSame('from-ctx', $e->headers->get('x-server-trl'));
@@ -257,7 +257,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 $client->invokeRemote($legacyErrMethod, '');
                 self::fail('Expected AlreadyExists from 409 ServiceError');
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::AlreadyExists, $e->code);
+                self::assertSame(RpcErrorCode::AlreadyExists, $e->errorCode);
                 self::assertSame('conflict from legacy ServiceError', $e->getMessage());
             }
 
@@ -340,7 +340,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 $gwClient->invokeRemote($gatewayCall, 400, new CallOptions(timeoutSecs: 0.06));
                 self::fail('Expected DeadlineExceeded');
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::DeadlineExceeded, $e->code);
+                self::assertSame(RpcErrorCode::DeadlineExceeded, $e->errorCode);
             }
             for ($i = 0; $i < 10 && !$leafSawCancel; $i++) {
                 EventLoop::current()->sleep(0.01);
@@ -581,7 +581,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 $dnsClient->invokeRemote($flakyMethod, 0, new CallOptions(retryPolicy: false));
                 self::fail('Expected Unavailable when retryPolicy is false');
             } catch (RpcError $e) {
-                self::assertSame(RpcErrorCode::Unavailable, $e->code);
+                self::assertSame(RpcErrorCode::Unavailable, $e->errorCode);
                 self::assertSame(1, $flakyCalls);
             }
 

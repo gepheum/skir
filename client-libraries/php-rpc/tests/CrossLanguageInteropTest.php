@@ -810,7 +810,7 @@ PY;
                     $client->invokeRemote($failDetailed, 'php-req');
                     self::fail('Expected RpcError');
                 } catch (RpcError $e) {
-                    self::assertSame(RpcErrorCode::ResourceExhausted, $e->code);
+                    self::assertSame(RpcErrorCode::ResourceExhausted, $e->errorCode);
                     self::assertSame("{$langPrefix} quota 100% full 🚀 (php-req)", $e->getMessage());
                     self::assertSame('t1', $e->headers->get("x-{$langPrefix}-err-trl"));
                     self::assertSame('rate_limited', $e->getDetail($strSer));
@@ -828,7 +828,7 @@ PY;
                     self::fail('Expected mid-stream Aborted RpcError');
                 } catch (RpcError $e) {
                     self::assertSame([0, 1], $midSeen);
-                    self::assertSame(RpcErrorCode::Aborted, $e->code);
+                    self::assertSame(RpcErrorCode::Aborted, $e->errorCode);
                     self::assertSame('mid_detail', $e->getDetail($strSer));
                 }
 

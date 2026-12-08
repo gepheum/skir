@@ -1287,7 +1287,7 @@ final class RpcServer
                 $flushHeadersFn();
                 $errFrame = Framing::encodeEndStreamFrame(
                     new EndStreamEnvelope(
-                        errorCode: $rpcErr->code,
+                        errorCode: $rpcErr->errorCode,
                         message: $rpcErr->getMessage(),
                         details: $rpcErr->packedDetails(),
                         trailers: $mergedTrailers,
@@ -1474,7 +1474,7 @@ final class RpcServer
         } catch (\Throwable $e) {
             $rpcErr = $this->normalizeAndLogServerError($e, $method, $ctx);
             $hdrs = $ctx->responseHeaders->build()->mergedWith($rpcErr->headers);
-            return [$rpcErr->code->httpStatus(), 'text/plain; charset=utf-8', $rpcErr->getMessage(), $hdrs];
+            return [$rpcErr->errorCode->httpStatus(), 'text/plain; charset=utf-8', $rpcErr->getMessage(), $hdrs];
         } finally {
             if ($deadlineTimerId !== null) {
                 EventLoop::current()->cancelTimer($deadlineTimerId);
