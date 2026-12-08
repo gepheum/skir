@@ -336,7 +336,7 @@ module Skir
       raise ArgumentError, "Method implementation proc or block is required" if callable.nil?
 
       arity = callable.arity
-      if arity != 1 && arity != 2 && arity != -2
+      if arity == 0 || arity > 2 || arity < -3
         raise ArgumentError, "Method implementation must accept 1 or 2 positional parameters (got arity #{arity})"
       end
 

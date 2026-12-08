@@ -399,4 +399,74 @@ class RpcCoreStrictTest < Minitest::Test
       thread.join(2)
     end
   end
+
+  sig { void }
+  def test_rpc_error_immutability_http_status_and_with_headers
+    str_ser = Skir.primitive_serializer("string")
+    int_ser = Skir.primitive_serializer("int32")
+
+    base = Skir::RpcError.new(:resource_exhausted, "rate limited", headers: { "x-a" => "1" })
+    assert_equal 429, base.http_status
+    assert base.packed_details.frozen?
+    assert_equal [], base.packed_details
+
+    with_h = base.with_headers({ "x-b" => "2" })
+    refute_same base, with_h
+    assert_nil base.headers.get("x-b")
+    assert_equal "1", with_h.headers.get("x-a")
+    assert_equal "2", with_h.headers.get("x-b")
+    assert_equal 429, with_h.http_status
+
+    with_d1 = with_h.with_detail(str_ser, "bucket")
+    with_d2 = with_d1.with_detail(int_ser, 429)
+    refute_same with_h, with_d1
+    refute_same with_d1, with_d2
+    assert_equal [], with_h.packed_details
+    assert_equal 1, with_d1.packed_details.length
+    assert_equal 2, with_d2.packed_details.length
+    assert with_d2.packed_details.frozen?
+    assert_equal "bucket", with_d2.get_detail(str_ser)
+    assert_equal 429, with_d2.get_detail(int_ser)
+    assert_equal "2", with_d2.headers.get("x-b")
+
+    replaced = base.with_packed_details(with_d2.packed_details)
+    refute_same base, replaced
+    assert_equal [], base.packed_details
+    assert_equal 2, replaced.packed_details.length
+    assert replaced.packed_details.frozen?
+  end
+
+  sig { void }
+  def test_service_add_method_relaxed_arity_check
+    str_ser = Skir.primitive_serializer("string")
+    m1 = Skir::Method.new(name: "M1", number: 4001, request_serializer: str_ser, response_serializer: str_ser)
+    m2 = Skir::Method.new(name: "M2", number: 4002, request_serializer: str_ser, response_serializer: str_ser)
+    m3 = Skir::Method.new(name: "M3", number: 4003, request_serializer: str_ser, response_serializer: str_ser)
+    m4 = Skir::Method.new(name: "M4", number: 4004, request_serializer: str_ser, response_serializer: str_ser)
+    m5 = Skir::Method.new(name: "M5", number: 4005, request_serializer: str_ser, response_serializer: str_ser)
+
+    service = Skir::Service[String].new
+    # arity -1 (splat)
+    service.add_method(m1, T.unsafe(->(*args) { "#{args[0]}:#{args[1]}" }))
+    # arity -2 (1 required + optional)
+    service.add_method(m2, T.unsafe(->(req, meta = "def") { "#{req}:#{meta}" }))
+    # arity -3 (2 required + splat)
+    service.add_method(m3, T.unsafe(->(req, meta, *_rest) { "#{req}:#{meta}" }))
+
+    r1 = service.handle_request('M1:4001::"hi"', "meta1")
+    assert_equal 200, r1.status_code
+    assert_equal '"hi:meta1"', r1.data
+
+    r2 = service.handle_request('M2:4002::"hi"', "meta2")
+    assert_equal 200, r2.status_code
+    assert_equal '"hi:meta2"', r2.data
+
+    r3 = service.handle_request('M3:4003::"hi"', "meta3")
+    assert_equal 200, r3.status_code
+    assert_equal '"hi:meta3"', r3.data
+
+    # arity 0 and arity 3 are still rejected
+    assert_raises(ArgumentError) { service.add_method(m4, T.unsafe(-> { "nope" })) }
+    assert_raises(ArgumentError) { service.add_method(m5, T.unsafe(->(_a, _b, _c) { "nope" })) }
+  end
 end

@@ -156,4 +156,20 @@ class ProtocolPrimitivesTest < Minitest::Test
     assert_equal 1.0, SkirRpc::WireTimeout.parse_timeout_header("500n")
     assert_nil SkirRpc::WireTimeout.parse_timeout_header("invalid")
   end
+
+  sig { void }
+  def test_streaming_client_load_balancing_policy_validation_and_symbols
+    c1 = SkirRpc::StreamingRpcClient.new("http://127.0.0.1:1", load_balancing_policy: :round_robin)
+    c2 = SkirRpc::StreamingRpcClient.new("http://127.0.0.1:1", load_balancing_policy: :pick_first)
+    c3 = SkirRpc::StreamingRpcClient.new("http://127.0.0.1:1", load_balancing_policy: "round_robin")
+    c4 = SkirRpc::StreamingRpcClient.new("http://127.0.0.1:1", load_balancing_policy: "pick_first")
+    [c1, c2, c3, c4].each(&:close)
+
+    assert_raises(ArgumentError) do
+      SkirRpc::StreamingRpcClient.new("http://127.0.0.1:1", load_balancing_policy: "random")
+    end
+    assert_raises(ArgumentError) do
+      SkirRpc::StreamingRpcClient.new("http://127.0.0.1:1", load_balancing_policy: :weighted)
+    end
+  end
 end

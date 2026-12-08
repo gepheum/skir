@@ -237,7 +237,7 @@ module Skir
         raw_details = resp_headers.get("skir-error-details-bin") || resp_headers.get("skir-status-details-bin")
         if !raw_details.nil? && !raw_details.empty?
           details = decode_error_details_base64(raw_details)
-          err.with_packed_details(details) unless details.empty?
+          err = err.with_packed_details(details) unless details.empty?
         end
         raise err
       end

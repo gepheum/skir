@@ -241,7 +241,8 @@ module SkirRpc
     #   buffer high-water mark before applying backpressure. Defaults to `16`.
     # @param tls [TlsClientOptions, Hash, nil] TLS / mTLS options when connecting
     #   to `https://` or `dns+https:///` endpoints.
-    # @param load_balancing_policy [String] `"round_robin"` (default) or `"pick_first"`.
+    # @param load_balancing_policy [String, Symbol] `"round_robin"`/`:round_robin`
+    #   (default) or `"pick_first"`/`:pick_first`.
     # @param max_sessions_per_endpoint [Integer] Maximum HTTP/2 sessions opened
     #   to a single endpoint when active streams reach `MAX_CONCURRENT_STREAMS`. Defaults to `4`.
     # @param dns_refresh_interval_secs [Numeric] Periodic background re-resolution
@@ -270,7 +271,7 @@ module SkirRpc
         max_send_message_bytes: Integer,
         stream_high_water_mark: Integer,
         tls: T.nilable(T.any(TlsClientOptions, T::Hash[Symbol, T.untyped])),
-        load_balancing_policy: String,
+        load_balancing_policy: T.any(String, Symbol),
         max_sessions_per_endpoint: Integer,
         dns_refresh_interval_secs: Numeric,
         dns_resolver: T.nilable(DnsLookupFn),
@@ -313,7 +314,12 @@ module SkirRpc
       @max_send_message_bytes = T.let(max_send_message_bytes, Integer)
       @stream_high_water_mark = T.let([2, stream_high_water_mark].max, Integer)
       @tls = T.let(tls ? TlsClientOptions.coerce(tls) : nil, T.nilable(TlsClientOptions))
-      @lb_policy = T.let(load_balancing_policy, String)
+      lb_policy_str = load_balancing_policy.to_s
+      unless lb_policy_str == "round_robin" || lb_policy_str == "pick_first"
+        raise ArgumentError,
+              "Invalid load_balancing_policy #{load_balancing_policy.inspect}; expected \"round_robin\" or \"pick_first\""
+      end
+      @lb_policy = T.let(lb_policy_str.freeze, String)
       @max_sessions_per_endpoint = T.let([1, max_sessions_per_endpoint].max, Integer)
       @dns_refresh_interval_secs = T.let(dns_refresh_interval_secs.to_f, Float)
       @dns_resolver = T.let(dns_resolver, T.nilable(DnsLookupFn))
@@ -1168,7 +1174,7 @@ module SkirRpc
                       headers: frame.envelope.trailers
                     )
                     details = frame.envelope.details
-                    err.with_packed_details(details) if details && !details.empty?
+                    err = err.with_packed_details(details) if details && !details.empty?
                     settle_failure.call(err)
                   end
                 end
@@ -1196,7 +1202,7 @@ module SkirRpc
                   headers: final_trailers
                 )
                 details = end_envelope.details
-                err.with_packed_details(details) if details && !details.empty?
+                err = err.with_packed_details(details) if details && !details.empty?
                 settle_failure.call(err)
               else
                 should_finish = state_mutex.synchronize do
@@ -1249,7 +1255,7 @@ module SkirRpc
                   raw_details_b64 = parsed_hdrs.get("skir-status-details-bin") || parsed_hdrs.get("skir-error-details-bin")
                   err = Skir::RpcError.new(code, decoded_msg, headers: parsed_hdrs)
                   if raw_details_b64 && !raw_details_b64.empty?
-                    err.with_packed_details(Status.decode_error_details_base64(raw_details_b64))
+                    err = err.with_packed_details(Status.decode_error_details_base64(raw_details_b64))
                   end
                   settle_failure.call(err)
                 else

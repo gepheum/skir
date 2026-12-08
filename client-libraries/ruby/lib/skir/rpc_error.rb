@@ -125,10 +125,11 @@ module Skir
         code: T.any(String, Symbol),
         message: T.nilable(String),
         headers: HeadersInit,
-        cause: T.nilable(Exception)
+        cause: T.nilable(Exception),
+        packed_details: T.nilable(T::Array[PackedErrorDetail])
       ).void
     end
-    def initialize(code, message = nil, headers: nil, cause: nil)
+    def initialize(code, message = nil, headers: nil, cause: nil, packed_details: nil)
       code_str = code.to_s.downcase
       resolved_code = VALID_RPC_ERROR_CODES.include?(code_str) ? code_str : "unknown"
       resolved_msg = (message || resolved_code).dup.freeze
@@ -137,7 +138,10 @@ module Skir
       @error_message = T.let(resolved_msg, String)
       @headers = T.let(Headers.new(headers), Headers)
       @explicit_cause = T.let(cause, T.nilable(Exception))
-      @packed_details = T.let([], T::Array[PackedErrorDetail])
+      @packed_details = T.let(
+        packed_details ? packed_details.dup.freeze : [].freeze,
+        T::Array[PackedErrorDetail]
+      )
     end
 
     # Human-readable error message.
@@ -152,17 +156,41 @@ module Skir
       @explicit_cause || super
     end
 
-    # Attaches a typed Skir detail payload to this error and returns `self`.
+    # Returns the HTTP status code corresponding to {#code}.
+    sig { returns(Integer) }
+    def http_status
+      RpcError.rpc_error_code_to_http_status(@code)
+    end
+
+    # Returns a new {RpcError} with `extra_headers` merged into {#headers}.
+    sig { params(extra_headers: HeadersInit).returns(RpcError) }
+    def with_headers(extra_headers)
+      RpcError.new(
+        @code,
+        @error_message,
+        headers: @headers.merged_with(extra_headers),
+        cause: @explicit_cause,
+        packed_details: @packed_details
+      )
+    end
+
+    # Returns a new {RpcError} with a typed Skir detail payload appended.
     sig do
       type_parameters(:T)
         .params(serializer: Serializer[T.type_parameter(:T)], value: T.type_parameter(:T))
-        .returns(T.self_type)
+        .returns(RpcError)
     end
     def with_detail(serializer, value)
       type_id = RpcError.get_serializer_type_id(serializer)
       payload = serializer.to_json_code(value).b
-      @packed_details << PackedErrorDetail.new(type_id: type_id, payload: payload)
-      self
+      detail = PackedErrorDetail.new(type_id: type_id, payload: payload)
+      RpcError.new(
+        @code,
+        @error_message,
+        headers: @headers,
+        cause: @explicit_cause,
+        packed_details: @packed_details + [detail]
+      )
     end
 
     # Decodes the first attached detail matching `serializer`, or `nil` if none matches.
@@ -204,17 +232,22 @@ module Skir
       out
     end
 
-    # Returns a frozen copy of the raw {PackedErrorDetail} entries attached to this error.
+    # Returns a frozen array of the raw {PackedErrorDetail} entries attached to this error.
     sig { returns(T::Array[PackedErrorDetail]) }
     def packed_details
-      @packed_details.dup.freeze
+      @packed_details
     end
 
-    # Replaces or populates the raw {PackedErrorDetail} entries and returns `self`.
-    sig { params(details: T::Array[PackedErrorDetail]).returns(T.self_type) }
+    # Returns a new {RpcError} with its raw {PackedErrorDetail} entries replaced by `details`.
+    sig { params(details: T::Array[PackedErrorDetail]).returns(RpcError) }
     def with_packed_details(details)
-      @packed_details = details.dup
-      self
+      RpcError.new(
+        @code,
+        @error_message,
+        headers: @headers,
+        cause: @explicit_cause,
+        packed_details: details
+      )
     end
 
     sig { returns(String) }
