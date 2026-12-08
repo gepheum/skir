@@ -1571,6 +1571,7 @@ pub(super) fn skip_value(input: &mut &[u8]) -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::approx_constant)]
 mod tests {
     use super::super::serializer::{JsonFlavor, UnrecognizedValues};
     use super::*;

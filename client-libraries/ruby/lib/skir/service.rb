@@ -6,17 +6,22 @@ require "json"
 require "logger"
 require "sorbet-runtime"
 require_relative "method"
+require_relative "rpc_error"
 
 module Skir
+  # Raw HTTP response payload returned by {Service#handle_request}.
   class RawServiceResponse
     extend T::Sig
 
+    # Serialized response body string.
     sig { returns(String) }
     attr_reader :data
 
+    # HTTP status code (e.g. `200`, `400`, `500`).
     sig { returns(Integer) }
     attr_reader :status_code
 
+    # HTTP `Content-Type` header value.
     sig { returns(String) }
     attr_reader :content_type
 
@@ -46,6 +51,13 @@ module Skir
     end
   end
 
+  # If this error is raised from a method implementation, the specified status
+  # code and message will be returned in the HTTP response.
+  #
+  # If any other type of exception is raised (except {RpcError}), the response
+  # status code will be 500 (Internal Server Error).
+  #
+  # @deprecated Raise {RpcError} instead.
   class ServiceError < StandardError
     extend T::Sig
 
@@ -75,21 +87,27 @@ module Skir
     end
   end
 
+  # Information about an error raised during the execution of a method on the
+  # server side.
   class MethodErrorInfo
     extend T::Sig
     extend T::Generic
 
     RequestMeta = type_member
 
+    # The exception that was raised.
     sig { returns(StandardError) }
     attr_reader :error
 
+    # The method that was being executed when the error occurred.
     sig { returns(Method[T.untyped, T.untyped]) }
     attr_reader :method
 
+    # Parsed request passed to the method's implementation.
     sig { returns(T.untyped) }
     attr_reader :request
 
+    # Metadata coming from the HTTP request passed to {Service#handle_request}.
     sig { returns(RequestMeta) }
     attr_reader :request_meta
 
@@ -110,21 +128,55 @@ module Skir
     end
   end
 
+  # Configuration options for a SkirRPC {Service}.
   class ServiceOptions
     extend T::Sig
     extend T::Generic
 
     RequestMeta = type_member
 
+    # Whether to keep unrecognized values when deserializing requests.
+    #
+    # **WARNING:** Only enable this for data from trusted sources. Malicious
+    # actors could inject fields with IDs not yet defined in your schema. If you
+    # preserve this data and later define those IDs in a future schema version,
+    # the injected data could be deserialized as valid fields, leading to
+    # security vulnerabilities or data corruption.
+    #
+    # Defaults to `false`.
     sig { returns(T::Boolean) }
     attr_accessor :keep_unrecognized_values
 
+    # Whether the message of an unknown error (i.e. not an {RpcError} or
+    # {ServiceError}) can be sent to the client in the response body, which can
+    # help with debugging.
+    #
+    # By default, unknown errors are masked and the client receives a generic
+    # `'server error'` message with status 500. This prevents leaking sensitive
+    # information to the client.
+    #
+    # You can enable this if your server is internal or if you are sure that
+    # your error messages are safe to expose. By passing a predicate `Proc`
+    # instead of `true` or `false`, you can control on a per-error basis whether
+    # to expose the error message (for example, exposing messages only when the
+    # caller is an admin).
+    #
+    # Defaults to `false`.
     sig { returns(T.any(T::Boolean, T.proc.params(arg0: MethodErrorInfo[RequestMeta]).returns(T::Boolean))) }
     attr_accessor :can_send_unknown_error_message
 
+    # Callback invoked whenever an error is raised during method execution.
+    #
+    # Use this to log errors for monitoring, debugging, or alerting purposes.
+    # Defaults to a lambda logging the method name and error to `$stderr`.
     sig { returns(T.proc.params(arg0: MethodErrorInfo[RequestMeta]).void) }
     attr_accessor :error_logger
 
+    # URL to the JavaScript file for the Skir Studio app.
+    #
+    # Skir Studio is an interactive web interface for exploring and testing your
+    # SkirRPC service, served when the service receives a request at
+    # `"{service_url}?studio"`.
     sig { returns(String) }
     attr_accessor :studio_app_js_url
 
@@ -160,6 +212,72 @@ module Skir
     end
   end
 
+  # Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+  # existing HTTP/1.1 server, router, or serverless handler (Rack, Sinatra,
+  # Rails, Hanami, Roda, AWS Lambda, etc.).
+  #
+  # For a standalone HTTP/2 + streaming server, see `SkirRpc::RpcServer` in the
+  # `skir-rpc` gem.
+  #
+  # Usage: call {#add_method} to register method implementations, then call
+  # {#handle_request} from your web framework's route handler when an HTTP
+  # request is received at your service's endpoint. Configure behavior via
+  # {#options} ({ServiceOptions}).
+  #
+  # ## Handling Request Metadata
+  #
+  # The `RequestMeta` type parameter specifies what metadata (authentication,
+  # headers, etc.) your method implementations receive as their optional second
+  # parameter. There are two approaches:
+  #
+  # ### Approach 1: Use the framework's request or headers type directly
+  #
+  # Set `RequestMeta` to your framework's request object (e.g. `Rack::Request`
+  # or `ActionDispatch::Request`) and pass it directly into
+  # `handle_request(req_body, request)`.
+  #
+  # ### Approach 2: Use a simplified custom type
+  #
+  # Set `RequestMeta` to a minimal type containing only what your service needs
+  # (e.g. `Data.define(:is_admin)`) and extract it in your route handler before
+  # calling `handle_request`. Method implementations stay framework-agnostic and
+  # easy to unit test:
+  #
+  # ```ruby
+  # RequestMeta = Data.define(:is_admin)
+  # service = Skir::Service[RequestMeta].new
+  #
+  # service.add_method(DeleteUser) do |req, meta|
+  #   raise Skir::RpcError.new("permission_denied", "Forbidden") unless meta.is_admin
+  #   # ...
+  # end
+  # ```
+  #
+  # ## Embedded `Service` (`skir-client`) vs Standalone `RpcServer` (`skir-rpc`)
+  #
+  # Both {Service} and `SkirRpc::RpcServer` (from the `skir-rpc` gem) register
+  # the same generated {Method} descriptors, route by stable method numbers, and
+  # expose built-in `?list` reflection and the interactive `?studio` Skir Studio
+  # web UI. `SkirRpc::RpcServer` is an unconditional wire superset of {Service}:
+  # existing {SimpleRpcClient} / {ServiceClient} callers (`GET` and `POST`)
+  # continue to work unchanged against an `RpcServer`, and deprecated
+  # {ServiceError} raised inside `RpcServer` handlers is automatically
+  # translated.
+  #
+  # When to use which:
+  # - **Use `Skir::Service` (`skir-client`)** when you want a framework-agnostic
+  #   dispatcher (`handle_request(req_body, req_meta) -> RawServiceResponse`)
+  #   that embeds into an existing HTTP app, router, or serverless function
+  #   (Rack, Rails, Sinatra, AWS Lambda, etc.) and you only need unary JSON RPCs.
+  # - **Use `SkirRpc::RpcServer` (`skir-rpc`)** when you want an opinionated,
+  #   standalone HTTP/2 + HTTP/1.1 server (`server.listen(port: ...)`) offering
+  #   gRPC feature parity: unary, response-streaming, request-streaming, and
+  #   bidirectional-streaming RPCs (for `SkirRpc::StreamingRpcClient` and
+  #   browser `WebStreamingRpcClient`), length-prefixed framing, message
+  #   compression (`gzip`/`deflate`), deadlines & cooperative cancellation,
+  #   interceptors, initial/trailing headers, typed {RpcError} details,
+  #   TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`), and
+  #   graceful `GOAWAY` connection draining.
   class Service
     extend T::Sig
     extend T::Generic
@@ -197,6 +315,7 @@ module Skir
       @number_to_method_impl = T.let({}, T::Hash[Integer, MethodEntry])
     end
 
+    # Registers an implementation for a unary {Method}.
     sig do
       type_parameters(:Req, :Res)
         .params(
@@ -207,6 +326,12 @@ module Skir
         .returns(Service[RequestMeta])
     end
     def add_method(method, impl = nil, &blk)
+      if method.request_stream || method.response_stream
+        raise TypeError,
+              "Skir::Service only supports unary Skir::Method descriptors, got streaming method '#{method.name}'. " \
+              "Use SkirRpc::RpcServer from 'skir-rpc' for streaming methods."
+      end
+
       callable = impl || blk
       raise ArgumentError, "Method implementation proc or block is required" if callable.nil?
 
@@ -232,6 +357,11 @@ module Skir
       self
     end
 
+    # Parses the content of an HTTP request and invokes the matching method.
+    #
+    # If the HTTP request is a `GET` request, pass the URL-decoded query string
+    # (the part of the URL after `'?'`, decoded with `URI::DEFAULT_PARSER.unescape`)
+    # as `req_body`.
     sig { params(req_body: String, req_meta: RequestMeta).returns(RawServiceResponse) }
     def handle_request(req_body, req_meta = T.unsafe(nil))
       if req_body == "list"
@@ -256,6 +386,8 @@ module Skir
         @options.error_logger.call(error_info)
         if e.is_a?(ServiceError)
           return e.to_raw_response
+        elsif e.is_a?(RpcError)
+          return make_server_error_response(e.message, RpcError.rpc_error_code_to_http_status(e.code))
         else
           msg =
             if @options.resolve_can_send_unknown_error_message(error_info)
@@ -367,13 +499,17 @@ module Skir
     def handle_list
       methods_list = @number_to_method_impl.values.map do |entry|
         m = entry.method
-        {
-          "method" => m.name,
-          "number" => m.number,
-          "request" => m.request_serializer.type_descriptor.as_json,
-          "response" => m.response_serializer.type_descriptor.as_json,
-          "docs" => m.doc
-        }
+        item = T.let(
+          {
+            "method" => m.name,
+            "number" => m.number,
+            "request" => m.request_serializer.type_descriptor.as_json,
+            "response" => m.response_serializer.type_descriptor.as_json
+          },
+          T::Hash[String, T.untyped]
+        )
+        item["doc"] = m.doc unless m.doc.empty?
+        item
       end
       json_code = JSON.pretty_generate({ "methods" => methods_list })
       make_ok_json_response(json_code)

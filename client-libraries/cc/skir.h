@@ -4,15 +4,19 @@
 #define SKIR_SKIR_H_VERSION 20251220
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -920,18 +924,18 @@ enum class HttpErrorCode {
 
 // Represents an error with a specific HTTP status code.
 // Use this as a return type from service methods when you want to control the
-// HTTP error code sent to clients. For generic errors where the default 500
-// status code is acceptable, use absl::Status instead.
+// HTTP error code sent to clients.
+//
+// @deprecated Return RpcError (via RpcResult<Response>) instead.
 struct Error {
   HttpErrorCode code = HttpErrorCode::k500_InternalServerError;
   std::string message;
 };
 
 // Represents either a successful Response or an Error with a specific HTTP
-// status code. Use this as the return type for service methods when you need
-// fine-grained control over HTTP error codes. For simple error handling where
-// generic HTTP status codes are sufficient, use absl::StatusOr<Response>
-// instead.
+// status code.
+//
+// @deprecated Use RpcResult<Response> instead.
 template <typename Response> class ErrorOr {
 public:
   ErrorOr() = default;
@@ -976,25 +980,22 @@ private:
   variant_type variant_;
 };
 
-// Raw response returned by the server.
-struct RawResponse {
-  std::string data;
-  int status_code{};
-  std::string content_type;
-
-  absl::StatusOr<std::string> AsStatus() && {
-    if (status_code >= 200 && status_code < 300) {
-      return std::move(data);
-    }
-    return absl::UnknownError(std::move(data));
-  }
-};
-
+// Case-insensitive HTTP header multi-map used across SkirRPC clients and
+// servers.
 class HttpHeaders {
 public:
   HttpHeaders() = default;
   HttpHeaders(const HttpHeaders &) = default;
   HttpHeaders(HttpHeaders &&) = default;
+
+  HttpHeaders(
+      std::initializer_list<std::pair<absl::string_view, absl::string_view>>
+          init);
+  explicit HttpHeaders(
+      const absl::flat_hash_map<std::string, std::string> &single_map);
+  explicit HttpHeaders(
+      const absl::flat_hash_map<std::string, std::vector<std::string>>
+          &multi_map);
 
   HttpHeaders &operator=(const HttpHeaders &) = default;
   HttpHeaders &operator=(HttpHeaders &&) = default;
@@ -1003,14 +1004,58 @@ public:
   // converted to lowercase.
   void Insert(absl::string_view name, absl::string_view value);
 
+  // Fluent alias for Insert().
+  HttpHeaders &Append(absl::string_view name, absl::string_view value);
+
+  // Replaces any existing values for `name` (case-insensitive) with `value`.
+  HttpHeaders &Set(absl::string_view name, absl::string_view value);
+
+  // Removes all values associated with `name` (case-insensitive).
+  HttpHeaders &Delete(absl::string_view name);
+
+  // Alias for Delete().
+  HttpHeaders &Erase(absl::string_view name);
+
+  // Removes all stored headers.
+  void Clear();
+
+  // Returns true if at least one value is stored for `name` (case-insensitive).
+  bool Has(absl::string_view name) const;
+
   // Returns the vector of values associated with the given name converted to
   // lowercase. If there is no value associated with the given name, returns an
   // empty vector.
   const std::vector<std::string> &Get(absl::string_view name) const;
 
+  // Returns the first value associated with the given name (case-insensitive),
+  // or an empty string_view if there is none.
+  absl::string_view GetFirst(absl::string_view name) const;
+
   // Returns the last value associated with the given name converted to
   // lowercase, or an empty string if there is none.
   absl::string_view GetLast(absl::string_view name) const;
+
+  // Returns all values for `name` (case-insensitive) joined with ", ", or
+  // absl::nullopt if absent.
+  absl::optional<std::string> GetJoined(absl::string_view name) const;
+
+  // Returns true if no headers are present.
+  bool Empty() const { return map_.empty(); }
+
+  // Returns the number of distinct lowercase header names stored.
+  size_t Size() const { return map_.size(); }
+
+  // Returns a new HttpHeaders starting from `this`, where any key present in
+  // `overrides` replaces the existing key's values from `this` (preserving
+  // multi-values within `overrides`).
+  HttpHeaders OverriddenWith(const HttpHeaders &overrides) const;
+
+  // Returns a new HttpHeaders containing all entries from `this` followed by
+  // all entries from `other` (appending multi-values when keys collide).
+  HttpHeaders MergedWith(const HttpHeaders &other) const;
+
+  bool operator==(const HttpHeaders &other) const { return map_ == other.map_; }
+  bool operator!=(const HttpHeaders &other) const { return map_ != other.map_; }
 
   // Returns a map view of this HttpHeaders object.
   const absl::flat_hash_map<std::string, std::vector<std::string>> &
@@ -1022,8 +1067,307 @@ private:
   absl::flat_hash_map<std::string, std::vector<std::string>> map_;
 };
 
-// Options for handling service requests.
+// Canonical alias matching TypeScript, Python, and Kotlin `Headers`.
+using Headers = HttpHeaders;
+
+// Raw response returned by the server.
+struct RawResponse {
+  std::string data;
+  int status_code{};
+  std::string content_type;
+  HttpHeaders headers{};
+
+  absl::StatusOr<std::string> AsStatus() && {
+    if (status_code >= 200 && status_code < 300) {
+      return std::move(data);
+    }
+    return absl::UnknownError(std::move(data));
+  }
+};
+
+// =============================================================================
+// Method Descriptors & Traits
+// =============================================================================
+
+// Identifies a non-streaming unary RPC procedure (`Request -> Response`) on
+// both the client side and the server side.
+template <typename Request, typename Response> struct Method {
+  using request_type = Request;
+  using response_type = Response;
+  static constexpr bool kRequestStream = false;
+  static constexpr bool kResponseStream = false;
+
+  std::string name;
+  int64_t number = 0;
+  std::string doc;
+};
+
+// Identifies a response-streaming RPC procedure (`Request -> stream Response`).
+// Supported by SkirRPC (`skir-rpc`).
+template <typename Request, typename Response> struct ResponseStreamingMethod {
+  using request_type = Request;
+  using response_type = Response;
+  static constexpr bool kRequestStream = false;
+  static constexpr bool kResponseStream = true;
+
+  std::string name;
+  int64_t number = 0;
+  std::string doc;
+};
+
+// Identifies a request-streaming RPC procedure (`stream Request -> Response`).
+// Supported by SkirRPC (`skir-rpc`).
+template <typename Request, typename Response> struct RequestStreamingMethod {
+  using request_type = Request;
+  using response_type = Response;
+  static constexpr bool kRequestStream = true;
+  static constexpr bool kResponseStream = false;
+
+  std::string name;
+  int64_t number = 0;
+  std::string doc;
+};
+
+// Identifies a bidirectional-streaming RPC procedure
+// (`stream Request -> stream Response`). Supported by SkirRPC (`skir-rpc`).
+template <typename Request, typename Response> struct BidiStreamingMethod {
+  using request_type = Request;
+  using response_type = Response;
+  static constexpr bool kRequestStream = true;
+  static constexpr bool kResponseStream = true;
+
+  std::string name;
+  int64_t number = 0;
+  std::string doc;
+};
+
+// Variant union of unary and streaming RPC procedure descriptors for fixed
+// `Request` and `Response` types.
+template <typename Request, typename Response>
+using AnyMethod = std::variant<Method<Request, Response>,
+                               ResponseStreamingMethod<Request, Response>,
+                               RequestStreamingMethod<Request, Response>,
+                               BidiStreamingMethod<Request, Response>>;
+
+// Type-erased metadata describing an RPC procedure.
+struct MethodMetadata {
+  std::string name;
+  int64_t number = 0;
+  std::string doc;
+  bool request_stream = false;
+  bool response_stream = false;
+};
+
+// =============================================================================
+// Cooperative Cancellation (`CancellationToken` / `CancellationSource`)
+// =============================================================================
+
+// Thread-safe cooperative cancellation token shared across `SimpleRpcClient`,
+// `StreamingRpcClient`, and `ServerCallContext`.
+//
+// A default-constructed `CancellationToken` is never cancelled and performs no
+// heap allocation. Use `CancellationSource` to create a cancellable token.
+class CancellationToken {
+public:
+  using CallbackId = uint64_t;
+
+  CancellationToken() = default;
+  CancellationToken(const CancellationToken &) = default;
+  CancellationToken(CancellationToken &&) = default;
+  CancellationToken &operator=(const CancellationToken &) = default;
+  CancellationToken &operator=(CancellationToken &&) = default;
+
+  // Returns true if a CancellationSource is attached to this token.
+  bool HasState() const { return state_ != nullptr; }
+
+  // Returns true if cancellation has been requested.
+  bool IsCancelled() const;
+
+  // Returns the human-readable cancellation reason, if cancelled.
+  std::string reason() const;
+
+  // Registers a callback invoked when cancellation is requested. If this token
+  // is already cancelled, `callback` is invoked synchronously before OnCancel
+  // returns and 0 is returned.
+  CallbackId OnCancel(std::function<void()> callback) const;
+
+  // Unregisters a callback previously registered via OnCancel().
+  void RemoveCallback(CallbackId id) const;
+
+  // RAII helper that registers a cancellation callback on construction and
+  // removes it on destruction.
+  class Registration;
+
+  // Convenience factory returning an RAII `Registration` that unregisters
+  // `callback` on destruction.
+  Registration Register(std::function<void()> callback) const;
+
+private:
+  struct State {
+    mutable std::mutex mu;
+    std::atomic<bool> cancelled{false};
+    std::string reason;
+    uint64_t next_id = 1;
+    std::vector<std::pair<CallbackId, std::function<void()>>> callbacks;
+  };
+
+  explicit CancellationToken(std::shared_ptr<State> state)
+      : state_(std::move(state)) {}
+
+  std::shared_ptr<State> state_;
+  friend class CancellationSource;
+};
+
+class CancellationToken::Registration {
+public:
+  Registration() = default;
+  Registration(CancellationToken token, std::function<void()> callback)
+      : token_(std::move(token)), id_(token_.OnCancel(std::move(callback))) {}
+  Registration(const Registration &) = delete;
+  Registration &operator=(const Registration &) = delete;
+  Registration(Registration &&other) noexcept
+      : token_(std::move(other.token_)), id_(other.id_) {
+    other.id_ = 0;
+  }
+  Registration &operator=(Registration &&other) noexcept {
+    if (this != &other) {
+      Reset();
+      token_ = std::move(other.token_);
+      id_ = other.id_;
+      other.id_ = 0;
+    }
+    return *this;
+  }
+  ~Registration() { Reset(); }
+
+  void Reset() {
+    if (id_ != 0) {
+      token_.RemoveCallback(id_);
+      id_ = 0;
+    }
+  }
+
+private:
+  CancellationToken token_;
+  CallbackId id_ = 0;
+};
+
+inline CancellationToken::Registration
+CancellationToken::Register(std::function<void()> callback) const {
+  return Registration(*this, std::move(callback));
+}
+
+// Owns and triggers a `CancellationToken`.
+class CancellationSource {
+public:
+  CancellationSource() : state_(std::make_shared<CancellationToken::State>()) {}
+
+  CancellationToken token() const { return CancellationToken(state_); }
+
+  bool IsCancelled() const {
+    return state_->cancelled.load(std::memory_order_acquire);
+  }
+
+  void Cancel(absl::string_view reason = "cancelled") const;
+
+private:
+  std::shared_ptr<CancellationToken::State> state_;
+};
+
+// =============================================================================
+// Canonical Error Model (`RpcErrorCode`, `RpcError`, `RpcResult<T>`)
+// =============================================================================
+
+// Canonical error status codes for SkirRPC, aligned 1:1 with the 16 non-OK
+// gRPC status codes (`1` through `16`).
+enum class RpcErrorCode {
+  kCancelled = 1,
+  kUnknown = 2,
+  kInvalidArgument = 3,
+  kDeadlineExceeded = 4,
+  kNotFound = 5,
+  kAlreadyExists = 6,
+  kPermissionDenied = 7,
+  kResourceExhausted = 8,
+  kFailedPrecondition = 9,
+  kAborted = 10,
+  kOutOfRange = 11,
+  kUnimplemented = 12,
+  kInternal = 13,
+  kUnavailable = 14,
+  kDataLoss = 15,
+  kUnauthenticated = 16,
+};
+
+// Returns the canonical lowercase wire name for `code` (e.g. `"not_found"`).
+absl::string_view RpcErrorCodeToString(RpcErrorCode code);
+
+// Returns the numeric wire code (`1`..`16`) for `code`.
+int RpcErrorCodeToWireNumber(RpcErrorCode code);
+
+// Parses a numeric wire code (`1`..`16`) into an `RpcErrorCode`, or nullopt.
+absl::optional<RpcErrorCode> RpcErrorCodeFromWireNumber(int wire_number);
+
+// Parses a canonical lowercase error code string (case-insensitive) or numeric
+// string (`"1"`..`"16"`) into an `RpcErrorCode`, or nullopt if unrecognized.
+absl::optional<RpcErrorCode> ParseRpcErrorCode(absl::string_view raw);
+
+// Maps an `RpcErrorCode` to its closest HTTP status code (used for HTTP/1.1
+// unary responses).
+int RpcErrorCodeToHttpStatus(RpcErrorCode code);
+
+// Maps a non-200 HTTP status code to the corresponding `RpcErrorCode`.
+RpcErrorCode HttpStatusToRpcErrorCode(int http_status);
+
+// Maps an `RpcErrorCode` to the matching `absl::StatusCode`.
+absl::StatusCode RpcErrorCodeToAbslStatusCode(RpcErrorCode code);
+
+// Wire-serialized typed error detail payload attached to an `RpcError`.
+struct PackedErrorDetail {
+  // Deterministic cross-language Skir type identifier (e.g.
+  // `"record:errors.skir:QuotaFailure"` or `"primitive:string"`).
+  std::string type_id;
+  // Encoded representation of the detail value (dense JSON UTF-8 or Skir binary
+  // bytes, decoded via `skir::Parse<T>`).
+  std::string payload;
+
+  bool operator==(const PackedErrorDetail &other) const {
+    return type_id == other.type_id && payload == other.payload;
+  }
+  bool operator!=(const PackedErrorDetail &other) const {
+    return !(*this == other);
+  }
+};
+
+// Encodes a list of `PackedErrorDetail` entries into the canonical compact
+// binary wire buffer:
+// `[count: u16 BE] ([typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32
+// BE][payload])*`
+std::string
+EncodeErrorDetailsWire(const std::vector<PackedErrorDetail> &details);
+
+// Decodes a binary error-details buffer back into `PackedErrorDetail` entries.
+std::vector<PackedErrorDetail> DecodeErrorDetailsWire(absl::string_view wire);
+
+// Base64-encodes `EncodeErrorDetailsWire(details)`.
+std::string
+EncodeErrorDetailsBase64(const std::vector<PackedErrorDetail> &details);
+
+// Decodes Base64-encoded binary error details into `PackedErrorDetail` entries.
+absl::optional<std::vector<PackedErrorDetail>>
+DecodeErrorDetailsBase64(absl::string_view b64);
+
+// Options for handling service requests (legacy tuple-based HandleRequest).
 struct ServiceOptions {
+  // Whether to keep unrecognized values when deserializing requests.
+  //
+  // **WARNING:** Only enable this for data from trusted sources. Malicious
+  // actors could inject fields with IDs not yet defined in your schema. If you
+  // preserve this data and later define those IDs in a future schema version,
+  // the injected data could be deserialized as valid fields, leading to
+  // security vulnerabilities or data corruption.
+  //
+  // Defaults to `UnrecognizedValuesPolicy::kDrop`.
   UnrecognizedValuesPolicy unrecognized_values =
       UnrecognizedValuesPolicy::kDrop;
   std::string studio_app_js_url =
@@ -1031,6 +1375,9 @@ struct ServiceOptions {
 };
 
 // Sends RPCs to a SkirRPC service.
+//
+// @deprecated Use SimpleRpcClient (in skir-client) or StreamingRpcClient (in
+// skir-rpc) instead.
 class Client {
 public:
   virtual ~Client() = default;
@@ -2590,35 +2937,434 @@ template <typename Record, typename F> void ForEachVariant(F &&f) {
 
 namespace skir_internal {
 
+std::string GetTypeIdFromReflectionType(const skir::reflection::Type &type);
+
+template <typename M, typename = void>
+struct has_static_method_tag : std::false_type {};
+template <typename M>
+struct has_static_method_tag<
+    M, std::void_t<decltype(M::kMethodName), decltype(M::kNumber)>>
+    : std::true_type {};
+
+template <typename M, typename = void>
+struct has_static_method_doc : std::false_type {};
+template <typename M>
+struct has_static_method_doc<M, std::void_t<decltype(M::kDoc)>>
+    : std::true_type {};
+
+template <typename M, typename = void>
+struct method_request_stream_trait : std::false_type {};
+template <typename M>
+struct method_request_stream_trait<M, std::void_t<decltype(M::kRequestStream)>>
+    : std::bool_constant<static_cast<bool>(M::kRequestStream)> {};
+
+template <typename M, typename = void>
+struct method_response_stream_trait : std::false_type {};
+template <typename M>
+struct method_response_stream_trait<M,
+                                    std::void_t<decltype(M::kResponseStream)>>
+    : std::bool_constant<static_cast<bool>(M::kResponseStream)> {};
+
 struct RequestBody {
   std::string method_name;
   absl::optional<int64_t> method_number;
   bool readable = true;
+  bool has_method = false;
+  bool has_request = false;
   absl::string_view request_data;
 
   absl::Status Parse(absl::string_view request_body);
 };
 
 struct MethodDescriptor {
-  absl::string_view name;
+  std::string name;
   int64_t number = 0;
+  bool request_stream = false;
+  bool response_stream = false;
   ReadableJson request_descriptor_json;
   ReadableJson response_descriptor_json;
   std::string doc;
 };
 
+} // namespace skir_internal
+
+namespace skir {
+namespace service {
+
+// Computes a deterministic cross-language type identifier for any Skir type
+// `T`, matching TypeScript's `getSerializerTypeId`, Python's
+// `get_serializer_type_id`, and Kotlin's `RpcException.getSerializerTypeId`:
+//   - Primitive: `"primitive:bool"`, `"primitive:int32"`, `"primitive:string"`,
+//     etc.
+//   - Record (struct/enum): `"record:<module_path>:<QualifiedName>"` (e.g.
+//     `"record:methods.skir:User"`)
+//   - Optional: `"optional:<compact_inner_type_json>"`
+//   - Array: `"array:<compact_array_spec_json>"`
+template <typename T> std::string GetSerializerTypeId() {
+  return skir_internal::GetTypeIdFromReflectionType(
+      skir_internal::GetType<T>());
+}
+
+// Unified compile-time & runtime traits for both generated `.skir` method tag
+// structs (e.g. `skirout_methods::ListUsers`) and runtime method descriptors
+// (`Method<Req, Res>`, `ResponseStreamingMethod<Req, Res>`,
+// `RequestStreamingMethod<Req, Res>`, `BidiStreamingMethod<Req, Res>`).
+template <typename M> struct MethodTraits {
+  using method_type = std::decay_t<M>;
+  using request_type = typename method_type::request_type;
+  using response_type = typename method_type::response_type;
+
+  static constexpr bool kRequestStream =
+      skir_internal::method_request_stream_trait<method_type>::value;
+  static constexpr bool kResponseStream =
+      skir_internal::method_response_stream_trait<method_type>::value;
+  static constexpr bool kIsStaticTag =
+      skir_internal::has_static_method_tag<method_type>::value;
+
+  static absl::string_view GetName(const method_type &m) {
+    if constexpr (kIsStaticTag) {
+      return method_type::kMethodName;
+    } else {
+      return m.name;
+    }
+  }
+
+  static int64_t GetNumber(const method_type &m) {
+    if constexpr (kIsStaticTag) {
+      return static_cast<int64_t>(method_type::kNumber);
+    } else {
+      return m.number;
+    }
+  }
+
+  static absl::string_view GetDoc(const method_type &m) {
+    if constexpr (kIsStaticTag) {
+      if constexpr (skir_internal::has_static_method_doc<method_type>::value) {
+        return method_type::kDoc;
+      } else {
+        return "";
+      }
+    } else {
+      return m.doc;
+    }
+  }
+
+  static MethodMetadata GetMetadata(const method_type &m) {
+    return MethodMetadata{
+        std::string(GetName(m)), GetNumber(m),    std::string(GetDoc(m)),
+        kRequestStream,          kResponseStream,
+    };
+  }
+};
+
+// Converts a compile-time generated method tag struct (or any method descriptor
+// `MethodTag`) into the matching runtime method descriptor instance (`Method`,
+// `ResponseStreamingMethod`, `RequestStreamingMethod`, or
+// `BidiStreamingMethod`).
+template <typename MethodTag> auto MakeMethod(const MethodTag &tag = {}) {
+  using Traits = MethodTraits<MethodTag>;
+  using Req = typename Traits::request_type;
+  using Res = typename Traits::response_type;
+  if constexpr (Traits::kRequestStream && Traits::kResponseStream) {
+    return BidiStreamingMethod<Req, Res>{
+        std::string(Traits::GetName(tag)),
+        Traits::GetNumber(tag),
+        std::string(Traits::GetDoc(tag)),
+    };
+  } else if constexpr (Traits::kRequestStream) {
+    return RequestStreamingMethod<Req, Res>{
+        std::string(Traits::GetName(tag)),
+        Traits::GetNumber(tag),
+        std::string(Traits::GetDoc(tag)),
+    };
+  } else if constexpr (Traits::kResponseStream) {
+    return ResponseStreamingMethod<Req, Res>{
+        std::string(Traits::GetName(tag)),
+        Traits::GetNumber(tag),
+        std::string(Traits::GetDoc(tag)),
+    };
+  } else {
+    return Method<Req, Res>{
+        std::string(Traits::GetName(tag)),
+        Traits::GetNumber(tag),
+        std::string(Traits::GetDoc(tag)),
+    };
+  }
+}
+
+// Structured error value returned by SkirRPC method handlers on the server and
+// surfaced to callers on the client via `RpcResult<T>`.
+class RpcError {
+public:
+  RpcError()
+      : code_(RpcErrorCode::kUnknown),
+        message_(std::string(RpcErrorCodeToString(RpcErrorCode::kUnknown))) {}
+
+  explicit RpcError(RpcErrorCode code, absl::string_view message = "",
+                    Headers headers = {})
+      : code_(code),
+        message_(message.empty() ? std::string(RpcErrorCodeToString(code))
+                                 : std::string(message)),
+        headers_(std::move(headers)) {}
+
+  RpcErrorCode code() const { return code_; }
+  absl::string_view code_name() const { return RpcErrorCodeToString(code_); }
+  const std::string &message() const { return message_; }
+  const Headers &headers() const { return headers_; }
+  Headers &mutable_headers() { return headers_; }
+  const std::vector<PackedErrorDetail> &details() const { return details_; }
+  int http_status() const { return RpcErrorCodeToHttpStatus(code_); }
+
+  // Replaces response headers / trailers attached to this error and returns a
+  // modified `RpcError` (may be chained fluently on rvalues or lvalues).
+  RpcError WithHeaders(Headers headers) const & {
+    RpcError copy = *this;
+    copy.headers_ = std::move(headers);
+    return copy;
+  }
+  RpcError WithHeaders(Headers headers) && {
+    headers_ = std::move(headers);
+    return std::move(*this);
+  }
+
+  // Attaches pre-packed wire error details to this error.
+  RpcError WithPackedDetails(std::vector<PackedErrorDetail> details) const & {
+    RpcError copy = *this;
+    copy.details_ = std::move(details);
+    return copy;
+  }
+  RpcError WithPackedDetails(std::vector<PackedErrorDetail> details) && {
+    details_ = std::move(details);
+    return std::move(*this);
+  }
+
+  // Attaches a typed Skir detail payload to this error and returns the updated
+  // `RpcError` for fluent chaining.
+  template <typename T> RpcError WithDetail(const T &detail) const & {
+    RpcError copy = *this;
+    copy.details_.push_back(PackedErrorDetail{
+        GetSerializerTypeId<T>(),
+        skir::ToDenseJson(detail),
+    });
+    return copy;
+  }
+  template <typename T> RpcError WithDetail(const T &detail) && {
+    details_.push_back(PackedErrorDetail{
+        GetSerializerTypeId<T>(),
+        skir::ToDenseJson(detail),
+    });
+    return std::move(*this);
+  }
+
+  // Decodes the first attached detail matching Skir type `T`, or
+  // `absl::nullopt` if none match or decoding fails.
+  template <typename T>
+  absl::optional<T> GetDetail(
+      UnrecognizedValuesPolicy policy = UnrecognizedValuesPolicy::kKeep) const {
+    const std::string target_id = GetSerializerTypeId<T>();
+    for (const PackedErrorDetail &entry : details_) {
+      if (entry.type_id == target_id) {
+        absl::StatusOr<T> parsed = skir::Parse<T>(entry.payload, policy);
+        if (parsed.ok()) {
+          return *std::move(parsed);
+        }
+      }
+    }
+    return absl::nullopt;
+  }
+
+  // Decodes all attached details matching Skir type `T` in attachment order.
+  template <typename T>
+  std::vector<T> GetDetails(
+      UnrecognizedValuesPolicy policy = UnrecognizedValuesPolicy::kKeep) const {
+    const std::string target_id = GetSerializerTypeId<T>();
+    std::vector<T> out;
+    for (const PackedErrorDetail &entry : details_) {
+      if (entry.type_id == target_id) {
+        absl::StatusOr<T> parsed = skir::Parse<T>(entry.payload, policy);
+        if (parsed.ok()) {
+          out.push_back(*std::move(parsed));
+        }
+      }
+    }
+    return out;
+  }
+
+  // Converts this `RpcError` into an `absl::Status` with the matching status
+  // code and error message.
+  absl::Status ToStatus() const {
+    return absl::Status(RpcErrorCodeToAbslStatusCode(code_), message_);
+  }
+
+  bool operator==(const RpcError &other) const {
+    return code_ == other.code_ && message_ == other.message_ &&
+           headers_ == other.headers_ && details_ == other.details_;
+  }
+  bool operator!=(const RpcError &other) const { return !(*this == other); }
+
+private:
+  RpcErrorCode code_;
+  std::string message_;
+  Headers headers_;
+  std::vector<PackedErrorDetail> details_;
+};
+
+inline std::ostream &operator<<(std::ostream &os, const RpcError &err) {
+  return os << "RpcError(" << err.code_name() << ": " << err.message() << ")";
+}
+
+// Value-based result container holding either a successful `T` or an `RpcError`
+// (without C++ exceptions).
+template <typename T> class RpcResult {
+public:
+  using value_type = T;
+
+  RpcResult(const T &value) : storage_(value) {}
+  RpcResult(T &&value) : storage_(std::move(value)) {}
+  RpcResult(const RpcError &error) : storage_(error) {}
+  RpcResult(RpcError &&error) : storage_(std::move(error)) {}
+
+  template <
+      typename U,
+      std::enable_if_t<std::is_constructible_v<T, U &&> &&
+                           !std::is_same_v<std::decay_t<U>, RpcResult<T>> &&
+                           !std::is_same_v<std::decay_t<U>, RpcError>,
+                       int> = 0>
+  RpcResult(U &&value) : storage_(T(std::forward<U>(value))) {}
+
+  RpcResult(const RpcResult &) = default;
+  RpcResult(RpcResult &&) = default;
+  RpcResult &operator=(const RpcResult &) = default;
+  RpcResult &operator=(RpcResult &&) = default;
+
+  bool ok() const { return std::holds_alternative<T>(storage_); }
+  explicit operator bool() const { return ok(); }
+
+  const T &value() const & {
+    ABSL_CHECK(ok()) << "Accessed value() on failed RpcResult: " << error();
+    return std::get<T>(storage_);
+  }
+  T &value() & {
+    ABSL_CHECK(ok()) << "Accessed value() on failed RpcResult: " << error();
+    return std::get<T>(storage_);
+  }
+  T &&value() && {
+    ABSL_CHECK(ok()) << "Accessed value() on failed RpcResult: " << error();
+    return std::get<T>(std::move(storage_));
+  }
+
+  const T &operator*() const & { return value(); }
+  T &operator*() & { return value(); }
+  T &&operator*() && { return std::move(*this).value(); }
+
+  const T *absl_nonnull operator->() const { return &value(); }
+  T *absl_nonnull operator->() { return &value(); }
+
+  const RpcError &error() const & {
+    ABSL_CHECK(!ok()) << "Accessed error() on successful RpcResult";
+    return std::get<RpcError>(storage_);
+  }
+  RpcError &error() & {
+    ABSL_CHECK(!ok()) << "Accessed error() on successful RpcResult";
+    return std::get<RpcError>(storage_);
+  }
+  RpcError &&error() && {
+    ABSL_CHECK(!ok()) << "Accessed error() on successful RpcResult";
+    return std::get<RpcError>(std::move(storage_));
+  }
+
+  absl::Status status() const {
+    return ok() ? absl::OkStatus() : error().ToStatus();
+  }
+
+private:
+  std::variant<T, RpcError> storage_;
+};
+
+// Specialization of `RpcResult` for void-returning operations.
+template <> class RpcResult<void> {
+public:
+  using value_type = void;
+
+  RpcResult() = default;
+  RpcResult(const RpcError &error) : error_(error) {}
+  RpcResult(RpcError &&error) : error_(std::move(error)) {}
+
+  static RpcResult Ok() { return RpcResult(); }
+
+  bool ok() const { return !error_.has_value(); }
+  explicit operator bool() const { return ok(); }
+
+  void value() const {
+    ABSL_CHECK(ok()) << "Accessed value() on failed RpcResult<void>: "
+                     << error();
+  }
+
+  const RpcError &error() const & {
+    ABSL_CHECK(!ok()) << "Accessed error() on successful RpcResult<void>";
+    return *error_;
+  }
+  RpcError &error() & {
+    ABSL_CHECK(!ok()) << "Accessed error() on successful RpcResult<void>";
+    return *error_;
+  }
+  RpcError &&error() && {
+    ABSL_CHECK(!ok()) << "Accessed error() on successful RpcResult<void>";
+    return *std::move(error_);
+  }
+
+  absl::Status status() const {
+    return ok() ? absl::OkStatus() : error().ToStatus();
+  }
+
+private:
+  absl::optional<RpcError> error_;
+};
+
+// Formats a relative timeout duration into the canonical `skir-timeout` wire
+// header format (`<1..8 digits><H|M|S|m|u|n>`).
+std::string FormatTimeoutHeader(absl::Duration timeout);
+
+// Parses a `skir-timeout` (or `grpc-timeout`) wire header value into an
+// `absl::Duration`, or `absl::nullopt` if absent/malformed.
+absl::optional<absl::Duration> ParseTimeoutHeader(absl::string_view raw);
+
+// Percent-encodes `raw` matching JavaScript's `encodeURIComponent()` (used for
+// `GET ?<encoded>` queries in `SimpleRpcClient`).
+std::string EncodeUrlQueryComponent(absl::string_view raw);
+
+} // namespace service
+} // namespace skir
+
+namespace skir_internal {
+
+template <typename T> struct is_rpc_result : std::false_type {};
+template <typename T>
+struct is_rpc_result<skir::service::RpcResult<T>> : std::true_type {};
+
+template <typename T> struct is_error_or : std::false_type {};
+template <typename T>
+struct is_error_or<skir::service::ErrorOr<T>> : std::true_type {};
+
+template <typename T> struct is_status_or : std::false_type {};
+template <typename T>
+struct is_status_or<absl::StatusOr<T>> : std::true_type {};
+
 template <typename Method>
-MethodDescriptor MakeMethodDescriptor(Method method) {
+MethodDescriptor MakeMethodDescriptor(const Method &method) {
+  using Traits = skir::service::MethodTraits<Method>;
   MethodDescriptor result;
-  result.name = Method::kMethodName;
-  result.number = Method::kNumber;
+  result.name = std::string(Traits::GetName(method));
+  result.number = Traits::GetNumber(method);
+  result.request_stream = Traits::kRequestStream;
+  result.response_stream = Traits::kResponseStream;
   result.request_descriptor_json.out =
-      skir::reflection::GetTypeDescriptor<typename Method::request_type>()
+      skir::reflection::GetTypeDescriptor<typename Traits::request_type>()
           .AsJson();
   result.response_descriptor_json.out =
-      skir::reflection::GetTypeDescriptor<typename Method::response_type>()
+      skir::reflection::GetTypeDescriptor<typename Traits::response_type>()
           .AsJson();
-  result.doc = Method::kDoc;
+  result.doc = std::string(Traits::GetDoc(method));
   return result;
 }
 
@@ -2640,6 +3386,9 @@ inline MethodDescriptorAdapter GetAdapter(skir_type<MethodDescriptor>);
 inline MethodListAdapter GetAdapter(skir_type<MethodList>);
 
 std::string GetStudioHtml(absl::string_view studio_app_js_url);
+
+skir::service::RawResponse
+MakeRpcErrorRawResponse(const skir::service::RpcError &err);
 
 template <typename ServiceImpl, typename RequestMeta> class HandleRequestOp {
 public:
@@ -2708,8 +3457,7 @@ private:
     }
     if (raw_response_.has_value()) {
       // Should only happen if multiple methods have the same name and the
-      // request does not specify the method number. We should probably return
-      // an error in this case.
+      // request does not specify the method number.
       return;
     }
     absl::StatusOr<RequestType> request = skir::Parse<RequestType>(
@@ -2719,21 +3467,38 @@ private:
           absl::StrCat("bad request: ", request.status().message()));
       return;
     }
-    skir::service::ErrorOr<ResponseType> response_or_error =
-        service_impl_(method, std::move(*request), request_meta_);
-    if (!response_or_error.ok()) {
-      auto &error = std::get<skir::service::Error>(response_or_error.variant());
-      raw_response_ = skir_internal::MakeServerErrorResponse(
-          std::move(error.message), int(error.code));
-      return;
-    }
-    const auto &response = std::get<ResponseType>(response_or_error.variant());
-    if (request_body_parsed_.readable) {
-      raw_response_ =
-          skir_internal::MakeOkJsonResponse(skir::ToReadableJson(response));
+    using RawRet = std::decay_t<decltype(service_impl_(
+        method, std::move(*request), request_meta_))>;
+    if constexpr (is_rpc_result<RawRet>::value) {
+      skir::service::RpcResult<ResponseType> rpc_res =
+          service_impl_(method, std::move(*request), request_meta_);
+      if (!rpc_res.ok()) {
+        raw_response_ = MakeRpcErrorRawResponse(rpc_res.error());
+        return;
+      }
+      const ResponseType &response = rpc_res.value();
+      raw_response_ = skir_internal::MakeOkJsonResponse(
+          request_body_parsed_.readable ? skir::ToReadableJson(response)
+                                        : skir::ToDenseJson(response));
     } else {
-      raw_response_ =
-          skir_internal::MakeOkJsonResponse(skir::ToDenseJson(response));
+      skir::service::ErrorOr<ResponseType> response_or_error =
+          service_impl_(method, std::move(*request), request_meta_);
+      if (!response_or_error.ok()) {
+        auto &error =
+            std::get<skir::service::Error>(response_or_error.variant());
+        raw_response_ = skir_internal::MakeServerErrorResponse(
+            std::move(error.message), int(error.code));
+        return;
+      }
+      const auto &response =
+          std::get<ResponseType>(response_or_error.variant());
+      if (request_body_parsed_.readable) {
+        raw_response_ =
+            skir_internal::MakeOkJsonResponse(skir::ToReadableJson(response));
+      } else {
+        raw_response_ =
+            skir_internal::MakeOkJsonResponse(skir::ToDenseJson(response));
+      }
     }
   }
 };
@@ -2787,78 +3552,589 @@ private:
 namespace skir {
 namespace service {
 
+// =============================================================================
+// Dynamic Embedded HTTP/1.1 `Service<RequestMeta>`
+// =============================================================================
+
+// Information about an error returned during the execution of a method on a
+// `Service<RequestMeta>`.
+template <typename RequestMeta = HttpHeaders> struct MethodErrorInfo {
+  MethodMetadata method;
+  std::string error_message;
+  absl::optional<RpcError> rpc_error;
+  absl::optional<Error> service_error;
+  absl::optional<absl::Status> unknown_status;
+  const RequestMeta *absl_nullable request_meta = nullptr;
+};
+
+// Abstract interface implemented by `Service<RequestMeta>` and adapters created
+// via `Service::WithMetaTransformer()`.
+template <typename RequestMeta = HttpHeaders> class RequestHandler {
+public:
+  virtual ~RequestHandler() = default;
+
+  // Parses the content of an incoming HTTP/1.1 user request and invokes the
+  // registered method handler.
+  //
+  // If the request is a GET request, pass in the decoded query string (the part
+  // of the URL after '?', decoded via `DecodeUrlQueryString()`) as
+  // `request_body`.
+  virtual RawResponse HandleRequest(absl::string_view request_body,
+                                    const RequestMeta &request_meta) const = 0;
+};
+
+// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+// existing HTTP/1.1 server, router, or serverless handler.
+// For a standalone HTTP/2 + streaming server, see `skir::rpc::RpcServer` in
+// `skir-rpc` (`skir_rpc.h`).
+//
+// Usage: call `.AddMethod()` to register methods, then mount the service on
+// your HTTP framework either by:
+//   - calling `InstallServiceOnHttplibServer()` if you are using `cpp-httplib`
+//   - writing a thin adapter around `.HandleRequest(req_body, req_meta)` if you
+//     are using another HTTP framework (Boost.Beast, Drogon, Crow, Pistache,
+//     uWebSockets, Envoy/NGINX module, AWS Lambda C++, etc.)
+//
+// ## Handling Request Metadata
+//
+// The `RequestMeta` template parameter specifies what metadata (authentication,
+// headers, etc.) your method implementations receive. There are two approaches:
+//
+// ### Approach 1: Use `HttpHeaders` or your framework's request type directly
+//
+// Leave `RequestMeta = HttpHeaders` (the default) or set it to your framework's
+// request object (e.g. `httplib::Request`). Every method handler receives that
+// object directly:
+//
+//   Service<HttpHeaders> service;
+//   service.AddMethod(skirout_service::GetUser{},
+//                     [](const GetUserRequest& req,
+//                        const HttpHeaders& headers) -> RpcResult<User> {
+//                       if (headers.GetFirst("x-role") != "admin") {
+//                         return RpcError(RpcErrorCode::kPermissionDenied,
+//                                         "Forbidden");
+//                       }
+//                       return FindUser(req.user_id);
+//                     });
+//
+// ### Approach 2: Use a simplified custom metadata type
+//
+// Set `RequestMeta` to a minimal application struct containing only what your
+// service needs, and use `WithMetaTransformer()` when adapting from your HTTP
+// framework:
+//
+//   struct AuthMeta { bool is_admin = false; };
+//   auto service = std::make_shared<Service<AuthMeta>>();
+//   service->AddMethod(skirout_service::GetUser{},
+//                      [](const GetUserRequest& req,
+//                         const AuthMeta& auth) -> RpcResult<User> {
+//                        if (!auth.is_admin) {
+//                          return RpcError(RpcErrorCode::kPermissionDenied,
+//                                          "Forbidden");
+//                        }
+//                        return FindUser(req.user_id);
+//                      });
+//
+//   auto http_handler = service->WithMetaTransformer<HttpHeaders>(
+//       service, [](const HttpHeaders& h) -> RpcResult<AuthMeta> {
+//         return AuthMeta{h.GetFirst("x-role") == "admin"};
+//       });
+//
+// This decouples your service logic from the HTTP framework, making it trivial
+// to unit test without mocking framework request objects.
+//
+// ## Embedded `Service` (`skir-client`) vs Standalone `RpcServer` (`skir-rpc`)
+//
+// Both `Service` and `skir::rpc::RpcServer` (from `skir-rpc`) register the same
+// generated method descriptors, route by stable method numbers, and expose
+// built-in `?list` reflection and the interactive `?studio` Skir Studio web UI.
+// `RpcServer` is an unconditional wire superset of `Service`: existing
+// `SimpleRpcClient` / legacy `Client` callers (`GET` and `POST`) continue to
+// work unchanged against an `RpcServer`, and legacy `Error` returned inside
+// `RpcServer` handlers is automatically translated.
+//
+// When to use which:
+// - **Use `Service` (`skir-client`)** when you want a zero-networking-dep,
+//   framework-agnostic dispatcher (`HandleRequest(req_body, req_meta) ->
+//   RawResponse`) that embeds into an existing HTTP server or router and you
+//   only need unary JSON RPCs.
+// - **Use `RpcServer` (`skir-rpc`)** when you want a standalone single-port
+//   HTTP/2 + HTTP/1.1 server offering gRPC feature parity: unary,
+//   response-streaming, request-streaming, and bidirectional-streaming RPCs
+//   (for `StreamingRpcClient`), 5-byte length-prefixed framing, message
+//   compression (`gzip`/`deflate`/custom), deadlines & cooperative cancellation
+//   (`CancellationToken`), interceptors, initial/trailing headers, typed
+//   `RpcError` binary details, TLS/mTLS, built-in health checking
+//   (`Check`/`Watch`/`/healthz`), and graceful `GOAWAY` connection draining.
+template <typename RequestMeta = HttpHeaders>
+class Service : public RequestHandler<RequestMeta> {
+public:
+  using ErrorPredicate =
+      std::function<bool(const MethodErrorInfo<RequestMeta> &)>;
+  using ErrorLogger = std::function<void(const MethodErrorInfo<RequestMeta> &)>;
+
+  struct Options {
+    // Whether to keep unrecognized values when deserializing requests.
+    //
+    // **WARNING:** Only enable this for data from trusted sources. Malicious
+    // actors could inject fields with IDs not yet defined in your schema. If
+    // you preserve this data and later define those IDs in a future schema
+    // version, the injected data could be deserialized as valid fields, leading
+    // to security vulnerabilities or data corruption.
+    //
+    // Defaults to `false` (`UnrecognizedValuesPolicy::kDrop`).
+    bool keep_unrecognized_values = false;
+
+    // Whether the message of an unknown error (i.e. an `absl::Status` rather
+    // than an explicit `RpcError` or `Error`) can be sent to the client in the
+    // response body, which can help with debugging.
+    //
+    // By default (`false`), unknown errors are masked and the client receives a
+    // generic `"server error"` message with HTTP status 500 to prevent leaking
+    // sensitive internal details. If `can_send_unknown_error_message_predicate`
+    // is set, it takes precedence over this boolean on a per-error basis.
+    bool can_send_unknown_error_message = false;
+
+    // Optional per-error predicate controlling whether an unknown error message
+    // may be sent to the client (e.g. only when `request_meta.is_admin`).
+    ErrorPredicate can_send_unknown_error_message_predicate;
+
+    // Callback invoked whenever a method handler returns an error (`RpcError`,
+    // `Error`, or non-OK `absl::Status`). Defaults to logging to `std::cerr`.
+    ErrorLogger error_logger;
+
+    // URL to the JavaScript bundle for the interactive Skir Studio web UI
+    // served at `${service_url}?studio`.
+    std::string studio_app_js_url = "https://cdn.jsdelivr.net/npm/skir-studio/"
+                                    "dist/skir-studio-standalone.js";
+  };
+
+  Service() : Service(Options{}) {}
+
+  explicit Service(Options options) : options_(std::move(options)) {
+    if (!options_.error_logger) {
+      options_.error_logger = [](const MethodErrorInfo<RequestMeta> &info) {
+        std::cerr << "Error in method " << info.method.name << ": "
+                  << info.error_message << "\n";
+      };
+    }
+  }
+
+  // Registers a unary RPC method implementation.
+  //
+  // `method` may be either a generated `.skir` method tag struct (e.g.
+  // `skirout_methods::ListUsers{}`) or a runtime `Method<Req, Res>`.
+  // `handler` has signature `(const Req&, const RequestMeta&) -> Ret`, where
+  // `Ret` may be `RpcResult<Res>`, `ErrorOr<Res>`, `absl::StatusOr<Res>`, or
+  // `Res`.
+  template <typename MethodDesc, typename Handler>
+  Service &AddMethod(MethodDesc method, Handler &&handler) {
+    using Traits = MethodTraits<MethodDesc>;
+    static_assert(!Traits::kRequestStream && !Traits::kResponseStream,
+                  "Service only supports unary methods; use "
+                  "skir::rpc::RpcServer (in skir-rpc) for streaming RPCs.");
+    using RequestType = typename Traits::request_type;
+    using ResponseType = typename Traits::response_type;
+
+    const int64_t number = Traits::GetNumber(method);
+    ABSL_CHECK(methods_by_number_.find(number) == methods_by_number_.end())
+        << "Method with the same number already registered (" << number << ")";
+
+    RegisteredMethod entry;
+    entry.metadata = Traits::GetMetadata(method);
+    entry.descriptor = skir_internal::MakeMethodDescriptor(method);
+    const UnrecognizedValuesPolicy policy =
+        options_.keep_unrecognized_values ? UnrecognizedValuesPolicy::kKeep
+                                          : UnrecognizedValuesPolicy::kDrop;
+
+    auto fn = std::forward<Handler>(handler);
+    entry.invoke = [this, meta = entry.metadata, policy, fn = std::move(fn)](
+                       absl::string_view req_json, bool readable,
+                       const RequestMeta &req_meta) -> RawResponse {
+      absl::StatusOr<RequestType> parsed_req =
+          skir::Parse<RequestType>(req_json, policy);
+      if (!parsed_req.ok()) {
+        return skir_internal::MakeBadRequestResponse(absl::StrCat(
+            "bad request: can't parse JSON: ", parsed_req.status().message()));
+      }
+
+      using RawRet =
+          std::decay_t<std::invoke_result_t<decltype(fn) &, RequestType,
+                                            const RequestMeta &>>;
+
+      if constexpr (skir_internal::is_rpc_result<RawRet>::value) {
+        RpcResult<ResponseType> res = fn(std::move(*parsed_req), req_meta);
+        if (!res.ok()) {
+          MethodErrorInfo<RequestMeta> info{
+              meta,          res.error().message(), res.error(),
+              absl::nullopt, absl::nullopt,         &req_meta,
+          };
+          options_.error_logger(info);
+          return skir_internal::MakeRpcErrorRawResponse(res.error());
+        }
+        return skir_internal::MakeOkJsonResponse(
+            readable ? skir::ToReadableJson(res.value())
+                     : skir::ToDenseJson(res.value()));
+      } else if constexpr (skir_internal::is_error_or<RawRet>::value) {
+        ErrorOr<ResponseType> res = fn(std::move(*parsed_req), req_meta);
+        if (!res.ok()) {
+          const Error &err = std::get<Error>(res.variant());
+          MethodErrorInfo<RequestMeta> info{
+              meta, err.message, absl::nullopt, err, absl::nullopt, &req_meta,
+          };
+          options_.error_logger(info);
+          return skir_internal::MakeServerErrorResponse(
+              err.message, static_cast<int>(err.code));
+        }
+        const ResponseType &val = std::get<ResponseType>(res.variant());
+        return skir_internal::MakeOkJsonResponse(
+            readable ? skir::ToReadableJson(val) : skir::ToDenseJson(val));
+      } else if constexpr (skir_internal::is_status_or<RawRet>::value) {
+        absl::StatusOr<ResponseType> res = fn(std::move(*parsed_req), req_meta);
+        if (!res.ok()) {
+          MethodErrorInfo<RequestMeta> info{
+              meta,          std::string(res.status().message()),
+              absl::nullopt, absl::nullopt,
+              res.status(),  &req_meta,
+          };
+          options_.error_logger(info);
+          const bool can_send =
+              options_.can_send_unknown_error_message_predicate
+                  ? options_.can_send_unknown_error_message_predicate(info)
+                  : options_.can_send_unknown_error_message;
+          const std::string msg =
+              can_send ? absl::StrCat("server error: ", res.status().message())
+                       : "server error";
+          return skir_internal::MakeServerErrorResponse(msg, 500);
+        }
+        return skir_internal::MakeOkJsonResponse(
+            readable ? skir::ToReadableJson(*res) : skir::ToDenseJson(*res));
+      } else {
+        ResponseType val = fn(std::move(*parsed_req), req_meta);
+        return skir_internal::MakeOkJsonResponse(
+            readable ? skir::ToReadableJson(val) : skir::ToDenseJson(val));
+      }
+    };
+
+    const size_t idx = methods_in_order_.size();
+    methods_in_order_.push_back(std::move(entry));
+    methods_by_number_[number] = idx;
+    return *this;
+  }
+
+  RawResponse HandleRequest(absl::string_view request_body,
+                            const RequestMeta &request_meta) const override {
+    if (request_body == "list") {
+      skir_internal::MethodList method_list;
+      method_list.methods.reserve(methods_in_order_.size());
+      for (const RegisteredMethod &m : methods_in_order_) {
+        method_list.methods.push_back(m.descriptor);
+      }
+      skir_internal::ReadableJson json;
+      skir_internal::MethodListAdapter::Append(method_list, json);
+      return skir_internal::MakeOkJsonResponse(std::move(json.out));
+    }
+    if (request_body.empty() || request_body == "studio") {
+      return skir_internal::MakeOkHtmlResponse(
+          skir_internal::GetStudioHtml(options_.studio_app_js_url));
+    }
+
+    skir_internal::RequestBody parsed;
+    if (const absl::Status status = parsed.Parse(request_body); !status.ok()) {
+      return skir_internal::MakeBadRequestResponse(
+          absl::StrCat("bad request: ", status.message()));
+    }
+    if (!parsed.has_method) {
+      return skir_internal::MakeBadRequestResponse(
+          "bad request: missing 'method' field in JSON");
+    }
+    if (!parsed.has_request) {
+      return skir_internal::MakeBadRequestResponse(
+          "bad request: missing 'request' field in JSON");
+    }
+
+    int64_t target_number = 0;
+    if (parsed.method_number.has_value()) {
+      target_number = *parsed.method_number;
+    } else {
+      const RegisteredMethod *matched = nullptr;
+      for (const RegisteredMethod &m : methods_in_order_) {
+        if (m.metadata.name == parsed.method_name) {
+          if (matched != nullptr) {
+            return skir_internal::MakeBadRequestResponse(
+                absl::StrCat("bad request: method name '", parsed.method_name,
+                             "' is ambiguous; use method number instead"));
+          }
+          matched = &m;
+        }
+      }
+      if (matched == nullptr) {
+        return skir_internal::MakeBadRequestResponse(absl::StrCat(
+            "bad request: method not found: ", parsed.method_name));
+      }
+      target_number = matched->metadata.number;
+    }
+
+    const auto it = methods_by_number_.find(target_number);
+    if (it == methods_by_number_.end()) {
+      return skir_internal::MakeBadRequestResponse(
+          absl::StrCat("bad request: method not found: ",
+                       parsed.method_name.empty() ? "?" : parsed.method_name,
+                       "; number: ", target_number));
+    }
+
+    const RegisteredMethod &method_impl = methods_in_order_[it->second];
+    return method_impl.invoke(parsed.request_data, parsed.readable,
+                              request_meta);
+  }
+
+  // Creates a `RequestHandler<OriginalRequestMeta>` that extracts
+  // `RequestMeta` from framework-specific request objects before delegating to
+  // `self->HandleRequest(...)`.
+  //
+  // `transform_fn` may return either `RequestMeta` directly or
+  // `RpcResult<RequestMeta>` (allowing auth/metadata extraction to reject
+  // unauthenticated requests with an `RpcError`).
+  template <typename OriginalRequestMeta, typename TransformFn>
+  static std::shared_ptr<RequestHandler<OriginalRequestMeta>>
+  WithMetaTransformer(std::shared_ptr<const Service<RequestMeta>> self,
+                      TransformFn &&transform_fn) {
+    class TransformedHandler final
+        : public RequestHandler<OriginalRequestMeta> {
+    public:
+      TransformedHandler(std::shared_ptr<const Service<RequestMeta>> svc,
+                         std::decay_t<TransformFn> fn)
+          : svc_(std::move(ABSL_DIE_IF_NULL(svc))), fn_(std::move(fn)) {}
+
+      RawResponse
+      HandleRequest(absl::string_view request_body,
+                    const OriginalRequestMeta &original_meta) const override {
+        // Discovery and Studio requests do not invoke method handlers.
+        if (request_body == "list" || request_body.empty() ||
+            request_body == "studio") {
+          return svc_->HandleListOrStudio(request_body);
+        }
+        using Ret =
+            std::decay_t<std::invoke_result_t<const std::decay_t<TransformFn> &,
+                                              const OriginalRequestMeta &>>;
+        if constexpr (skir_internal::is_rpc_result<Ret>::value) {
+          RpcResult<RequestMeta> meta_or_err = fn_(original_meta);
+          if (!meta_or_err.ok()) {
+            return skir_internal::MakeRpcErrorRawResponse(meta_or_err.error());
+          }
+          return svc_->HandleRequest(request_body, meta_or_err.value());
+        } else {
+          RequestMeta meta = fn_(original_meta);
+          return svc_->HandleRequest(request_body, meta);
+        }
+      }
+
+    private:
+      std::shared_ptr<const Service<RequestMeta>> svc_;
+      std::decay_t<TransformFn> fn_;
+    };
+
+    return std::make_shared<TransformedHandler>(
+        std::move(self), std::forward<TransformFn>(transform_fn));
+  }
+
+private:
+  struct RegisteredMethod {
+    MethodMetadata metadata;
+    skir_internal::MethodDescriptor descriptor;
+    std::function<RawResponse(absl::string_view, bool, const RequestMeta &)>
+        invoke;
+  };
+
+  RawResponse HandleListOrStudio(absl::string_view request_body) const {
+    if (request_body == "list") {
+      skir_internal::MethodList method_list;
+      method_list.methods.reserve(methods_in_order_.size());
+      for (const RegisteredMethod &m : methods_in_order_) {
+        method_list.methods.push_back(m.descriptor);
+      }
+      skir_internal::ReadableJson json;
+      skir_internal::MethodListAdapter::Append(method_list, json);
+      return skir_internal::MakeOkJsonResponse(std::move(json.out));
+    }
+    return skir_internal::MakeOkHtmlResponse(
+        skir_internal::GetStudioHtml(options_.studio_app_js_url));
+  }
+
+  Options options_;
+  std::vector<RegisteredMethod> methods_in_order_;
+  absl::flat_hash_map<int64_t, size_t> methods_by_number_;
+};
+
+// =============================================================================
+// Zero-Dependency HTTP/1.1 Unary Client (`SimpleRpcClient`)
+// =============================================================================
+
+// Low-level HTTP/1.1 request passed to `SimpleRpcClientOptions::transport`.
+struct SimpleHttpRequest {
+  // `"POST"`.
+  std::string http_method;
+  // Full target URL.
+  std::string url;
+  // Outgoing HTTP headers.
+  Headers headers;
+  // Request body.
+  std::string body;
+  // Optional absolute deadline for the HTTP exchange.
+  absl::optional<absl::Time> deadline;
+  // Cooperative cancellation token.
+  CancellationToken cancel_token;
+};
+
+// Low-level HTTP/1.1 response returned by `SimpleRpcClientOptions::transport`.
+struct SimpleHttpResponse {
+  int status_code = 200;
+  Headers headers;
+  std::string body;
+};
+
+// Configuration options for `SimpleRpcClient`.
+struct SimpleRpcClientOptions {
+  // Static default HTTP headers sent on every outgoing RPC.
+  Headers default_headers;
+
+  // Default per-call timeout if not overridden in `SimpleCallOptions`.
+  absl::optional<absl::Duration> default_timeout;
+
+  // Whether to retain unrecognized schema fields/variants when deserializing
+  // responses. Defaults to `true`.
+  bool keep_unrecognized_values = true;
+
+  // Optional pluggable HTTP transport callback (e.g. to route through libcurl,
+  // OpenSSL/cpp-httplib for HTTPS, or an in-memory test transport). When unset,
+  // uses the built-in POSIX/BSD socket HTTP/1.1 transport for `http://` URLs.
+  std::function<RpcResult<SimpleHttpResponse>(const SimpleHttpRequest &)>
+      transport;
+};
+
+// Per-call options for `SimpleRpcClient::InvokeRemote`.
+struct SimpleCallOptions {
+  // Additional per-call HTTP headers overriding matching client default header
+  // keys.
+  Headers headers;
+
+  // Relative timeout for this call.
+  absl::optional<absl::Duration> timeout;
+
+  // Absolute deadline for this call. When both `timeout` and `deadline` are
+  // set, the earlier deadline wins.
+  absl::optional<absl::Time> deadline;
+
+  // Cooperative cancellation token to abort the in-flight HTTP request.
+  CancellationToken cancel_token;
+
+  // Optional callback invoked once HTTP response headers arrive.
+  std::function<void(const Headers &)> on_headers;
+};
+
+// Simple zero-extra-dependency HTTP/1.1 SkirRPC unary client.
+//
+// Compatible with both HTTP/1.1 (`Service`) and HTTP/2 (`skir::rpc::RpcServer`)
+// SkirRPC services. For streaming RPCs, HTTP/2 connection multiplexing, message
+// compression, interceptors, trailing headers, TLS/mTLS, `dns:///` load
+// balancing, and full typed `RpcError` details over framed HTTP/2, use
+// `skir::rpc::StreamingRpcClient` (in `skir-rpc`).
+class SimpleRpcClient {
+public:
+  explicit SimpleRpcClient(absl::string_view service_url,
+                           SimpleRpcClientOptions options = {});
+
+  const std::string &service_url() const { return service_url_; }
+
+  // Invokes a unary RPC `method` on the remote server over HTTP/1.1 `POST`.
+  template <typename MethodDesc>
+  RpcResult<typename MethodTraits<MethodDesc>::response_type>
+  InvokeRemote(const MethodDesc &method,
+               const typename MethodTraits<MethodDesc>::request_type &request,
+               const SimpleCallOptions &call_options = {}) const {
+    using Traits = MethodTraits<MethodDesc>;
+    static_assert(!Traits::kRequestStream && !Traits::kResponseStream,
+                  "SimpleRpcClient only supports unary methods; use "
+                  "skir::rpc::StreamingRpcClient (in skir-rpc) for streaming "
+                  "RPCs.");
+    using ResponseType = typename Traits::response_type;
+
+    const MethodMetadata meta = Traits::GetMetadata(method);
+    const std::string req_json = skir::ToDenseJson(request);
+    RpcResult<std::string> raw_resp =
+        InvokeRawJson(meta, req_json, call_options);
+    if (!raw_resp.ok()) {
+      return std::move(raw_resp).error();
+    }
+
+    const UnrecognizedValuesPolicy policy =
+        options_.keep_unrecognized_values ? UnrecognizedValuesPolicy::kKeep
+                                          : UnrecognizedValuesPolicy::kDrop;
+    absl::StatusOr<ResponseType> parsed =
+        skir::Parse<ResponseType>(raw_resp.value(), policy);
+    if (!parsed.ok()) {
+      return RpcError(RpcErrorCode::kInternal,
+                      absl::StrCat("Failed to decode response for ", meta.name,
+                                   ": ", parsed.status().message()));
+    }
+    return *std::move(parsed);
+  }
+
+  // No-op Close() method for lifecycle symmetry with `StreamingRpcClient`.
+  void Close() {}
+
+private:
+  RpcResult<std::string>
+  InvokeRawJson(const MethodMetadata &method, absl::string_view request_json,
+                const SimpleCallOptions &call_options) const;
+
+  std::string service_url_;
+  SimpleRpcClientOptions options_;
+  absl::optional<std::string> url_error_;
+};
+
+// Free-function convenience overload of `InvokeRemote` for `SimpleRpcClient`.
+template <typename MethodDesc>
+RpcResult<typename MethodTraits<MethodDesc>::response_type>
+InvokeRemote(const SimpleRpcClient &client, const MethodDesc &method,
+             const typename MethodTraits<MethodDesc>::request_type &request,
+             const SimpleCallOptions &call_options = {}) {
+  return client.InvokeRemote(method, request, call_options);
+}
+
 // On the server side, parses the content of a user request and invokes the
 // appropriate method on the given service implementation.
 //
-// ServiceImpl must satisfy the following requirements:
-//   1. It must have a public `methods` type alias which resolves to a tuple of
-// //     method types.
-//   2. For each method, it must have a member function with this signature:
-//
-//        absl::StatusOr<typename Method::response_type> operator()(
-//            Method method,
-//            typename Method::request_type request,
-//            const HttpHeaders& request_headers);
-//
-//      Or, if you want to specify a specific HTTP status code other than 500
-//      in case of an error, use ErrorOr<typename Method::response_type>
-//      instead of absl::StatusOr<typename Method::response_type>.
-//
-// For example:
-//
-//   class MyServiceImpl {
-//    public:
-//     using methods = std::tuple<
-//          skirout_methods::ListUsers,
-//          skirout_methods::GetUser>;
-//
-//     absl::StatusOr<skirout_methods::ListUsersResponse> operator()(
-//         skirout_methods::ListUsers,
-//         skirout_methods::ListUsersRequest request,
-//         const HttpHeaders& request_headers) const {
-//       ...
-//     }
-//
-//     absl::StatusOr<skirout_methods::GetUserResponse> operator()(
-//         skirout_methods::GetUser,
-//         skirout_methods::GetUserRequest request,
-//         const HttpHeaders& request_headers) const {
-//       ...
-//     }
-//   };
-//
-// If you are using cpp-httplib (https://github.com/yhirose/cpp-httplib) as
-// your server library, you don't need to call HandleRequest, you can simply
-// call InstallServiceOnHttplibServer. If you are using another server library,
-// call HandleRequest in the logic for installing a SkirRPC service on your
-// server.
-//
-// If the request is a GET request, pass in the decoded query string as the
-// request's body. The query string is the part of the URL after '?', and it can
-// be decoded with DecodeUrlQueryString.
+// Accepts either a dynamic `Service<HttpHeaders>` /
+// `RequestHandler<HttpHeaders>` or a compile-time tuple-based `ServiceImpl`.
 template <typename ServiceImpl>
 RawResponse HandleRequest(ServiceImpl &service_impl,
                           absl::string_view request_body,
                           const HttpHeaders &request_headers,
                           const ServiceOptions &options = {}) {
-  skir_internal::assert_unique_method_numbers<typename ServiceImpl::methods>();
-  return skir_internal::HandleRequestOp(&service_impl, request_body, &options,
-                                        &request_headers)
-      .Run();
+  if constexpr (std::is_base_of_v<RequestHandler<HttpHeaders>,
+                                  std::decay_t<ServiceImpl>>) {
+    (void)options;
+    return service_impl.HandleRequest(request_body, request_headers);
+  } else {
+    skir_internal::assert_unique_method_numbers<
+        typename ServiceImpl::methods>();
+    return skir_internal::HandleRequestOp(&service_impl, request_body, &options,
+                                          &request_headers)
+        .Run();
+  }
 }
 
 // Decodes the given query string encoded with Javascript's
-// encodeURIComponent functon.
+// encodeURIComponent function.
 // For example: "foo%20%3F%3D%23" -> "foo ?=#"
 absl::StatusOr<std::string>
 DecodeUrlQueryString(absl::string_view encoded_query_string);
 
-// Installs a SkirRPC service on the given httplib::Server at the given query
-// path. The httplib::Server type is referred to as a template parameter so as
-// not to make cpp-httplib a dependency of skir.
-//
-// ServiceImpl must satisfy the requirements outlined in the documentation for
-// HandleRequest.
+// Installs a SkirRPC service (either a dynamic `Service<HttpHeaders>` /
+// `RequestHandler<HttpHeaders>` or a tuple-based `ServiceImpl`) on the given
+// `httplib::Server` at `query_path`. The `httplib::Server` type is a template
+// parameter so `cpp-httplib` is not a dependency of `skir-client`.
 template <typename HttplibServer, typename ServiceImpl>
 void InstallServiceOnHttplibServer(HttplibServer &server,
                                    absl::string_view query_path,
@@ -2887,6 +4163,7 @@ void InstallServiceOnHttplibServer(HttplibServer &server,
         RawResponse raw_response = HandleRequest(*service_impl, request_body,
                                                  request_headers, options);
 
+        skir_internal::SkirToHttplibHeaders(raw_response.headers, resp.headers);
         resp.set_content(std::move(raw_response.data),
                          std::string(raw_response.content_type));
         resp.status = raw_response.status_code;
@@ -2895,32 +4172,33 @@ void InstallServiceOnHttplibServer(HttplibServer &server,
   server.Post(std::string(query_path), handler);
 }
 
-// Invokes the given method on a remote server through an RPC.
-// Returns an error status if there was a network error or if the server
-// returned an error.
+// Invokes the given method on a remote server through an RPC via a legacy
+// `Client`.
+//
+// @deprecated Use `SimpleRpcClient` (in `skir-client`) or
+// `skir::rpc::StreamingRpcClient` (in `skir-rpc`) instead.
 template <typename Method>
 absl::StatusOr<typename Method::response_type>
 InvokeRemote(const Client &client, Method method,
              const typename Method::request_type &request,
              const HttpHeaders &request_headers = {}) {
-  const std::string request_data = absl::StrCat(
-      Method::kMethodName, ":", Method::kNumber, "::", ToDenseJson(request));
+  using Traits = MethodTraits<Method>;
+  const std::string request_data =
+      absl::StrCat(Traits::GetName(method), ":", Traits::GetNumber(method),
+                   "::", ToDenseJson(request));
   absl::StatusOr<std::string> response_data =
       client(request_data, request_headers);
   if (!response_data.ok()) {
     return std::move(response_data).status();
   }
-  return Parse<typename Method::response_type>(*response_data,
+  return Parse<typename Traits::response_type>(*response_data,
                                                UnrecognizedValuesPolicy::kKeep);
 }
 
 // Returns a client for sending RPCs to a SkirRPC service via the given
 // httplib::Client.
-// The httplib::Client type is referred to as a template parameter so as not to
-// make cpp-httplib a dependency of skir.
 //
-// If you are not using cpp-httplib, you can write your own Client
-// implementation.
+// @deprecated Use `SimpleRpcClient` instead.
 template <typename HttplibClient>
 std::unique_ptr<Client> MakeHttplibClient(HttplibClient *absl_nonnull client,
                                           absl::string_view query_path) {
@@ -2930,11 +4208,8 @@ std::unique_ptr<Client> MakeHttplibClient(HttplibClient *absl_nonnull client,
 
 // Returns a client for sending RPCs to a SkirRPC service via the given
 // httplib::Client.
-// The httplib::Client type is referred to as a template parameter so as not to
-// make cpp-httplib a dependency of skir.
 //
-// If you are not using cpp-httplib, you can write your own Client
-// implementation.
+// @deprecated Use `SimpleRpcClient` instead.
 template <typename HttplibClient>
 std::unique_ptr<Client> MakeHttplibClient(std::unique_ptr<HttplibClient> client,
                                           absl::string_view query_path) {

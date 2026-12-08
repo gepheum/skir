@@ -1,6 +1,6 @@
 [package]
 name = "skir-client"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 description = "Runtime library for Skir-generated Rust code"
 license = "MIT"
@@ -16,3 +16,6 @@ anyhow = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time"] }

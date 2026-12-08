@@ -9,21 +9,25 @@ from skir import _module_initializer, _spec
 
 
 class SkirClientRpcTestCase(unittest.TestCase):
-    def test_headers_case_insensitive_and_multi_value(self) -> None:
+    def test_headers_case_insensitive_immutable_and_builder(self) -> None:
         h = skir.Headers({"Authorization": "Bearer tok", "X-Tag": ["alpha", "beta"]})
         self.assertEqual(h["authorization"], "Bearer tok")
         self.assertEqual(h.get("AUTHORIZATION"), "Bearer tok")
         self.assertEqual(h["x-tag"], "alpha, beta")
         self.assertEqual(h.get_list("X-Tag"), ["alpha", "beta"])
 
-        h.append("x-tag", "gamma")
-        self.assertEqual(h.get_list("x-tag"), ["alpha", "beta", "gamma"])
+        # Direct mutation raises TypeError (immutable Mapping)
+        with self.assertRaises(TypeError):
+            h["x-tag"] = "mutated"  # type: ignore[index]
 
-        h.set("X-Tag", "replaced")
-        self.assertEqual(h["x-tag"], "replaced")
+        h2 = h.with_appended("x-tag", "gamma")
+        self.assertEqual(h2.get_list("x-tag"), ["alpha", "beta", "gamma"])
+        self.assertEqual(h.get_list("x-tag"), ["alpha", "beta"])
 
-        h.delete("AUTHORIZATION")
-        self.assertNotIn("authorization", h)
+        h3 = h2.to_builder().set("X-Tag", "replaced").delete("AUTHORIZATION").build()
+        self.assertEqual(h3["x-tag"], "replaced")
+        self.assertNotIn("authorization", h3)
+        self.assertIn("authorization", h2)
 
     def test_rpc_error_details_and_runtime_error_inheritance(self) -> None:
         str_ser = skir.primitive_serializer("string")
@@ -171,19 +175,24 @@ class SkirClientRpcTestCase(unittest.TestCase):
             self.assertIs(skir.ServiceClient, skir.SimpleRpcClient)
 
             # 1. Sync POST + on_headers + per-call header override
-            captured_hdrs = skir.Headers()
+            captured_hdrs = skir.Headers.empty()
+
+            def on_hdr(h: skir.Headers) -> None:
+                nonlocal captured_hdrs
+                captured_hdrs = h
+
             res = client.invoke_remote(
                 echo_method,
                 "hello",
                 headers={"X-Caller": "override-sync"},
-                on_headers=lambda h: captured_hdrs.update(h),
+                on_headers=on_hdr,
             )
             self.assertEqual(res, "override-sync:hello")
             self.assertEqual(captured_hdrs.get("x-server"), "py-http1")
 
-            # 2. Sync GET
-            res_get = client.invoke_remote(echo_method, "via-get", http_method="GET")
-            self.assertEqual(res_get, "default-caller:via-get")
+            # 2. Sync POST using client default headers
+            res_default = client.invoke_remote(echo_method, "via-default")
+            self.assertEqual(res_default, "default-caller:via-default")
 
             # 3. Error mapped to RpcError (also catchable as RuntimeError)
             with self.assertRaises(skir.RpcError) as ctx:
@@ -191,7 +200,7 @@ class SkirClientRpcTestCase(unittest.TestCase):
             self.assertEqual(ctx.exception.code, "permission_denied")
             self.assertIn("not allowed", ctx.exception.message)
 
-            # 4. Zero-dependency async POST & GET + legacy aiohttp session form
+            # 4. Zero-dependency async POST + legacy aiohttp session form
             async def run_async_checks() -> None:
                 async_client = skir.SimpleRpcClient(
                     url,
@@ -202,11 +211,10 @@ class SkirClientRpcTestCase(unittest.TestCase):
 
                 r2 = await async_client.invoke_remote_async(
                     echo_method,
-                    "async-get",
+                    "async-override",
                     headers={"x-caller": "async-override"},
-                    http_method="GET",
                 )
-                self.assertEqual(r2, "async-override:async-get")
+                self.assertEqual(r2, "async-override:async-override")
 
                 # Duck-typed legacy aiohttp session (works with zero 3rd-party packages)
                 class _FakeAioResp:

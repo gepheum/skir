@@ -9,7 +9,7 @@ Batteries-included `asyncio` HTTP/2 server and multiplexed streaming client for 
 
 - **All 4 RPC modes:** Unary (`skir.Method`), response-streaming (`skir.ResponseStreamingMethod`), request-streaming (`skir.RequestStreamingMethod`), and full-duplex bidirectional streaming (`skir.BidiStreamingMethod`).
 - **Consistent client ladder (`invoke_remote` + `Headers` everywhere):**
-  - `SimpleRpcClient` (`skir-client`, aliased by deprecated `ServiceClient`) — zero-dependency stdlib HTTP/1.1 client (`POST` & cacheable `GET`, both sync and `asyncio`) compatible with both HTTP/1.1 services (`skir.Service`, `skir.ServiceAsync`) and HTTP/2 services (`skir_rpc.RpcServer`).
+  - `SimpleRpcClient` (`skir-client`, aliased by deprecated `ServiceClient`) — zero-dependency stdlib HTTP/1.1 client (`POST`, both sync and `asyncio`) compatible with both HTTP/1.1 services (`skir.Service`, `skir.ServiceAsync`) and HTTP/2 services (`skir_rpc.RpcServer`).
   - `StreamingRpcClient` (`skir-rpc`) — full-duplex `asyncio` HTTP/2 client for HTTP/2 services (`RpcServer`), supporting all 4 RPC modes, connection pooling, `dns:///` & `dns+https:///` load balancing, `wait_for_ready`, `PING` keepalives, `gzip`/`deflate`/`br`, and mTLS.
 - **Self-hosted HTTP/2 server (`RpcServer`):** Runs HTTP/2 and HTTP/1.1 on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining, browser `WebStreamingRpcClient` support, and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Fast dense JSON serialization + format-agnostic decoding:** Serializes payloads as compact dense JSON (`application/skir`) while decoding via `from_bytes()` (accepting both UTF-8 JSON and Skir binary frames transparently).
@@ -35,7 +35,7 @@ Requires **Python >= 3.10**.
 | Capability | `SimpleRpcClient` (`skir-client`) | `StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|
 | Underlying transport | Stdlib `http.client` & `asyncio` (HTTP/1.1 JSON) | `asyncio` + `h2` (`h2` TLS ALPN & cleartext `h2c`) |
-| Supported RPC modes | Unary (`POST` & `GET`, sync & async) | Unary, Response, Request, Full-Duplex Bidi |
+| Supported RPC modes | Unary (`POST`, sync & async) | Unary, Response, Request, Full-Duplex Bidi |
 | Compatible services | HTTP/1.1 (`Service`, `ServiceAsync`) & HTTP/2 (`RpcServer`) | HTTP/2 (`RpcServer` across Python, TypeScript, Kotlin, …) |
 | Client-side LB & `dns:///` | Standard HTTP | `round_robin`, `pick_first`, periodic DNS refresh, `wait_for_ready`, `PING` |
 | Built-in compression | Standard HTTP | Per-message `gzip`, `deflate`, optional `br`, custom `CompressionCodec` |
@@ -243,14 +243,17 @@ except RpcError as err:
 
 ## Request Headers & Trailing Headers
 
-All clients and `RpcServer` use the case-insensitive multi-value `Headers` container (`HeadersInit` on input, `Headers` on `on_headers`, `on_trailers`, `ctx.request_headers`, `ctx.response_headers`, and `ctx.response_trailers`):
+All clients and `RpcServer` use the immutable case-insensitive multi-value `Headers` container (`HeadersInit` on input, `Headers` on `on_headers`, `on_trailers`, and `ctx.request_headers`, plus `Headers.Builder` on `ctx.response_headers` and `ctx.response_trailers`):
 
 ```python
 from skir import Headers
 
-headers = Headers({"x-request-id": "req-123"})
-headers.append("x-tag", "blue")
-headers.append("x-tag", "green")
+headers = (
+    Headers.builder({"x-request-id": "req-123"})
+    .append("x-tag", "blue")
+    .append("x-tag", "green")
+    .build()
+)
 
 await client.invoke_remote(GetUser, req, headers=headers)
 ```
@@ -353,8 +356,9 @@ server.use(server_timing_interceptor)
 
 # Client header-injection interceptor
 def client_correlation_interceptor(call, requests, next_handler):
-    call.headers.set("x-correlation-id", str(uuid.uuid4()))
-    return next_handler(call, requests)
+    return next_handler(
+        call.with_header("x-correlation-id", str(uuid.uuid4())), requests
+    )
 
 
 client.use(client_correlation_interceptor)

@@ -140,7 +140,7 @@ class MethodErrorInfo(Generic[RequestMeta]):
 class ServiceOptions(Generic[RequestMeta]):
     """Configuration options for a SkirRPC :class:`Service` or :class:`ServiceAsync`."""
 
-    keep_unrecognized_values = False
+    keep_unrecognized_values: bool = False
     """Whether to keep unrecognized values when deserializing requests.
 
     **WARNING:** Only enable this for data from trusted sources. Malicious
@@ -152,9 +152,9 @@ class ServiceOptions(Generic[RequestMeta]):
     Defaults to ``False``.
     """
 
-    can_send_unknown_error_message: Union[bool, Callable[[MethodErrorInfo], bool]] = (
-        False
-    )
+    can_send_unknown_error_message: Union[
+        bool, Callable[[MethodErrorInfo[RequestMeta]], bool]
+    ] = False
     """Whether the message of an unknown error (i.e. not an :class:`RpcError` or
     :class:`ServiceError`) can be sent to the client in the response body, which
     can help with debugging.
@@ -203,7 +203,7 @@ class ServiceOptions(Generic[RequestMeta]):
 
     def _resolve_can_send_unknown_error_message(
         self,
-        error_info: MethodErrorInfo[Request],
+        error_info: MethodErrorInfo[RequestMeta],
     ) -> bool:
         if isinstance(self.can_send_unknown_error_message, bool):
             return self.can_send_unknown_error_message

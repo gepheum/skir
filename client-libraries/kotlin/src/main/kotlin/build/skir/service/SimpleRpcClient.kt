@@ -5,7 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.net.URI
-import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -29,9 +28,6 @@ import kotlin.math.min
  * @param serviceUrl Base HTTP/HTTPS URL of the SkirRPC service endpoint (must
  *     not contain a query string or fragment).
  * @param defaultHeaders Default HTTP headers sent on every outgoing RPC.
- * @param headerProvider Optional suspending provider (e.g. OAuth bearer token
- *     refresh) evaluated per outgoing RPC; overrides matching keys in
- *     [defaultHeaders].
  * @param defaultTimeout Default per-call timeout if neither `timeout` nor
  *     `deadline` is passed to [invokeRemote].
  * @param unrecognizedValues Whether to retain unrecognized schema
@@ -42,18 +38,11 @@ open class SimpleRpcClient
     @JvmOverloads
     constructor(
         serviceUrl: String,
-        private val defaultHeaders: Headers = Headers(),
-        private val headerProvider: (suspend (Method<*, *>) -> Headers)? = null,
+        private val defaultHeaders: Headers = Headers.EMPTY,
         private val defaultTimeout: Duration? = null,
         private val unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.KEEP,
         private val httpClient: HttpClient = HttpClient.newBuilder().build(),
     ) {
-        /** HTTP request verb used by [SimpleRpcClient] (`POST` by default, or `GET` for cacheable query requests). */
-        enum class HttpMethod {
-            POST,
-            GET,
-        }
-
         private val serviceUri: URI = URI(serviceUrl)
 
         init {
@@ -70,15 +59,12 @@ open class SimpleRpcClient
         }
 
         /**
-         * Asynchronously invokes [method] on the remote server over HTTP/1.1
-         * ([HttpMethod.POST] by default, or [HttpMethod.GET] for cacheable
-         * query-string requests).
+         * Asynchronously invokes [method] on the remote server over HTTP/1.1 `POST`.
          *
          * @param method Generated unary [Method] descriptor.
          * @param request Request payload to serialize and send.
          * @param headers Additional per-call HTTP headers overriding matching
          *     client default header keys.
-         * @param httpMethod HTTP method ([HttpMethod.POST] by default).
          * @param timeout Relative timeout for this call.
          * @param deadline Absolute deadline ([Instant]) for this call.
          * @param onHeaders Optional callback invoked once HTTP response headers
@@ -89,14 +75,12 @@ open class SimpleRpcClient
             method: Method<Request, Response>,
             request: Request,
             headers: Headers? = null,
-            httpMethod: HttpMethod = HttpMethod.POST,
             timeout: Duration? = null,
             deadline: Instant? = null,
             onHeaders: ((Headers) -> Unit)? = null,
         ): Response {
             val effectiveTimeout = resolveTimeout(method.name, timeout, deadline, defaultTimeout)
-            val provided = headerProvider?.invoke(method)
-            val mergedHeaders = defaultHeaders.overriddenWith(provided).overriddenWith(headers)
+            val mergedHeaders = defaultHeaders.overriddenWith(headers)
 
             val requestJson = method.requestSerializer.toJsonCode(request)
             val requestBody = "${method.name}:${method.number}::$requestJson"
@@ -115,21 +99,10 @@ open class SimpleRpcClient
                     reqBuilder.header("skir-timeout", formatTimeoutHeader(effectiveTimeout.toMillis()))
                 }
 
-                when (httpMethod) {
-                    HttpMethod.GET -> {
-                        val encoded =
-                            URLEncoder.encode(requestBody, StandardCharsets.UTF_8)
-                                .replace("+", "%20")
-                        val base = serviceUri.toString()
-                        reqBuilder.uri(URI("$base?$encoded")).GET()
-                    }
-                    HttpMethod.POST -> {
-                        reqBuilder
-                            .uri(serviceUri)
-                            .header("Content-Type", "text/plain; charset=utf-8")
-                            .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
-                    }
-                }
+                reqBuilder
+                    .uri(serviceUri)
+                    .header("Content-Type", "text/plain; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
 
                 val httpResponse =
                     try {
@@ -188,7 +161,6 @@ open class SimpleRpcClient
             method: Method<Request, Response>,
             request: Request,
             headers: Headers? = null,
-            httpMethod: HttpMethod = HttpMethod.POST,
             timeout: Duration? = null,
             deadline: Instant? = null,
             onHeaders: ((Headers) -> Unit)? = null,
@@ -198,7 +170,6 @@ open class SimpleRpcClient
                     method = method,
                     request = request,
                     headers = headers,
-                    httpMethod = httpMethod,
                     timeout = timeout,
                     deadline = deadline,
                     onHeaders = onHeaders,

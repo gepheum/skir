@@ -126,13 +126,40 @@ module Skir
         var_name = method_spec.var_name
         req_ser = Internal.make_serializer(resolve_type.call(method_spec.request_type))
         res_ser = Internal.make_serializer(resolve_type.call(method_spec.response_type))
-        m = Method.new(
-          name: method_spec.name,
-          number: method_spec.number,
-          request_serializer: req_ser,
-          response_serializer: res_ser,
-          doc: method_spec.doc
-        )
+        m =
+          if method_spec.request_stream && method_spec.response_stream
+            BidiStreamingMethod.new(
+              name: method_spec.name,
+              number: method_spec.number,
+              request_serializer: req_ser,
+              response_serializer: res_ser,
+              doc: method_spec.doc
+            )
+          elsif method_spec.request_stream
+            RequestStreamingMethod.new(
+              name: method_spec.name,
+              number: method_spec.number,
+              request_serializer: req_ser,
+              response_serializer: res_ser,
+              doc: method_spec.doc
+            )
+          elsif method_spec.response_stream
+            ResponseStreamingMethod.new(
+              name: method_spec.name,
+              number: method_spec.number,
+              request_serializer: req_ser,
+              response_serializer: res_ser,
+              doc: method_spec.doc
+            )
+          else
+            Method.new(
+              name: method_spec.name,
+              number: method_spec.number,
+              request_serializer: req_ser,
+              response_serializer: res_ser,
+              doc: method_spec.doc
+            )
+          end
         if is_hash_target
           target[var_name] = m
         else

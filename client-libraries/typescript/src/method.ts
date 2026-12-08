@@ -60,11 +60,7 @@ export type AnyMethod<Request = unknown, Response = unknown> =
 interface MethodBase<Request, Response> {
   /** Name of the procedure as specified in the '.skir' file. */
   readonly name: string;
-  /**
-   * A number which uniquely identifies this procedure.
-   * When it is not specified in the '.skir' file, it is obtained by hashing the
-   * procedure name.
-   */
+  /** A number which uniquely identifies this procedure. */
   readonly number: number;
   /** Serializer of request objects (or individual request stream items). */
   readonly requestSerializer: Serializer<Request>;

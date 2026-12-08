@@ -1,6 +1,6 @@
 import typing as _typing
 
-from skir._impl.headers import Headers, HeadersInit
+from skir._impl.headers import Headers, HeadersBuilder, HeadersInit
 from skir._impl.keep import KEEP, Keep
 from skir._impl.keyed_items import KeyedItems
 from skir._impl.method import (
@@ -42,6 +42,7 @@ __all__ = [
     "DeadlineInput",
     "HeaderProvider",
     "Headers",
+    "HeadersBuilder",
     "HeadersInit",
     "Keep",
     "KEEP",

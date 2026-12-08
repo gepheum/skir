@@ -53,8 +53,8 @@ __pycache__/
 .pytest_cache/
 
 # Rust
-**/rust/target/
-/client-libraries/rust/Cargo.lock
+**/rust*/target/
+/client-libraries/rust*/Cargo.lock
 
 # Java / Kotlin / Scala / Gradle
 .gradle/
@@ -106,20 +106,20 @@ xcuserdata/
 DerivedData/
 
 # Zig
-**/zig/.zig-cache/
-**/zig/zig-cache/
-**/zig/zig-out/
+**/zig*/.zig-cache/
+**/zig*/zig-cache/
+**/zig*/zig-out/
 /e2e-tests/zig/docs/
 
 # C++ / CMake
-**/cc/build/
-**/cc/cmake-build-*/
-**/cc/CMakeFiles/
-**/cc/CMakeCache.txt
-**/cc/cmake_install.cmake
-**/cc/Makefile
-**/cc/_deps/
-**/cc/.cache/
+**/cc*/build/
+**/cc*/cmake-build-*/
+**/cc*/CMakeFiles/
+**/cc*/CMakeCache.txt
+**/cc*/cmake_install.cmake
+**/cc*/Makefile
+**/cc*/_deps/
+**/cc*/.cache/
 compile_commands.json
 
 # MoonBit
@@ -135,15 +135,15 @@ compile_commands.json
 **/ocaml/.merlin
 
 # Ruby
-**/ruby/*.gem
-**/ruby/.bundle/
-**/ruby/vendor/bundle/
-**/ruby/Gemfile.lock
+**/ruby*/*.gem
+**/ruby*/.bundle/
+**/ruby*/vendor/
+**/ruby*/Gemfile.lock
 
 # PHP (Composer / PHPUnit)
-**/php/vendor/
-**/php/composer.lock
-**/php/.phpunit.result.cache
+**/php*/vendor/
+**/php*/composer.lock
+**/php*/.phpunit.result.cache
 
 # Roc
 **/roc/*.tar.zst

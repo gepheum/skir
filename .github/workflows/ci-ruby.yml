@@ -5,7 +5,7 @@ on:
 
 jobs:
   ci-ruby:
-    name: Verify Ruby Client & E2E Tests
+    name: Verify Ruby Clients & E2E Tests
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -15,18 +15,29 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
       - name: Install Ruby gems
         run: |
-          gem install sorbet sorbet-runtime minitest rake
+          gem install sorbet sorbet-runtime minitest rake http-2
+      - name: Set up Python virtualenv for cross-language SkirRPC interop tests
+        run: |
+          python3 -m venv client-libraries/python-rpc/.venv
+          client-libraries/python-rpc/.venv/bin/pip install -e client-libraries/python -e client-libraries/python-rpc
       - name: Install & build Skir compiler
         run: |
           npm ci --legacy-peer-deps
           npm run build
       - name: Verify Ruby client library (unit tests & Sorbet typecheck)
         working-directory: client-libraries/ruby
+        run: |
+          ./pre_commit.sh
+      - name: Verify Ruby SkirRPC library (unit/E2E/interop tests & Sorbet typecheck)
+        working-directory: client-libraries/ruby-rpc
         run: |
           ./pre_commit.sh
       - name: Verify Ruby E2E & Golden test suite

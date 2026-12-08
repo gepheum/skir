@@ -5,7 +5,7 @@ on:
 
 jobs:
   ci-cc:
-    name: Verify C++ Client & E2E Tests
+    name: Verify C++ Clients & E2E Tests
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -15,20 +15,28 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install clang-format
-        run: sudo apt-get update && sudo apt-get install -y clang-format cmake
+      - name: Install C++ build & formatting dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang-format cmake pkg-config libnghttp2-dev libssl-dev zlib1g-dev
       - name: Install & build Skir compiler
         run: |
           npm ci --legacy-peer-deps
           npm run build
-      - name: Check C++ formatting (client & E2E tests)
+      - name: Check C++ formatting (clients & E2E tests)
         run: |
           find client-libraries/cc -maxdepth 1 \( -name '*.cc' -o -name '*.h' \) -exec clang-format --dry-run --Werror {} +
+          find client-libraries/cc-rpc -path '*/build' -prune -o \( -name '*.cc' -o -name '*.h' \) -exec clang-format --dry-run --Werror {} +
           find e2e-tests/cc -maxdepth 1 \( -name '*.cc' -o -name '*.h' \) -exec clang-format --dry-run --Werror {} +
-      - name: Build C++ client library standalone
+      - name: Build & test C++ client library standalone
         working-directory: client-libraries/cc
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
           cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Build & test C++ SkirRPC library (unit, E2E & TypeScript interop)
+        working-directory: client-libraries/cc-rpc
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build
+          ctest --test-dir build --output-on-failure
       - name: Run C++ E2E tests
         run: ./e2e-tests/test.sh --lang=cc

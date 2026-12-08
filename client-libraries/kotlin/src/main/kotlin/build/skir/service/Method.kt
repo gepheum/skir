@@ -8,9 +8,7 @@ import build.skir.Serializer
  * SkirRPC procedure descriptors.
  *
  * @property name Name of the procedure as specified in the `.skir` file.
- * @property number A number which uniquely identifies this procedure. When it
- *     is not specified in the `.skir` file, it is obtained by hashing the
- *     procedure name.
+ * @property number A number which uniquely identifies this procedure.
  * @property requestSerializer Serializer of request objects (or individual
  *     request stream items).
  * @property responseSerializer Serializer of response objects (or individual

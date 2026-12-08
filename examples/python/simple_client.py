@@ -48,8 +48,6 @@ def run_simple_client_demo(
     found_user = client.invoke_remote(
         service_skir.GetUser,
         service_skir.GetUserRequest(user_id=123),
-        http_method="GET",
-        # ^ defaults to "POST"; `http_method="GET"` sends a cacheable GET query
     )
 
     # Log the retrieved user (Tarzan)

@@ -8,9 +8,11 @@
 #![allow(clippy::type_complexity)]
 
 pub mod enum_adapter;
+pub mod headers;
 pub mod keyed_vec;
 pub mod method;
 pub mod reflection;
+pub mod rpc_error;
 pub mod serializer;
 pub mod serializers;
 pub mod service;
@@ -21,6 +23,9 @@ pub mod unrecognized;
 // =============================================================================
 // Re-exports
 // =============================================================================
+
+// headers
+pub use headers::Headers;
 
 // keyed_vec
 pub use keyed_vec::KeyedVec;
@@ -33,10 +38,20 @@ pub use serializer::Serializer;
 pub use serializer::UnrecognizedValues;
 
 // method
+pub use method::AnyMethod;
+pub use method::BidiStreamingMethod;
 pub use method::Method;
+pub use method::RequestStreamingMethod;
+pub use method::ResponseStreamingMethod;
 
-// reflection (exposed for tests)
+// reflection (exposed for tests and runtime inspection)
 pub use reflection::TypeDescriptor;
+
+// rpc_error
+pub use rpc_error::get_serializer_type_id;
+pub use rpc_error::PackedErrorDetail;
+pub use rpc_error::RpcError;
+pub use rpc_error::RpcErrorCode;
 
 // unrecognized
 pub use unrecognized::UnrecognizedFields;
@@ -48,11 +63,15 @@ pub use service::MethodErrorInfo;
 pub use service::RawResponse;
 pub use service::Service;
 pub use service::ServiceBuilder;
+#[allow(deprecated)]
 pub use service::ServiceError;
 
 // service_client
-pub use service_client::RpcError;
+#[allow(deprecated)]
 pub use service_client::ServiceClient;
+pub use service_client::SimpleCallOptions;
+pub use service_client::SimpleRpcClient;
+pub use service_client::SimpleRpcClientOptions;
 
 /// Items from the `internal` modules of sub-modules, re-exported as a single
 /// top-level `internal` module.

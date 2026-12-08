@@ -382,6 +382,12 @@ module Skir
       sig { returns(String) }
       attr_reader :var_name
 
+      sig { returns(T::Boolean) }
+      attr_reader :request_stream
+
+      sig { returns(T::Boolean) }
+      attr_reader :response_stream
+
       sig do
         params(
           name: String,
@@ -389,10 +395,21 @@ module Skir
           request_type: T.untyped,
           response_type: T.untyped,
           doc: String,
-          var_name: String
+          var_name: String,
+          request_stream: T::Boolean,
+          response_stream: T::Boolean
         ).void
       end
-      def initialize(name:, number:, request_type:, response_type:, doc: "", var_name: "")
+      def initialize(
+        name:,
+        number:,
+        request_type:,
+        response_type:,
+        doc: "",
+        var_name: "",
+        request_stream: false,
+        response_stream: false
+      )
         @name = T.let(name.dup.freeze, String)
         @number = T.let(number, Integer)
         @request_type = request_type
@@ -400,6 +417,8 @@ module Skir
         @doc = T.let(doc.dup.freeze, String)
         vname = var_name.empty? ? name : var_name
         @var_name = T.let(vname.dup.freeze, String)
+        @request_stream = T.let(request_stream, T::Boolean)
+        @response_stream = T.let(response_stream, T::Boolean)
         freeze
       end
     end

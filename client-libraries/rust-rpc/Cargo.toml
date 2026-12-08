@@ -1,0 +1,33 @@
+[package]
+name = "skir-rpc"
+version = "0.1.0"
+edition = "2021"
+description = "HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir"
+license = "MIT"
+repository = "https://github.com/gepheum/skir"
+homepage = "https://skir.build/docs/rust"
+documentation = "https://skir.build/docs/rust"
+readme = "README.md"
+keywords = ["skir", "rpc", "http2", "streaming", "grpc"]
+categories = ["network-programming", "asynchronous", "web-programming"]
+
+[dependencies]
+skir-client = { version = "0.1.9", path = "../rust" }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "sync", "time", "io-util", "macros"] }
+h2 = "0.4"
+bytes = "1"
+http = "1"
+futures-core = "0.3"
+futures-util = "0.3"
+flate2 = "1"
+brotli = "7"
+base64 = "0.22"
+serde_json = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = "0.26"
+rustls-pemfile = "2"
+webpki-roots = "0.26"
+
+[dev-dependencies]
+anyhow = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

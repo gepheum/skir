@@ -109,21 +109,20 @@ class SkirRpcExampleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(handled_by, "rpc-server")
             self.assertEqual(total_users, "1")
 
-            # 3. `SimpleRpcClient` calling the same `RpcServer` (async POST & GET)
+            # 3. `SimpleRpcClient` calling the same `RpcServer` (async POST)
             await simple_client.invoke_remote_async(
                 service_skir.AddUser,
                 service_skir.AddUserRequest(
                     user=user_skir.User.partial(user_id=7, name="Jane")
                 ),
             )
-            from_simple_get = await simple_client.invoke_remote_async(
+            from_simple = await simple_client.invoke_remote_async(
                 service_skir.GetUser,
                 service_skir.GetUserRequest(user_id=7),
-                http_method="GET",
             )
-            self.assertIsNotNone(from_simple_get.user)
-            assert from_simple_get.user is not None
-            self.assertEqual(from_simple_get.user.name, "Jane")
+            self.assertIsNotNone(from_simple.user)
+            assert from_simple.user is not None
+            self.assertEqual(from_simple.user.name, "Jane")
 
             # 4. Typed `RpcError` detail
             with self.assertRaises(RpcError) as ctx:

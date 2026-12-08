@@ -41,7 +41,9 @@ RESERVED_PROTOCOL_HEADERS: Final[frozenset[str]] = frozenset(
 )
 
 
-def headers_to_outgoing_pairs(headers: Headers) -> list[tuple[str, str]]:
+def headers_to_outgoing_pairs(
+    headers: Headers | Headers.Builder,
+) -> list[tuple[str, str]]:
     """Serializes user `Headers` into lowercase `(key, value)` pairs, filtering reserved protocol headers."""
     out: list[tuple[str, str]] = []
     for raw_key, value in headers.multi_items():
@@ -52,7 +54,9 @@ def headers_to_outgoing_pairs(headers: Headers) -> list[tuple[str, str]]:
     return out
 
 
-def headers_to_wire_multimap(headers: Headers) -> dict[str, list[str]]:
+def headers_to_wire_multimap(
+    headers: Headers | Headers.Builder,
+) -> dict[str, list[str]]:
     """Serializes user `Headers` to a `dict[str, list[str]]` for the `0x02` End-Of-Stream JSON envelope."""
     out: dict[str, list[str]] = {}
     for raw_key, values in headers.to_multi_dict().items():
@@ -68,9 +72,9 @@ def headers_from_wire_multimap(
     record: Mapping[str, Sequence[Any]] | None,
 ) -> Headers:
     """Parses a `dict[str, list[str]]` from a `0x02` End-Of-Stream JSON envelope into `Headers`."""
-    headers = Headers()
     if not record or not isinstance(record, Mapping):
-        return headers
+        return Headers.empty()
+    headers = Headers.builder()
     for raw_key, vals in record.items():
         if not isinstance(raw_key, str):
             continue
@@ -84,14 +88,14 @@ def headers_from_wire_multimap(
         for val in vals:
             if isinstance(val, str):
                 headers.append(k, val)
-    return headers
+    return headers.build()
 
 
 def headers_from_incoming_pairs(
     pairs: Iterable[tuple[str | bytes, str | bytes]],
 ) -> Headers:
     """Converts incoming HTTP/1.1 or HTTP/2 `(key, value)` pairs into `Headers`, filtering protocol headers."""
-    out = Headers()
+    out = Headers.builder()
     for raw_key, raw_val in pairs:
         k_str = (
             raw_key.decode("latin-1", errors="ignore")
@@ -109,4 +113,4 @@ def headers_from_incoming_pairs(
             else str(raw_val)
         )
         out.append(k, v_str)
-    return out
+    return out.build()

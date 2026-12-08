@@ -625,8 +625,9 @@ export interface ServiceOptions<RequestMeta = ExpressRequest> {
   keepUnrecognizedValues: boolean;
 
   /**
-   * Whether the message of an unknown error (i.e. not a `ServiceError`) can be
-   * sent to the client in the response body, which can help with debugging.
+   * Whether the message of an unknown error (i.e. not an `RpcError` or
+   * deprecated `ServiceError`) can be sent to the client in the response body,
+   * which can help with debugging.
    *
    * By default, unknown errors are masked and the client receives a generic
    * 'server error' message with status 500. This is to prevent leaking
@@ -745,7 +746,7 @@ function getStudioHtml(studioAppJsUrl: string): string {
  * Information about an error thrown during the execution of a method on the
  * server side.
  */
-interface MethodErrorInfo<RequestMeta, Request> {
+export interface MethodErrorInfo<RequestMeta, Request> {
   /** The error thrown during the execution of the method. */
   readonly error: any;
   readonly method: Method<Request, unknown>;

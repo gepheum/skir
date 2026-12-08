@@ -17,11 +17,7 @@ class Method(Generic[Request, Response]):
     """Name of the procedure as specified in the ``.skir`` file."""
 
     number: int
-    """A number which uniquely identifies this procedure.
-
-    When it is not specified in the ``.skir`` file, it is obtained by hashing
-    the procedure name.
-    """
+    """A number which uniquely identifies this procedure."""
 
     request_serializer: Serializer[Request]
     """Serializer of request objects."""
@@ -49,11 +45,7 @@ class ResponseStreamingMethod(Generic[Request, Response]):
     """Name of the procedure as specified in the ``.skir`` file."""
 
     number: int
-    """A number which uniquely identifies this procedure.
-
-    When it is not specified in the ``.skir`` file, it is obtained by hashing
-    the procedure name.
-    """
+    """A number which uniquely identifies this procedure."""
 
     request_serializer: Serializer[Request]
     """Serializer of request objects."""
@@ -81,11 +73,7 @@ class RequestStreamingMethod(Generic[Request, Response]):
     """Name of the procedure as specified in the ``.skir`` file."""
 
     number: int
-    """A number which uniquely identifies this procedure.
-
-    When it is not specified in the ``.skir`` file, it is obtained by hashing
-    the procedure name.
-    """
+    """A number which uniquely identifies this procedure."""
 
     request_serializer: Serializer[Request]
     """Serializer of individual request stream items."""
@@ -114,11 +102,7 @@ class BidiStreamingMethod(Generic[Request, Response]):
     """Name of the procedure as specified in the ``.skir`` file."""
 
     number: int
-    """A number which uniquely identifies this procedure.
-
-    When it is not specified in the ``.skir`` file, it is obtained by hashing
-    the procedure name.
-    """
+    """A number which uniquely identifies this procedure."""
 
     request_serializer: Serializer[Request]
     """Serializer of individual request stream items."""

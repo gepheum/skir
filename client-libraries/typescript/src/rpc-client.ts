@@ -143,56 +143,77 @@ export class SimpleRpcClient {
     }
 
     const fetchFn = this.options.fetch ?? globalThis.fetch;
-    let httpResponse: Awaited<ReturnType<typeof fetch>>;
     try {
-      httpResponse = await fetchFn(url, requestInit);
-    } catch (err) {
-      if (timedOut) {
+      let httpResponse: Awaited<ReturnType<typeof fetch>>;
+      try {
+        httpResponse = await fetchFn(url, requestInit);
+      } catch (err) {
+        if (timedOut) {
+          throw new RpcError(
+            "deadline_exceeded",
+            `Deadline exceeded calling ${method.name}`,
+            { cause: err },
+          );
+        }
+        if (userSignal?.aborted) {
+          throw new RpcError("cancelled", "Call cancelled", { cause: err });
+        }
         throw new RpcError(
-          "deadline_exceeded",
-          `Deadline exceeded calling ${method.name}`,
+          "unavailable",
+          `Network error calling ${method.name}: ${err instanceof Error ? err.message : String(err)}`,
           { cause: err },
         );
       }
-      if (userSignal?.aborted) {
-        throw new RpcError("cancelled", "Call cancelled", { cause: err });
+
+      const responseHeaders = new Headers(httpResponse.headers);
+      if (callOptions?.onHeaders) {
+        callOptions.onHeaders(responseHeaders);
       }
-      throw new RpcError(
-        "unavailable",
-        `Network error calling ${method.name}: ${err instanceof Error ? err.message : String(err)}`,
-        { cause: err },
-      );
+
+      let responseData: Blob;
+      try {
+        responseData = await httpResponse.blob();
+      } catch (err) {
+        if (timedOut) {
+          throw new RpcError(
+            "deadline_exceeded",
+            `Deadline exceeded calling ${method.name}`,
+            { cause: err },
+          );
+        }
+        if (userSignal?.aborted) {
+          throw new RpcError("cancelled", "Call cancelled", { cause: err });
+        }
+        throw new RpcError(
+          "unavailable",
+          `Network error reading response for ${method.name}: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        );
+      }
+
+      if (httpResponse.ok) {
+        const jsonCode = await responseData.text();
+        return (this.options.keepUnrecognizedValues ?? true)
+          ? method.responseSerializer.fromJsonCode(
+              jsonCode,
+              "keep-unrecognized-values",
+            )
+          : method.responseSerializer.fromJsonCode(jsonCode);
+      } else {
+        let detailText = "";
+        if (/text\/plain\b/.test(responseData.type)) {
+          detailText = await responseData.text();
+        }
+        throw new RpcError(
+          httpStatusToRpcErrorCode(httpResponse.status),
+          detailText || `HTTP status ${httpResponse.status}`,
+          { headers: responseHeaders },
+        );
+      }
     } finally {
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
       }
-    }
-
-    const responseHeaders = new Headers(httpResponse.headers);
-    if (callOptions?.onHeaders) {
-      callOptions.onHeaders(responseHeaders);
-    }
-
-    const responseData = await httpResponse.blob();
-    if (httpResponse.ok) {
-      const jsonCode = await responseData.text();
-      return (this.options.keepUnrecognizedValues ?? true)
-        ? method.responseSerializer.fromJsonCode(
-            jsonCode,
-            "keep-unrecognized-values",
-          )
-        : method.responseSerializer.fromJsonCode(jsonCode);
-    } else {
-      let detailText = "";
-      if (/text\/plain\b/.test(responseData.type)) {
-        detailText = await responseData.text();
-      }
-      const suffix = detailText ? `: ${detailText}` : "";
-      throw new RpcError(
-        httpStatusToRpcErrorCode(httpResponse.status),
-        detailText || `HTTP status ${httpResponse.status}${suffix}`,
-        { headers: responseHeaders },
-      );
     }
   }
 

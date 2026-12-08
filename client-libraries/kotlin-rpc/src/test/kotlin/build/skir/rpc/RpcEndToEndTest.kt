@@ -170,15 +170,15 @@ class RpcEndToEndTest {
                 assertThat(seenHeader).isEqualTo("kotlin-netty")
                 assertThat(seenTrailer).isEqualTo("alice")
 
-                // 3. SimpleRpcClient POST & GET against the same RpcServer
+                // 3. SimpleRpcClient POST against the same RpcServer
                 assertThat(simpleClient.invokeRemote(echoMethod, "via-post")).isEqualTo("simple-bob:via-post")
                 assertThat(
                     simpleClient.invokeRemote(
                         echoMethod,
-                        "via-get",
-                        httpMethod = SimpleRpcClient.HttpMethod.GET,
+                        "via-override",
+                        headers = Headers.of("x-user" to "simple-carol"),
                     ),
-                ).isEqualTo("simple-bob:via-get")
+                ).isEqualTo("simple-carol:via-override")
 
                 // 4. Structured RpcException + typed error details + error trailers
                 val rpcErr =

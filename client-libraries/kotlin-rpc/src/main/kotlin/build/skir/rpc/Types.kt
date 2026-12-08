@@ -110,8 +110,8 @@ data class BoundServerAddress(
 class ServerCallContext<AuthMeta>(
     val method: AnyMethod<*, *>,
     val requestHeaders: Headers,
-    val responseHeaders: Headers = Headers(),
-    val responseTrailers: Headers = Headers(),
+    val responseHeaders: Headers.Builder = Headers.builder(),
+    val responseTrailers: Headers.Builder = Headers.builder(),
     val deadlineEpochMs: Long?,
     val peer: String,
     val authority: String,
@@ -319,7 +319,16 @@ data class ClientInterceptCall(
     val headers: Headers,
     val deadlineEpochMs: Long?,
     val options: CallOptions,
-)
+) {
+    /** Returns a copy of this call with [name] set to [value] in [headers]. */
+    fun withHeader(
+        name: String,
+        value: String,
+    ): ClientInterceptCall = copy(headers = headers.withSet(name, value))
+
+    /** Returns a copy of this call with [headers] replaced by [newHeaders]. */
+    fun withHeaders(newHeaders: Headers): ClientInterceptCall = copy(headers = newHeaders)
+}
 
 /** Low-level duplex stream abstraction returned through the [ClientInterceptor] chain. */
 class InterceptedClientStream<Res>(
@@ -496,6 +505,12 @@ internal suspend fun <Res> collectSingleResponse(
     var gotValue = false
     var value: Any? = null
     responses.collect { item ->
+        if (gotValue) {
+            throw RpcException(
+                RpcErrorCode.INTERNAL,
+                "Unary/request-streaming call '$methodName' received more than one response message",
+            )
+        }
         value = item
         gotValue = true
     }

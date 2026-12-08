@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, Protocol, TypeAlias, TypeVar, Union
 
 from skir import AnyMethod, Headers, HeadersInit, RpcError, RpcErrorCode
+from skir._impl.headers import to_headers
 
 from skir_rpc._timeout import DeadlineInput
 
@@ -45,14 +46,14 @@ class ServerCallContext(Generic[AuthMeta]):
     request_headers: Headers
     """Incoming HTTP request headers."""
 
-    response_headers: Headers
-    """Mutable initial response headers. Populate before yielding/returning the
+    response_headers: Headers.Builder
+    """Mutable initial response headers builder. Populate before yielding/returning the
     first response message (or call :meth:`flush_response_headers` to send them
     immediately on streaming RPCs).
     """
 
-    response_trailers: Headers
-    """Mutable trailing response headers sent in the terminal End-Of-Stream
+    response_trailers: Headers.Builder
+    """Mutable trailing response headers builder sent in the terminal End-Of-Stream
     envelope when the call finishes (both on success and when raising an
     :class:`skir.RpcError`).
     """
@@ -218,6 +219,26 @@ class ClientInterceptCall:
     deadline_epoch_ms: float | None
     cancel_event: asyncio.Event
     options: CallOptions
+
+    def with_header(self, key: str, value: str) -> "ClientInterceptCall":
+        """Returns a copy of this call descriptor with ``key`` set to ``value`` in ``headers``."""
+        return ClientInterceptCall(
+            method=self.method,
+            headers=self.headers.with_set(key, value),
+            deadline_epoch_ms=self.deadline_epoch_ms,
+            cancel_event=self.cancel_event,
+            options=self.options,
+        )
+
+    def with_headers(self, headers: HeadersInit) -> "ClientInterceptCall":
+        """Returns a copy of this call descriptor with ``headers`` replaced."""
+        return ClientInterceptCall(
+            method=self.method,
+            headers=to_headers(headers),
+            deadline_epoch_ms=self.deadline_epoch_ms,
+            cancel_event=self.cancel_event,
+            options=self.options,
+        )
 
 
 @dataclass(frozen=True)
@@ -434,6 +455,11 @@ async def collect_single_response(
     got_value = False
     value: Any = None
     async for item in responses:
+        if got_value:
+            raise RpcError(
+                "internal",
+                f"Unary/request-streaming call '{method_name}' received more than one response message",
+            )
         value = item
         got_value = True
     if not got_value:

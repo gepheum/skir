@@ -1,0 +1,46 @@
+name: "Publish Client: C++ SkirRPC (Mirror skir-cc-rpc)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Release tag to push to gepheum/skir-cc-rpc (or 'patch' to auto-increment the latest tag)"
+        required: true
+        default: "patch"
+        type: string
+
+jobs:
+  sync-mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync client-libraries/cc-rpc to gepheum/skir-cc-rpc
+        env:
+          MIRROR_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-cc-rpc.git" /tmp/mirror
+          rsync -a --delete --exclude='.git' --exclude='build' --exclude='.DS_Store' client-libraries/cc-rpc/ /tmp/mirror/
+          cd /tmp/mirror
+          if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
+            LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              RELEASE_VERSION="v0.1.0"
+            else
+              BASE="${LATEST_TAG%.*}"
+              PATCH="${LATEST_TAG##*.}"
+              RELEASE_VERSION="${BASE}.$((PATCH + 1))"
+            fi
+          elif [[ "${RELEASE_VERSION}" != v* ]]; then
+            RELEASE_VERSION="v${RELEASE_VERSION}"
+          fi
+          echo "Publishing tag ${RELEASE_VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Sync C++ SkirRPC ${RELEASE_VERSION} from gepheum/skir monorepo"
+          fi
+          git tag -f "${RELEASE_VERSION}"
+          git push origin HEAD:main --tags -f

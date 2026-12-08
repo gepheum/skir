@@ -2,6 +2,6 @@
 
 set -e
 
-zig fmt --check src/skir_client.zig build.zig
+zig fmt --check src build.zig build.zig.zon
 zig build test -Doptimize=Debug
 zig build test -Doptimize=ReleaseSafe

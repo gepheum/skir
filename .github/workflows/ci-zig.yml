@@ -5,7 +5,7 @@ on:
 
 jobs:
   ci-zig:
-    name: Verify Zig Client & E2E Tests
+    name: Verify Zig Clients & E2E Tests
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -15,9 +15,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.15.2
+      - name: Install OpenSSL & zlib headers for skir_rpc
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev zlib1g-dev pkg-config
+      - name: Set up Python virtualenv for cross-language SkirRPC interop tests
+        run: |
+          python3 -m venv client-libraries/python-rpc/.venv
+          client-libraries/python-rpc/.venv/bin/pip install -e client-libraries/python -e client-libraries/python-rpc
       - name: Install & build Skir compiler
         run: |
           npm ci --legacy-peer-deps
@@ -25,7 +34,14 @@ jobs:
       - name: Verify Zig client library formatting, build & unit tests
         working-directory: client-libraries/zig
         run: |
-          zig fmt --check src/skir_client.zig build.zig
+          zig fmt --check src build.zig build.zig.zon
+          zig build -Doptimize=Debug
+          zig build test -Doptimize=Debug
+          zig build test -Doptimize=ReleaseSafe
+      - name: Verify Zig SkirRPC library formatting, build & unit/E2E/interop tests
+        working-directory: client-libraries/zig-rpc
+        run: |
+          zig fmt --check src build.zig build.zig.zon
           zig build -Doptimize=Debug
           zig build test -Doptimize=Debug
           zig build test -Doptimize=ReleaseSafe

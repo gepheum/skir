@@ -5,22 +5,32 @@ declare(strict_types=1);
 namespace SkirClient;
 
 /**
- * HTTP client for invoking remote SkirRPC methods.
+ * Legacy HTTP/1.1 client for invoking remote SkirRPC methods, retained for backward compatibility.
+ *
+ * @deprecated Use {@see SimpleRpcClient} instead.
  */
 final readonly class ServiceClient
 {
-    private string $serviceUrl;
+    private SimpleRpcClient $delegate;
 
-    public function __construct(string $serviceUrl)
-    {
-        $parsed = \parse_url($serviceUrl);
-        if ($parsed === false || !isset($parsed['scheme'], $parsed['host'])) {
-            throw new \InvalidArgumentException("Invalid service URL: {$serviceUrl}");
-        }
-        if (isset($parsed['query']) && $parsed['query'] !== '') {
-            throw new \InvalidArgumentException('Service URL must not contain a query string');
-        }
-        $this->serviceUrl = $serviceUrl;
+    /**
+     * @param string $serviceUrl Target HTTP/HTTPS endpoint URL (must not contain a query string or fragment).
+     * @param Headers|HeadersBuilder|array<int|string, mixed>|(\Closure(Method<mixed, mixed>): (Headers|HeadersBuilder|array<int|string, mixed>|null))|null $headers Default HTTP headers sent on every outgoing RPC.
+     * @param ?float $defaultTimeoutSecs Default per-call timeout in seconds.
+     * @param bool $keepUnrecognizedValues Whether to keep unrecognized values when deserializing responses. Defaults to `true`.
+     */
+    public function __construct(
+        string $serviceUrl,
+        Headers|HeadersBuilder|array|\Closure|null $headers = null,
+        ?float $defaultTimeoutSecs = null,
+        bool $keepUnrecognizedValues = true,
+    ) {
+        $this->delegate = new SimpleRpcClient(
+            serviceUrl: $serviceUrl,
+            headers: $headers,
+            defaultTimeoutSecs: $defaultTimeoutSecs,
+            keepUnrecognizedValues: $keepUnrecognizedValues,
+        );
     }
 
     /**
@@ -28,61 +38,30 @@ final readonly class ServiceClient
      * @template Resp
      * @param Method<Req, Resp> $method
      * @param Req $request
-     * @param array<string, string> $headers
+     * @param Headers|HeadersBuilder|array<int|string, mixed>|null $headers
+     * @param ?\Closure(Headers): void $onHeaders
      * @return Resp
      */
     public function invokeRemote(
         Method $method,
         mixed $request,
-        array $headers = [],
+        Headers|HeadersBuilder|array|null $headers = [],
         ?float $timeoutSecs = null,
+        \DateTimeInterface|Timestamp|float|null $deadline = null,
+        ?\Closure $onHeaders = null,
     ): mixed {
-        $reqJson = $method->requestSerializer->toJsonCode($request, readable: false);
-        $body = "{$method->name}:{$method->number}::{$reqJson}";
+        return $this->delegate->invokeRemote(
+            method: $method,
+            request: $request,
+            headers: $headers,
+            timeoutSecs: $timeoutSecs,
+            deadline: $deadline,
+            onHeaders: $onHeaders,
+        );
+    }
 
-        $headerLines = ['Content-Type: text/plain; charset=utf-8'];
-        foreach ($headers as $k => $v) {
-            $headerLines[] = "{$k}: {$v}";
-        }
-
-        $httpOpts = [
-            'method' => 'POST',
-            'header' => \implode("\r\n", $headerLines),
-            'content' => $body,
-            'ignore_errors' => true,
-        ];
-        if ($timeoutSecs !== null) {
-            $httpOpts['timeout'] = $timeoutSecs;
-        }
-
-        $ctx = \stream_context_create(['http' => $httpOpts]);
-        $stream = @\fopen($this->serviceUrl, 'rb', false, $ctx);
-        if ($stream === false) {
-            $err = \error_get_last();
-            $msg = $err !== null ? $err['message'] : 'Network error';
-            throw new \RuntimeException("RPC request failed: {$msg}");
-        }
-        $meta = \stream_get_meta_data($stream);
-        $respBody = \stream_get_contents($stream);
-        \fclose($stream);
-        if ($respBody === false) {
-            throw new \RuntimeException('RPC request failed: could not read response stream');
-        }
-
-        $statusCode = 200;
-        $wrapperData = $meta['wrapper_data'] ?? null;
-        if (\is_array($wrapperData)) {
-            foreach ($wrapperData as $hdr) {
-                if (\is_string($hdr) && \preg_match('#^HTTP/\S+\s+(\d{3})#', $hdr, $m) === 1) {
-                    $statusCode = (int) $m[1];
-                }
-            }
-        }
-
-        if ($statusCode >= 200 && $statusCode < 300) {
-            return $method->responseSerializer->fromJsonCode($respBody, keepUnrecognizedValues: true);
-        }
-
-        throw new \RuntimeException("HTTP status {$statusCode}: {$respBody}");
+    public function close(): void
+    {
+        $this->delegate->close();
     }
 }

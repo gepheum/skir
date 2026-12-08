@@ -147,19 +147,13 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
 
         addr = await server.listen(port=0)
         try:
-            # 1. SimpleRpcClient sync POST & GET + zero-dep async
+            # 1. SimpleRpcClient sync POST + zero-dep async
             simple = SimpleRpcClient(addr.url, headers={"x-client": "simple-py"})
             loop = asyncio.get_running_loop()
             res_post = await loop.run_in_executor(
                 None, lambda: simple.invoke_remote(EchoUnary, "post")
             )
             self.assertEqual(res_post, "post:simple-py")
-
-            res_get = await loop.run_in_executor(
-                None,
-                lambda: simple.invoke_remote(EchoUnary, "get", http_method="GET"),
-            )
-            self.assertEqual(res_get, "get:simple-py")
 
             res_async = await simple.invoke_remote_async(
                 EchoUnary, "async", headers={"x-client": "override"}
@@ -374,8 +368,7 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
                 next_fn: Any,
             ) -> InterceptedClientStream[Any]:
                 client_intercept_log.append(call.method.name)
-                call.headers.set("x-intercept", "injected")
-                return next_fn(call, reqs)
+                return next_fn(call.with_header("x-intercept", "injected"), reqs)
 
             async with StreamingRpcClient(
                 addr.url,

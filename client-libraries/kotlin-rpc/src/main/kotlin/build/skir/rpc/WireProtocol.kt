@@ -76,14 +76,14 @@ internal fun headersToOutgoingPairs(headers: Headers): List<Pair<String, String>
 }
 
 internal fun headersFromIncomingPairs(pairs: Iterable<Pair<String, String>>): Headers {
-    val out = Headers()
+    val out = Headers.builder()
     for ((rawKey, value) in pairs) {
         if (rawKey.startsWith(":")) continue
         val k = rawKey.lowercase()
         if (k in RESERVED_PROTOCOL_HEADERS || !VALID_HEADER_KEY_REGEX.matches(k)) continue
         out.append(k, value)
     }
-    return out
+    return out.build()
 }
 
 internal fun headersToWireJson(headers: Headers): JsonObject? {
@@ -99,8 +99,8 @@ internal fun headersToWireJson(headers: Headers): JsonObject? {
 }
 
 internal fun headersFromWireJson(element: JsonElement?): Headers {
-    val out = Headers()
-    if (element !is JsonObject) return out
+    if (element !is JsonObject) return Headers.EMPTY
+    val out = Headers.builder()
     for ((rawKey, arrElem) in element) {
         val k = rawKey.lowercase()
         if (k in RESERVED_PROTOCOL_HEADERS || !VALID_HEADER_KEY_REGEX.matches(k)) continue
@@ -112,7 +112,7 @@ internal fun headersFromWireJson(element: JsonElement?): Headers {
             }
         }
     }
-    return out
+    return out.build()
 }
 
 internal fun encodeErrorDetailsWire(details: List<PackedErrorDetail>): ByteArray {

@@ -1372,8 +1372,8 @@ class RpcServer(Generic[AuthMeta]):
             )
 
             request_headers = headers_from_incoming_pairs(adapter.raw_headers)
-            response_headers = Headers()
-            response_trailers = Headers()
+            response_headers = Headers.builder()
+            response_trailers = Headers.builder()
             initial_headers_sent = False
             flush_scheduled: asyncio.Task[None] | None = None
 
@@ -1567,7 +1567,7 @@ class RpcServer(Generic[AuthMeta]):
                         code="ok",
                         message=None,
                         details=None,
-                        trailers=response_trailers,
+                        trailers=response_trailers.build(),
                     )
                 except BaseException as err:
                     response_completed = True
@@ -1786,8 +1786,8 @@ class RpcServer(Generic[AuthMeta]):
         ctx: ServerCallContext[Any] = ServerCallContext(
             method=registered.method,
             request_headers=headers_from_incoming_pairs(raw_headers),
-            response_headers=Headers(),
-            response_trailers=Headers(),
+            response_headers=Headers.builder(),
+            response_trailers=Headers.builder(),
             cancelled=asyncio.Event(),
             deadline_epoch_ms=None,
             peer=peer,

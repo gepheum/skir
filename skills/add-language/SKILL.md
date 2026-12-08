@@ -395,10 +395,10 @@ We intentionally split the runtime into **two separate packages**:
    - Users who use Skir solely for data serialization, caching, message queues, database columns, or lightweight HTTP/1.1 unary endpoints embedded inside an existing web framework (`Service`) never pull in an HTTP/2 networking stack (such as `h2` in Python or `io.netty:netty-codec-http2` on the JVM).
    - **Crucial Boundary Rule — What MUST live in `skir-client`:**
      - All **4** method descriptor types: `Method<Req, Res>`, `ResponseStreamingMethod<Req, Res>`, `RequestStreamingMethod<Req, Res>`, `BidiStreamingMethod<Req, Res>`, and the union / sealed base `AnyMethod<Req, Res>`. *(Because generated `.skir` files emit constants of these types and must only depend on `skir-client`, never on `skir-rpc`!)*
-     - Case-insensitive multi-value `Headers` container.
+     - Case-insensitive multi-value `Headers` container (immutable value object with static factories + `Headers.Builder` in reference-type OOP languages; value type in Rust/C++/Zig; built-in Web `Headers` in TypeScript).
      - `RpcError` (or `RpcException` on JVM) + `RpcErrorCode`, **including** typed error details (`withDetail`, `getDetail`, `getDetails`) and `httpStatus <-> RpcErrorCode` mapping helpers. *(So both `Service` and `RpcServer` handlers throw the exact same `RpcError` / `RpcException` class!)*
      - `Service<RequestMeta>` (and `ServiceAsync<RequestMeta>` in Python where WSGI sync vs ASGI async are distinct) — framework-agnostic HTTP/1.1 unary dispatcher (`handleRequest(reqBody, reqMeta) -> RawResponse`).
-     - `SimpleRpcClient` — zero-extra-dependency HTTP/1.1 unary client (`POST` and cacheable `GET`) built on the language's standard HTTP/1.1 client (`fetch`, Python `http.client` + `asyncio`, JDK `java.net.http.HttpClient`), compatible with **both** HTTP/1.1 `Service` and HTTP/2 `RpcServer`.
+     - `SimpleRpcClient` — zero-extra-dependency HTTP/1.1 unary client (`POST`, plus cacheable `GET` in browser-capable TypeScript) built on the language's standard HTTP/1.1 client (`fetch`, Python `http.client` + `asyncio`, JDK `java.net.http.HttpClient`), compatible with **both** HTTP/1.1 `Service` and HTTP/2 `RpcServer`.
      - Deprecated backward-compatibility shims (in languages that previously shipped them): `@deprecated ServiceClient` (alias/subclass of `SimpleRpcClient`) and `@deprecated ServiceError` / `ServiceException` (replaced by `RpcError` / `RpcException`).
 
 2. **`client-libraries/<lang>-rpc` (`skir-rpc` / `build.skir:skir-rpc`):**
@@ -422,7 +422,7 @@ Because `packages/compiler` generates `.skir` output referencing `ResponseStream
 ### 6.2 Core API Design Choices & Idiomatic Conventions
 
 1. **Four Compile-Time Method Descriptor Types (Not Just Runtime Booleans):**
-   - In the compiler IR (`MutableMethod` in `packages/compiler-internal/src/types.ts`), each method has `name.text`, `number` (explicit `= N` or hashed `uint32`), `requestType`, `responseType`, `requestStream: boolean`, `responseStream: boolean`, and `doc.text`.
+   - In the compiler IR (`MutableMethod` in `packages/compiler-internal/src/types.ts`), each method has `name.text`, `number` (explicit `= N`), `requestType`, `responseType`, `requestStream: boolean`, `responseStream: boolean`, and `doc.text`.
    - Codegen emits one of 4 distinct generic types based on `(requestStream, responseStream)`:
      - `(false, false)` $\rightarrow$ `Method<Req, Res>`
      - `(false, true)` $\rightarrow$ `ResponseStreamingMethod<Req, Res>`
@@ -462,10 +462,21 @@ Because `packages/compiler` generates `.skir` output referencing `ResponseStream
      - **Detail Payload Encoding:** Serialize `value` with UTF-8 `serializer.toJsonCode(value)` (dense JSON) and decode with `serializer.fromBytes(payload, keepUnrecognizedValues = true)`.
      - **Binary Wire Packing of Details List:** `[count: u16 BE]` followed by `count` entries of `[typeIdLen: u16 BE][typeId UTF-8 bytes][payloadLen: u32 BE][payload bytes]`, then Base64-encoded for the `"details"` field of the `0x02` End-Of-Stream JSON envelope (or `skir-status-details-bin` header).
 
-3. **Consistent Client Naming (`invokeRemote` + `Headers` Everywhere):**
+3. **Consistent Client Naming, `Headers` Immutability, Header Options & Browser-Only `GET`:**
    - Primary clients are `SimpleRpcClient` (in `skir-client`) and `StreamingRpcClient` (in `skir-rpc`, plus `WebStreamingRpcClient` in TS). Deprecate `ServiceClient` as an alias/subclass of `SimpleRpcClient`.
    - Every client uses `invokeRemote` (`invoke_remote` in snake_case languages) as its primary invocation method.
    - `StreamingRpcClient` additionally exposes `openStream` (`open_stream`) for imperative push-based request-streaming (`ClientWritableCall`: `write`, `end`, `response`, `headers`, `trailers`, `cancel`) and full-duplex bidi-streaming (`BidiDuplexCall`: `write`, `end` + async stream iteration).
+   - **`Headers` Immutability (Idiomatic Per Language Family):**
+     - **Reference-type OOP languages (Kotlin/JVM, Python, PHP, Ruby, C#, Dart):** Make `Headers` an **immutable value object** (e.g., `data class Headers` in Kotlin, `final readonly class Headers` in PHP, immutable `Mapping` in Python, frozen `Skir::Headers` in Ruby) with static factory methods (`empty`, `of`, `fromMap`/`fromMultiMap`/`from_dict`), non-mutating copy helpers (`withSet`, `withAppended`, `without`, `overriddenWith`, `mergedWith`), and a mutable **`Headers.Builder` / `HeadersBuilder`**. Use immutable `Headers` for `defaultHeaders`, per-call `headers`, `ctx.requestHeaders`, `RpcError.headers`, `onHeaders`, `onTrailers`, and `ClientInterceptCall.headers` (with `call.withHeader(k, v)` / `call.withHeaders(h)`), and use `Headers.Builder` for mutable `ctx.responseHeaders` and `ctx.responseTrailers` on `ServerCallContext`.
+     - **Value-semantics languages (Rust, C++, Zig, Swift):** `Headers` is a value struct/class where immutability is already enforced via `const`/`&` bindings (`&Headers`, `const HttpHeaders&`, `*const Headers`).
+     - **TypeScript / JavaScript:** Use the built-in Web Fetch `globalThis.Headers` directly.
+   - **Client Default Headers Option (NEVER Expose Both `defaultHeaders` *and* `headerProvider`):**
+     - Do **not** expose two separate constructor/options parameters (`defaultHeaders` *and* `headerProvider`) on `SimpleRpcClient` or `StreamingRpcClient`.
+     - If the target language has ergonomic union types or dynamic typing that makes passing either static headers or a header-provider callback in a **single** parameter trivial (TypeScript, Python, PHP, Ruby), accept a single `headers: HeadersInit | HeaderProvider` option.
+     - Otherwise (in statically typed languages without ad-hoc union types: Kotlin, Java, Rust, C++, Zig, Go, C#), keep the API simple and **only accept `defaultHeaders`** (`default_headers`) at client construction time. Callers can always pass per-call `headers` overrides on `invokeRemote`, or use a `ClientInterceptor` on `StreamingRpcClient`.
+   - **No Client-Side `GET` Option Outside Browser Languages:**
+     - Only expose `{ httpMethod: "GET" | "POST" }` on `SimpleRpcClient.invokeRemote` in languages whose generated client code runs in a **web browser** (TypeScript / JavaScript). In all non-browser languages (Kotlin/JVM, Python, C++, Rust, Zig, PHP, Ruby, Go, C#), `SimpleRpcClient.invokeRemote` **always sends `POST`** and does **not** expose an `httpMethod` or `useGet` option.
+     - *(Note: Server-side `RpcServer` and HTTP/1.1 framework examples **must still accept `GET {basePath}?{encodeURIComponent(body)}`** so browser TypeScript clients, `?list`, and `?studio` work against every backend language!)*
 
 4. **`keepUnrecognizedValues` Default & Warning Asymmetry (CRITICAL):**
    - **Servers (`Service` and `RpcServer`):** Defaults to **`false`** (`UnrecognizedValuesPolicy.DROP` in Kotlin). Its docstring **MUST** include the security warning:
@@ -479,7 +490,7 @@ Because `packages/compiler` generates `.skir` output referencing `ResponseStream
 Supported by `Service` (in `skir-client`) **and** unconditionally on the same port by `RpcServer` (in `skir-rpc`):
 
 1. **Request Transport:**
-   - `POST {serviceUrl}` with UTF-8 body (default in `SimpleRpcClient`), or `GET {serviceUrl}?{encodeURIComponent(body)}` for cacheable read queries (`httpMethod: "GET"`).
+   - `POST {serviceUrl}` with UTF-8 body (always `POST` in non-browser `SimpleRpcClient` implementations; browser-capable TypeScript `SimpleRpcClient` also supports `GET {serviceUrl}?{encodeURIComponent(body)}` via `{ httpMethod: "GET" }`, and servers in **all** languages accept both `POST` bodies and `GET` query strings).
    - `serviceUrl` passed to `SimpleRpcClient` must be a valid `http://` or `https://` URL with **no query string or fragment**.
 2. **Built-in Discovery & Studio Bodies:**
    - `rawBody == ""` or `rawBody == "studio"` $\rightarrow$ HTTP `200`, `text/html; charset=utf-8`, HTML page loading Skir Studio standalone JS from `studioAppJsUrl` (default `"https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"`).

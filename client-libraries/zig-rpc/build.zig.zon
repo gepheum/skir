@@ -1,0 +1,18 @@
+.{
+    .name = .skir_rpc,
+    .version = "0.1.0",
+    .fingerprint = 0x5d3a56e66b8576b7,
+    .minimum_zig_version = "0.15.0",
+    .dependencies = .{
+        .skir_client = .{
+            .path = "../zig",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "LICENSE",
+        "README.md",
+    },
+}

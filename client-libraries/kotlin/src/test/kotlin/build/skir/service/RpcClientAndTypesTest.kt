@@ -7,7 +7,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.net.InetSocketAddress
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
@@ -49,28 +48,36 @@ class RpcClientAndTypesTest {
     }
 
     @Test
-    fun `Headers stores case-insensitive multi-values and supports copy, merge, and override`() {
+    fun `Headers is an immutable data class with builder, static factories, merge, and override`() {
         val h =
-            Headers.of("X-Trace" to "abc", "x-trace" to "def")
-                .append("Authorization", "Bearer t1")
+            Headers.builder()
+                .append("X-Trace", "abc")
+                .append("x-trace", "def")
+                .set("Authorization", "Bearer t1")
+                .build()
 
         assertThat(h.has("X-TRACE")).isTrue()
         assertThat("authorization" in h).isTrue()
-        assertThat(h.get("x-trace")).isEqualTo("abc, def")
+        assertThat(h["x-trace"]).isEqualTo("abc, def")
         assertThat(h.getAll("X-Trace")).containsExactly("abc", "def").inOrder()
+        assertThat(h).isEqualTo(
+            Headers.of("x-trace" to "abc", "X-TRACE" to "def")
+                .withSet("authorization", "Bearer t1"),
+        )
 
         val overridden = h.overriddenWith(Headers.of("x-trace" to "xyz", "x-extra" to "1"))
         assertThat(overridden.getAll("x-trace")).containsExactly("xyz")
-        assertThat(overridden.get("authorization")).isEqualTo("Bearer t1")
-        assertThat(overridden.get("x-extra")).isEqualTo("1")
+        assertThat(overridden["authorization"]).isEqualTo("Bearer t1")
+        assertThat(overridden["x-extra"]).isEqualTo("1")
         // Original untouched
         assertThat(h.getAll("x-trace")).containsExactly("abc", "def").inOrder()
 
         val merged = h.mergedWith(Headers.of("x-trace" to "ghi"))
         assertThat(merged.getAll("x-trace")).containsExactly("abc", "def", "ghi").inOrder()
 
-        merged.delete("X-TRACE")
-        assertThat(merged.has("x-trace")).isFalse()
+        val deleted = merged.without("X-TRACE")
+        assertThat(deleted.has("x-trace")).isFalse()
+        assertThat(merged.has("x-trace")).isTrue()
     }
 
     @Test
@@ -115,13 +122,13 @@ class RpcClientAndTypesTest {
 
     @Test
     @Suppress("DEPRECATION")
-    fun `SimpleRpcClient and ServiceClient support POST, GET, headers, and RpcException over HTTP 1_1`() =
+    fun `SimpleRpcClient and ServiceClient support POST, headers, and RpcException over HTTP 1_1`() =
         runBlocking {
             val svc =
                 Service.Builder<Headers>()
                     .addMethod(echoMethod) { req, hdrs ->
-                        val caller = hdrs.get("x-caller") ?: "anon"
-                        val token = hdrs.get("x-token") ?: "none"
+                        val caller = hdrs["x-caller"] ?: "anon"
+                        val token = hdrs["x-token"] ?: "none"
                         "$caller/$token:$req"
                     }
                     .addMethod(failMethod) { _, _ ->
@@ -131,13 +138,7 @@ class RpcClientAndTypesTest {
 
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             server.createContext("/myapi") { exchange ->
-                val body =
-                    if (exchange.requestMethod.equals("POST", ignoreCase = true)) {
-                        exchange.requestBody.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
-                    } else {
-                        val rawQuery = exchange.requestURI.rawQuery ?: ""
-                        URLDecoder.decode(rawQuery.replace("+", "%2B"), StandardCharsets.UTF_8)
-                    }
+                val body = exchange.requestBody.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
                 val reqHeaders = Headers.fromMultiMap(exchange.requestHeaders)
                 val raw = runBlocking { svc.handleRequest(body, reqHeaders) }
                 val bytes = raw.data.toByteArray(StandardCharsets.UTF_8)
@@ -153,8 +154,7 @@ class RpcClientAndTypesTest {
                 val client =
                     SimpleRpcClient(
                         serviceUrl = url,
-                        defaultHeaders = Headers.of("x-caller" to "simple"),
-                        headerProvider = { Headers.of("x-token" to "dyn") },
+                        defaultHeaders = Headers.of("x-caller" to "simple", "x-token" to "def"),
                     )
 
                 var seenServerTag: String? = null
@@ -162,19 +162,18 @@ class RpcClientAndTypesTest {
                     client.invokeRemote(
                         echoMethod,
                         "hello post",
-                        onHeaders = { seenServerTag = it.get("x-server-tag") },
+                        onHeaders = { seenServerTag = it["x-server-tag"] },
                     )
-                assertThat(postRes).isEqualTo("simple/dyn:hello post")
+                assertThat(postRes).isEqualTo("simple/def:hello post")
                 assertThat(seenServerTag).isEqualTo("jdk-http")
 
-                val getRes =
+                val overrideRes =
                     client.invokeRemote(
                         echoMethod,
                         "hello + world?",
                         headers = Headers.of("x-caller" to "override"),
-                        httpMethod = SimpleRpcClient.HttpMethod.GET,
                     )
-                assertThat(getRes).isEqualTo("override/dyn:hello + world?")
+                assertThat(overrideRes).isEqualTo("override/def:hello + world?")
 
                 val rpcErr =
                     assertThrows<RpcException> {

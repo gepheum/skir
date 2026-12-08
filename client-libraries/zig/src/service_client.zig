@@ -1,16 +1,12 @@
 const std = @import("std");
+const rpc_error_mod = @import("rpc_error.zig");
 const serializer_mod = @import("serializer.zig");
 
 const Method = serializer_mod.Method;
+const RpcErrorCode = rpc_error_mod.RpcErrorCode;
 
-/// Error returned by `ServiceClient.invokeRemote` when the server responds
-/// with a non-2xx HTTP status code or when a network-level failure occurs.
-pub const RpcError = struct {
-    /// HTTP status code from the server, or 0 for client-side/network failures.
-    status_code: u16,
-    /// Human-readable error message.
-    message: []const u8,
-};
+pub const RpcError = rpc_error_mod.RpcError;
+pub const RpcResult = rpc_error_mod.RpcResult;
 
 const Header = struct {
     /// Header name.
@@ -19,24 +15,16 @@ const Header = struct {
     value: []const u8,
 };
 
-/// Result of a remote invocation.
-///
-/// - `.ok`: decoded response value.
-/// - `.err`: RPC or transport error.
-pub fn RpcResult(comptime T: type) type {
-    return union(enum) {
-        ok: T,
-        err: RpcError,
-    };
-}
-
 const ServiceClientImpl = struct {
     allocator: std.mem.Allocator,
     service_url: []const u8,
     headers: std.ArrayList(Header),
 };
 
-/// Sends RPCs to a SkirRPC service.
+/// Deprecated: Use `SimpleRpcClient` (in `skir_client`) for unary HTTP/1.1 RPCs
+/// or `StreamingRpcClient` (in `skir_rpc`) for HTTP/2 & streaming RPCs.
+///
+/// Sends unary RPCs to a SkirRPC service over HTTP/1.1.
 pub const ServiceClient = opaque {
     fn impl(self: *ServiceClient) *ServiceClientImpl {
         return @ptrCast(@alignCast(self));
@@ -57,6 +45,7 @@ pub const ServiceClient = opaque {
             return error.InvalidServiceUrl;
         }
         const p = try allocator.create(ServiceClientImpl);
+        errdefer allocator.destroy(p);
         p.* = .{
             .allocator = allocator,
             .service_url = try allocator.dupe(u8, service_url),
@@ -87,9 +76,13 @@ pub const ServiceClient = opaque {
         const i = self.impl();
         if (std.mem.indexOfAny(u8, key, "\r\n") != null) return error.InvalidHeaderName;
         if (std.mem.indexOfAny(u8, value, "\r\n") != null) return error.InvalidHeaderValue;
+        const k = try i.allocator.dupe(u8, key);
+        errdefer i.allocator.free(k);
+        const v = try i.allocator.dupe(u8, value);
+        errdefer i.allocator.free(v);
         try i.headers.append(i.allocator, .{
-            .key = try i.allocator.dupe(u8, key),
-            .value = try i.allocator.dupe(u8, value),
+            .key = k,
+            .value = v,
         });
         return self;
     }
@@ -111,24 +104,6 @@ pub const ServiceClient = opaque {
     /// All response allocations (success payload and error message) are made
     /// with `allocator`. Pass a per-call arena allocator when you want to
     /// release everything for an invocation in one `arena.deinit()`.
-    ///
-    /// Example:
-    /// ```zig
-    /// const client = try skir_client.ServiceClient.init(allocator, "http://127.0.0.1:18787/myapi");
-    /// defer client.deinit();
-    ///
-    /// _ = try client.addHeader("Authorization", "Bearer <token>");
-    /// var rpc_arena = std.heap.ArenaAllocator.init(allocator);
-    /// defer rpc_arena.deinit();
-    /// const rpc_allocator = rpc_arena.allocator();
-    ///
-    /// const result = try client.invokeRemote(
-    ///     rpc_allocator,
-    ///     service_mod.get_user_method(),
-    ///     .{ .user_id = 42, ._unrecognized = null },
-    ///     .{ .timeout_ms = 5000 },
-    /// );
-    /// ```
     pub fn invokeRemote(
         self: *const ServiceClient,
         allocator: std.mem.Allocator,
@@ -142,7 +117,12 @@ pub const ServiceClient = opaque {
             request,
             .{ .format = .denseJson },
         ) catch |err| {
-            return RpcResult(Resp){ .err = .{ .status_code = 0, .message = try std.fmt.allocPrint(allocator, "failed to encode request: {s}", .{@errorName(err)}) } };
+            return RpcResult(Resp){ .err = .{
+                .status_code = 0,
+                .code = .internal,
+                .message = try std.fmt.allocPrint(allocator, "failed to encode request: {s}", .{@errorName(err)}),
+                ._owns_message = true,
+            } };
         };
         defer allocator.free(request_json);
 
@@ -150,7 +130,12 @@ pub const ServiceClient = opaque {
         defer allocator.free(wire_body);
 
         const parsed = parseServiceUrl(i.service_url) catch |err| {
-            return RpcResult(Resp){ .err = .{ .status_code = 0, .message = try std.fmt.allocPrint(allocator, "invalid service URL: {s}", .{@errorName(err)}) } };
+            return RpcResult(Resp){ .err = .{
+                .status_code = 0,
+                .code = .invalid_argument,
+                .message = try std.fmt.allocPrint(allocator, "invalid service URL: {s}", .{@errorName(err)}),
+                ._owns_message = true,
+            } };
         };
 
         const response = doHttpPost(
@@ -159,7 +144,12 @@ pub const ServiceClient = opaque {
             wire_body,
             i.headers.items,
         ) catch |err| {
-            return RpcResult(Resp){ .err = .{ .status_code = 0, .message = try std.fmt.allocPrint(allocator, "{s}", .{@errorName(err)}) } };
+            return RpcResult(Resp){ .err = .{
+                .status_code = 0,
+                .code = .unavailable,
+                .message = try std.fmt.allocPrint(allocator, "{s}", .{@errorName(err)}),
+                ._owns_message = true,
+            } };
         };
         defer allocator.free(response.content_type);
         defer allocator.free(response.body);
@@ -170,17 +160,27 @@ pub const ServiceClient = opaque {
             else
                 try allocator.dupe(u8, "");
             return RpcResult(Resp){
-                .err = .{ .status_code = response.status_code, .message = msg },
+                .err = .{
+                    .status_code = response.status_code,
+                    .code = RpcErrorCode.fromHttpStatus(response.status_code),
+                    .message = msg,
+                    ._owns_message = true,
+                },
             };
         }
 
         const value = method.response_serializer.deserialize(allocator, response.body, .{ .keepUnrecognizedValues = true }) catch |err| {
             return RpcResult(Resp){
-                .err = .{ .status_code = 0, .message = try std.fmt.allocPrint(
-                    allocator,
-                    "failed to decode response: {s}",
-                    .{@errorName(err)},
-                ) },
+                .err = .{
+                    .status_code = 0,
+                    .code = .internal,
+                    .message = try std.fmt.allocPrint(
+                        allocator,
+                        "failed to decode response: {s}",
+                        .{@errorName(err)},
+                    ),
+                    ._owns_message = true,
+                },
             };
         };
 
@@ -313,5 +313,130 @@ fn compileGuardInvokeRemote() void {
 test "ServiceClient API invokeRemote compile guard" {
     comptime {
         compileGuardInvokeRemote();
+    }
+}
+
+test "ServiceClient backward compatibility round-trip over TCP" {
+    const alloc = std.testing.allocator;
+    const serializers = @import("serializers.zig");
+    const service_mod = @import("service.zig");
+
+    const add_method: Method(i32, i32) = .{
+        .name = "AddTen",
+        .number = 42,
+        .doc = "",
+        .request_serializer = serializers.int32Serializer(),
+        .response_serializer = serializers.int32Serializer(),
+    };
+
+    var svc = try service_mod.Service([]const u8).init(alloc);
+    defer svc.deinit();
+    _ = svc.setErrorLogger(struct {
+        fn noop(_: *const service_mod.MethodErrorInfo([]const u8)) void {}
+    }.noop);
+    _ = try svc.addMethod(add_method, struct {
+        fn handle(_: std.mem.Allocator, x: i32, hdr: []const u8) service_mod.MethodResult(i32) {
+            if (!std.mem.eql(u8, hdr, "secret")) {
+                return .{ .rpc_error = RpcError.init(.unauthenticated, "missing token") };
+            }
+            return .{ .ok = x + 10 };
+        }
+    }.handle);
+
+    const addr = try std.net.Address.parseIp("127.0.0.1", 0);
+    var listener = try addr.listen(.{ .reuse_address = true });
+    defer listener.deinit();
+    const port = listener.listen_address.getPort();
+
+    const Ctx = struct {
+        srv: *std.net.Server,
+        svc: *const service_mod.Service([]const u8),
+    };
+    var ctx: Ctx = .{ .srv = &listener, .svc = &svc };
+
+    const th = try std.Thread.spawn(.{}, struct {
+        fn run(c: *Ctx) void {
+            for (0..2) |_| {
+                var conn = c.srv.accept() catch return;
+                defer conn.stream.close();
+                var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                defer arena.deinit();
+                const a = arena.allocator();
+                var buf: std.ArrayList(u8) = .empty;
+                var tmp: [1024]u8 = undefined;
+                var he_opt: ?usize = null;
+                var cl: usize = 0;
+                while (true) {
+                    const n = conn.stream.read(&tmp) catch break;
+                    if (n == 0) break;
+                    buf.appendSlice(a, tmp[0..n]) catch break;
+                    if (he_opt == null) {
+                        if (std.mem.indexOf(u8, buf.items, "\r\n\r\n")) |he| {
+                            he_opt = he;
+                            var ls = std.mem.splitSequence(u8, buf.items[0..he], "\r\n");
+                            while (ls.next()) |l| {
+                                if (std.mem.indexOfScalar(u8, l, ':')) |ci| {
+                                    if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, l[0..ci], " "), "content-length")) {
+                                        cl = std.fmt.parseInt(usize, std.mem.trim(u8, l[ci + 1 ..], " "), 10) catch 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (he_opt) |he| {
+                        if (buf.items.len >= he + 4 + cl) break;
+                    }
+                }
+                const he = he_opt orelse return;
+                const slice = buf.items;
+                var tok: []const u8 = "";
+                var lines = std.mem.splitSequence(u8, slice[0..he], "\r\n");
+                while (lines.next()) |l| {
+                    if (std.mem.indexOfScalar(u8, l, ':')) |ci| {
+                        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, l[0..ci], " "), "x-token")) {
+                            tok = std.mem.trim(u8, l[ci + 1 ..], " ");
+                        }
+                    }
+                }
+                const resp = c.svc.handleRequest(a, slice[he + 4 .. he + 4 + cl], tok) catch return;
+                const wire = std.fmt.allocPrint(
+                    a,
+                    "{s}Content-Type: {s}\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+                    .{ resp.status_line, resp.content_type, resp.data.len, resp.data },
+                ) catch return;
+                conn.stream.writeAll(wire) catch {};
+            }
+        }
+    }.run, .{&ctx});
+    defer th.join();
+
+    const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{d}/rpc", .{port});
+    defer alloc.free(url);
+
+    const client = try ServiceClient.init(alloc, url);
+    defer client.deinit();
+
+    // Call 1 without header -> 401
+    {
+        var res = try client.invokeRemote(alloc, add_method, 5);
+        switch (res) {
+            .ok => return error.TestUnexpectedError,
+            .err => |*e| {
+                defer e.deinit(alloc);
+                try std.testing.expectEqual(@as(u16, 401), e.status_code);
+                try std.testing.expectEqual(RpcErrorCode.unauthenticated, e.code);
+                try std.testing.expectEqualStrings("missing token", e.message);
+            },
+        }
+    }
+
+    // Call 2 with header -> 15
+    _ = try client.addHeader("X-Token", "secret");
+    {
+        const res = try client.invokeRemote(alloc, add_method, 5);
+        switch (res) {
+            .ok => |v| try std.testing.expectEqual(@as(i32, 15), v),
+            .err => return error.TestUnexpectedError,
+        }
     }
 }

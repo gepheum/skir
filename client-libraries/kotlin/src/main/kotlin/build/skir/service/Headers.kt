@@ -1,73 +1,52 @@
 package build.skir.service
 
-/**
- * Case-insensitive HTTP header multi-map used across SkirRPC clients and servers.
- */
-class Headers() : Iterable<Pair<String, String>> {
-    private val map: LinkedHashMap<String, MutableList<String>> = LinkedHashMap()
+import java.util.Collections
 
-    constructor(initial: Map<String, String>) : this() {
-        for ((k, v) in initial) {
-            append(k, v)
-        }
-    }
+/**
+ * Immutable case-insensitive HTTP header multi-map used across SkirRPC clients and servers.
+ *
+ * Construct instances via [Headers.EMPTY], [Headers.empty], [Headers.of], [Headers.fromMap],
+ * [Headers.fromMultiMap], or [Headers.builder], and stage incremental mutations via [Builder]
+ * (or [toBuilder], [withSet], [withAppended], [without], [mergedWith], and [overriddenWith]).
+ */
+data class Headers(
+    private val rawMap: Map<String, List<String>> = emptyMap(),
+) : Iterable<Pair<String, String>> {
+    private val map: Map<String, List<String>> = normalizeMultiMap(rawMap)
 
     /**
      * Returns the comma-joined value(s) for [name] (case-insensitive), or `null` if absent.
      */
-    fun get(name: String): String? {
+    operator fun get(name: String): String? {
         val values = map[normalizeKey(name)] ?: return null
         return if (values.isEmpty()) null else values.joinToString(", ")
     }
 
     /**
+     * Returns the first value associated with [name] (case-insensitive), or `null` if absent.
+     */
+    fun getFirst(name: String): String? = map[normalizeKey(name)]?.firstOrNull()
+
+    /**
      * Returns all values associated with [name] (case-insensitive) in insertion order.
      */
-    fun getAll(name: String): List<String> {
-        return map[normalizeKey(name)]?.toList() ?: emptyList()
-    }
+    fun getAll(name: String): List<String> = map[normalizeKey(name)] ?: emptyList()
 
     /** Returns `true` if at least one value is present for [name] (case-insensitive). */
-    fun has(name: String): Boolean {
-        return !map[normalizeKey(name)].isNullOrEmpty()
-    }
+    fun has(name: String): Boolean = !map[normalizeKey(name)].isNullOrEmpty()
 
     /** Operator alias for [has] (`"authorization" in headers`). */
     operator fun contains(name: String): Boolean = has(name)
 
-    /** Replaces any existing values for [name] with [value], returning `this`. */
-    fun set(
-        name: String,
-        value: String,
-    ): Headers {
-        val key = normalizeKey(name)
-        if (key.isEmpty()) return this
-        map[key] = mutableListOf(value)
-        return this
-    }
-
-    /** Appends [value] to the list of values for [name], returning `this`. */
-    fun append(
-        name: String,
-        value: String,
-    ): Headers {
-        val key = normalizeKey(name)
-        if (key.isEmpty()) return this
-        map.getOrPut(key) { mutableListOf() }.add(value)
-        return this
-    }
-
-    /** Removes all values for [name], returning `this`. */
-    fun delete(name: String): Headers {
-        map.remove(normalizeKey(name))
-        return this
-    }
-
     /** Returns `true` if no headers are stored. */
     fun isEmpty(): Boolean = map.isEmpty()
 
+    /** Returns all distinct lowercase header names in insertion order. */
+    fun names(): Set<String> = map.keys
+
     /** Returns all `(lowercaseName, value)` pairs in insertion order. */
     fun entries(): List<Pair<String, String>> {
+        if (map.isEmpty()) return emptyList()
         val result = ArrayList<Pair<String, String>>()
         for ((k, values) in map) {
             for (v in values) {
@@ -79,24 +58,28 @@ class Headers() : Iterable<Pair<String, String>> {
 
     override fun iterator(): Iterator<Pair<String, String>> = entries().iterator()
 
-    /** Converts this [Headers] collection into an immutable `Map<String, List<String>>`. */
-    fun toMultiMap(): Map<String, List<String>> {
-        val out = LinkedHashMap<String, List<String>>(map.size)
-        for ((k, values) in map) {
-            if (values.isNotEmpty()) {
-                out[k] = values.toList()
-            }
-        }
-        return out
-    }
+    /** Returns this [Headers] collection as an immutable `Map<String, List<String>>`. */
+    fun toMultiMap(): Map<String, List<String>> = map
 
-    /** Creates a mutable deep copy of this [Headers] instance. */
-    fun copy(): Headers {
-        val out = Headers()
-        for ((k, values) in map) {
-            out.map[k] = values.toMutableList()
-        }
-        return out
+    /** Creates a mutable [Builder] pre-populated with all entries from this [Headers] instance. */
+    fun toBuilder(): Builder = Builder(map)
+
+    /** Returns a new [Headers] with any existing values for [name] replaced by [value]. */
+    fun withSet(
+        name: String,
+        value: String,
+    ): Headers = toBuilder().set(name, value).build()
+
+    /** Returns a new [Headers] with [value] appended to the list of values for [name]. */
+    fun withAppended(
+        name: String,
+        value: String,
+    ): Headers = toBuilder().append(name, value).build()
+
+    /** Returns a new [Headers] with all values for [name] removed. */
+    fun without(name: String): Headers {
+        if (!has(name)) return this
+        return toBuilder().delete(name).build()
     }
 
     /**
@@ -104,13 +87,9 @@ class Headers() : Iterable<Pair<String, String>> {
      * (appending multi-values when keys collide).
      */
     fun mergedWith(other: Headers?): Headers {
-        val out = copy()
-        if (other != null) {
-            for ((k, v) in other.entries()) {
-                out.append(k, v)
-            }
-        }
-        return out
+        if (other == null || other.isEmpty()) return this
+        if (isEmpty()) return other
+        return toBuilder().addAll(other).build()
     }
 
     /**
@@ -118,13 +97,16 @@ class Headers() : Iterable<Pair<String, String>> {
      * replaces the existing key's values from `this` (preserving multi-values within [overrides]).
      */
     fun overriddenWith(overrides: Headers?): Headers {
-        val out = copy()
-        if (overrides != null) {
-            for ((k, values) in overrides.map) {
-                out.map[k] = values.toMutableList()
+        if (overrides == null || overrides.isEmpty()) return this
+        if (isEmpty()) return overrides
+        val builder = toBuilder()
+        for ((k, values) in overrides.map) {
+            builder.delete(k)
+            for (v in values) {
+                builder.append(k, v)
             }
         }
-        return out
+        return builder.build()
     }
 
     override fun equals(other: Any?): Boolean {
@@ -137,37 +119,179 @@ class Headers() : Iterable<Pair<String, String>> {
 
     override fun toString(): String = entries().joinToString(prefix = "Headers(", postfix = ")") { (k, v) -> "$k: $v" }
 
-    companion object {
-        /** Returns an empty mutable [Headers] instance. */
-        @JvmStatic
-        fun empty(): Headers = Headers()
+    /**
+     * Mutable builder for constructing an immutable [Headers] instance (also used for staging
+     * outgoing response headers and trailers on `ServerCallContext`).
+     */
+    class Builder internal constructor(
+        initial: Map<String, List<String>>,
+    ) : Iterable<Pair<String, String>> {
+        private val map: LinkedHashMap<String, MutableList<String>> = LinkedHashMap()
 
-        /** Creates a [Headers] instance from `(name, value)` pairs, preserving duplicate keys. */
-        @JvmStatic
-        fun of(vararg pairs: Pair<String, String>): Headers {
-            val out = Headers()
-            for ((k, v) in pairs) {
-                out.append(k, v)
-            }
-            return out
-        }
+        constructor() : this(emptyMap())
 
-        /** Creates a [Headers] instance from a single-value `Map<String, String>`. */
-        @JvmStatic
-        fun fromMap(map: Map<String, String>): Headers = Headers(map)
-
-        /** Creates a [Headers] instance from a multi-value `Map<String, List<String>>`. */
-        @JvmStatic
-        fun fromMultiMap(multiMap: Map<String, List<String>>): Headers {
-            val out = Headers()
-            for ((k, values) in multiMap) {
-                for (v in values) {
-                    out.append(k, v)
+        init {
+            for ((k, values) in initial) {
+                val key = normalizeKey(k)
+                if (key.isNotEmpty() && values.isNotEmpty()) {
+                    map.getOrPut(key) { mutableListOf() }.addAll(values)
                 }
             }
-            return out
+        }
+
+        /** Replaces any existing values for [name] with [value], returning `this` builder. */
+        fun set(
+            name: String,
+            value: String,
+        ): Builder {
+            val key = normalizeKey(name)
+            if (key.isNotEmpty()) {
+                map[key] = mutableListOf(value)
+            }
+            return this
+        }
+
+        /** Appends [value] to the list of values for [name], returning `this` builder. */
+        fun append(
+            name: String,
+            value: String,
+        ): Builder {
+            val key = normalizeKey(name)
+            if (key.isNotEmpty()) {
+                map.getOrPut(key) { mutableListOf() }.add(value)
+            }
+            return this
+        }
+
+        /** Alias for [append], returning `this` builder. */
+        fun add(
+            name: String,
+            value: String,
+        ): Builder = append(name, value)
+
+        /** Appends all entries from [headers] onto `this` builder. */
+        fun addAll(headers: Headers): Builder {
+            for ((k, v) in headers.entries()) {
+                append(k, v)
+            }
+            return this
+        }
+
+        /** Removes all values for [name], returning `this` builder. */
+        fun delete(name: String): Builder {
+            map.remove(normalizeKey(name))
+            return this
+        }
+
+        /** Removes all staged entries from `this` builder. */
+        fun clear(): Builder {
+            map.clear()
+            return this
+        }
+
+        /** Returns the comma-joined value(s) currently staged for [name], or `null` if absent. */
+        operator fun get(name: String): String? {
+            val values = map[normalizeKey(name)] ?: return null
+            return if (values.isEmpty()) null else values.joinToString(", ")
+        }
+
+        /** Returns the first value currently staged for [name], or `null` if absent. */
+        fun getFirst(name: String): String? = map[normalizeKey(name)]?.firstOrNull()
+
+        /** Returns all values currently staged for [name] in insertion order. */
+        fun getAll(name: String): List<String> = map[normalizeKey(name)]?.toList() ?: emptyList()
+
+        /** Returns `true` if at least one value is staged for [name]. */
+        fun has(name: String): Boolean = !map[normalizeKey(name)].isNullOrEmpty()
+
+        /** Operator alias for [has]. */
+        operator fun contains(name: String): Boolean = has(name)
+
+        /** Returns `true` if no headers are currently staged. */
+        fun isEmpty(): Boolean = map.isEmpty()
+
+        /** Returns all staged `(lowercaseName, value)` pairs in insertion order. */
+        fun entries(): List<Pair<String, String>> {
+            val result = ArrayList<Pair<String, String>>()
+            for ((k, values) in map) {
+                for (v in values) {
+                    result.add(k to v)
+                }
+            }
+            return result
+        }
+
+        override fun iterator(): Iterator<Pair<String, String>> = entries().iterator()
+
+        /** Builds an immutable [Headers] snapshot of the staged entries. */
+        fun build(): Headers = if (map.isEmpty()) EMPTY else Headers(map)
+    }
+
+    companion object {
+        /** Shared empty immutable [Headers] singleton. */
+        @JvmField
+        val EMPTY: Headers = Headers(emptyMap())
+
+        /** Returns the empty immutable [Headers] instance. */
+        @JvmStatic
+        fun empty(): Headers = EMPTY
+
+        /** Creates a new mutable [Builder] for constructing a [Headers] instance. */
+        @JvmStatic
+        fun builder(): Builder = Builder()
+
+        /** Creates an immutable [Headers] instance containing a single `(name, value)` entry. */
+        @JvmStatic
+        fun of(
+            name: String,
+            value: String,
+        ): Headers = Builder().append(name, value).build()
+
+        /** Creates an immutable [Headers] instance from `(name, value)` pairs, preserving duplicate keys. */
+        @JvmStatic
+        fun of(vararg pairs: Pair<String, String>): Headers {
+            if (pairs.isEmpty()) return EMPTY
+            val builder = Builder()
+            for ((k, v) in pairs) {
+                builder.append(k, v)
+            }
+            return builder.build()
+        }
+
+        /** Creates an immutable [Headers] instance from a single-value `Map<String, String>`. */
+        @JvmStatic
+        fun fromMap(map: Map<String, String>): Headers {
+            if (map.isEmpty()) return EMPTY
+            val builder = Builder()
+            for ((k, v) in map) {
+                builder.set(k, v)
+            }
+            return builder.build()
+        }
+
+        /** Creates an immutable [Headers] instance from a multi-value `Map<String, List<String>>`. */
+        @JvmStatic
+        fun fromMultiMap(multiMap: Map<String, List<String>>): Headers {
+            if (multiMap.isEmpty()) return EMPTY
+            return Headers(multiMap)
         }
 
         private fun normalizeKey(name: String): String = name.trim().lowercase()
+
+        private fun normalizeMultiMap(input: Map<String, List<String>>): Map<String, List<String>> {
+            if (input.isEmpty()) return emptyMap()
+            val acc = LinkedHashMap<String, MutableList<String>>(input.size)
+            for ((rawKey, values) in input) {
+                val key = normalizeKey(rawKey)
+                if (key.isEmpty() || values.isEmpty()) continue
+                acc.getOrPut(key) { ArrayList(values.size) }.addAll(values)
+            }
+            if (acc.isEmpty()) return emptyMap()
+            val frozen = LinkedHashMap<String, List<String>>(acc.size)
+            for ((k, list) in acc) {
+                frozen[k] = Collections.unmodifiableList(ArrayList(list))
+            }
+            return Collections.unmodifiableMap(frozen)
+        }
     }
 }

@@ -44,7 +44,7 @@ class RpcException
         val code: RpcErrorCode,
         override val message: String = code.code,
         @get:JvmName("headers")
-        val headers: Headers = Headers(),
+        val headers: Headers = Headers.EMPTY,
         cause: Throwable? = null,
     ) : RuntimeException(message, cause) {
         private val details: MutableList<PackedErrorDetail> = mutableListOf()

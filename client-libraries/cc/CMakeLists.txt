@@ -24,8 +24,7 @@ if(NOT TARGET absl::base)
 endif()
 
 # GoogleTest - optional, only needed for testing library
-if(NOT DEFINED SKIR_ENABLE_TESTING)
-  # Default: enable testing if GTest is available
+if(NOT DEFINED SKIR_ENABLE_TESTING OR SKIR_ENABLE_TESTING)
   if(TARGET GTest::gtest)
     set(SKIR_ENABLE_TESTING ON)
   else()
@@ -106,6 +105,19 @@ if(SKIR_ENABLE_TESTING)
     GTest::gtest
     GTest::gmock
   )
+
+  option(SKIR_BUILD_CLIENT_TESTS "Build skir-client unit tests" ON)
+  if(SKIR_BUILD_CLIENT_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/skir_client.test.cc")
+    enable_testing()
+    add_executable(skir_client_test
+      skir_client.test.cc
+    )
+    target_link_libraries(skir_client_test PRIVATE
+      skir_testing
+      GTest::gtest_main
+    )
+    add_test(NAME skir_client_test COMMAND skir_client_test)
+  endif()
 
   message(STATUS "Skir testing library target created")
 else()

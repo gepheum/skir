@@ -3,6 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use super::method::Method;
+use super::rpc_error::RpcError;
 use super::serializer::{JsonFlavor, UnrecognizedValues};
 
 // =============================================================================
@@ -12,11 +13,11 @@ use super::serializer::{JsonFlavor, UnrecognizedValues};
 /// The raw HTTP response returned by [`Service::handle_request`].
 ///
 /// Pass these fields directly to your HTTP framework's response writer.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawResponse {
-    /// The response body.
+    /// The serialized response body string.
     pub data: String,
-    /// The HTTP status code (e.g. 200, 400, 500).
+    /// The HTTP status code (e.g. `200`, `400`, `500`).
     pub status_code: u16,
     /// The value for the `Content-Type` response header.
     pub content_type: &'static str,
@@ -60,7 +61,7 @@ impl RawResponse {
 // HttpErrorCode
 // =============================================================================
 
-/// An HTTP error status code (4xx or 5xx).
+/// An HTTP error status code (`4xx` or `5xx`) used with [`ServiceError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u16)]
 #[allow(non_camel_case_types)]
@@ -121,35 +122,50 @@ impl std::fmt::Display for HttpErrorCode {
 }
 
 // =============================================================================
-// ServiceError
+// ServiceError (Deprecated)
 // =============================================================================
 
 /// Return this from a method implementation (via [`anyhow::Error`]) to control
 /// the HTTP response sent to the client on error.
 ///
-/// Any other error type propagated through `anyhow` results in a 500 response;
-/// the message is optionally forwarded to the client via
-/// [`ServiceBuilder::set_can_send_unknown_error_message`].
-#[derive(Debug, thiserror::Error)]
-#[error("service error ({status_code}): {message}")]
+/// Any other error type (other than [`RpcError`]) propagated through `anyhow`
+/// results in a `500` response; the message is optionally forwarded to the
+/// client via [`ServiceBuilder::set_can_send_unknown_error_message`].
+#[deprecated(note = "Use RpcError instead")]
+#[derive(Debug)]
 pub struct ServiceError {
     /// The HTTP status code to send (e.g. 400, 403, 404, 500).
     pub status_code: HttpErrorCode,
     /// The message to send to the client.
     pub message: String,
     /// An optional underlying cause, not sent to the client.
-    #[source]
     pub source: Option<anyhow::Error>,
+}
+
+#[allow(deprecated)]
+impl std::fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "service error ({}): {}", self.status_code, self.message)
+    }
+}
+
+#[allow(deprecated)]
+impl std::error::Error for ServiceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.as_ref().map(|e| e.as_ref())
+    }
 }
 
 // =============================================================================
 // MethodErrorInfo
 // =============================================================================
 
-/// Context passed to the error logger when a method returns an error.
+/// Context passed to the error logger and `can_send_unknown_error_message`
+/// predicate when a method implementation returns an error.
 pub struct MethodErrorInfo<'a, Meta> {
-    /// The error returned by the method. Downcast to [`ServiceError`] to
-    /// distinguish HTTP errors from unknown internal errors.
+    /// The error returned by the method. Downcast to [`RpcError`] (or legacy
+    /// `ServiceError`) to distinguish intentional RPC errors from unexpected
+    /// internal errors.
     pub error: anyhow::Error,
     /// The name of the method that failed.
     pub method_name: &'a str,
@@ -163,13 +179,103 @@ pub struct MethodErrorInfo<'a, Meta> {
 // Service
 // =============================================================================
 
-/// Dispatches Skir RPC requests to registered method implementations.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+/// existing HTTP/1.1 server, router, or serverless handler.
+/// For a standalone HTTP/2 + streaming server, see `RpcServer` in `skir-rpc`.
 ///
-/// Create one using [`ServiceBuilder`].
+/// Usage: create a [`ServiceBuilder`], call [`ServiceBuilder::add_method`] to
+/// register method implementations, call [`ServiceBuilder::build`], and mount
+/// the resulting `Service` on your HTTP framework (Axum, Actix Web, Warp,
+/// Hyper, AWS Lambda, Cloudflare Workers, etc.) by calling
+/// [`Service::handle_request`] from your route handler and writing the returned
+/// [`RawResponse`] (`status_code`, `content_type`, `data`).
 ///
-/// `RequestMeta` carries per-request context (e.g. HTTP headers, an
-/// authenticated user identity) from your HTTP handler into method
-/// implementations. Use `()` if you don't need per-request metadata.
+/// ## Handling Request Metadata
+///
+/// The `Meta` type parameter specifies what metadata (authentication, headers,
+/// etc.) your method implementations receive. Use `()` if you do not need
+/// per-request metadata. Otherwise, there are two approaches:
+///
+/// ### Approach 1: Use the framework's headers or request parts type directly
+///
+/// Set `Meta` to your framework's request metadata type (for example, Axum's
+/// `http::HeaderMap` or [`Headers`][super::Headers]). All method
+/// implementations will receive the full headers container:
+///
+/// ```no_run
+/// use skir_client::{Headers, Method, RpcError, RpcErrorCode, Serializer, ServiceBuilder};
+///
+/// let echo = Method::new("Echo", 1, Serializer::string(), Serializer::string(), "");
+///
+/// let service = ServiceBuilder::<Headers>::new()
+///     .add_method(&echo, |req, headers| async move {
+///         let is_admin = headers.get_first("x-role") == Some("admin");
+///         if !is_admin {
+///             return Err(RpcError::new(RpcErrorCode::PermissionDenied, "Forbidden").into());
+///         }
+///         Ok(req)
+///     })
+///     .unwrap()
+///     .build();
+/// ```
+///
+/// ### Approach 2: Use a simplified custom type
+///
+/// Set `Meta` to a minimal application struct containing only what your service
+/// needs, and extract it in your HTTP route handler before calling
+/// [`Service::handle_request`]:
+///
+/// ```no_run
+/// use skir_client::{Method, RpcError, RpcErrorCode, Serializer, ServiceBuilder};
+///
+/// #[derive(Clone)]
+/// struct RequestMeta {
+///     is_admin: bool,
+/// }
+///
+/// let echo = Method::new("Echo", 1, Serializer::string(), Serializer::string(), "");
+///
+/// let service = ServiceBuilder::<RequestMeta>::new()
+///     .add_method(&echo, |req, meta| async move {
+///         // Implementation is framework-agnostic and easy to unit test
+///         if !meta.is_admin {
+///             return Err(RpcError::new(RpcErrorCode::PermissionDenied, "Forbidden").into());
+///         }
+///         Ok(req)
+///     })
+///     .unwrap()
+///     .build();
+/// ```
+///
+/// This approach decouples your service from the HTTP framework, making it
+/// easier to unit test and clearer about what request data it actually uses.
+///
+/// ## Embedded `Service` (`skir-client`) vs Standalone `RpcServer` (`skir-rpc`)
+///
+/// Both `Service` and `RpcServer` (from the `skir-rpc` crate) register the same
+/// generated [`Method`] descriptors, route by stable method numbers, and expose
+/// built-in `?list` reflection and the interactive `?studio` Skir Studio web
+/// UI. `RpcServer` is an unconditional wire superset of `Service`: existing
+/// [`SimpleRpcClient`][super::SimpleRpcClient] / `ServiceClient` callers
+/// continue to work unchanged against an `RpcServer`, and legacy
+/// `ServiceError` errors returned inside `RpcServer` handlers are automatically
+/// translated.
+///
+/// When to use which:
+/// - **Use `Service` (`skir-client`)** when you want a framework-agnostic
+///   dispatcher (`handle_request(body, meta) -> RawResponse`) that embeds into
+///   an existing HTTP app, router, or serverless function (Axum, Actix Web,
+///   Poem, Rocket, Hyper, AWS Lambda, Cloudflare Workers, etc.) and you only
+///   need unary JSON RPCs.
+/// - **Use `RpcServer` (`skir-rpc`)** when you want an opinionated, standalone
+///   HTTP/2 + HTTP/1.1 server (`server.listen("0.0.0.0", 8787).await`) offering
+///   gRPC feature parity: unary, response-streaming, request-streaming, and
+///   bidirectional-streaming RPCs (for `StreamingRpcClient` and browser
+///   `WebStreamingRpcClient`), length-prefixed framing, message compression
+///   (`gzip`/`br`/`deflate`), deadlines & cooperative cancellation,
+///   interceptors, initial/trailing headers, typed [`RpcError`] details,
+///   TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`), and
+///   graceful `GOAWAY` connection draining.
 pub struct Service<Meta> {
     keep_unrecognized_values: bool,
     can_send_unknown_error_message:
@@ -177,7 +283,7 @@ pub struct Service<Meta> {
     error_logger: Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync>,
     studio_app_js_url: String,
     by_num: HashMap<i64, MethodEntry<Meta>>,
-    by_name: HashMap<String, i64>,
+    by_name: HashMap<String, Vec<i64>>,
 }
 
 impl<Meta> Service<Meta>
@@ -186,8 +292,9 @@ where
 {
     /// Parses `body` and dispatches to the appropriate registered method.
     ///
-    /// For GET requests in a standard HTTP stack, pass the decoded query string
-    /// as `body`. For POST requests, pass the raw request body.
+    /// For `GET` requests in a standard HTTP stack, pass the URL-decoded query
+    /// string (the part of the URL after `'?'`) as `body`. For `POST` requests,
+    /// pass the raw UTF-8 request body.
     pub async fn handle_request(&self, body: &str, meta: Meta) -> RawResponse {
         match body {
             "" | "studio" => return serve_studio(&self.studio_app_js_url),
@@ -237,6 +344,18 @@ where
         )
     }
 
+    fn resolve_by_name(&self, name: &str) -> Result<&MethodEntry<Meta>, RawResponse> {
+        match self.by_name.get(name).map(Vec::as_slice) {
+            None | Some([]) => Err(RawResponse::bad_request(format!(
+                "bad request: method not found: {name}"
+            ))),
+            Some([number]) => Ok(self.by_num.get(number).expect("by_name/by_num out of sync")),
+            Some(_) => Err(RawResponse::bad_request(format!(
+                "bad request: method name '{name}' is ambiguous; use method number instead"
+            ))),
+        }
+    }
+
     async fn handle_json_request(&self, body: &str, meta: Meta) -> RawResponse {
         let v: serde_json::Value = match serde_json::from_str(body) {
             Ok(v) => v,
@@ -267,13 +386,9 @@ where
                     }
                 }
             }
-            serde_json::Value::String(name) => match self.by_name.get(name.as_str()) {
-                Some(number) => self.by_num.get(number).expect("by_name/by_num out of sync"),
-                None => {
-                    return RawResponse::bad_request(format!(
-                        "bad request: method not found: {name}"
-                    ));
-                }
+            serde_json::Value::String(name) => match self.resolve_by_name(name) {
+                Ok(e) => e,
+                Err(resp) => return resp,
             },
             _ => {
                 return RawResponse::bad_request(
@@ -313,13 +428,9 @@ where
         };
 
         let entry: &MethodEntry<Meta> = if number_str.is_empty() {
-            match self.by_name.get(name_str) {
-                Some(number) => self.by_num.get(number).expect("by_name/by_num out of sync"),
-                None => {
-                    return RawResponse::bad_request(format!(
-                        "bad request: method not found: {name_str}"
-                    ));
-                }
+            match self.resolve_by_name(name_str) {
+                Ok(e) => e,
+                Err(resp) => return resp,
             }
         } else {
             let number: i64 = match number_str.parse() {
@@ -349,6 +460,7 @@ where
         .await
     }
 
+    #[allow(deprecated)]
     async fn invoke_entry(
         &self,
         entry: &MethodEntry<Meta>,
@@ -370,7 +482,9 @@ where
                 };
                 (self.error_logger)(&info);
 
-                if let Some(svc) = info.error.downcast_ref::<ServiceError>() {
+                if let Some(rpc_err) = info.error.downcast_ref::<RpcError>() {
+                    RawResponse::server_error(rpc_err.message.clone(), rpc_err.code.http_status())
+                } else if let Some(svc) = info.error.downcast_ref::<ServiceError>() {
                     let msg = if svc.message.is_empty() {
                         http_status_text(svc.status_code.as_u16()).to_owned()
                     } else {
@@ -396,8 +510,8 @@ where
 
 /// Builder for [`Service`].
 ///
-/// Register method implementations with [`add_method`][Self::add_method], tune
-/// options with the `set_*` methods, then call [`build`][Self::build].
+/// Register unary [`Method`] implementations with [`add_method`][Self::add_method],
+/// configure options with the `set_*` methods, then call [`build`][Self::build].
 pub struct ServiceBuilder<Meta> {
     keep_unrecognized_values: bool,
     can_send_unknown_error_message:
@@ -405,7 +519,7 @@ pub struct ServiceBuilder<Meta> {
     error_logger: Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync>,
     studio_app_js_url: String,
     by_num: HashMap<i64, MethodEntry<Meta>>,
-    by_name: HashMap<String, i64>,
+    by_name: HashMap<String, Vec<i64>>,
 }
 
 impl<Meta> Default for ServiceBuilder<Meta>
@@ -438,12 +552,13 @@ where
         }
     }
 
-    /// Registers the implementation of a method.
+    /// Registers the implementation of a unary [`Method`].
     ///
     /// The closure receives the deserialized request and the per-request
-    /// metadata, and must return an [`anyhow::Result`]. Return a [`ServiceError`]
-    /// to send a specific HTTP status code and message to the client; any other
-    /// error type results in a 500 response treated as an unknown internal error.
+    /// metadata, and must return an [`anyhow::Result`]. Return an [`RpcError`]
+    /// (or deprecated `ServiceError`) to send a specific HTTP status code and
+    /// message to the client; any other error type results in a `500` response
+    /// treated as an unknown internal error.
     ///
     /// Returns an error if a method with the same number has already been
     /// registered.
@@ -508,15 +623,21 @@ where
                 },
             ),
         };
-        self.by_name.insert(method.name.clone(), method.number);
+        self.by_name
+            .entry(method.name.clone())
+            .or_default()
+            .push(method.number);
         self.by_num.insert(method.number, entry);
         Ok(self)
     }
 
     /// Whether to keep unrecognized values when deserializing requests.
     ///
-    /// Only enable this for data from trusted sources. Malicious actors could
-    /// inject fields with IDs not yet defined in your schema.
+    /// **WARNING:** Only enable this for data from trusted sources. Malicious
+    /// actors could inject fields with IDs not yet defined in your schema. If
+    /// you preserve this data and later define those IDs in a future schema
+    /// version, the injected data could be deserialized as valid fields,
+    /// leading to security vulnerabilities or data corruption.
     ///
     /// Defaults to `false`.
     pub fn set_keep_unrecognized_values(mut self, keep: bool) -> Self {
@@ -524,16 +645,27 @@ where
         self
     }
 
-    /// Whether the message of an unknown (non-[`ServiceError`]) error can be
-    /// sent to the client in the response body.
+    /// Whether the message of an unknown error (i.e. not an [`RpcError`] or
+    /// deprecated `ServiceError`) can be sent to the client in the response
+    /// body, which can help with debugging.
     ///
-    /// Defaults to `false` to avoid leaking sensitive information.
+    /// By default, unknown errors are masked and the client receives a generic
+    /// `"server error"` message with HTTP status `500` to avoid leaking
+    /// sensitive internal details. Intentional [`RpcError`] (and deprecated
+    /// `ServiceError`) errors always send their message and mapped HTTP status
+    /// code regardless of this setting.
+    ///
+    /// Defaults to `false`.
     pub fn set_can_send_unknown_error_message(mut self, can: bool) -> Self {
         self.can_send_unknown_error_message = Box::new(move |_| can);
         self
     }
 
-    /// Per-invocation predicate for whether to expose unknown (non-[`ServiceError`]) error messages.
+    /// Per-invocation predicate controlling whether to expose unknown
+    /// (non-[`RpcError`], non-`ServiceError`) error messages to the client.
+    ///
+    /// For example, you can expose internal error details only when the
+    /// authenticated caller in `info.request_meta` is an administrator.
     pub fn set_can_send_unknown_error_message_fn(
         mut self,
         f: impl for<'a> Fn(&MethodErrorInfo<'a, Meta>) -> bool + Send + Sync + 'static,
@@ -542,10 +674,10 @@ where
         self
     }
 
-    /// Callback invoked whenever an error occurs during method execution.
+    /// Callback invoked whenever an error is returned during method execution.
     ///
     /// Use this to log errors for monitoring, debugging, or alerting purposes.
-    /// Defaults to printing the method name and error message to stderr.
+    /// Defaults to printing the method name and error message to `stderr`.
     pub fn set_error_logger(
         mut self,
         logger: impl for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync + 'static,
@@ -554,12 +686,13 @@ where
         self
     }
 
-    /// URL to the Skir Studio JavaScript bundle.
+    /// URL to the JavaScript bundle for the Skir Studio web app.
     ///
-    /// Skir Studio is a web UI for exploring and testing your service. It is
-    /// served when the request body is `""` or `"studio"`.
+    /// Skir Studio is an interactive web interface for exploring and testing
+    /// your SkirRPC service. It is served when the request body is `""` or
+    /// `"studio"` (e.g. `GET ${service_url}?studio`).
     ///
-    /// Defaults to the CDN-hosted version.
+    /// Defaults to the jsDelivr CDN-hosted bundle.
     pub fn set_studio_app_js_url(mut self, url: impl Into<String>) -> Self {
         self.studio_app_js_url = url.into();
         self
@@ -640,9 +773,12 @@ fn http_status_text(code: u16) -> &'static str {
         409 => "Conflict",
         422 => "Unprocessable Entity",
         429 => "Too Many Requests",
+        499 => "Client Closed Request",
         500 => "Internal Server Error",
+        501 => "Not Implemented",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Error",
     }
 }
@@ -659,6 +795,7 @@ mod tests {
     use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
     use super::*;
+    use crate::rpc_error::RpcErrorCode;
     use crate::serializer::Serializer;
 
     fn block_on<F: Future>(mut fut: F) -> F::Output {
@@ -699,7 +836,6 @@ mod tests {
             .unwrap()
             .build();
 
-        // Colon format with invalid JSON payload for the method argument
         let resp = block_on(service.handle_request("Echo:1::not_valid_json", ()));
         assert_eq!(resp.status_code, 400);
         assert_eq!(log_count.load(Ordering::SeqCst), 0);
@@ -722,6 +858,87 @@ mod tests {
 
         let resp = block_on(service.handle_request("Echo:1::42", ()));
         assert_eq!(resp.status_code, 500);
+        assert_eq!(resp.data, "server error");
         assert_eq!(log_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn rpc_error_is_unmasked_and_mapped_to_http_status() {
+        let service = ServiceBuilder::<()>::new()
+            .set_error_logger(|_| {})
+            .add_method(&echo_method(), |_, _| async move {
+                Err(RpcError::new(RpcErrorCode::NotFound, "user 42 missing").into())
+            })
+            .unwrap()
+            .build();
+
+        let resp = block_on(service.handle_request("Echo:1::42", ()));
+        assert_eq!(resp.status_code, 404);
+        assert_eq!(resp.data, "user 42 missing");
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn deprecated_service_error_still_works() {
+        let service = ServiceBuilder::<()>::new()
+            .set_error_logger(|_| {})
+            .add_method(&echo_method(), |_, _| async move {
+                Err(ServiceError {
+                    status_code: HttpErrorCode::_403_Forbidden,
+                    message: "denied".to_owned(),
+                    source: None,
+                }
+                .into())
+            })
+            .unwrap()
+            .build();
+
+        let resp = block_on(service.handle_request("Echo:1::42", ()));
+        assert_eq!(resp.status_code, 403);
+        assert_eq!(resp.data, "denied");
+    }
+
+    #[test]
+    fn optional_null_request_in_json_object_succeeds() {
+        let opt_method = Method::new(
+            "OptEcho",
+            10,
+            Serializer::optional(Serializer::string()),
+            Serializer::optional(Serializer::string()),
+            "Echo optional string",
+        );
+        let service = ServiceBuilder::<()>::new()
+            .add_method(&opt_method, |req, _| async move { Ok(req) })
+            .unwrap()
+            .build();
+
+        let resp =
+            block_on(service.handle_request(r#"{"method": "OptEcho", "request": null}"#, ()));
+        assert_eq!(resp.status_code, 200);
+        assert_eq!(resp.data, "null");
+    }
+
+    #[test]
+    fn ambiguous_method_name_returns_400_when_called_without_number() {
+        let m1 = Method::new("Dup", 1, Serializer::int32(), Serializer::int32(), "");
+        let m2 = Method::new("Dup", 2, Serializer::int32(), Serializer::int32(), "");
+        let service = ServiceBuilder::<()>::new()
+            .add_method(&m1, |req, _| async move { Ok(req + 1) })
+            .unwrap()
+            .add_method(&m2, |req, _| async move { Ok(req + 2) })
+            .unwrap()
+            .build();
+
+        let err_resp = block_on(service.handle_request("Dup:::10", ()));
+        assert_eq!(err_resp.status_code, 400);
+        assert!(err_resp.data.contains("ambiguous"));
+
+        let ok1 = block_on(service.handle_request("Dup:1::10", ()));
+        assert_eq!(ok1.status_code, 200);
+        assert_eq!(ok1.data, "11");
+
+        let ok2 = block_on(service.handle_request("Dup:2::10", ()));
+        assert_eq!(ok2.status_code, 200);
+        assert_eq!(ok2.data, "12");
     }
 }

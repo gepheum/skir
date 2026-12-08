@@ -144,9 +144,7 @@ const GreetPerson = {
 """
 
 
-_TS_SERVER_SCRIPT = (
-    _TS_PREAMBLE
-    + r"""
+_TS_SERVER_SCRIPT = _TS_PREAMBLE + r"""
 let lastStreamCancelled = false;
 
 const server = new RpcServer({ minCompressionBytes: 16 });
@@ -241,12 +239,9 @@ process.stdin.on("end", async () => {
   process.exit(0);
 });
 """
-)
 
 
-_TS_CLIENT_SCRIPT = (
-    _TS_PREAMBLE
-    + r"""
+_TS_CLIENT_SCRIPT = _TS_PREAMBLE + r"""
 import assert from "node:assert/strict";
 
 const url = process.env.PY_SERVER_URL;
@@ -404,7 +399,6 @@ for (const codec of ["identity", "gzip", "br"]) {
   assert.equal(pyH1Out.lastName, "py-h1:van Rossum");
 }
 """
-)
 
 
 @unittest.skipUnless(
@@ -547,9 +541,11 @@ class TestCrossLanguageInterop(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await loop.run_in_executor(
                     None,
-                    lambda: simple.invoke_remote(EchoUnary, "g", http_method="GET"),
+                    lambda: simple.invoke_remote(
+                        EchoUnary, "g", headers={"x-from-py": "simple-override"}
+                    ),
                 ),
-                "ts-echo:g:simple",
+                "ts-echo:g:simple-override",
             )
             self.assertEqual(
                 await simple.invoke_remote_async(EchoUnary, "a"),

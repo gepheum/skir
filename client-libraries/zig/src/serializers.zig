@@ -1429,8 +1429,8 @@ test "encode lossy utf8" {
     const adapter = StringAdapter{};
 
     // Encode empty string
-    var out = std.ArrayList(u8).init(alloc);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
 
     try adapter.encode(alloc, "", &out);
     try std.testing.expectEqualSlices(u8, &.{242}, out.items);
@@ -1460,8 +1460,8 @@ test "toJson lossy utf8" {
     const alloc = std.testing.allocator;
     const adapter = StringAdapter{};
 
-    var out = std.ArrayList(u8).init(alloc);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
 
     // Valid UTF-8 string with escape
     try adapter.toJson(alloc, "hello \"world\"", null, &out);

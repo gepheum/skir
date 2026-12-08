@@ -30,6 +30,7 @@ export {
   ServiceError,
 } from "./rpc-service.js";
 export type {
+  MethodErrorInfo,
   RawResponse,
   RequestHandler,
   ServiceOptions,

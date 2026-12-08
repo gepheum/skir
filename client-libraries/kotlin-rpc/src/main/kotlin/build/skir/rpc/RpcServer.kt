@@ -84,6 +84,7 @@ import java.nio.charset.StandardCharsets
 import java.security.cert.Certificate
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -186,7 +187,7 @@ class RpcServer<AuthMeta>(
 
     internal val normalizedBasePath: String = normalizeBasePath(basePath)
     private val validatedStudioJsUrl: String = URI(studioAppJsUrl).toString()
-    private val interceptorList = ArrayList<ServerInterceptor>(interceptors)
+    private val interceptorList = CopyOnWriteArrayList<ServerInterceptor>(interceptors)
     internal val compressionRegistry = CompressionRegistry(compressionCodecs)
     private val methodsByNumber = ConcurrentHashMap<Long, RegisteredMethod<AuthMeta>>()
     internal val healthRegistry = HealthRegistry()
@@ -854,8 +855,8 @@ class RpcServer<AuthMeta>(
 
         onCallStart()
         val headersSent = AtomicBoolean(false)
-        val responseHeaders = Headers()
-        val responseTrailers = Headers()
+        val responseHeaders = Headers.builder()
+        val responseTrailers = Headers.builder()
 
         suspend fun sendInitialHeadersIfNeeded() {
             if (headersSent.compareAndSet(false, true)) {
@@ -866,7 +867,7 @@ class RpcServer<AuthMeta>(
                     pairs.add("skir-encoding" to outboundCodec.name)
                 }
                 pairs.addAll(corsHeaderPairs())
-                pairs.addAll(headersToOutgoingPairs(responseHeaders))
+                pairs.addAll(headersToOutgoingPairs(responseHeaders.build()))
                 adapter.sendInitialHeaders(pairs)
             }
         }
@@ -932,7 +933,7 @@ class RpcServer<AuthMeta>(
                         errorCode = rpcErr.code,
                         message = rpcErr.message,
                         details = rpcErr.packedDetails,
-                        trailers = responseTrailers.mergedWith(rpcErr.headers),
+                        trailers = responseTrailers.build().mergedWith(rpcErr.headers),
                     )
                     return
                 }
@@ -1023,7 +1024,7 @@ class RpcServer<AuthMeta>(
                     errorCode = null,
                     message = null,
                     details = emptyList(),
-                    trailers = responseTrailers,
+                    trailers = responseTrailers.build(),
                 )
             } catch (err: Throwable) {
                 responseCompleted.set(true)
@@ -1036,7 +1037,7 @@ class RpcServer<AuthMeta>(
                     errorCode = rpcErr.code,
                     message = rpcErr.message,
                     details = rpcErr.packedDetails,
-                    trailers = responseTrailers.mergedWith(rpcErr.headers),
+                    trailers = responseTrailers.build().mergedWith(rpcErr.headers),
                 )
             }
         } finally {
@@ -1260,7 +1261,7 @@ class RpcServer<AuthMeta>(
                 statusCode = 200,
                 contentType = "application/json",
                 body = jsonCode,
-                extraHeaders = headersToOutgoingPairs(ctx.responseHeaders),
+                extraHeaders = headersToOutgoingPairs(ctx.responseHeaders.build()),
             )
         } catch (err: Throwable) {
             @Suppress("DEPRECATION")

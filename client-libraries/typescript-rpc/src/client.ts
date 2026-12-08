@@ -454,6 +454,11 @@ export class StreamingRpcClient {
       options?.parentContext?.signal,
     );
 
+    const headersPromise = streamPromise.then((s) => s.headers);
+    const trailersPromise = streamPromise.then((s) => s.trailers);
+    headersPromise.catch(() => {});
+    trailersPromise.catch(() => {});
+
     return {
       write: async (msg: Request): Promise<void> => {
         await outboundQueue.pushAsync(msg, writeSignal);
@@ -462,8 +467,8 @@ export class StreamingRpcClient {
         outboundQueue.close();
       },
       response: resultPromise,
-      headers: streamPromise.then((s) => s.headers),
-      trailers: streamPromise.then((s) => s.trailers),
+      headers: headersPromise,
+      trailers: trailersPromise,
       cancel: (reason?: string): void => {
         outboundQueue.abort(
           new RpcError("cancelled", reason ?? "Client cancelled stream"),
@@ -497,8 +502,12 @@ export class StreamingRpcClient {
       end: (): void => {
         outboundQueue.close();
       },
-      headers: serverPart.headers,
-      trailers: serverPart.trailers,
+      get headers(): Promise<Headers> {
+        return serverPart.headers;
+      },
+      get trailers(): Promise<Headers> {
+        return serverPart.trailers;
+      },
       cancel: (reason?: string): void => {
         outboundQueue.abort(
           new RpcError("cancelled", reason ?? "Client cancelled stream"),

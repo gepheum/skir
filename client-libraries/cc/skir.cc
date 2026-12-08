@@ -1,6 +1,7 @@
 #include "skir.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -8,6 +9,17 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 #include "absl/log/die_if_null.h"
 #include "absl/log/log.h"
@@ -2657,14 +2669,17 @@ absl::Status RequestBody::Parse(absl::string_view request_body) {
     JsonObjectReader object_reader(&tokenizer);
     while (object_reader.NextEntry()) {
       if (object_reader.name() == "method") {
+        has_method = true;
         const JsonTokenType json_token_type = tokenizer.state().token_type;
         if (json_token_type == JsonTokenType::kString) {
           method_name = tokenizer.state().string_value;
+        } else if (json_token_type == JsonTokenType::kZero) {
+          method_number = 0;
         } else if (json_token_type == JsonTokenType::kUnsignedInteger ||
                    json_token_type == JsonTokenType::kSignedInteger) {
           method_number =
               tokenizer.state().token_type == JsonTokenType::kUnsignedInteger
-                  ? tokenizer.state().uint_value
+                  ? static_cast<int64_t>(tokenizer.state().uint_value)
                   : tokenizer.state().int_value;
         } else {
           return absl::InvalidArgumentError(
@@ -2672,6 +2687,7 @@ absl::Status RequestBody::Parse(absl::string_view request_body) {
         }
         tokenizer.Next();
       } else if (object_reader.name() == "request") {
+        has_request = true;
         const char *absl_nullable request_data_begin =
             tokenizer.state().token_begin;
         SkipValue(tokenizer);
@@ -2693,9 +2709,17 @@ absl::Status RequestBody::Parse(absl::string_view request_body) {
     if (parts.size() != 4) {
       return absl::InvalidArgumentError("invalid request format");
     }
-    method_name = parts[0];
-    if (!absl::SimpleAtoi(parts[1], &method_number.emplace())) {
-      return absl::InvalidArgumentError("can't parse method number");
+    has_method = true;
+    has_request = true;
+    method_name = std::string(parts[0]);
+    if (!parts[1].empty()) {
+      int64_t parsed_num = 0;
+      if (!absl::SimpleAtoi(parts[1], &parsed_num)) {
+        return absl::InvalidArgumentError("can't parse method number");
+      }
+      method_number = parsed_num;
+    } else {
+      method_number = absl::nullopt;
     }
     readable = parts[2] == "readable";
     request_data = parts[3];
@@ -2706,8 +2730,10 @@ absl::Status RequestBody::Parse(absl::string_view request_body) {
 void MethodDescriptorAdapter::Append(const MethodDescriptor &input,
                                      ReadableJson &out) {
   JsonObjectWriter(&out)
-      .Write("method", std::string(input.name))
+      .Write("method", input.name)
       .WriteEvenIfDefault("number", input.number)
+      .Write("request_stream", input.request_stream)
+      .Write("response_stream", input.response_stream)
       .Write("request", input.request_descriptor_json)
       .Write("response", input.response_descriptor_json)
       .Write("doc", input.doc);
@@ -2715,6 +2741,105 @@ void MethodDescriptorAdapter::Append(const MethodDescriptor &input,
 
 void MethodListAdapter::Append(const MethodList &input, ReadableJson &out) {
   JsonObjectWriter(&out).WriteEvenIfDefault("methods", input.methods);
+}
+
+namespace {
+
+absl::string_view PrimitiveTypeToName(skir::reflection::PrimitiveType prim) {
+  switch (prim) {
+  case skir::reflection::PrimitiveType::kBool:
+    return "bool";
+  case skir::reflection::PrimitiveType::kInt32:
+    return "int32";
+  case skir::reflection::PrimitiveType::kInt64:
+    return "int64";
+  case skir::reflection::PrimitiveType::kHash64:
+    return "hash64";
+  case skir::reflection::PrimitiveType::kFloat32:
+    return "float32";
+  case skir::reflection::PrimitiveType::kFloat64:
+    return "float64";
+  case skir::reflection::PrimitiveType::kTimestamp:
+    return "timestamp";
+  case skir::reflection::PrimitiveType::kString:
+    return "string";
+  case skir::reflection::PrimitiveType::kBytes:
+    return "bytes";
+  }
+  return "unknown";
+}
+
+void AppendCompactReflectionTypeJson(const skir::reflection::Type &type,
+                                     std::string &out) {
+  struct Visitor {
+    std::string &out;
+    void operator()(skir::reflection::PrimitiveType prim) {
+      absl::StrAppend(&out, "{\"kind\":\"primitive\",\"value\":\"",
+                      PrimitiveTypeToName(prim), "\"}");
+    }
+    void operator()(const skir::reflection::RecordType &rec) {
+      out += "{\"kind\":\"record\",\"value\":";
+      StringAdapter::AppendJson(rec.record_id, out);
+      out += '}';
+    }
+    void operator()(const skir::reflection::OptionalType &opt) {
+      out += "{\"kind\":\"optional\",\"value\":";
+      AppendCompactReflectionTypeJson(*opt.other, out);
+      out += '}';
+    }
+    void operator()(const skir::reflection::ArrayType &arr) {
+      out += "{\"kind\":\"array\",\"value\":{\"item\":";
+      AppendCompactReflectionTypeJson(*arr.item, out);
+      if (!arr.key_extractor.empty()) {
+        out += ",\"key_extractor\":";
+        StringAdapter::AppendJson(arr.key_extractor, out);
+      }
+      out += "}}";
+    }
+  };
+  std::visit(Visitor{out}, type);
+}
+
+} // namespace
+
+std::string GetTypeIdFromReflectionType(const skir::reflection::Type &type) {
+  struct Visitor {
+    std::string operator()(skir::reflection::PrimitiveType prim) const {
+      return absl::StrCat("primitive:", PrimitiveTypeToName(prim));
+    }
+    std::string operator()(const skir::reflection::RecordType &rec) const {
+      return absl::StrCat("record:", rec.record_id);
+    }
+    std::string operator()(const skir::reflection::OptionalType &opt) const {
+      std::string out = "optional:";
+      AppendCompactReflectionTypeJson(*opt.other, out);
+      return out;
+    }
+    std::string operator()(const skir::reflection::ArrayType &arr) const {
+      std::string out = "array:{\"item\":";
+      AppendCompactReflectionTypeJson(*arr.item, out);
+      if (!arr.key_extractor.empty()) {
+        out += ",\"key_extractor\":";
+        StringAdapter::AppendJson(arr.key_extractor, out);
+      }
+      out += '}';
+      return out;
+    }
+  };
+  return std::visit(Visitor{}, type);
+}
+
+skir::service::RawResponse
+MakeRpcErrorRawResponse(const skir::service::RpcError &err) {
+  skir::service::RawResponse resp =
+      MakeServerErrorResponse(err.message(), err.http_status());
+  resp.headers = err.headers();
+  resp.headers.Set("x-skir-rpc-code", std::string(err.code_name()));
+  if (!err.details().empty()) {
+    resp.headers.Set("skir-status-details-bin",
+                     skir::service::EncodeErrorDetailsBase64(err.details()));
+  }
+  return resp;
 }
 
 } // namespace skir_internal
@@ -2748,18 +2873,89 @@ TypeDescriptor::FromJson(absl::string_view json) {
 
 namespace service {
 
+namespace {
+
+std::string NormalizeHeaderName(absl::string_view name) {
+  return absl::AsciiStrToLower(absl::StripAsciiWhitespace(name));
+}
+
+} // namespace
+
+HttpHeaders::HttpHeaders(
+    std::initializer_list<std::pair<absl::string_view, absl::string_view>>
+        init) {
+  for (const auto &[k, v] : init) {
+    Insert(k, v);
+  }
+}
+
+HttpHeaders::HttpHeaders(
+    const absl::flat_hash_map<std::string, std::string> &single_map) {
+  for (const auto &[k, v] : single_map) {
+    Insert(k, v);
+  }
+}
+
+HttpHeaders::HttpHeaders(
+    const absl::flat_hash_map<std::string, std::vector<std::string>>
+        &multi_map) {
+  for (const auto &[k, vals] : multi_map) {
+    for (const std::string &v : vals) {
+      Insert(k, v);
+    }
+  }
+}
+
 void HttpHeaders::Insert(absl::string_view name, absl::string_view value) {
-  map_[absl::AsciiStrToLower(name)].emplace_back(value);
+  const std::string key = NormalizeHeaderName(name);
+  if (key.empty()) {
+    return;
+  }
+  map_[key].emplace_back(value);
+}
+
+HttpHeaders &HttpHeaders::Append(absl::string_view name,
+                                 absl::string_view value) {
+  Insert(name, value);
+  return *this;
+}
+
+HttpHeaders &HttpHeaders::Set(absl::string_view name, absl::string_view value) {
+  const std::string key = NormalizeHeaderName(name);
+  if (!key.empty()) {
+    map_[key] = {std::string(value)};
+  }
+  return *this;
+}
+
+HttpHeaders &HttpHeaders::Delete(absl::string_view name) {
+  map_.erase(NormalizeHeaderName(name));
+  return *this;
+}
+
+HttpHeaders &HttpHeaders::Erase(absl::string_view name) { return Delete(name); }
+
+void HttpHeaders::Clear() { map_.clear(); }
+
+bool HttpHeaders::Has(absl::string_view name) const {
+  const auto it = map_.find(NormalizeHeaderName(name));
+  return it != map_.cend() && !it->second.empty();
 }
 
 const std::vector<std::string> &HttpHeaders::Get(absl::string_view name) const {
-  const auto it = map_.find(absl::AsciiStrToLower(name));
+  const auto it = map_.find(NormalizeHeaderName(name));
   if (it == map_.cend()) {
     static const auto *const kResult = new std::vector<std::string>();
     return *kResult;
   } else {
     return it->second;
   }
+}
+
+absl::string_view HttpHeaders::GetFirst(absl::string_view name) const {
+  const std::vector<std::string> &values = Get(name);
+  return values.empty() ? absl::string_view()
+                        : absl::string_view(values.front());
 }
 
 absl::string_view HttpHeaders::GetLast(absl::string_view name) const {
@@ -2769,6 +2965,482 @@ absl::string_view HttpHeaders::GetLast(absl::string_view name) const {
   } else {
     return values.back();
   }
+}
+
+absl::optional<std::string>
+HttpHeaders::GetJoined(absl::string_view name) const {
+  const std::vector<std::string> &values = Get(name);
+  if (values.empty()) {
+    return absl::nullopt;
+  }
+  return absl::StrJoin(values, ", ");
+}
+
+HttpHeaders HttpHeaders::OverriddenWith(const HttpHeaders &overrides) const {
+  HttpHeaders out = *this;
+  for (const auto &[k, vals] : overrides.map_) {
+    out.map_[k] = vals;
+  }
+  return out;
+}
+
+HttpHeaders HttpHeaders::MergedWith(const HttpHeaders &other) const {
+  HttpHeaders out = *this;
+  for (const auto &[k, vals] : other.map_) {
+    auto &dst = out.map_[k];
+    dst.insert(dst.end(), vals.begin(), vals.end());
+  }
+  return out;
+}
+
+// =============================================================================
+// CancellationToken & CancellationSource
+// =============================================================================
+
+bool CancellationToken::IsCancelled() const {
+  return state_ != nullptr && state_->cancelled.load(std::memory_order_acquire);
+}
+
+std::string CancellationToken::reason() const {
+  if (state_ == nullptr) {
+    return "";
+  }
+  std::lock_guard<std::mutex> lock(state_->mu);
+  return state_->reason;
+}
+
+CancellationToken::CallbackId
+CancellationToken::OnCancel(std::function<void()> callback) const {
+  if (state_ == nullptr || !callback) {
+    return 0;
+  }
+  bool invoke_now = false;
+  CallbackId id = 0;
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->cancelled.load(std::memory_order_relaxed)) {
+      invoke_now = true;
+    } else {
+      id = state_->next_id++;
+      state_->callbacks.emplace_back(id, std::move(callback));
+    }
+  }
+  if (invoke_now) {
+    callback();
+  }
+  return id;
+}
+
+void CancellationToken::RemoveCallback(CallbackId id) const {
+  if (state_ == nullptr || id == 0) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(state_->mu);
+  auto &cbs = state_->callbacks;
+  cbs.erase(
+      std::remove_if(cbs.begin(), cbs.end(),
+                     [id](const auto &entry) { return entry.first == id; }),
+      cbs.end());
+}
+
+void CancellationSource::Cancel(absl::string_view reason) const {
+  if (state_ == nullptr) {
+    return;
+  }
+  std::vector<std::pair<CancellationToken::CallbackId, std::function<void()>>>
+      to_run;
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->cancelled.load(std::memory_order_relaxed)) {
+      return;
+    }
+    state_->reason = std::string(reason);
+    state_->cancelled.store(true, std::memory_order_release);
+    to_run.swap(state_->callbacks);
+  }
+  for (auto &entry : to_run) {
+    if (entry.second) {
+      entry.second();
+    }
+  }
+}
+
+// =============================================================================
+// RpcErrorCode & Wire Detail Packing
+// =============================================================================
+
+absl::string_view RpcErrorCodeToString(RpcErrorCode code) {
+  switch (code) {
+  case RpcErrorCode::kCancelled:
+    return "cancelled";
+  case RpcErrorCode::kUnknown:
+    return "unknown";
+  case RpcErrorCode::kInvalidArgument:
+    return "invalid_argument";
+  case RpcErrorCode::kDeadlineExceeded:
+    return "deadline_exceeded";
+  case RpcErrorCode::kNotFound:
+    return "not_found";
+  case RpcErrorCode::kAlreadyExists:
+    return "already_exists";
+  case RpcErrorCode::kPermissionDenied:
+    return "permission_denied";
+  case RpcErrorCode::kResourceExhausted:
+    return "resource_exhausted";
+  case RpcErrorCode::kFailedPrecondition:
+    return "failed_precondition";
+  case RpcErrorCode::kAborted:
+    return "aborted";
+  case RpcErrorCode::kOutOfRange:
+    return "out_of_range";
+  case RpcErrorCode::kUnimplemented:
+    return "unimplemented";
+  case RpcErrorCode::kInternal:
+    return "internal";
+  case RpcErrorCode::kUnavailable:
+    return "unavailable";
+  case RpcErrorCode::kDataLoss:
+    return "data_loss";
+  case RpcErrorCode::kUnauthenticated:
+    return "unauthenticated";
+  }
+  return "unknown";
+}
+
+int RpcErrorCodeToWireNumber(RpcErrorCode code) {
+  const int num = static_cast<int>(code);
+  return (num >= 1 && num <= 16) ? num : 2;
+}
+
+absl::optional<RpcErrorCode> RpcErrorCodeFromWireNumber(int wire_number) {
+  if (wire_number < 1 || wire_number > 16) {
+    return absl::nullopt;
+  }
+  return static_cast<RpcErrorCode>(wire_number);
+}
+
+absl::optional<RpcErrorCode> ParseRpcErrorCode(absl::string_view raw) {
+  const absl::string_view trimmed = absl::StripAsciiWhitespace(raw);
+  if (trimmed.empty()) {
+    return absl::nullopt;
+  }
+  int wire_num = 0;
+  if (absl::SimpleAtoi(trimmed, &wire_num)) {
+    return RpcErrorCodeFromWireNumber(wire_num);
+  }
+  const std::string lower = absl::AsciiStrToLower(trimmed);
+  static const auto *const kByName =
+      new absl::flat_hash_map<std::string, RpcErrorCode>({
+          {"cancelled", RpcErrorCode::kCancelled},
+          {"unknown", RpcErrorCode::kUnknown},
+          {"invalid_argument", RpcErrorCode::kInvalidArgument},
+          {"deadline_exceeded", RpcErrorCode::kDeadlineExceeded},
+          {"not_found", RpcErrorCode::kNotFound},
+          {"already_exists", RpcErrorCode::kAlreadyExists},
+          {"permission_denied", RpcErrorCode::kPermissionDenied},
+          {"resource_exhausted", RpcErrorCode::kResourceExhausted},
+          {"failed_precondition", RpcErrorCode::kFailedPrecondition},
+          {"aborted", RpcErrorCode::kAborted},
+          {"out_of_range", RpcErrorCode::kOutOfRange},
+          {"unimplemented", RpcErrorCode::kUnimplemented},
+          {"internal", RpcErrorCode::kInternal},
+          {"unavailable", RpcErrorCode::kUnavailable},
+          {"data_loss", RpcErrorCode::kDataLoss},
+          {"unauthenticated", RpcErrorCode::kUnauthenticated},
+      });
+  const auto it = kByName->find(lower);
+  if (it == kByName->end()) {
+    return absl::nullopt;
+  }
+  return it->second;
+}
+
+int RpcErrorCodeToHttpStatus(RpcErrorCode code) {
+  switch (code) {
+  case RpcErrorCode::kCancelled:
+    return 499;
+  case RpcErrorCode::kUnknown:
+    return 500;
+  case RpcErrorCode::kInvalidArgument:
+    return 400;
+  case RpcErrorCode::kDeadlineExceeded:
+    return 504;
+  case RpcErrorCode::kNotFound:
+    return 404;
+  case RpcErrorCode::kAlreadyExists:
+    return 409;
+  case RpcErrorCode::kPermissionDenied:
+    return 403;
+  case RpcErrorCode::kResourceExhausted:
+    return 429;
+  case RpcErrorCode::kFailedPrecondition:
+    return 400;
+  case RpcErrorCode::kAborted:
+    return 409;
+  case RpcErrorCode::kOutOfRange:
+    return 400;
+  case RpcErrorCode::kUnimplemented:
+    return 501;
+  case RpcErrorCode::kInternal:
+    return 500;
+  case RpcErrorCode::kUnavailable:
+    return 503;
+  case RpcErrorCode::kDataLoss:
+    return 500;
+  case RpcErrorCode::kUnauthenticated:
+    return 401;
+  }
+  return 500;
+}
+
+RpcErrorCode HttpStatusToRpcErrorCode(int http_status) {
+  switch (http_status) {
+  case 400:
+  case 422:
+    return RpcErrorCode::kInvalidArgument;
+  case 401:
+    return RpcErrorCode::kUnauthenticated;
+  case 403:
+    return RpcErrorCode::kPermissionDenied;
+  case 404:
+    return RpcErrorCode::kNotFound;
+  case 408:
+  case 504:
+    return RpcErrorCode::kDeadlineExceeded;
+  case 409:
+    return RpcErrorCode::kAlreadyExists;
+  case 412:
+    return RpcErrorCode::kFailedPrecondition;
+  case 416:
+    return RpcErrorCode::kOutOfRange;
+  case 429:
+    return RpcErrorCode::kResourceExhausted;
+  case 499:
+    return RpcErrorCode::kCancelled;
+  case 501:
+    return RpcErrorCode::kUnimplemented;
+  case 502:
+  case 503:
+    return RpcErrorCode::kUnavailable;
+  default:
+    return (http_status >= 400 && http_status < 500)
+               ? RpcErrorCode::kFailedPrecondition
+               : RpcErrorCode::kInternal;
+  }
+}
+
+absl::StatusCode RpcErrorCodeToAbslStatusCode(RpcErrorCode code) {
+  switch (code) {
+  case RpcErrorCode::kCancelled:
+    return absl::StatusCode::kCancelled;
+  case RpcErrorCode::kUnknown:
+    return absl::StatusCode::kUnknown;
+  case RpcErrorCode::kInvalidArgument:
+    return absl::StatusCode::kInvalidArgument;
+  case RpcErrorCode::kDeadlineExceeded:
+    return absl::StatusCode::kDeadlineExceeded;
+  case RpcErrorCode::kNotFound:
+    return absl::StatusCode::kNotFound;
+  case RpcErrorCode::kAlreadyExists:
+    return absl::StatusCode::kAlreadyExists;
+  case RpcErrorCode::kPermissionDenied:
+    return absl::StatusCode::kPermissionDenied;
+  case RpcErrorCode::kResourceExhausted:
+    return absl::StatusCode::kResourceExhausted;
+  case RpcErrorCode::kFailedPrecondition:
+    return absl::StatusCode::kFailedPrecondition;
+  case RpcErrorCode::kAborted:
+    return absl::StatusCode::kAborted;
+  case RpcErrorCode::kOutOfRange:
+    return absl::StatusCode::kOutOfRange;
+  case RpcErrorCode::kUnimplemented:
+    return absl::StatusCode::kUnimplemented;
+  case RpcErrorCode::kInternal:
+    return absl::StatusCode::kInternal;
+  case RpcErrorCode::kUnavailable:
+    return absl::StatusCode::kUnavailable;
+  case RpcErrorCode::kDataLoss:
+    return absl::StatusCode::kDataLoss;
+  case RpcErrorCode::kUnauthenticated:
+    return absl::StatusCode::kUnauthenticated;
+  }
+  return absl::StatusCode::kUnknown;
+}
+
+namespace {
+
+inline void AppendU16Be(uint16_t v, std::string &out) {
+  out.push_back(static_cast<char>((v >> 8) & 0xFF));
+  out.push_back(static_cast<char>(v & 0xFF));
+}
+
+inline void AppendU32Be(uint32_t v, std::string &out) {
+  out.push_back(static_cast<char>((v >> 24) & 0xFF));
+  out.push_back(static_cast<char>((v >> 16) & 0xFF));
+  out.push_back(static_cast<char>((v >> 8) & 0xFF));
+  out.push_back(static_cast<char>(v & 0xFF));
+}
+
+inline uint16_t ReadU16Be(const uint8_t *p) {
+  return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) |
+                               static_cast<uint16_t>(p[1]));
+}
+
+inline uint32_t ReadU32Be(const uint8_t *p) {
+  return (static_cast<uint32_t>(p[0]) << 24) |
+         (static_cast<uint32_t>(p[1]) << 16) |
+         (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
+
+} // namespace
+
+std::string
+EncodeErrorDetailsWire(const std::vector<PackedErrorDetail> &details) {
+  const size_t count =
+      std::min<size_t>(details.size(), std::numeric_limits<uint16_t>::max());
+  size_t total = 2;
+  for (size_t i = 0; i < count; ++i) {
+    const size_t id_len = std::min<size_t>(
+        details[i].type_id.size(), std::numeric_limits<uint16_t>::max());
+    total += 2 + id_len + 4 + details[i].payload.size();
+  }
+  std::string out;
+  out.reserve(total);
+  AppendU16Be(static_cast<uint16_t>(count), out);
+  for (size_t i = 0; i < count; ++i) {
+    const size_t id_len = std::min<size_t>(
+        details[i].type_id.size(), std::numeric_limits<uint16_t>::max());
+    AppendU16Be(static_cast<uint16_t>(id_len), out);
+    out.append(details[i].type_id.data(), id_len);
+    AppendU32Be(static_cast<uint32_t>(details[i].payload.size()), out);
+    out.append(details[i].payload);
+  }
+  return out;
+}
+
+std::vector<PackedErrorDetail> DecodeErrorDetailsWire(absl::string_view wire) {
+  std::vector<PackedErrorDetail> out;
+  if (wire.size() < 2) {
+    return out;
+  }
+  const auto *raw = reinterpret_cast<const uint8_t *>(wire.data());
+  const uint16_t count = ReadU16Be(raw);
+  size_t offset = 2;
+  for (uint16_t i = 0; i < count; ++i) {
+    if (wire.size() - offset < 2) {
+      break;
+    }
+    const uint16_t id_len = ReadU16Be(raw + offset);
+    offset += 2;
+    if (wire.size() - offset < static_cast<size_t>(id_len) + 4) {
+      break;
+    }
+    std::string type_id(wire.data() + offset, id_len);
+    offset += id_len;
+    const uint32_t payload_len = ReadU32Be(raw + offset);
+    offset += 4;
+    if (wire.size() - offset < payload_len) {
+      break;
+    }
+    std::string payload(wire.data() + offset, payload_len);
+    offset += payload_len;
+    out.push_back(PackedErrorDetail{std::move(type_id), std::move(payload)});
+  }
+  return out;
+}
+
+std::string
+EncodeErrorDetailsBase64(const std::vector<PackedErrorDetail> &details) {
+  return absl::Base64Escape(EncodeErrorDetailsWire(details));
+}
+
+absl::optional<std::vector<PackedErrorDetail>>
+DecodeErrorDetailsBase64(absl::string_view b64) {
+  std::string decoded;
+  if (!absl::Base64Unescape(b64, &decoded)) {
+    return absl::nullopt;
+  }
+  return DecodeErrorDetailsWire(decoded);
+}
+
+// =============================================================================
+// Timeout & URL Query Encoding Helpers
+// =============================================================================
+
+std::string FormatTimeoutHeader(absl::Duration timeout) {
+  int64_t ms = absl::ToInt64Milliseconds(timeout);
+  if (timeout > absl::ZeroDuration() && ms == 0) {
+    ms = 1;
+  }
+  ms = std::max<int64_t>(1, ms);
+  if (ms < 100000000) {
+    return absl::StrCat(ms, "m");
+  }
+  const int64_t secs = (ms + 999) / 1000;
+  if (secs < 100000000) {
+    return absl::StrCat(secs, "S");
+  }
+  const int64_t mins = (secs + 59) / 60;
+  if (mins < 100000000) {
+    return absl::StrCat(mins, "M");
+  }
+  const int64_t hours = std::min<int64_t>(99999999, (mins + 59) / 60);
+  return absl::StrCat(hours, "H");
+}
+
+absl::optional<absl::Duration> ParseTimeoutHeader(absl::string_view raw) {
+  const absl::string_view trimmed = absl::StripAsciiWhitespace(raw);
+  if (trimmed.size() < 2 || trimmed.size() > 9) {
+    return absl::nullopt;
+  }
+  const char unit = trimmed.back();
+  const absl::string_view digits = trimmed.substr(0, trimmed.size() - 1);
+  for (char c : digits) {
+    if (c < '0' || c > '9') {
+      return absl::nullopt;
+    }
+  }
+  int64_t value = 0;
+  if (!absl::SimpleAtoi(digits, &value) || value < 0) {
+    return absl::nullopt;
+  }
+  switch (unit) {
+  case 'H':
+    return absl::Hours(value);
+  case 'M':
+    return absl::Minutes(value);
+  case 'S':
+    return absl::Seconds(value);
+  case 'm':
+    return absl::Milliseconds(value);
+  case 'u':
+    return absl::Microseconds(value);
+  case 'n':
+    return absl::Nanoseconds(value);
+  default:
+    return absl::nullopt;
+  }
+}
+
+std::string EncodeUrlQueryComponent(absl::string_view raw) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(raw.size() + 16);
+  for (unsigned char ch : raw) {
+    const bool unreserved = (ch >= 'A' && ch <= 'Z') ||
+                            (ch >= 'a' && ch <= 'z') ||
+                            (ch >= '0' && ch <= '9') || ch == '-' ||
+                            ch == '_' || ch == '.' || ch == '!' || ch == '~' ||
+                            ch == '*' || ch == '\'' || ch == '(' || ch == ')';
+    if (unreserved) {
+      out.push_back(static_cast<char>(ch));
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[(ch >> 4) & 0x0F]);
+      out.push_back(kHex[ch & 0x0F]);
+    }
+  }
+  return out;
 }
 
 absl::StatusOr<std::string>
@@ -2788,8 +3460,8 @@ DecodeUrlQueryString(absl::string_view encoded_query_string) {
       if (hi < 0 || lo < 0) {
         goto invalid_escape_sequence;
       }
-      const uint8_t c = hi << 4 | lo;
-      result += static_cast<char>(c);
+      const uint8_t decoded_byte = static_cast<uint8_t>((hi << 4) | lo);
+      result += static_cast<char>(decoded_byte);
       i += 2;
       break;
     }
@@ -2803,6 +3475,644 @@ DecodeUrlQueryString(absl::string_view encoded_query_string) {
 
 invalid_escape_sequence:
   return absl::InvalidArgumentError("Invalid escape sequence");
+}
+
+// =============================================================================
+// SimpleRpcClient & Built-in POSIX HTTP/1.1 Transport
+// =============================================================================
+
+namespace {
+
+struct ParsedHttpUrl {
+  bool is_https = false;
+  std::string host;
+  std::string host_header;
+  int port = 80;
+  std::string path = "/";
+};
+
+absl::StatusOr<ParsedHttpUrl> ParseHttpUrl(absl::string_view url,
+                                           bool allow_query) {
+  ParsedHttpUrl out;
+  absl::string_view rest;
+  if (absl::StartsWithIgnoreCase(url, "http://")) {
+    out.is_https = false;
+    out.port = 80;
+    rest = url.substr(7);
+  } else if (absl::StartsWithIgnoreCase(url, "https://")) {
+    out.is_https = true;
+    out.port = 443;
+    rest = url.substr(8);
+  } else {
+    return absl::InvalidArgumentError(
+        "Service URL must start with 'http://' or 'https://'");
+  }
+
+  if (rest.find('#') != absl::string_view::npos) {
+    return absl::InvalidArgumentError(
+        "Service URL must not contain a fragment");
+  }
+  if (!allow_query && rest.find('?') != absl::string_view::npos) {
+    return absl::InvalidArgumentError(
+        "Service URL must not contain a query string");
+  }
+
+  const size_t slash_pos = rest.find_first_of("/?");
+  const absl::string_view authority =
+      (slash_pos == absl::string_view::npos) ? rest : rest.substr(0, slash_pos);
+  if (authority.empty()) {
+    return absl::InvalidArgumentError("Service URL is missing host");
+  }
+
+  if (slash_pos == absl::string_view::npos) {
+    out.path = "/";
+  } else if (rest[slash_pos] == '?') {
+    out.path = absl::StrCat("/", rest.substr(slash_pos));
+  } else {
+    out.path = std::string(rest.substr(slash_pos));
+  }
+
+  if (authority.front() == '[') {
+    const size_t close_bracket = authority.find(']');
+    if (close_bracket == absl::string_view::npos) {
+      return absl::InvalidArgumentError(
+          "Malformed IPv6 literal in service URL");
+    }
+    out.host = std::string(authority.substr(1, close_bracket - 1));
+    if (close_bracket + 1 < authority.size()) {
+      if (authority[close_bracket + 1] != ':' ||
+          !absl::SimpleAtoi(authority.substr(close_bracket + 2), &out.port) ||
+          out.port <= 0 || out.port > 65535) {
+        return absl::InvalidArgumentError("Invalid port in service URL");
+      }
+    }
+    const int default_port = out.is_https ? 443 : 80;
+    out.host_header = (out.port == default_port)
+                          ? absl::StrCat("[", out.host, "]")
+                          : absl::StrCat("[", out.host, "]:", out.port);
+  } else {
+    const size_t colon_pos = authority.rfind(':');
+    if (colon_pos != absl::string_view::npos) {
+      out.host = std::string(authority.substr(0, colon_pos));
+      if (!absl::SimpleAtoi(authority.substr(colon_pos + 1), &out.port) ||
+          out.port <= 0 || out.port > 65535) {
+        return absl::InvalidArgumentError("Invalid port in service URL");
+      }
+    } else {
+      out.host = std::string(authority);
+    }
+    if (out.host.empty()) {
+      return absl::InvalidArgumentError("Service URL is missing host");
+    }
+    const int default_port = out.is_https ? 443 : 80;
+    out.host_header = (out.port == default_port)
+                          ? out.host
+                          : absl::StrCat(out.host, ":", out.port);
+  }
+  return out;
+}
+
+#ifndef _WIN32
+
+struct ScopedFd {
+  int fd = -1;
+  explicit ScopedFd(int f = -1) : fd(f) {}
+  ~ScopedFd() {
+    if (fd >= 0) {
+      ::close(fd);
+    }
+  }
+  ScopedFd(const ScopedFd &) = delete;
+  ScopedFd &operator=(const ScopedFd &) = delete;
+};
+
+RpcResult<int> WaitForSocketEvent(int fd, short events,
+                                  const absl::optional<absl::Time> &deadline,
+                                  const CancellationToken &cancel_token) {
+  for (;;) {
+    if (cancel_token.IsCancelled()) {
+      return RpcError(RpcErrorCode::kCancelled, cancel_token.reason().empty()
+                                                    ? "Call cancelled"
+                                                    : cancel_token.reason());
+    }
+    int timeout_ms = cancel_token.HasState() ? 10 : -1;
+    if (deadline.has_value()) {
+      const absl::Duration rem = *deadline - absl::Now();
+      if (rem <= absl::ZeroDuration()) {
+        return RpcError(RpcErrorCode::kDeadlineExceeded,
+                        "Deadline exceeded during HTTP/1.1 call");
+      }
+      const int64_t rem_ms =
+          std::max<int64_t>(1, absl::ToInt64Milliseconds(rem));
+      const int clamped_rem =
+          static_cast<int>(std::min<int64_t>(rem_ms, 60000));
+      timeout_ms = (timeout_ms < 0) ? clamped_rem
+                                    : std::min<int>(timeout_ms, clamped_rem);
+    }
+
+    struct pollfd pfd{};
+    pfd.fd = fd;
+    pfd.events = events;
+    const int rc = ::poll(&pfd, 1, timeout_ms);
+    if (rc > 0) {
+      return static_cast<int>(pfd.revents);
+    }
+    if (rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return RpcError(RpcErrorCode::kUnavailable,
+                      absl::StrCat("poll() failed: ", std::strerror(errno)));
+    }
+  }
+}
+
+RpcResult<SimpleHttpResponse> ExecutePosixHttp1(const SimpleHttpRequest &req) {
+  absl::StatusOr<ParsedHttpUrl> parsed = ParseHttpUrl(req.url, true);
+  if (!parsed.ok()) {
+    return RpcError(RpcErrorCode::kInvalidArgument,
+                    std::string(parsed.status().message()));
+  }
+  if (parsed->is_https) {
+    return RpcError(
+        RpcErrorCode::kUnimplemented,
+        "HTTPS in SimpleRpcClient requires a custom transport callback or "
+        "skir::rpc::StreamingRpcClient (from skir-rpc)");
+  }
+
+  struct addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *res_list = nullptr;
+  const std::string port_str = absl::StrCat(parsed->port);
+  const int gai_rc =
+      ::getaddrinfo(parsed->host.c_str(), port_str.c_str(), &hints, &res_list);
+  if (gai_rc != 0 || res_list == nullptr) {
+    return RpcError(RpcErrorCode::kUnavailable,
+                    absl::StrCat("Failed to resolve host '", parsed->host,
+                                 "': ", ::gai_strerror(gai_rc)));
+  }
+  struct AddrInfoGuard {
+    struct addrinfo *ptr;
+    ~AddrInfoGuard() {
+      if (ptr != nullptr) {
+        ::freeaddrinfo(ptr);
+      }
+    }
+  } gai_guard{res_list};
+
+  ScopedFd sock_fd;
+  RpcError last_connect_err(RpcErrorCode::kUnavailable,
+                            "Failed to connect to server");
+
+  for (struct addrinfo *ai = res_list; ai != nullptr; ai = ai->ai_next) {
+    if (req.cancel_token.IsCancelled()) {
+      return RpcError(RpcErrorCode::kCancelled, "Call cancelled");
+    }
+    if (req.deadline.has_value() && absl::Now() >= *req.deadline) {
+      return RpcError(RpcErrorCode::kDeadlineExceeded,
+                      "Deadline exceeded while connecting");
+    }
+
+    int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (fd < 0) {
+      continue;
+    }
+    ScopedFd candidate(fd);
+
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+      ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+    int one = 1;
+    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#ifdef SO_NOSIGPIPE
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+
+    const int conn_rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
+    if (conn_rc == 0) {
+      sock_fd.fd = candidate.fd;
+      candidate.fd = -1;
+      break;
+    }
+    if (errno != EINPROGRESS) {
+      last_connect_err =
+          RpcError(RpcErrorCode::kUnavailable,
+                   absl::StrCat("connect() failed: ", std::strerror(errno)));
+      continue;
+    }
+
+    RpcResult<int> wait_res =
+        WaitForSocketEvent(fd, POLLOUT, req.deadline, req.cancel_token);
+    if (!wait_res.ok()) {
+      if (wait_res.error().code() == RpcErrorCode::kCancelled ||
+          wait_res.error().code() == RpcErrorCode::kDeadlineExceeded) {
+        return wait_res.error();
+      }
+      last_connect_err = wait_res.error();
+      continue;
+    }
+
+    int so_error = 0;
+    socklen_t so_len = sizeof(so_error);
+    if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &so_len) < 0 ||
+        so_error != 0) {
+      last_connect_err = RpcError(
+          RpcErrorCode::kUnavailable,
+          absl::StrCat("connect() failed: ",
+                       std::strerror(so_error != 0 ? so_error : errno)));
+      continue;
+    }
+
+    sock_fd.fd = candidate.fd;
+    candidate.fd = -1;
+    break;
+  }
+
+  if (sock_fd.fd < 0) {
+    return last_connect_err;
+  }
+
+  // Serialize HTTP/1.1 request wire buffer.
+  std::string wire;
+  wire.reserve(256 + req.body.size());
+  absl::StrAppend(&wire, req.http_method, " ", parsed->path, " HTTP/1.1\r\n");
+  if (!req.headers.Has("host")) {
+    absl::StrAppend(&wire, "Host: ", parsed->host_header, "\r\n");
+  }
+  if (!req.headers.Has("connection")) {
+    wire += "Connection: close\r\n";
+  }
+  if (req.http_method == "POST") {
+    if (!req.headers.Has("content-type")) {
+      wire += "Content-Type: text/plain; charset=utf-8\r\n";
+    }
+    if (!req.headers.Has("content-length")) {
+      absl::StrAppend(&wire, "Content-Length: ", req.body.size(), "\r\n");
+    }
+  }
+  for (const auto &[k, vals] : req.headers.map()) {
+    for (const std::string &v : vals) {
+      // Reject CR/LF header injection.
+      if (k.find_first_of("\r\n") == std::string::npos &&
+          v.find_first_of("\r\n") == std::string::npos) {
+        absl::StrAppend(&wire, k, ": ", v, "\r\n");
+      }
+    }
+  }
+  wire += "\r\n";
+  wire += req.body;
+
+  // Send full request buffer.
+  size_t sent_offset = 0;
+  while (sent_offset < wire.size()) {
+    int send_flags = 0;
+#ifdef MSG_NOSIGNAL
+    send_flags |= MSG_NOSIGNAL;
+#endif
+    const ssize_t n = ::send(sock_fd.fd, wire.data() + sent_offset,
+                             wire.size() - sent_offset, send_flags);
+    if (n > 0) {
+      sent_offset += static_cast<size_t>(n);
+      continue;
+    }
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      RpcResult<int> wait_res = WaitForSocketEvent(
+          sock_fd.fd, POLLOUT, req.deadline, req.cancel_token);
+      if (!wait_res.ok()) {
+        return wait_res.error();
+      }
+      continue;
+    }
+    return RpcError(RpcErrorCode::kUnavailable,
+                    absl::StrCat("send() failed: ", std::strerror(errno)));
+  }
+
+  // Read HTTP/1.1 response headers and body.
+  std::string recv_buf;
+  size_t header_end = std::string::npos;
+
+  const auto read_more = [&]() -> RpcResult<bool> {
+    char tmp[8192];
+    for (;;) {
+      const ssize_t n = ::recv(sock_fd.fd, tmp, sizeof(tmp), 0);
+      if (n > 0) {
+        recv_buf.append(tmp, static_cast<size_t>(n));
+        return true;
+      }
+      if (n == 0) {
+        return false; // EOF
+      }
+      if (errno == EINTR) {
+        continue;
+      }
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        RpcResult<int> wait_res = WaitForSocketEvent(
+            sock_fd.fd, POLLIN, req.deadline, req.cancel_token);
+        if (!wait_res.ok()) {
+          return wait_res.error();
+        }
+        continue;
+      }
+      return RpcError(RpcErrorCode::kUnavailable,
+                      absl::StrCat("recv() failed: ", std::strerror(errno)));
+    }
+  };
+
+  while ((header_end = recv_buf.find("\r\n\r\n")) == std::string::npos) {
+    RpcResult<bool> more = read_more();
+    if (!more.ok()) {
+      return more.error();
+    }
+    if (!more.value()) {
+      return RpcError(RpcErrorCode::kUnavailable,
+                      "Server closed connection before sending HTTP headers");
+    }
+    if (recv_buf.size() > 256 * 1024) {
+      return RpcError(RpcErrorCode::kResourceExhausted,
+                      "HTTP response headers exceed 256 KiB");
+    }
+  }
+
+  SimpleHttpResponse resp;
+  const absl::string_view header_block(recv_buf.data(), header_end);
+  const std::vector<absl::string_view> lines =
+      absl::StrSplit(header_block, "\r\n");
+  if (lines.empty() || !absl::StartsWithIgnoreCase(lines[0], "HTTP/")) {
+    return RpcError(RpcErrorCode::kInternal, "Malformed HTTP status line");
+  }
+  const std::vector<absl::string_view> status_parts =
+      absl::StrSplit(lines[0], absl::MaxSplits(' ', 2));
+  if (status_parts.size() < 2 ||
+      !absl::SimpleAtoi(status_parts[1], &resp.status_code)) {
+    return RpcError(RpcErrorCode::kInternal, "Malformed HTTP status code");
+  }
+
+  for (size_t i = 1; i < lines.size(); ++i) {
+    const size_t colon = lines[i].find(':');
+    if (colon != absl::string_view::npos) {
+      resp.headers.Insert(
+          lines[i].substr(0, colon),
+          absl::StripAsciiWhitespace(lines[i].substr(colon + 1)));
+    }
+  }
+
+  size_t cursor = header_end + 4;
+  const std::string transfer_encoding = absl::AsciiStrToLower(
+      resp.headers.GetJoined("transfer-encoding").value_or(""));
+  const bool is_chunked = absl::StrContains(transfer_encoding, "chunked");
+
+  if (resp.status_code == 204 || resp.status_code == 304) {
+    return resp;
+  }
+
+  if (is_chunked) {
+    for (;;) {
+      size_t line_end = std::string::npos;
+      while ((line_end = recv_buf.find("\r\n", cursor)) == std::string::npos) {
+        RpcResult<bool> more = read_more();
+        if (!more.ok()) {
+          return more.error();
+        }
+        if (!more.value()) {
+          return RpcError(RpcErrorCode::kDataLoss,
+                          "Truncated HTTP chunk header");
+        }
+      }
+      absl::string_view size_line(recv_buf.data() + cursor, line_end - cursor);
+      const size_t semi = size_line.find(';');
+      if (semi != absl::string_view::npos) {
+        size_line = size_line.substr(0, semi);
+      }
+      size_line = absl::StripAsciiWhitespace(size_line);
+      uint64_t chunk_size = 0;
+      if (size_line.empty()) {
+        return RpcError(RpcErrorCode::kInternal, "Empty HTTP chunk length");
+      }
+      for (char c : size_line) {
+        const int digit = skir_internal::HexDigitToInt(c);
+        if (digit < 0) {
+          return RpcError(RpcErrorCode::kInternal, "Invalid HTTP chunk length");
+        }
+        chunk_size = (chunk_size << 4) | static_cast<uint64_t>(digit);
+      }
+      cursor = line_end + 2;
+      if (chunk_size == 0) {
+        // Consume trailing headers up to final `\r\n`.
+        for (;;) {
+          size_t trl_end = std::string::npos;
+          while ((trl_end = recv_buf.find("\r\n", cursor)) ==
+                 std::string::npos) {
+            RpcResult<bool> more = read_more();
+            if (!more.ok()) {
+              return more.error();
+            }
+            if (!more.value()) {
+              return resp;
+            }
+          }
+          if (trl_end == cursor) {
+            cursor += 2;
+            break;
+          }
+          const absl::string_view trl_line(recv_buf.data() + cursor,
+                                           trl_end - cursor);
+          const size_t colon = trl_line.find(':');
+          if (colon != absl::string_view::npos) {
+            resp.headers.Insert(
+                trl_line.substr(0, colon),
+                absl::StripAsciiWhitespace(trl_line.substr(colon + 1)));
+          }
+          cursor = trl_end + 2;
+        }
+        break;
+      }
+
+      while (recv_buf.size() - cursor < chunk_size + 2) {
+        RpcResult<bool> more = read_more();
+        if (!more.ok()) {
+          return more.error();
+        }
+        if (!more.value()) {
+          return RpcError(RpcErrorCode::kDataLoss,
+                          "Truncated HTTP chunk payload");
+        }
+      }
+      resp.body.append(recv_buf.data() + cursor,
+                       static_cast<size_t>(chunk_size));
+      cursor += static_cast<size_t>(chunk_size) + 2;
+    }
+  } else if (resp.headers.Has("content-length")) {
+    uint64_t content_len = 0;
+    if (!absl::SimpleAtoi(resp.headers.GetFirst("content-length"),
+                          &content_len)) {
+      return RpcError(RpcErrorCode::kInternal,
+                      "Malformed Content-Length header");
+    }
+    while (recv_buf.size() - cursor < content_len) {
+      RpcResult<bool> more = read_more();
+      if (!more.ok()) {
+        return more.error();
+      }
+      if (!more.value()) {
+        return RpcError(RpcErrorCode::kDataLoss,
+                        "Connection closed before Content-Length bytes read");
+      }
+    }
+    resp.body.assign(recv_buf.data() + cursor,
+                     static_cast<size_t>(content_len));
+  } else {
+    for (;;) {
+      RpcResult<bool> more = read_more();
+      if (!more.ok()) {
+        return more.error();
+      }
+      if (!more.value()) {
+        break;
+      }
+    }
+    resp.body.assign(recv_buf.data() + cursor, recv_buf.size() - cursor);
+  }
+
+  return resp;
+}
+
+#endif // !_WIN32
+
+} // namespace
+
+SimpleRpcClient::SimpleRpcClient(absl::string_view service_url,
+                                 SimpleRpcClientOptions options)
+    : service_url_(service_url), options_(std::move(options)) {
+  absl::StatusOr<ParsedHttpUrl> parsed = ParseHttpUrl(service_url_, false);
+  if (!parsed.ok()) {
+    url_error_ = std::string(parsed.status().message());
+  }
+}
+
+RpcResult<std::string>
+SimpleRpcClient::InvokeRawJson(const MethodMetadata &method,
+                               absl::string_view request_json,
+                               const SimpleCallOptions &call_options) const {
+  if (url_error_.has_value()) {
+    return RpcError(RpcErrorCode::kInvalidArgument, *url_error_);
+  }
+  if (call_options.cancel_token.IsCancelled()) {
+    return RpcError(RpcErrorCode::kCancelled, "Call cancelled before start");
+  }
+
+  absl::optional<absl::Time> effective_deadline = call_options.deadline;
+  const absl::optional<absl::Duration> effective_timeout =
+      call_options.timeout.has_value() ? call_options.timeout
+                                       : options_.default_timeout;
+  if (effective_timeout.has_value()) {
+    const absl::Time from_timeout = absl::Now() + *effective_timeout;
+    effective_deadline = effective_deadline.has_value()
+                             ? std::min(*effective_deadline, from_timeout)
+                             : from_timeout;
+  }
+
+  if (effective_deadline.has_value()) {
+    const absl::Duration remaining = *effective_deadline - absl::Now();
+    if (remaining <= absl::ZeroDuration()) {
+      return RpcError(
+          RpcErrorCode::kDeadlineExceeded,
+          absl::StrCat("Deadline exceeded before calling ", method.name));
+    }
+  }
+
+  Headers merged_headers =
+      options_.default_headers.OverriddenWith(call_options.headers);
+
+  if (effective_deadline.has_value() && !merged_headers.Has("skir-timeout")) {
+    const absl::Duration remaining = *effective_deadline - absl::Now();
+    merged_headers.Set("skir-timeout", FormatTimeoutHeader(remaining));
+  }
+
+  const std::string envelope =
+      absl::StrCat(method.name, ":", method.number, "::", request_json);
+
+  SimpleHttpRequest http_req;
+  http_req.http_method = "POST";
+  http_req.url = service_url_;
+  http_req.headers = std::move(merged_headers);
+  http_req.body = envelope;
+  http_req.deadline = effective_deadline;
+  http_req.cancel_token = call_options.cancel_token;
+
+  RpcResult<SimpleHttpResponse> http_res = options_.transport
+                                               ? options_.transport(http_req)
+#ifndef _WIN32
+                                               : ExecutePosixHttp1(http_req);
+#else
+                                               : RpcError(
+                                                     RpcErrorCode::
+                                                         kUnimplemented,
+                                                     "Built-in HTTP/1.1 socket "
+                                                     "transport is not "
+                                                     "available on this "
+                                                     "platform; configure "
+                                                     "SimpleRpcClientOptions::"
+                                                     "transport");
+#endif
+  if (!http_res.ok()) {
+    return std::move(http_res).error();
+  }
+
+  const SimpleHttpResponse &resp = http_res.value();
+  if (call_options.on_headers) {
+    call_options.on_headers(resp.headers);
+  }
+
+  if (resp.status_code >= 200 && resp.status_code < 300) {
+    return resp.body;
+  }
+
+  // Decode structured error code if present (`x-skir-rpc-code` or
+  // `skir-status`), otherwise map from HTTP status code.
+  RpcErrorCode err_code = HttpStatusToRpcErrorCode(resp.status_code);
+  if (resp.headers.Has("x-skir-rpc-code")) {
+    if (absl::optional<RpcErrorCode> parsed_code =
+            ParseRpcErrorCode(resp.headers.GetFirst("x-skir-rpc-code"))) {
+      err_code = *parsed_code;
+    }
+  } else if (resp.headers.Has("skir-status")) {
+    if (absl::optional<RpcErrorCode> parsed_code =
+            ParseRpcErrorCode(resp.headers.GetFirst("skir-status"))) {
+      err_code = *parsed_code;
+    }
+  }
+
+  std::string err_msg;
+  if (resp.headers.Has("skir-message")) {
+    err_msg = DecodeUrlQueryString(resp.headers.GetFirst("skir-message"))
+                  .value_or(std::string(resp.headers.GetFirst("skir-message")));
+  } else {
+    const absl::string_view ct = resp.headers.GetFirst("content-type");
+    if (ct.empty() || absl::StartsWithIgnoreCase(ct, "text/plain")) {
+      err_msg = resp.body;
+    }
+  }
+  if (err_msg.empty()) {
+    err_msg = absl::StrCat("HTTP status ", resp.status_code);
+  }
+
+  RpcError err(err_code, err_msg, resp.headers);
+  const absl::string_view raw_details_b64 =
+      resp.headers.Has("skir-status-details-bin")
+          ? resp.headers.GetFirst("skir-status-details-bin")
+          : resp.headers.GetFirst("skir-error-details-bin");
+  if (!raw_details_b64.empty()) {
+    if (absl::optional<std::vector<PackedErrorDetail>> details =
+            DecodeErrorDetailsBase64(raw_details_b64)) {
+      err = std::move(err).WithPackedDetails(std::move(*details));
+    }
+  }
+  return err;
 }
 
 } // namespace service

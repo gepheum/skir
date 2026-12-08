@@ -337,7 +337,7 @@ class BinarySerializationTestCase(unittest.TestCase):
         """Lone surrogates are sanitized to valid UTF-8 during encoding."""
         result_bytes = primitive_serializer("string").to_bytes("\ud800z")
         restored = primitive_serializer("string").from_bytes(result_bytes)
-        self.assertEqual(restored, "?z")
+        self.assertEqual(restored, "\ufffdz")
 
     def test_bytes_binary_serialization(self):
         """Test bytes binary roundtrip."""

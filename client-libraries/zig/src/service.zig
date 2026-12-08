@@ -1,9 +1,13 @@
 const std = @import("std");
+const method_mod = @import("method.zig");
+const rpc_error_mod = @import("rpc_error.zig");
 const serializer_mod = @import("serializer.zig");
 const type_descriptor = @import("type_descriptor.zig");
 
 const SerializeFormat = serializer_mod.SerializeFormat;
-const Method = serializer_mod.Method;
+const Method = method_mod.Method;
+const RpcError = rpc_error_mod.RpcError;
+const RpcErrorCode = rpc_error_mod.RpcErrorCode;
 
 /// The raw HTTP response returned by `Service.handleRequest`.
 ///
@@ -11,9 +15,9 @@ const Method = serializer_mod.Method;
 pub const RawResponse = struct {
     /// Response body to write as-is in your HTTP handler.
     data: []const u8,
-    /// HTTP status code (for example: 200, 400, 500).
+    /// HTTP status code (for example: 200, 400, 404, 500).
     status_code: u16,
-    /// Full HTTP status line to write as-is when speaking raw HTTP.
+    /// Full HTTP/1.1 status line to write as-is when speaking raw HTTP.
     status_line: []const u8,
     /// Value to use for the `Content-Type` response header.
     content_type: []const u8,
@@ -105,22 +109,28 @@ pub const HttpErrorCode = enum(u16) {
 };
 
 // =============================================================================
-// ServiceError
+// MethodResult, ServiceError, and MethodErrorInfo
 // =============================================================================
 
-/// Result returned by your method implementation.
+/// Result returned by your method implementation in `Service`.
 ///
 /// - `.ok`: successful method result.
-/// - `.service_error`: intentional client-facing error with explicit status.
-/// - `.unknown_error`: unexpected error; returned as 500.
+/// - `.rpc_error`: structured client-facing `RpcError` (mapped to HTTP status via
+///   `err.code.toHttpStatus()` and never masked by `can_send_unknown_error_message`).
+/// - `.service_error`: legacy HTTP status error (`Deprecated`: prefer `.rpc_error`).
+/// - `.unknown_error`: unexpected internal error; returned as HTTP 500 and masked
+///   unless `setCanSendUnknownErrorMessage` / `setCanSendUnknownErrorMessageFn` permits.
 pub fn MethodResult(comptime T: type) type {
     return union(enum) {
         ok: T,
+        rpc_error: RpcError,
         service_error: ServiceError,
         unknown_error: []const u8,
     };
 }
 
+/// Deprecated: Use `RpcError` (returned via `.rpc_error` in `MethodResult`) instead.
+///
 /// Return this from a method implementation to control the HTTP error response
 /// sent to the client.
 ///
@@ -138,7 +148,8 @@ pub const ServiceError = struct {
     message: []const u8,
 };
 
-/// Context passed to Service error hooks.
+/// Context passed to `Service` error hooks (`setErrorLogger` and
+/// `setCanSendUnknownErrorMessageFn`).
 ///
 /// See `Service` for documentation on the `Meta` type parameter.
 pub fn MethodErrorInfo(comptime Meta: type) type {
@@ -149,8 +160,10 @@ pub fn MethodErrorInfo(comptime Meta: type) type {
         meta: Meta,
         /// Error message returned by the method or runtime.
         error_message: []const u8,
-        /// Present only when the error is a structured `ServiceError`.
-        service_error: ?ServiceError,
+        /// Present only when the error is a legacy `ServiceError`.
+        service_error: ?ServiceError = null,
+        /// Present only when the error is a structured `RpcError`.
+        rpc_error: ?RpcError = null,
     };
 }
 
@@ -160,6 +173,7 @@ fn InvokeOutcome(comptime Meta: type) type {
     _ = Meta;
     return union(enum) {
         ok_json: []const u8,
+        rpc_error: RpcError,
         service_error: ServiceError,
         unknown_error: []const u8,
     };
@@ -172,37 +186,90 @@ fn MethodEntry(comptime Meta: type) type {
         doc: []const u8,
         request_type_descriptor_json: []const u8,
         response_type_descriptor_json: []const u8,
-        invoke_fn: *const fn (std.mem.Allocator, []const u8, bool, bool, Meta) anyerror!InvokeOutcome(Meta),
+        invoke_ctx: *anyopaque,
+        invoke_fn: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool, bool, Meta) anyerror!InvokeOutcome(Meta),
+        destroy_ctx_fn: *const fn (std.mem.Allocator, *anyopaque) void,
     };
 }
 
-/// Dispatches RPC requests to registered method implementations.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+/// existing HTTP/1.1 server, router, or serverless handler.
+/// For a standalone HTTP/2 + streaming server, see `RpcServer` in `skir_rpc`.
 ///
-/// `Meta` is your application context type, passed unchanged to every method
-/// implementation. It typically holds:
-/// - a pointer to your application state (or the slice of it visible to the
-///   service layer), and
-/// - per-request data extracted by your HTTP framework, such as authentication
-///   credentials, client IP, or request IDs.
+/// Usage: call `.addMethod(...)` to register unary `Method` descriptors, then
+/// mount the service on your HTTP framework (e.g. `httpz`, `zap`, `std.http.Server`)
+/// by calling `.handleRequest(allocator, body, meta)` and forwarding the
+/// returned `RawResponse`.
 ///
-/// Build one `Meta` value per incoming HTTP request and pass it to
-/// `handleRequest`. Use `void` when no context is needed.
+/// ## Handling Request Metadata
 ///
-/// Example:
+/// The `Meta` type parameter specifies what metadata (application state,
+/// authentication, headers, etc.) your method implementations receive. There are
+/// two approaches:
+///
+/// ### Approach 1: Pass your framework's request type directly
+///
+/// Set `Meta` to your framework's request pointer (or a struct wrapping your
+/// app state and `*httpz.Request`). All method implementations receive the full
+/// framework request object:
+///
 /// ```zig
-/// const AppMeta = struct {
-///     app: *MyApp,
-///     auth_token: []const u8,
-/// };
-/// ```
-///
-/// Typical setup:
-/// ```zig
-/// var service = try skir_client.Service(AppMeta).init(allocator);
-/// _ = try service.addMethod(service_mod.get_user_method(), get_user_impl);
-/// _ = try service.addMethod(service_mod.add_user_method(), add_user_impl);
+/// var service = try skir_client.Service(*httpz.Request).init(allocator);
 /// defer service.deinit();
+/// _ = try service.addMethod(service_mod.get_user_method(), getUserImpl);
 /// ```
+///
+/// ### Approach 2: Use a simplified custom metadata type
+///
+/// Set `Meta` to a minimal application struct containing only what your service
+/// needs, and extract that struct from the HTTP request before calling
+/// `handleRequest`:
+///
+/// ```zig
+/// const RequestMeta = struct {
+///     store: *UserStore,
+///     is_admin: bool,
+/// };
+///
+/// fn deleteUser(
+///     allocator: std.mem.Allocator,
+///     req: service_mod.DeleteUserRequest,
+///     meta: RequestMeta,
+/// ) skir_client.MethodResult(service_mod.DeleteUserResponse) {
+///     _ = allocator;
+///     if (!meta.is_admin) {
+///         return .{ .rpc_error = skir_client.RpcError.init(.permission_denied, "Forbidden") };
+///     }
+///     // ...
+/// }
+/// ```
+///
+/// This approach decouples your service handlers from the HTTP framework,
+/// making them trivial to unit test without mocking framework request objects.
+///
+/// ## Embedded `Service` (`skir_client`) vs Standalone `RpcServer` (`skir_rpc`)
+///
+/// Both `Service` and `RpcServer` (from the `skir_rpc` package) register the
+/// same generated `Method` descriptors, route by stable method numbers, and
+/// expose built-in `?list` reflection and the interactive `?studio` Skir Studio
+/// web UI. `RpcServer` is an unconditional wire superset of `Service`: existing
+/// `SimpleRpcClient` / `ServiceClient` callers continue to work unchanged
+/// against an `RpcServer`, and `ServiceError` returned inside handlers is
+/// automatically translated.
+///
+/// When to use which:
+/// - **Use `Service` (`skir_client`)** when you want a zero-C-dependency,
+///   framework-agnostic dispatcher (`handleRequest(allocator, body, meta) -> !RawResponse`)
+///   that embeds into an existing HTTP/1.1 app or router and you only need
+///   unary JSON RPCs.
+/// - **Use `RpcServer` (`skir_rpc`)** when you want a standalone single-port
+///   HTTP/2 + HTTP/1.1 server offering gRPC feature parity: unary,
+///   response-streaming, request-streaming, and bidirectional-streaming RPCs
+///   (for `StreamingRpcClient`), 5-byte length-prefixed `application/skir`
+///   framing, message compression (`gzip`/`deflate`), deadlines & cooperative
+///   cancellation, interceptors, initial/trailing headers, typed `RpcError`
+///   details, TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`),
+///   and graceful `GOAWAY` connection draining.
 pub fn Service(comptime Meta: type) type {
     return struct {
         const Self = @This();
@@ -215,13 +282,12 @@ pub fn Service(comptime Meta: type) type {
         error_logger_fn: *const fn (*const ErrorInfo) void,
         studio_app_js_url: []const u8,
         by_num: std.AutoHashMap(i64, Entry),
-        by_name: std.StringHashMap(i64),
 
         /// Creates a service instance with safe defaults.
         ///
         /// Defaults:
-        /// - unknown error messages are not exposed to clients.
-        /// - unknown fields are not kept while decoding requests.
+        /// - unknown error messages are not exposed to clients (`false`).
+        /// - unrecognized schema values are dropped while decoding requests (`false`).
         /// - the built-in Studio page uses the CDN-hosted JavaScript bundle.
         pub fn init(allocator: std.mem.Allocator) !Self {
             return .{
@@ -231,23 +297,29 @@ pub fn Service(comptime Meta: type) type {
                 .error_logger_fn = defaultErrorLogger(Meta),
                 .studio_app_js_url = try allocator.dupe(u8, DEFAULT_STUDIO_APP_JS_URL),
                 .by_num = std.AutoHashMap(i64, Entry).init(allocator),
-                .by_name = std.StringHashMap(i64).init(allocator),
             };
         }
 
-        /// Controls whether request decoding keeps unrecognized values.
+        /// Controls whether request decoding keeps unrecognized schema fields
+        /// and enum variants.
         ///
-        /// Keep this disabled for untrusted input. Enable only when you need
-        /// forward-compatibility behavior and trust the request source.
+        /// **WARNING:** Only enable this for data from trusted sources. Malicious
+        /// actors could inject fields with IDs not yet defined in your schema. If
+        /// you preserve this data and later define those IDs in a future schema
+        /// version, the injected data could be deserialized as valid fields,
+        /// leading to security vulnerabilities or data corruption.
+        ///
+        /// Defaults to `false`.
         pub fn setKeepUnrecognizedValues(self: *Self, keep: bool) *Self {
             self.keep_unrecognized_values = keep;
             return self;
         }
 
-        /// Sets a fixed policy for exposing unknown error messages.
+        /// Sets a fixed policy for exposing unknown (non-`RpcError`,
+        /// non-`ServiceError`) error messages to the client.
         ///
-        /// `false` (default) avoids leaking internal details in HTTP 500
-        /// responses.
+        /// `false` (default) masks unexpected errors as `"server error"` with
+        /// HTTP status 500 to prevent leaking sensitive internal details.
         pub fn setCanSendUnknownErrorMessage(self: *Self, can: bool) *Self {
             if (can) {
                 self.can_send_unknown_error_message_fn = alwaysTrueCanSend(Meta);
@@ -257,9 +329,8 @@ pub fn Service(comptime Meta: type) type {
             return self;
         }
 
-        /// Sets a per-request policy for exposing unknown error messages.
-        ///
-        /// Use this when exposure depends on request context.
+        /// Sets a per-request predicate for exposing unknown error messages
+        /// (for example, sending internal error details only when `meta.is_admin` is true).
         pub fn setCanSendUnknownErrorMessageFn(self: *Self, f: *const fn (*const ErrorInfo) bool) *Self {
             self.can_send_unknown_error_message_fn = f;
             return self;
@@ -267,28 +338,29 @@ pub fn Service(comptime Meta: type) type {
 
         /// Installs an error logger callback.
         ///
-        /// Called for both `service_error` and `unknown_error` outcomes.
-        ///
-        /// The default logger prints a one-line message to stderr.
+        /// Invoked whenever a handler returns `.rpc_error`, `.service_error`, or
+        /// `.unknown_error`. The default logger prints a one-line message to stderr.
         pub fn setErrorLogger(self: *Self, logger: *const fn (*const ErrorInfo) void) *Self {
             self.error_logger_fn = logger;
             return self;
         }
 
-        /// Overrides the JavaScript URL used by the built-in `studio` endpoint.
+        /// Overrides the JavaScript URL used by the built-in `?studio` endpoint.
         ///
-        /// Skir Studio is a browser UI for exploring and testing the service.
-        /// The default value points to the CDN-hosted bundle.
+        /// Skir Studio is a browser UI for exploring and testing your SkirRPC service.
+        /// The default value points to the CDN-hosted standalone bundle.
         pub fn setStudioAppJsUrl(self: *Self, url: []const u8) !*Self {
+            const duped = try self.allocator.dupe(u8, url);
             self.allocator.free(self.studio_app_js_url);
-            self.studio_app_js_url = try self.allocator.dupe(u8, url);
+            self.studio_app_js_url = duped;
             return self;
         }
 
-        /// Registers one method implementation.
+        /// Registers one unary method implementation.
         ///
         /// `method` must be a `skir_client.Method(Req, Resp)` value, typically
-        /// returned by a generated method accessor.
+        /// returned by a generated method accessor. Streaming method descriptors
+        /// are rejected at compile time (use `skir_rpc.RpcServer` for streaming).
         ///
         /// `impl_fn` receives three arguments:
         /// - the allocator for request-scoped allocations,
@@ -299,20 +371,42 @@ pub fn Service(comptime Meta: type) type {
         /// already registered.
         pub fn addMethod(
             self: *Self,
-            comptime method: anytype,
-            comptime impl_fn: *const fn (
+            method: anytype,
+            impl_fn: *const fn (
                 std.mem.Allocator,
                 @TypeOf(method).Req,
                 Meta,
             ) MethodResult(@TypeOf(method).Resp),
         ) !*Self {
-            const Req = @TypeOf(method).Req;
+            const M = @TypeOf(method);
+            comptime {
+                const flags = method_mod.methodStreamingFlags(M);
+                if (flags.request_stream or flags.response_stream) {
+                    @compileError("Service.addMethod only supports unary Method descriptors; use skir_rpc.RpcServer for streaming RPCs");
+                }
+            }
+            const Req = M.Req;
+            const Resp = M.Resp;
             const number: i64 = method.number;
             if (self.by_num.contains(number)) {
                 return error.DuplicateMethodNumber;
             }
 
-            // Perform all fallible allocations before touching the maps so
+            const BoundHandler = struct {
+                req_ser: serializer_mod.Serializer(Req),
+                resp_ser: serializer_mod.Serializer(Resp),
+                fn_ptr: *const fn (std.mem.Allocator, Req, Meta) MethodResult(Resp),
+            };
+
+            const bound = try self.allocator.create(BoundHandler);
+            errdefer self.allocator.destroy(bound);
+            bound.* = .{
+                .req_ser = method.request_serializer,
+                .resp_ser = method.response_serializer,
+                .fn_ptr = impl_fn,
+            };
+
+            // Perform all fallible allocations before touching the map so
             // that a failure leaves the service in a consistent state.
             const req_td = method.request_serializer.typeDescriptor();
             const req_td_json = try type_descriptor.typeDescriptorToJson(self.allocator, req_td);
@@ -324,8 +418,6 @@ pub fn Service(comptime Meta: type) type {
             errdefer self.allocator.free(name_copy);
             const doc_copy = try self.allocator.dupe(u8, method.doc);
             errdefer self.allocator.free(doc_copy);
-            const by_name_key = try self.allocator.dupe(u8, method.name);
-            errdefer self.allocator.free(by_name_key);
 
             const entry: Entry = .{
                 .name = name_copy,
@@ -333,9 +425,24 @@ pub fn Service(comptime Meta: type) type {
                 .doc = doc_copy,
                 .request_type_descriptor_json = req_td_json,
                 .response_type_descriptor_json = resp_td_json,
+                .invoke_ctx = @ptrCast(bound),
                 .invoke_fn = struct {
-                    fn invoke(allocator: std.mem.Allocator, request_json: []const u8, keep_unrecognized: bool, readable: bool, meta: Meta) anyerror!InvokeOutcome(Meta) {
-                        const req = serializerDeserialize(Req, method.request_serializer, allocator, request_json, keep_unrecognized) catch |err| {
+                    fn invoke(
+                        raw_ctx: *anyopaque,
+                        allocator: std.mem.Allocator,
+                        request_json: []const u8,
+                        keep_unrecognized: bool,
+                        readable: bool,
+                        meta: Meta,
+                    ) anyerror!InvokeOutcome(Meta) {
+                        const b: *const BoundHandler = @ptrCast(@alignCast(raw_ctx));
+                        const req = serializerDeserialize(
+                            Req,
+                            b.req_ser,
+                            allocator,
+                            request_json,
+                            keep_unrecognized,
+                        ) catch |err| {
                             const msg = try std.fmt.allocPrint(allocator, "bad request: can't parse JSON: {s}", .{@errorName(err)});
                             return .{ .service_error = .{
                                 .status_code = ._400_BadRequest,
@@ -343,26 +450,27 @@ pub fn Service(comptime Meta: type) type {
                             } };
                         };
 
-                        switch (impl_fn(allocator, req, meta)) {
+                        switch (b.fn_ptr(allocator, req, meta)) {
                             .ok => |resp| {
                                 const fmt: SerializeFormat = if (readable) .readableJson else .denseJson;
-                                const response_json = try method.response_serializer.serialize(allocator, resp, .{ .format = fmt });
+                                const response_json = try b.resp_ser.serialize(allocator, resp, .{ .format = fmt });
                                 return .{ .ok_json = response_json };
                             },
+                            .rpc_error => |rpc_err| return .{ .rpc_error = rpc_err },
                             .service_error => |svc| return .{ .service_error = svc },
                             .unknown_error => |m| return .{ .unknown_error = m },
                         }
                     }
                 }.invoke,
+                .destroy_ctx_fn = struct {
+                    fn destroy(a: std.mem.Allocator, raw_ctx: *anyopaque) void {
+                        const b: *BoundHandler = @ptrCast(@alignCast(raw_ctx));
+                        a.destroy(b);
+                    }
+                }.destroy,
             };
 
-            // Both map inserts must succeed before we commit. If by_num.put
-            // fails the by_name entry is removed so no dangling reference exists.
-            try self.by_name.put(by_name_key, number);
-            self.by_num.put(number, entry) catch |err| {
-                _ = self.by_name.remove(by_name_key);
-                return err;
-            };
+            try self.by_num.put(number, entry);
             return self;
         }
 
@@ -373,31 +481,25 @@ pub fn Service(comptime Meta: type) type {
             var by_num_it = self.by_num.iterator();
             while (by_num_it.next()) |kv| {
                 const e = kv.value_ptr.*;
+                e.destroy_ctx_fn(self.allocator, e.invoke_ctx);
                 self.allocator.free(e.name);
                 self.allocator.free(e.doc);
                 self.allocator.free(e.request_type_descriptor_json);
                 self.allocator.free(e.response_type_descriptor_json);
             }
             self.by_num.deinit();
-
-            var by_name_it = self.by_name.iterator();
-            while (by_name_it.next()) |kv| {
-                self.allocator.free(kv.key_ptr.*);
-            }
-            self.by_name.deinit();
             self.allocator.free(self.studio_app_js_url);
         }
 
-        /// Parses and dispatches a raw RPC request body.
+        /// Parses and dispatches a raw HTTP/1.1 unary RPC request body.
         ///
         /// `meta` is the `Meta` value for this specific HTTP request. Build it
         /// from your framework request object before calling into the Skir runtime.
         ///
-        /// The value passed to `body` must depend on the request type:
-        /// - For POST requests, pass the raw request body text.
-        /// - For GET requests, pass the decoded query payload (use
-        ///   `getPercentDecodedQueryFromUrl` to extract it from the request
-        ///   target).
+        /// The value passed to `body` must depend on the HTTP verb:
+        /// - For `POST` requests, pass the raw request body text.
+        /// - For `GET` requests, pass the percent-decoded query payload (use
+        ///   `getPercentDecodedQueryFromUrl` to extract it from the request target).
         ///
         /// Integration pattern:
         /// ```zig
@@ -405,12 +507,8 @@ pub fn Service(comptime Meta: type) type {
         /// defer request_arena.deinit();
         /// const request_allocator = request_arena.allocator();
         ///
-        /// const raw_response = try service.handleRequest(request_allocator, body_for_service, {});
-        ///
-        /// // Copy `raw_response` into your framework response object:
-        /// //   status: raw_response.status_code
-        /// //   header("Content-Type"): raw_response.content_type
-        /// //   body: raw_response.data
+        /// const raw_response = try service.handleRequest(request_allocator, body_for_service, meta);
+        /// // Write raw_response.status_code, raw_response.content_type, and raw_response.data
         /// ```
         pub fn handleRequest(
             self: *const Self,
@@ -430,6 +528,25 @@ pub fn Service(comptime Meta: type) type {
                 return self.handleJsonRequest(allocator, body, meta);
             }
             return self.handleColonRequest(allocator, body, meta);
+        }
+
+        const NameLookup = union(enum) {
+            found: Entry,
+            not_found,
+            ambiguous,
+        };
+
+        fn lookupByName(self: *const Self, name: []const u8) NameLookup {
+            var matched: ?Entry = null;
+            var it = self.by_num.valueIterator();
+            while (it.next()) |entry_ptr| {
+                if (std.mem.eql(u8, entry_ptr.name, name)) {
+                    if (matched != null) return .ambiguous;
+                    matched = entry_ptr.*;
+                }
+            }
+            if (matched) |e| return .{ .found = e };
+            return .not_found;
         }
 
         fn serveList(self: *const Self, allocator: std.mem.Allocator) !RawResponse {
@@ -455,8 +572,9 @@ pub fn Service(comptime Meta: type) type {
                 if (idx != 0) try out.append(allocator, ',');
                 try out.appendSlice(allocator, "{\"method\":");
                 try appendJsonString(&out, allocator, e.name);
-                try out.appendSlice(allocator, ",\"number\":");
-                try std.fmt.format(out.writer(allocator), "{d}", .{e.number});
+                const num_str = try std.fmt.allocPrint(allocator, ",\"number\":{d}", .{e.number});
+                defer allocator.free(num_str);
+                try out.appendSlice(allocator, num_str);
                 try out.appendSlice(allocator, ",\"request\":");
                 try appendRawJsonOrNull(&out, allocator, e.request_type_descriptor_json);
                 try out.appendSlice(allocator, ",\"response\":");
@@ -482,42 +600,47 @@ pub fn Service(comptime Meta: type) type {
 
         fn handleJsonRequest(self: *const Self, allocator: std.mem.Allocator, body: []const u8, meta: Meta) !RawResponse {
             const parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch {
-                return RawResponse.badRequest("bad request: invalid JSON");
+                return RawResponse.badRequest(try allocator.dupe(u8, "bad request: invalid JSON"));
             };
             defer parsed.deinit();
 
             const obj = if (parsed.value == .object) parsed.value.object else {
-                return RawResponse.badRequest("bad request: expected JSON object");
+                return RawResponse.badRequest(try allocator.dupe(u8, "bad request: expected JSON object"));
             };
 
             const method_val = obj.get("method") orelse {
-                return RawResponse.badRequest("bad request: missing 'method' field in JSON");
+                return RawResponse.badRequest(try allocator.dupe(u8, "bad request: missing 'method' field in JSON"));
             };
 
             const entry = switch (method_val) {
                 .integer => |n| blk: {
-                    if (n < 0 or n > std.math.maxInt(u32)) {
-                        const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {d}", .{n});
-                        return RawResponse.badRequest(msg);
-                    }
-                    break :blk self.by_num.get(@intCast(n)) orelse {
+                    break :blk self.by_num.get(n) orelse {
                         const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {d}", .{n});
                         return RawResponse.badRequest(msg);
                     };
                 },
-                .string => |name| blk: {
-                    const number = self.by_name.get(name) orelse {
+                .string => |name| switch (self.lookupByName(name)) {
+                    .found => |e| e,
+                    .not_found => {
                         const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {s}", .{name});
                         return RawResponse.badRequest(msg);
-                    };
-                    break :blk self.by_num.get(number).?;
+                    },
+                    .ambiguous => {
+                        const msg = try std.fmt.allocPrint(
+                            allocator,
+                            "bad request: method name '{s}' is ambiguous; use method number instead",
+                            .{name},
+                        );
+                        return RawResponse.badRequest(msg);
+                    },
                 },
-                else => return RawResponse.badRequest("bad request: 'method' field must be a string or integer"),
+                else => return RawResponse.badRequest(try allocator.dupe(u8, "bad request: 'method' field must be a string or integer")),
             };
 
-            const request_val = obj.get("request") orelse {
-                return RawResponse.badRequest("bad request: missing 'request' field in JSON");
-            };
+            if (!obj.contains("request")) {
+                return RawResponse.badRequest(try allocator.dupe(u8, "bad request: missing 'request' field in JSON"));
+            }
+            const request_val = obj.get("request").?;
             const request_json = try std.json.Stringify.valueAlloc(allocator, request_val, .{});
             defer allocator.free(request_json);
 
@@ -526,21 +649,33 @@ pub fn Service(comptime Meta: type) type {
 
         fn handleColonRequest(self: *const Self, allocator: std.mem.Allocator, body: []const u8, meta: Meta) !RawResponse {
             var it = std.mem.splitScalar(u8, body, ':');
-            const name_str = it.next() orelse return RawResponse.badRequest("bad request: invalid request format");
-            const number_str = it.next() orelse return RawResponse.badRequest("bad request: invalid request format");
-            const format_str = it.next() orelse return RawResponse.badRequest("bad request: invalid request format");
-            const request_json_raw = it.rest();
+            const name_str = it.next() orelse return RawResponse.badRequest(try allocator.dupe(u8, "bad request: invalid request format"));
+            const number_str = it.next() orelse return RawResponse.badRequest(try allocator.dupe(u8, "bad request: invalid request format"));
+            const format_str = it.next() orelse return RawResponse.badRequest(try allocator.dupe(u8, "bad request: invalid request format"));
+            const rest_start = (name_str.len + 1) + (number_str.len + 1) + format_str.len;
+            if (rest_start >= body.len or body[rest_start] != ':') {
+                return RawResponse.badRequest(try allocator.dupe(u8, "bad request: invalid request format"));
+            }
+            const request_json_raw = body[rest_start + 1 ..];
 
             const request_json = if (request_json_raw.len == 0) "{}" else request_json_raw;
-            const entry = if (number_str.len == 0) blk: {
-                const number = self.by_name.get(name_str) orelse {
+            const entry = if (number_str.len == 0) switch (self.lookupByName(name_str)) {
+                .found => |e| e,
+                .not_found => {
                     const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {s}", .{name_str});
                     return RawResponse.badRequest(msg);
-                };
-                break :blk self.by_num.get(number).?;
+                },
+                .ambiguous => {
+                    const msg = try std.fmt.allocPrint(
+                        allocator,
+                        "bad request: method name '{s}' is ambiguous; use method number instead",
+                        .{name_str},
+                    );
+                    return RawResponse.badRequest(msg);
+                },
             } else blk: {
                 const number = std.fmt.parseInt(i64, number_str, 10) catch {
-                    return RawResponse.badRequest("bad request: can't parse method number");
+                    return RawResponse.badRequest(try allocator.dupe(u8, "bad request: can't parse method number"));
                 };
                 break :blk self.by_num.get(number) orelse {
                     const msg = try std.fmt.allocPrint(allocator, "bad request: method not found: {s}; number: {d}", .{ name_str, number });
@@ -561,7 +696,7 @@ pub fn Service(comptime Meta: type) type {
             readable: bool,
             meta: Meta,
         ) !RawResponse {
-            const outcome = entry.invoke_fn(allocator, request_json, keep_unrecognized, readable, meta) catch |err| {
+            const outcome = entry.invoke_fn(entry.invoke_ctx, allocator, request_json, keep_unrecognized, readable, meta) catch |err| {
                 const msg = try std.fmt.allocPrint(allocator, "{s}", .{@errorName(err)});
                 defer allocator.free(msg);
                 const info: ErrorInfo = .{
@@ -569,6 +704,7 @@ pub fn Service(comptime Meta: type) type {
                     .meta = meta,
                     .error_message = msg,
                     .service_error = null,
+                    .rpc_error = null,
                 };
                 self.error_logger_fn(&info);
 
@@ -581,12 +717,38 @@ pub fn Service(comptime Meta: type) type {
 
             switch (outcome) {
                 .ok_json => |response_json| return RawResponse.okJson(response_json),
+                .rpc_error => |rpc_err| {
+                    var mutable_err = rpc_err;
+                    defer mutable_err.deinit(allocator);
+                    const info: ErrorInfo = .{
+                        .method_name = entry.name,
+                        .meta = meta,
+                        .error_message = mutable_err.message,
+                        .service_error = null,
+                        .rpc_error = mutable_err,
+                    };
+                    self.error_logger_fn(&info);
+
+                    const http_status: u16 = if (mutable_err.code != .unknown)
+                        mutable_err.code.toHttpStatus()
+                    else if (mutable_err.status_code >= 400 and mutable_err.status_code < 600)
+                        mutable_err.status_code
+                    else
+                        mutable_err.code.toHttpStatus();
+
+                    const msg = if (mutable_err.message.len == 0)
+                        try allocator.dupe(u8, mutable_err.code.asStr())
+                    else
+                        try allocator.dupe(u8, mutable_err.message);
+                    return RawResponse.serverError(msg, http_status);
+                },
                 .service_error => |svc| {
                     const info: ErrorInfo = .{
                         .method_name = entry.name,
                         .meta = meta,
                         .error_message = svc.message,
                         .service_error = svc,
+                        .rpc_error = null,
                     };
                     self.error_logger_fn(&info);
                     const msg = if (svc.message.len == 0)
@@ -601,6 +763,7 @@ pub fn Service(comptime Meta: type) type {
                         .meta = meta,
                         .error_message = err_msg,
                         .service_error = null,
+                        .rpc_error = null,
                     };
                     self.error_logger_fn(&info);
                     const msg = if (self.can_send_unknown_error_message_fn(&info))
@@ -643,7 +806,9 @@ fn appendJsonString(out: *std.ArrayList(u8), allocator: std.mem.Allocator, s: []
             '\r' => try out.appendSlice(allocator, "\\r"),
             '\t' => try out.appendSlice(allocator, "\\t"),
             else => if (c < 0x20) {
-                try std.fmt.format(out.writer(allocator), "\\u{X:0>4}", .{c});
+                var hex_buf: [6]u8 = undefined;
+                const formatted = std.fmt.bufPrint(&hex_buf, "\\u{X:0>4}", .{c}) catch unreachable;
+                try out.appendSlice(allocator, formatted);
             } else {
                 try out.append(allocator, c);
             },
@@ -656,7 +821,7 @@ fn serveStudio(allocator: std.mem.Allocator, js_url: []const u8) !RawResponse {
     return RawResponse.okHtml(try studioHtml(allocator, js_url));
 }
 
-fn studioHtml(allocator: std.mem.Allocator, js_url: []const u8) ![]u8 {
+pub fn studioHtml(allocator: std.mem.Allocator, js_url: []const u8) ![]u8 {
     const safe = try htmlEscapeAttr(allocator, js_url);
     defer allocator.free(safe);
     return std.fmt.allocPrint(
@@ -681,55 +846,60 @@ fn htmlEscapeAttr(allocator: std.mem.Allocator, s: []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
-fn statusLine(code: u16) []const u8 {
+pub fn statusLine(code: u16) []const u8 {
     return switch (code) {
         200 => "HTTP/1.1 200 OK\r\n",
-        else => switch (@as(HttpErrorCode, @enumFromInt(code))) {
-            ._400_BadRequest => "HTTP/1.1 400 Bad Request\r\n",
-            ._401_Unauthorized => "HTTP/1.1 401 Unauthorized\r\n",
-            ._402_PaymentRequired => "HTTP/1.1 402 Payment Required\r\n",
-            ._403_Forbidden => "HTTP/1.1 403 Forbidden\r\n",
-            ._404_NotFound => "HTTP/1.1 404 Not Found\r\n",
-            ._405_MethodNotAllowed => "HTTP/1.1 405 Method Not Allowed\r\n",
-            ._406_NotAcceptable => "HTTP/1.1 406 Not Acceptable\r\n",
-            ._407_ProxyAuthenticationRequired => "HTTP/1.1 407 Proxy Authentication Required\r\n",
-            ._408_RequestTimeout => "HTTP/1.1 408 Request Timeout\r\n",
-            ._409_Conflict => "HTTP/1.1 409 Conflict\r\n",
-            ._410_Gone => "HTTP/1.1 410 Gone\r\n",
-            ._411_LengthRequired => "HTTP/1.1 411 Length Required\r\n",
-            ._412_PreconditionFailed => "HTTP/1.1 412 Precondition Failed\r\n",
-            ._413_ContentTooLarge => "HTTP/1.1 413 Content Too Large\r\n",
-            ._414_UriTooLong => "HTTP/1.1 414 URI Too Long\r\n",
-            ._415_UnsupportedMediaType => "HTTP/1.1 415 Unsupported Media Type\r\n",
-            ._416_RangeNotSatisfiable => "HTTP/1.1 416 Range Not Satisfiable\r\n",
-            ._417_ExpectationFailed => "HTTP/1.1 417 Expectation Failed\r\n",
-            ._418_ImATeapot => "HTTP/1.1 418 I'm a Teapot\r\n",
-            ._421_MisdirectedRequest => "HTTP/1.1 421 Misdirected Request\r\n",
-            ._422_UnprocessableContent => "HTTP/1.1 422 Unprocessable Content\r\n",
-            ._423_Locked => "HTTP/1.1 423 Locked\r\n",
-            ._424_FailedDependency => "HTTP/1.1 424 Failed Dependency\r\n",
-            ._425_TooEarly => "HTTP/1.1 425 Too Early\r\n",
-            ._426_UpgradeRequired => "HTTP/1.1 426 Upgrade Required\r\n",
-            ._428_PreconditionRequired => "HTTP/1.1 428 Precondition Required\r\n",
-            ._429_TooManyRequests => "HTTP/1.1 429 Too Many Requests\r\n",
-            ._431_RequestHeaderFieldsTooLarge => "HTTP/1.1 431 Request Header Fields Too Large\r\n",
-            ._451_UnavailableForLegalReasons => "HTTP/1.1 451 Unavailable For Legal Reasons\r\n",
-            ._500_InternalServerError => "HTTP/1.1 500 Internal Server Error\r\n",
-            ._501_NotImplemented => "HTTP/1.1 501 Not Implemented\r\n",
-            ._502_BadGateway => "HTTP/1.1 502 Bad Gateway\r\n",
-            ._503_ServiceUnavailable => "HTTP/1.1 503 Service Unavailable\r\n",
-            ._504_GatewayTimeout => "HTTP/1.1 504 Gateway Timeout\r\n",
-            ._505_HttpVersionNotSupported => "HTTP/1.1 505 HTTP Version Not Supported\r\n",
-            ._506_VariantAlsoNegotiates => "HTTP/1.1 506 Variant Also Negotiates\r\n",
-            ._507_InsufficientStorage => "HTTP/1.1 507 Insufficient Storage\r\n",
-            ._508_LoopDetected => "HTTP/1.1 508 Loop Detected\r\n",
-            ._510_NotExtended => "HTTP/1.1 510 Not Extended\r\n",
-            ._511_NetworkAuthenticationRequired => "HTTP/1.1 511 Network Authentication Required\r\n",
+        204 => "HTTP/1.1 204 No Content\r\n",
+        499 => "HTTP/1.1 499 Client Closed Request\r\n",
+        else => blk: {
+            const parsed = std.meta.intToEnum(HttpErrorCode, code) catch break :blk "HTTP/1.1 500 Internal Server Error\r\n";
+            break :blk switch (parsed) {
+                ._400_BadRequest => "HTTP/1.1 400 Bad Request\r\n",
+                ._401_Unauthorized => "HTTP/1.1 401 Unauthorized\r\n",
+                ._402_PaymentRequired => "HTTP/1.1 402 Payment Required\r\n",
+                ._403_Forbidden => "HTTP/1.1 403 Forbidden\r\n",
+                ._404_NotFound => "HTTP/1.1 404 Not Found\r\n",
+                ._405_MethodNotAllowed => "HTTP/1.1 405 Method Not Allowed\r\n",
+                ._406_NotAcceptable => "HTTP/1.1 406 Not Acceptable\r\n",
+                ._407_ProxyAuthenticationRequired => "HTTP/1.1 407 Proxy Authentication Required\r\n",
+                ._408_RequestTimeout => "HTTP/1.1 408 Request Timeout\r\n",
+                ._409_Conflict => "HTTP/1.1 409 Conflict\r\n",
+                ._410_Gone => "HTTP/1.1 410 Gone\r\n",
+                ._411_LengthRequired => "HTTP/1.1 411 Length Required\r\n",
+                ._412_PreconditionFailed => "HTTP/1.1 412 Precondition Failed\r\n",
+                ._413_ContentTooLarge => "HTTP/1.1 413 Content Too Large\r\n",
+                ._414_UriTooLong => "HTTP/1.1 414 URI Too Long\r\n",
+                ._415_UnsupportedMediaType => "HTTP/1.1 415 Unsupported Media Type\r\n",
+                ._416_RangeNotSatisfiable => "HTTP/1.1 416 Range Not Satisfiable\r\n",
+                ._417_ExpectationFailed => "HTTP/1.1 417 Expectation Failed\r\n",
+                ._418_ImATeapot => "HTTP/1.1 418 I'm a Teapot\r\n",
+                ._421_MisdirectedRequest => "HTTP/1.1 421 Misdirected Request\r\n",
+                ._422_UnprocessableContent => "HTTP/1.1 422 Unprocessable Content\r\n",
+                ._423_Locked => "HTTP/1.1 423 Locked\r\n",
+                ._424_FailedDependency => "HTTP/1.1 424 Failed Dependency\r\n",
+                ._425_TooEarly => "HTTP/1.1 425 Too Early\r\n",
+                ._426_UpgradeRequired => "HTTP/1.1 426 Upgrade Required\r\n",
+                ._428_PreconditionRequired => "HTTP/1.1 428 Precondition Required\r\n",
+                ._429_TooManyRequests => "HTTP/1.1 429 Too Many Requests\r\n",
+                ._431_RequestHeaderFieldsTooLarge => "HTTP/1.1 431 Request Header Fields Too Large\r\n",
+                ._451_UnavailableForLegalReasons => "HTTP/1.1 451 Unavailable For Legal Reasons\r\n",
+                ._500_InternalServerError => "HTTP/1.1 500 Internal Server Error\r\n",
+                ._501_NotImplemented => "HTTP/1.1 501 Not Implemented\r\n",
+                ._502_BadGateway => "HTTP/1.1 502 Bad Gateway\r\n",
+                ._503_ServiceUnavailable => "HTTP/1.1 503 Service Unavailable\r\n",
+                ._504_GatewayTimeout => "HTTP/1.1 504 Gateway Timeout\r\n",
+                ._505_HttpVersionNotSupported => "HTTP/1.1 505 HTTP Version Not Supported\r\n",
+                ._506_VariantAlsoNegotiates => "HTTP/1.1 506 Variant Also Negotiates\r\n",
+                ._507_InsufficientStorage => "HTTP/1.1 507 Insufficient Storage\r\n",
+                ._508_LoopDetected => "HTTP/1.1 508 Loop Detected\r\n",
+                ._510_NotExtended => "HTTP/1.1 510 Not Extended\r\n",
+                ._511_NetworkAuthenticationRequired => "HTTP/1.1 511 Network Authentication Required\r\n",
+            };
         },
     };
 }
 
-fn httpStatusText(code: HttpErrorCode) []const u8 {
+pub fn httpStatusText(code: HttpErrorCode) []const u8 {
     return switch (code) {
         ._400_BadRequest => "Bad Request",
         ._401_Unauthorized => "Unauthorized",
@@ -800,7 +970,7 @@ pub fn getPercentDecodedQueryFromUrl(allocator: std.mem.Allocator, url: []const 
     return percentDecodeQuery(allocator, raw_query);
 }
 
-fn percentDecodeQuery(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
+pub fn percentDecodeQuery(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     var out = std.ArrayList(u8).empty;
     defer out.deinit(allocator);
 
@@ -885,4 +1055,147 @@ test "getPercentDecodedQueryFromUrl preserves literal plus signs" {
     const decoded = try getPercentDecodedQueryFromUrl(alloc, "/api?Foo:123::%22a+b%20c%22");
     defer alloc.free(decoded);
     try std.testing.expectEqualStrings("Foo:123::\"a+b c\"", decoded);
+}
+
+test "Service handles colon, JSON, optional null request, rpc_error, service_error, unknown_error masking, list, and studio" {
+    const alloc = std.testing.allocator;
+    const serializers = @import("serializers.zig");
+
+    const TestMeta = struct {
+        is_admin: bool = false,
+        logged_errors: *usize,
+        last_rpc_code: *?RpcErrorCode,
+    };
+
+    const echo_method: Method(?[]const u8, []const u8) = .{
+        .name = "Echo",
+        .number = 101,
+        .doc = "Echoes string or handles errors",
+        .request_serializer = serializers.optionalSerializer(serializers.stringSerializer()),
+        .response_serializer = serializers.stringSerializer(),
+    };
+
+    var svc = try Service(TestMeta).init(alloc);
+    defer svc.deinit();
+
+    _ = svc.setErrorLogger(struct {
+        fn log(info: *const MethodErrorInfo(TestMeta)) void {
+            info.meta.logged_errors.* += 1;
+            if (info.rpc_error) |re| {
+                info.meta.last_rpc_code.* = re.code;
+            }
+        }
+    }.log);
+
+    _ = svc.setCanSendUnknownErrorMessageFn(struct {
+        fn canSend(info: *const MethodErrorInfo(TestMeta)) bool {
+            return info.meta.is_admin;
+        }
+    }.canSend);
+
+    _ = try svc.addMethod(echo_method, struct {
+        fn handle(a: std.mem.Allocator, req: ?[]const u8, _: TestMeta) MethodResult([]const u8) {
+            const s = req orelse return .{ .ok = a.dupe(u8, "<null>") catch unreachable };
+            if (std.mem.eql(u8, s, "rpc_deny")) {
+                return .{ .rpc_error = RpcError.init(.permission_denied, "custom permission message") };
+            }
+            if (std.mem.eql(u8, s, "rpc_cancel")) {
+                return .{ .rpc_error = RpcError.init(.cancelled, "client cancelled") };
+            }
+            if (std.mem.eql(u8, s, "svc_err")) {
+                return .{ .service_error = .{ .status_code = ._409_Conflict, .message = "legacy conflict" } };
+            }
+            if (std.mem.eql(u8, s, "secret_crash")) {
+                return .{ .unknown_error = "db password leaked" };
+            }
+            return .{ .ok = a.dupe(u8, s) catch unreachable };
+        }
+    }.handle);
+
+    // Duplicate method number rejected without leaks:
+    try std.testing.expectError(error.DuplicateMethodNumber, svc.addMethod(echo_method, struct {
+        fn dup(_: std.mem.Allocator, _: ?[]const u8, _: TestMeta) MethodResult([]const u8) {
+            return .{ .ok = "" };
+        }
+    }.dup));
+
+    var logged: usize = 0;
+    var last_code: ?RpcErrorCode = null;
+    const user_meta: TestMeta = .{ .is_admin = false, .logged_errors = &logged, .last_rpc_code = &last_code };
+    const admin_meta: TestMeta = .{ .is_admin = true, .logged_errors = &logged, .last_rpc_code = &last_code };
+
+    // 1. Studio endpoint
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r1 = try svc.handleRequest(arena.allocator(), "", user_meta);
+        try std.testing.expectEqual(@as(u16, 200), r1.status_code);
+        try std.testing.expect(std.mem.indexOf(u8, r1.data, "<skir-studio-app>") != null);
+    }
+
+    // 2. ?list endpoint
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r2 = try svc.handleRequest(arena.allocator(), "list", user_meta);
+        try std.testing.expectEqual(@as(u16, 200), r2.status_code);
+        try std.testing.expect(std.mem.indexOf(u8, r2.data, "\"method\": \"Echo\"") != null);
+        try std.testing.expect(std.mem.indexOf(u8, r2.data, "\"number\": 101") != null);
+    }
+
+    // 3. Colon request (preserving colons inside request JSON!)
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r3 = try svc.handleRequest(arena.allocator(), "Echo:101::\"a:b:c\"", user_meta);
+        try std.testing.expectEqual(@as(u16, 200), r3.status_code);
+        try std.testing.expectEqualStrings("\"a:b:c\"", r3.data);
+    }
+
+    // 4. JSON object request with null request payload (`T?`)
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r4 = try svc.handleRequest(arena.allocator(), "{\"method\":\"Echo\",\"request\":null}", user_meta);
+        try std.testing.expectEqual(@as(u16, 200), r4.status_code);
+        try std.testing.expectEqualStrings("\"<null>\"", r4.data);
+    }
+
+    // 5. Structured RpcError is never masked even when can_send_unknown_error_message is false
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r5 = try svc.handleRequest(arena.allocator(), "Echo:101::\"rpc_deny\"", user_meta);
+        try std.testing.expectEqual(@as(u16, 403), r5.status_code);
+        try std.testing.expectEqualStrings("custom permission message", r5.data);
+        try std.testing.expectEqual(RpcErrorCode.permission_denied, last_code.?);
+
+        const r_cancel = try svc.handleRequest(arena.allocator(), "Echo:101::\"rpc_cancel\"", user_meta);
+        try std.testing.expectEqual(@as(u16, 499), r_cancel.status_code);
+        try std.testing.expectEqualStrings("client cancelled", r_cancel.data);
+    }
+
+    // 6. Legacy ServiceError
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r6 = try svc.handleRequest(arena.allocator(), "Echo:101::\"svc_err\"", user_meta);
+        try std.testing.expectEqual(@as(u16, 409), r6.status_code);
+        try std.testing.expectEqualStrings("legacy conflict", r6.data);
+    }
+
+    // 7. Unknown error masked for non-admin, exposed for admin
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r_masked = try svc.handleRequest(arena.allocator(), "Echo:101::\"secret_crash\"", user_meta);
+        try std.testing.expectEqual(@as(u16, 500), r_masked.status_code);
+        try std.testing.expectEqualStrings("server error", r_masked.data);
+
+        const r_exposed = try svc.handleRequest(arena.allocator(), "Echo:101::\"secret_crash\"", admin_meta);
+        try std.testing.expectEqual(@as(u16, 500), r_exposed.status_code);
+        try std.testing.expectEqualStrings("server error: db password leaked", r_exposed.data);
+    }
+
+    try std.testing.expectEqual(@as(usize, 5), logged);
 }

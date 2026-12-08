@@ -54,7 +54,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -113,8 +112,6 @@ internal data class ParsedEndpoint(
  *     single-element list containing a `dns:///host:port/path` (cleartext
  *     `h2c`) or `dnss:///host:port/path` (TLS `h2`) dynamic discovery URI.
  * @param defaultHeaders Default HTTP headers sent on every outgoing RPC.
- * @param headerProvider Optional suspending header provider (e.g. OAuth bearer
- *     token refresh) evaluated per outgoing RPC.
  * @param interceptors Client interceptors executed in registration order around
  *     every RPC.
  * @param requestCompression Request payload compression (`"gzip"`,
@@ -158,8 +155,7 @@ internal data class ParsedEndpoint(
  */
 class StreamingRpcClient(
     targets: List<String>,
-    private val defaultHeaders: Headers = Headers(),
-    private val headerProvider: (suspend (AnyMethod<*, *>) -> Headers)? = null,
+    private val defaultHeaders: Headers = Headers.EMPTY,
     interceptors: List<ClientInterceptor> = emptyList(),
     private val requestCompression: String? = null,
     private val minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
@@ -181,8 +177,7 @@ class StreamingRpcClient(
     /** Single-endpoint convenience constructor for [StreamingRpcClient]. */
     constructor(
         url: String,
-        defaultHeaders: Headers = Headers(),
-        headerProvider: (suspend (AnyMethod<*, *>) -> Headers)? = null,
+        defaultHeaders: Headers = Headers.EMPTY,
         interceptors: List<ClientInterceptor> = emptyList(),
         requestCompression: String? = null,
         minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
@@ -203,7 +198,6 @@ class StreamingRpcClient(
     ) : this(
         targets = listOf(url),
         defaultHeaders = defaultHeaders,
-        headerProvider = headerProvider,
         interceptors = interceptors,
         requestCompression = requestCompression,
         minCompressionBytes = minCompressionBytes,
@@ -273,7 +267,7 @@ class StreamingRpcClient(
 
     init {
         require(targets.isNotEmpty()) { "StreamingRpcClient requires at least one endpoint URL" }
-        if (targets.size == 1 && (targets[0].startsWith("dns://") || targets[0].startsWith("dnss://"))) {
+        if (targets.size == 1 && isDnsUri(targets[0])) {
             isDnsTarget = true
             dnsTemplate = parseDnsTarget(targets[0])
         } else {
@@ -281,7 +275,7 @@ class StreamingRpcClient(
             dnsTemplate = null
             val list = ArrayList<EndpointSubchannel>()
             for (t in targets) {
-                require(!t.startsWith("dns://") && !t.startsWith("dnss://")) {
+                require(!isDnsUri(t)) {
                     "dns:// scheme cannot be mixed with static URL list"
                 }
                 val ep = parseEndpointUrl(t)
@@ -666,73 +660,17 @@ class StreamingRpcClient(
                 defaultTimeout = defaultTimeout,
             )
 
-        if (headerProvider == null) {
-            val mergedHeaders = defaultHeaders.overriddenWith(options.headers)
-            val initialCall =
-                ClientInterceptCall(
-                    method = method,
-                    headers = mergedHeaders,
-                    deadlineEpochMs = deadlineEpochMs,
-                    options = options,
-                )
-            return executeClientCallPipeline(initialCall, requests, interceptorList) { call, reqs ->
-                transportExecute(call, reqs, externalCancelJob)
-            }
+        val mergedHeaders = defaultHeaders.overriddenWith(options.headers)
+        val initialCall =
+            ClientInterceptCall(
+                method = method,
+                headers = mergedHeaders,
+                deadlineEpochMs = deadlineEpochMs,
+                options = options,
+            )
+        return executeClientCallPipeline(initialCall, requests, interceptorList) { call, reqs ->
+            transportExecute(call, reqs, externalCancelJob)
         }
-
-        val headersDef = CompletableDeferred<Headers>()
-        val trailersDef = CompletableDeferred<Headers>()
-        val cancelFlag = AtomicBoolean(false)
-        var cancelReason: String? = null
-        val resolvedInner = AtomicReference<InterceptedClientStream<Any?>?>(null)
-
-        val responses =
-            flow {
-                val dynHeaders = headerProvider.invoke(method)
-                val mergedHeaders = defaultHeaders.overriddenWith(dynHeaders).overriddenWith(options.headers)
-                val initialCall =
-                    ClientInterceptCall(
-                        method = method,
-                        headers = mergedHeaders,
-                        deadlineEpochMs = deadlineEpochMs,
-                        options = options,
-                    )
-                val inner =
-                    executeClientCallPipeline(initialCall, requests, interceptorList) { call, reqs ->
-                        transportExecute(call, reqs, externalCancelJob)
-                    }
-                resolvedInner.set(inner)
-                if (cancelFlag.get()) {
-                    inner.cancel(cancelReason)
-                }
-                scope.launch {
-                    try {
-                        headersDef.complete(inner.headers())
-                    } catch (e: Throwable) {
-                        headersDef.completeExceptionally(e)
-                    }
-                }
-                scope.launch {
-                    try {
-                        trailersDef.complete(inner.trailers())
-                    } catch (e: Throwable) {
-                        trailersDef.completeExceptionally(e)
-                    }
-                }
-                inner.responses.collect { emit(it) }
-            }
-
-        return InterceptedClientStream(
-            responses = responses,
-            headersDeferred = headersDef,
-            trailersDeferred = trailersDef,
-            cancelFn = { reason ->
-                cancelReason = reason
-                if (cancelFlag.compareAndSet(false, true)) {
-                    resolvedInner.get()?.cancel(reason)
-                }
-            },
-        )
     }
 
     private fun transportExecute(
@@ -780,7 +718,7 @@ class StreamingRpcClient(
                 err as? RpcException
                     ?: RpcException(RpcErrorCode.UNKNOWN, err.message ?: "unknown", cause = err)
             if (!headersDef.isCompleted) {
-                headersDef.complete(Headers())
+                headersDef.complete(Headers.EMPTY)
             }
             if (!trailersDef.isCompleted) {
                 trailersDef.complete(rpcErr.headers)
@@ -1423,13 +1361,16 @@ class StreamingRpcClient(
             )
         }
 
+        private fun isDnsUri(raw: String): Boolean =
+            raw.startsWith("dns://") || raw.startsWith("dnss://") || raw.startsWith("dns+https://")
+
         private fun parseDnsTarget(raw: String): Pair<ParsedEndpoint, Boolean> {
-            val isHttps = raw.startsWith("dnss://")
+            val isHttps = raw.startsWith("dnss://") || raw.startsWith("dns+https://")
             val stripped =
-                if (isHttps) {
-                    raw.removePrefix("dnss://")
-                } else {
-                    raw.removePrefix("dns://")
+                when {
+                    raw.startsWith("dns+https://") -> raw.removePrefix("dns+https://")
+                    raw.startsWith("dnss://") -> raw.removePrefix("dnss://")
+                    else -> raw.removePrefix("dns://")
                 }
             val slashIdx = stripped.indexOf('/')
             require(slashIdx >= 0 && slashIdx + 1 < stripped.length) {

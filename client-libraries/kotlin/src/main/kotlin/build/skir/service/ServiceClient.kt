@@ -38,7 +38,6 @@ class ServiceClient
                 method = method,
                 request = request,
                 headers = Headers.fromMultiMap(requestHeaders),
-                httpMethod = HttpMethod.POST,
                 timeout = if (timeout == MAX_DURATION) null else timeout,
                 deadline = null,
                 onHeaders = null,

@@ -20,6 +20,7 @@ export type { CompressionCodec } from "./compression.js";
 
 export type { HeadersInit } from "./headers.js";
 
+export { HealthCheckMethod, HealthWatchMethod } from "./health.js";
 export type { ServingStatus } from "./health.js";
 
 export { RpcServer, usingStreamWriter } from "./server.js";

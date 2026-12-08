@@ -7,8 +7,8 @@ import socket
 import ssl
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Final, Literal, Mapping, Protocol, Union, cast, overload
-from urllib.parse import quote, urlparse
+from typing import Any, Final, Mapping, Protocol, Union, cast, overload
+from urllib.parse import urlparse
 
 from skir._impl.headers import Headers, HeadersInit, override_headers
 from skir._impl.method import Method, Request, Response
@@ -106,20 +106,17 @@ class SimpleRpcClient:
         request: Request,
         headers: HeadersInit = None,
         *,
-        http_method: Literal["POST", "GET"] = "POST",
         timeout_secs: float | None = None,
         deadline: DeadlineInput | None = None,
         on_headers: Callable[[Headers], None] | None = None,
     ) -> Response:
-        """Synchronously invokes ``method`` on the remote server over HTTP/1.1.
+        """Synchronously invokes ``method`` on the remote server over HTTP/1.1 ``POST``.
 
         Args:
             method: Generated unary :class:`Method` descriptor.
             request: Request payload to serialize and send.
             headers: Additional per-call HTTP headers overriding matching client
                 default header keys.
-            http_method: HTTP method (``"POST"`` by default, or ``"GET"`` for
-                cacheable query-string requests).
             timeout_secs: Relative timeout in seconds for this call.
             deadline: Absolute deadline (``datetime``, Skir ``Timestamp``, or
                 Unix epoch seconds ``float``).
@@ -137,20 +134,12 @@ class SimpleRpcClient:
         body = _encode_request_body(method, request)
         merged_headers = self._resolve_sync_headers(method, headers)
 
-        if http_method == "GET":
-            target_path = f"{self._path}?{quote(body, safe='')}"
-            body_bytes: bytes | None = None
-            wire_headers = dict(merged_headers.items())
-        elif http_method == "POST":
-            target_path = self._path
-            body_bytes = body.encode("utf-8")
-            wire_headers = {
-                **dict(merged_headers.items()),
-                "content-type": "text/plain; charset=utf-8",
-                "content-length": str(len(body_bytes)),
-            }
-        else:
-            raise ValueError(f"Unsupported http_method: {http_method!r}")
+        body_bytes = body.encode("utf-8")
+        wire_headers = {
+            **dict(merged_headers.items()),
+            "content-type": "text/plain; charset=utf-8",
+            "content-length": str(len(body_bytes)),
+        }
 
         conn_kwargs: dict[str, Any] = {}
         if effective_timeout is not None:
@@ -166,8 +155,8 @@ class SimpleRpcClient:
 
         try:
             conn.request(
-                http_method,
-                target_path,
+                "POST",
+                self._path,
                 body=body_bytes,
                 headers=wire_headers,
             )
@@ -208,7 +197,6 @@ class SimpleRpcClient:
         request: Request,
         headers: HeadersInit = None,
         *,
-        http_method: Literal["POST", "GET"] = "POST",
         timeout_secs: float | None = None,
         deadline: DeadlineInput | None = None,
         on_headers: Callable[[Headers], None] | None = None,
@@ -227,13 +215,11 @@ class SimpleRpcClient:
         self,
         *args: Any,
         headers: HeadersInit = None,
-        http_method: Literal["POST", "GET"] = "POST",
         timeout_secs: float | None = None,
         deadline: DeadlineInput | None = None,
         on_headers: Callable[[Headers], None] | None = None,
     ) -> Any:
-        """Asynchronously invokes ``method`` on the remote server over HTTP/1.1
-        (``"POST"`` by default, or ``"GET"`` via ``http_method="GET"``).
+        """Asynchronously invokes ``method`` on the remote server over HTTP/1.1 ``POST``.
 
         Can be called directly with zero third-party dependencies::
 
@@ -241,7 +227,6 @@ class SimpleRpcClient:
                 method,
                 request,
                 headers=...,
-                http_method="POST",
                 timeout_secs=5.0,
             )
 
@@ -288,7 +273,6 @@ class SimpleRpcClient:
 
         try:
             coro = self._send_asyncio_http1(
-                http_method=http_method,
                 body=body,
                 merged_headers=merged_headers,
             )
@@ -421,7 +405,6 @@ class SimpleRpcClient:
     async def _send_asyncio_http1(
         self,
         *,
-        http_method: Literal["POST", "GET"],
         body: str,
         merged_headers: Headers,
     ) -> tuple[int, Headers, str]:
@@ -436,17 +419,10 @@ class SimpleRpcClient:
             server_hostname=self._hostname if self._scheme == "https" else None,
         )
         try:
-            if http_method == "GET":
-                target = f"{self._path}?{quote(body, safe='')}"
-                body_bytes = b""
-            elif http_method == "POST":
-                target = self._path
-                body_bytes = body.encode("utf-8")
-            else:
-                raise ValueError(f"Unsupported http_method: {http_method!r}")
+            body_bytes = body.encode("utf-8")
 
             lines = [
-                f"{http_method} {target} HTTP/1.1",
+                f"POST {self._path} HTTP/1.1",
                 f"Host: {self._netloc}",
                 "Connection: close",
             ]
@@ -454,9 +430,8 @@ class SimpleRpcClient:
                 if k in ("host", "connection", "content-type", "content-length"):
                     continue
                 lines.append(f"{k}: {v}")
-            if http_method == "POST":
-                lines.append("Content-Type: text/plain; charset=utf-8")
-                lines.append(f"Content-Length: {len(body_bytes)}")
+            lines.append("Content-Type: text/plain; charset=utf-8")
+            lines.append(f"Content-Length: {len(body_bytes)}")
             raw_head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
             writer.write(raw_head + body_bytes)
             await writer.drain()
@@ -474,7 +449,7 @@ class SimpleRpcClient:
                 )
             status_code = int(parts[1])
 
-            resp_headers = Headers()
+            resp_headers_builder = Headers.builder()
             while True:
                 hline = await reader.readline()
                 if hline in (b"\r\n", b"\n", b""):
@@ -482,10 +457,11 @@ class SimpleRpcClient:
                 decoded_line = hline.decode("latin-1", errors="replace").rstrip("\r\n")
                 colon = decoded_line.find(":")
                 if colon > 0:
-                    resp_headers.append(
+                    resp_headers_builder.append(
                         decoded_line[:colon].strip(),
                         decoded_line[colon + 1 :].strip(),
                     )
+            resp_headers = resp_headers_builder.build()
 
             transfer_encoding = (resp_headers.get("transfer-encoding") or "").lower()
             content_length_raw = resp_headers.get("content-length")

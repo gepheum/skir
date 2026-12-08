@@ -1,0 +1,7 @@
+--dir
+.
+--dir
+../ruby/lib
+--ignore=/vendor/
+--ignore=/\.bundle/
+--ignore=../ruby/test

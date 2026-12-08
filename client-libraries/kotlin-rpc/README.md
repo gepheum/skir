@@ -9,7 +9,7 @@ Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](htt
 
 - **All 4 RPC modes:** Unary (`Method`), response-streaming (`ResponseStreamingMethod`), request-streaming (`RequestStreamingMethod`), and full-duplex bidirectional streaming (`BidiStreamingMethod`).
 - **Consistent client ladder (`invokeRemote` + `Headers` everywhere):**
-  - `SimpleRpcClient` (`build.skir:skir-client`, subclassed by deprecated `ServiceClient`) — zero-extra-dependency JDK `HttpClient` HTTP/1.1 client (`POST` & cacheable `GET`) compatible with both HTTP/1.1 services (`Service`) and HTTP/2 services (`RpcServer`).
+  - `SimpleRpcClient` (`build.skir:skir-client`, subclassed by deprecated `ServiceClient`) — zero-extra-dependency JDK `HttpClient` HTTP/1.1 client compatible with both HTTP/1.1 services (`Service`) and HTTP/2 services (`RpcServer`).
   - `StreamingRpcClient` (`build.skir:skir-rpc`) — full-duplex multiplexed Netty HTTP/2 client for HTTP/2 services (`RpcServer`), supporting all 4 RPC modes, connection pooling, `dns:///` & `dnss:///` load balancing, `waitForReady`, `PING` keepalives, `gzip`/`deflate`, and mTLS.
 - **Self-hosted HTTP/2 server (`RpcServer`):** Runs HTTP/2 and HTTP/1.1 on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining, browser `WebStreamingRpcClient` support, and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Fast dense JSON serialization + format-agnostic decoding:** Serializes payloads as compact dense JSON (`application/skir`) while decoding via `fromBytes()` (accepting both UTF-8 JSON and Skir binary frames transparently).
@@ -48,7 +48,7 @@ dependencies {
 | Capability | `SimpleRpcClient` (`build.skir:skir-client`) | `StreamingRpcClient` (`build.skir:skir-rpc`) |
 |---|---|---|
 | Underlying transport | JDK `java.net.http.HttpClient` (HTTP/1.1 JSON) | Netty HTTP/2 (`h2` TLS ALPN & cleartext `h2c`) |
-| Supported RPC modes | Unary (`POST` & `GET`) | Unary, Response, Request, Full-Duplex Bidi |
+| Supported RPC modes | Unary (`POST`) | Unary, Response, Request, Full-Duplex Bidi |
 | Compatible services | HTTP/1.1 (`Service`) & HTTP/2 (`RpcServer`) | HTTP/2 (`RpcServer` across Kotlin, TypeScript, Python, …) |
 | Client-side LB & `dns:///` | Standard HTTP | `ROUND_ROBIN`, `PICK_FIRST`, periodic DNS refresh, `waitForReady`, `PING` |
 | Built-in compression | Standard HTTP | Per-message `gzip`, `deflate`, custom `CompressionCodec` |
@@ -159,7 +159,7 @@ import skirout.service.WatchUsers
 suspend fun runClient() {
     val client = StreamingRpcClient(
         url = "http://127.0.0.1:8787/myapi",
-        headerProvider = { Headers.of("authorization" to "Bearer ${getAccessToken()}") },
+        defaultHeaders = Headers.of("authorization" to "Bearer ${getAccessToken()}"),
         requestCompression = "gzip",
         defaultTimeout = Duration.ofSeconds(5),
         defaultWaitForReady = true,
@@ -255,12 +255,14 @@ try {
 
 ## Request Headers & Trailing Headers
 
-All clients and `RpcServer` use the case-insensitive multi-value `Headers` class (`Headers.of(...)`, `onHeaders`, `onTrailers`, `ctx.requestHeaders`, `ctx.responseHeaders`, and `ctx.responseTrailers`):
+All clients and `RpcServer` use the immutable case-insensitive multi-value `Headers` data class (`Headers.of(...)`, `Headers.builder()`, `onHeaders`, `onTrailers`, and `ctx.requestHeaders`, plus `Headers.Builder` on `ctx.responseHeaders` and `ctx.responseTrailers`):
 
 ```kotlin
-val headers = Headers.of("x-request-id" to "req-123")
+val headers = Headers.builder()
+    .set("x-request-id", "req-123")
     .append("x-tag", "blue")
     .append("x-tag", "green")
+    .build()
 
 client.invokeRemote(GetUser, req, CallOptions(headers = headers))
 ```
@@ -369,8 +371,7 @@ server.use { call, next ->
 
 // Client header-injection interceptor
 client.use { call, requests, next ->
-    call.headers.set("x-correlation-id", UUID.randomUUID().toString())
-    next(call, requests)
+    next(call.withHeader("x-correlation-id", UUID.randomUUID().toString()), requests)
 }
 ```
 

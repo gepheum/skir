@@ -151,6 +151,7 @@ class StreamingRpcClient:
         headers: Union[
             HeadersInit,
             Callable[[], Union[HeadersInit, Awaitable[HeadersInit]]],
+            Callable[[AnyMethod[Any, Any]], Union[HeadersInit, Awaitable[HeadersInit]]],
         ] = None,
         default_timeout_secs: float | None = None,
         request_compression: str | None = None,
@@ -793,10 +794,43 @@ class StreamingRpcClient:
 
         raise RpcError("internal", "Unreachable retry state")
 
-    async def _resolve_initial_headers(self, call_headers: HeadersInit) -> Headers:
+    def _invoke_header_provider(
+        self, method: AnyMethod[Any, Any]
+    ) -> Union[HeadersInit, Awaitable[HeadersInit]]:
+        provider = self._default_headers
+        assert callable(provider)
+        try:
+            sig = inspect.signature(provider)
+            params = [
+                p
+                for p in sig.parameters.values()
+                if p.kind
+                in (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                )
+            ]
+            has_varargs = any(
+                p.kind == inspect.Parameter.VAR_POSITIONAL
+                for p in sig.parameters.values()
+            )
+            takes_method = has_varargs or len(params) >= 1
+        except (TypeError, ValueError):
+            takes_method = False
+        if takes_method:
+            return cast(Any, provider)(method)
+        return cast(Any, provider)()
+
+    async def _resolve_initial_headers(
+        self, call_headers: HeadersInit, method: AnyMethod[Any, Any] | None = None
+    ) -> Headers:
         base_init: HeadersInit = None
         if callable(self._default_headers):
-            maybe = self._default_headers()
+            maybe = (
+                self._invoke_header_provider(method)
+                if method is not None
+                else cast(Any, self._default_headers)()
+            )
             base_init = await maybe if inspect.isawaitable(maybe) else maybe
         else:
             base_init = self._default_headers
@@ -862,7 +896,7 @@ class StreamingRpcClient:
                 RpcError("failed_precondition", "StreamingRpcClient is closed")
             )
         if callable(self._default_headers):
-            maybe = self._default_headers()
+            maybe = self._invoke_header_provider(method)
             if inspect.isawaitable(maybe):
                 return self._start_pipeline_deferred_async(
                     method, requests, options, cast(Awaitable[HeadersInit], maybe)
