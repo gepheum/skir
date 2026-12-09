@@ -1,6 +1,9 @@
 name: "Publish Client: Dart RPC (pub.dev)"
 
 on:
+  push:
+    tags:
+      - "dart-rpc-v*"
   workflow_dispatch:
 
 jobs:
