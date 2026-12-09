@@ -12,7 +12,7 @@ keywords = ["skir", "rpc", "http2", "streaming", "grpc"]
 categories = ["network-programming", "asynchronous", "web-programming"]
 
 [dependencies]
-skir-client = { version = "0.1.9", path = "../rust" }
+skir-client = { version = "0.1.10", path = "../rust" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "sync", "time", "io-util", "macros"] }
 h2 = "0.4"
 bytes = "1"

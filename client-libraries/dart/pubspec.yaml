@@ -1,6 +1,6 @@
 name: skir_client
 description: A Dart client library for skir serialization
-version: 1.0.13
+version: 1.0.14
 homepage: https://skir.build/docs/dart
 repository: https://github.com/gepheum/skir/tree/main/client-libraries/dart
 

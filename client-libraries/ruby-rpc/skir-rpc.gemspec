@@ -20,7 +20,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency "base64"
   spec.add_dependency "http-2", "~> 1.0"
   spec.add_dependency "logger"
-  spec.add_dependency "skir-client", ">= 0.1.9"
+  spec.add_dependency "skir-client", ">= 0.1.13"
   spec.add_dependency "sorbet-runtime", ">= 0.5"
   spec.add_development_dependency "minitest", ">= 5.0"
   spec.add_development_dependency "rake", ">= 13.0"

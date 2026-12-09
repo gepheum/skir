@@ -67,7 +67,7 @@
     "lint:fix": "eslint \"{src,tests}/**/*.ts\" --fix"
   },
   "dependencies": {
-    "skir-client": "^1.0.29"
+    "skir-client": "^1.0.30"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
