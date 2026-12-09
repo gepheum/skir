@@ -1,9 +1,11 @@
 namespace SkirClient;
 
 /// <summary>
-/// Error returned by <see cref="ServiceClient.InvokeRemote{TRequest,TResponse}(Method{TRequest,TResponse}, TRequest, IEnumerable{KeyValuePair{string, string}}?, CancellationToken)"/>
+/// Legacy error returned by <see cref="ServiceClient.InvokeRemote{TRequest,TResponse}(Method{TRequest,TResponse}, TRequest, IEnumerable{KeyValuePair{string, string}}?, CancellationToken)"/>
 /// when the server responds with a non-2xx status code or when a network-level failure occurs.
+/// Prefer <see cref="SimpleRpcClient"/> and <see cref="RpcException"/> for new code.
 /// </summary>
+[Obsolete("Use SimpleRpcClient and RpcException instead.")]
 public sealed class RpcError : Exception
 {
     /// <summary>
@@ -23,26 +25,10 @@ public sealed class RpcError : Exception
 }
 
 /// <summary>
-/// Sends RPCs to a SkirRPC service.
-/// <para>
-/// Reuse the same instance for multiple calls so default headers and
-/// connection pooling are shared.
-/// </para>
-/// <para>
-/// Example:
-/// </para>
-/// <code>
-/// var client = new ServiceClient("http://localhost:8787/myapi");
-///
-/// await client.InvokeRemote(
-///     Methods.AddUser,
-///     new AddUserRequest { User = user });
-///
-/// var resp = await client.InvokeRemote(
-///     Methods.GetUser,
-///     new GetUserRequest { UserId = 42 });
-/// </code>
+/// Legacy HTTP/1.1 client for invoking unary SkirRPC methods.
+/// Prefer <see cref="SimpleRpcClient"/> (or <c>StreamingRpcClient</c> in <c>SkirRpc</c>) for new code.
 /// </summary>
+[Obsolete("Use SimpleRpcClient instead.")]
 public sealed class ServiceClient : IDisposable
 {
     private readonly string _serviceUrl;
@@ -68,9 +54,6 @@ public sealed class ServiceClient : IDisposable
 
     /// <summary>
     /// Adds a default HTTP header sent with every invocation.
-    /// <para>
-    /// Useful for auth tokens, tenant IDs, or tracing metadata.
-    /// </para>
     /// </summary>
     public ServiceClient WithDefaultHeader(string key, string value)
     {
@@ -82,31 +65,6 @@ public sealed class ServiceClient : IDisposable
     /// <summary>
     /// Invokes <paramref name="method"/> on the remote service with the given request.
     /// </summary>
-    /// <typeparam name="TRequest">Generated request type.</typeparam>
-    /// <typeparam name="TResponse">Generated response type.</typeparam>
-    /// <param name="method">Generated method descriptor from the <c>Methods</c> class.</param>
-    /// <param name="request">Request payload value.</param>
-    /// <param name="extraHeaders">
-    /// Optional per-call headers added in addition to default headers.
-    /// </param>
-    /// <param name="cancellationToken">Cancellation token for the HTTP request.</param>
-    /// <exception cref="RpcError">
-    /// Thrown when the server returns a non-success status code or when the
-    /// request/response transport fails.
-    /// </exception>
-    /// <remarks>
-    /// Per-call headers are useful for request-scoped metadata:
-    /// <code>
-    /// var response = await client.InvokeRemote(
-    ///     Methods.GetUser,
-    ///     new GetUserRequest { UserId = 42 },
-    ///     extraHeaders: new[]
-    ///     {
-    ///         new KeyValuePair&lt;string, string&gt;("x-request-id", requestId)
-    ///     },
-    ///     cancellationToken: ct);
-    /// </code>
-    /// </remarks>
     public async Task<TResponse> InvokeRemote<TRequest, TResponse>(
         Method<TRequest, TResponse> method,
         TRequest request,
@@ -146,11 +104,15 @@ public sealed class ServiceClient : IDisposable
         catch (HttpRequestException ex)
         {
             ushort statusCode = ex.StatusCode.HasValue ? (ushort)ex.StatusCode.Value : (ushort)0;
+#pragma warning disable CS0618
             throw new RpcError(statusCode, ex.Message);
+#pragma warning restore CS0618
         }
         catch (TaskCanceledException ex)
         {
+#pragma warning disable CS0618
             throw new RpcError(0, ex.Message);
+#pragma warning restore CS0618
         }
 
         using (response)
@@ -163,7 +125,9 @@ public sealed class ServiceClient : IDisposable
                 if (contentType != null && contentType.Contains("text/plain", StringComparison.Ordinal))
                     message = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
+#pragma warning disable CS0618
                 throw new RpcError(statusCode, message);
+#pragma warning restore CS0618
             }
 
             string responseBody;
@@ -173,7 +137,9 @@ public sealed class ServiceClient : IDisposable
             }
             catch (Exception ex)
             {
+#pragma warning disable CS0618
                 throw new RpcError(0, $"failed to read response body: {ex.Message}");
+#pragma warning restore CS0618
             }
 
             try
@@ -182,7 +148,9 @@ public sealed class ServiceClient : IDisposable
             }
             catch (Exception ex)
             {
+#pragma warning disable CS0618
                 throw new RpcError(0, $"failed to decode response: {ex.Message}");
+#pragma warning restore CS0618
             }
         }
     }

@@ -1,5 +1,6 @@
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -13,6 +14,7 @@ part 'src/binary_utils.dart';
 part 'src/byte_string.dart';
 part 'src/enum_serializer.dart';
 part 'src/frozen_list.dart';
+part 'src/headers.dart';
 part 'src/iterable_serializer.dart';
 part 'src/json_object_builder.dart';
 part 'src/list_equality.dart';
@@ -21,6 +23,7 @@ part 'src/mutable_list.dart';
 part 'src/optional_serializer.dart';
 part 'src/primitive_serializers.dart';
 part 'src/record_id.dart';
+part 'src/rpc_error.dart';
 part 'src/serializer.dart';
 part 'src/serializers.dart';
 part 'src/service.dart';

@@ -17,17 +17,29 @@ jobs:
           cache: npm
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
       - name: Install & build Skir compiler
         run: |
           npm ci --legacy-peer-deps
           npm run build
+      - name: Build TypeScript SkirRPC library (for cross-language interop tests)
+        run: |
+          (cd client-libraries/typescript && npm ci && npm run build)
+          (cd client-libraries/typescript-rpc && npm ci && npm run build)
       - name: Verify Go client library formatting, build & unit tests
         working-directory: client-libraries/go
         run: |
           test -z "$(gofmt -l .)"
+          go vet ./...
           go build ./...
-          go test ./...
+          go test -race ./...
+      - name: Verify Go SkirRPC library formatting, build & unit/E2E/interop tests
+        working-directory: client-libraries/go-rpc
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go build ./...
+          go test -race ./...
       - name: Verify Go E2E tests formatting & test suite
         run: |
           (cd e2e-tests/go && test -z "$(gofmt -l *.go)")

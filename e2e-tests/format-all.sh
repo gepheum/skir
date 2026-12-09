@@ -79,6 +79,7 @@ if should_run "rust"; then
   node "$SKIR_CLI" format -r rust
   (cd rust && cargo fmt)
   (cd "$ROOT_DIR/client-libraries/rust" && cargo fmt)
+  (cd "$ROOT_DIR/client-libraries/rust-rpc" && cargo fmt)
 fi
 
 if should_run "go"; then
@@ -86,6 +87,7 @@ if should_run "go"; then
   node "$SKIR_CLI" format -r go
   (cd go && gofmt -w *.go)
   (cd "$ROOT_DIR/client-libraries/go" && gofmt -w .)
+  (cd "$ROOT_DIR/client-libraries/go-rpc" && gofmt -w .)
 fi
 
 if should_run "kotlin"; then
@@ -93,6 +95,7 @@ if should_run "kotlin"; then
   node "$SKIR_CLI" format -r kotlin
   (cd kotlin && ./gradlew ktlintFormat)
   (cd "$ROOT_DIR/client-libraries/kotlin" && ./gradlew ktlintFormat spotlessApply)
+  (cd "$ROOT_DIR/client-libraries/kotlin-rpc" && ./gradlew ktlintFormat)
 fi
 
 if should_run "java"; then
@@ -111,6 +114,7 @@ if should_run "csharp"; then
   node "$SKIR_CLI" format -r csharp
   (cd csharp && dotnet format CsharpE2eTest.csproj --include Program.cs && dotnet format SkirClientTest/SkirClientTest.csproj --include SkirClientTest)
   (cd "$ROOT_DIR/client-libraries/csharp" && dotnet format SkirClient.csproj && dotnet format SkirClientTest/SkirClientTest.csproj)
+  (cd "$ROOT_DIR/client-libraries/csharp-rpc" && dotnet format SkirRpc.csproj && dotnet format SkirRpcTest/SkirRpcTest.csproj)
 fi
 
 if should_run "fsharp"; then
@@ -123,6 +127,7 @@ if should_run "dart"; then
   node "$SKIR_CLI" format -r dart
   (cd dart && dart format test)
   (cd "$ROOT_DIR/client-libraries/dart" && dart format .)
+  (cd "$ROOT_DIR/client-libraries/dart-rpc" && dart format .)
 fi
 
 if should_run "gleam"; then
@@ -130,6 +135,7 @@ if should_run "gleam"; then
   node "$SKIR_CLI" format -r gleam
   (cd gleam && gleam format test)
   (cd "$ROOT_DIR/client-libraries/gleam" && gleam format src test)
+  (cd "$ROOT_DIR/client-libraries/gleam-rpc" && gleam format src test)
 fi
 
 if should_run "swift"; then
@@ -137,6 +143,7 @@ if should_run "swift"; then
   node "$SKIR_CLI" format -r swift
   xcrun swift-format format --in-place swift/Tests/*.swift
   find "$ROOT_DIR/client-libraries/swift/Sources" "$ROOT_DIR/client-libraries/swift/Tests" -name "*.swift" -exec xcrun swift-format format --in-place {} +
+  find "$ROOT_DIR/client-libraries/swift-rpc/Sources" "$ROOT_DIR/client-libraries/swift-rpc/Tests" -name "*.swift" -exec xcrun swift-format format --in-place {} +
 fi
 
 if should_run "zig"; then
@@ -144,6 +151,7 @@ if should_run "zig"; then
   node "$SKIR_CLI" format -r zig
   (cd zig && zig fmt $(find src -name '*.zig' -not -path '*/skirout/*') build.zig)
   (cd "$ROOT_DIR/client-libraries/zig" && zig fmt src/skir_client.zig build.zig)
+  (cd "$ROOT_DIR/client-libraries/zig-rpc" && zig fmt src build.zig build.zig.zon)
 fi
 
 if should_run "moonbit"; then
@@ -151,6 +159,7 @@ if should_run "moonbit"; then
   node "$SKIR_CLI" format -r moonbit
   (cd "$ROOT_DIR/client-libraries/moonbit" && moon fmt)
   (cd "$ROOT_DIR/client-libraries/moonbit-async" && moon fmt)
+  (cd "$ROOT_DIR/client-libraries/moonbit-rpc" && moon fmt)
   (cd "$ROOT_DIR/examples/moonbit" && MOON_WORK=off moon fmt)
 fi
 
@@ -169,6 +178,7 @@ if should_run "roc"; then
   node "$SKIR_CLI" format -r roc
   roc fmt roc/main.roc roc/GoldensTest.roc
   roc fmt "$ROOT_DIR/client-libraries/roc"
+  roc fmt "$ROOT_DIR/client-libraries/roc-rpc"
   roc fmt "$ROOT_DIR/examples/roc/snippets.roc" "$ROOT_DIR/examples/roc/start_service.roc" "$ROOT_DIR/examples/roc/call_service.roc"
 fi
 
@@ -177,6 +187,7 @@ if should_run "elixir"; then
   node "$SKIR_CLI" format -r elixir
   (cd elixir && mix format)
   (cd "$ROOT_DIR/client-libraries/elixir" && mix format)
+  (cd "$ROOT_DIR/client-libraries/elixir-rpc" && mix format)
   if [ -d "$ROOT_DIR/examples/elixir" ]; then
     (cd "$ROOT_DIR/examples/elixir" && mix format)
   fi
@@ -187,4 +198,5 @@ if should_run "cc"; then
   node "$SKIR_CLI" format -r cc
   find cc -maxdepth 1 \( -name '*.cc' -o -name '*.h' \) -exec clang-format --Werror -i {} +
   find "$ROOT_DIR/client-libraries/cc" -maxdepth 1 \( -name '*.cc' -o -name '*.h' \) -exec clang-format --Werror -i {} +
+  find "$ROOT_DIR/client-libraries/cc-rpc" -path '*/build' -prune -o \( -name '*.cc' -o -name '*.h' \) -exec clang-format --Werror -i {} +
 fi

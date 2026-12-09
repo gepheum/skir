@@ -98,6 +98,9 @@ enum HttpErrorCode {
 ///
 /// If any other type of exception is thrown, the response status code will be
 /// 500 (Internal Server Error).
+///
+/// Deprecated: throw [RpcError] instead.
+@Deprecated('Use RpcError instead.')
 class ServiceError implements Exception {
   final HttpErrorCode statusCode;
   final String? message;
@@ -224,17 +227,18 @@ class MethodErrorInfo<RequestMeta> {
 /// Configuration options for a SkirRPC service.
 class ServiceOptions<RequestMeta> {
   /// Whether to keep unrecognized values when deserializing requests.
+  /// Defaults to `false`.
   ///
-  /// Only enable this for data from trusted sources. Malicious actors could
-  /// inject fields with IDs not yet defined in your schema. If you preserve
-  /// this data and later define those IDs in a future schema version, the
-  /// injected data could be deserialized as valid fields, leading to security
-  /// vulnerabilities or data corruption.
+  /// **WARNING:** Only enable this for data from trusted sources. Malicious
+  /// actors could inject fields with IDs not yet defined in your schema. If you
+  /// preserve this data and later define those IDs in a future schema version,
+  /// the injected data could be deserialized as valid fields, leading to
+  /// security vulnerabilities or data corruption.
   bool keepUnrecognizedValues = false;
 
   /// A predicate which determines whether the message of an unknown error (i.e.
-  /// not a [ServiceError]) can be sent to the client in the response body. Can
-  /// help with debugging.
+  /// not an [RpcError] or [ServiceError]) can be sent to the client in the
+  /// response body. Can help with debugging.
   ///
   /// By default, unknown errors are masked and the client receives a generic
   /// 'server error' message with status 500. This is to prevent leaking
@@ -285,10 +289,37 @@ abstract class RequestHandler<RequestMeta> {
   );
 }
 
-/// Implementation of a skir RPC service that handles incoming requests.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+/// existing HTTP/1.1 server, router, or serverless handler (for example Shelf,
+/// Dart Frog, or `dart:io` `HttpServer`).
 ///
-/// A service manages method implementations and provides request routing,
-/// serialization, and error handling for RPC operations.
+/// For a standalone HTTP/2 + streaming server (supporting unary,
+/// response-streaming, request-streaming, and bidirectional-streaming RPCs),
+/// see `RpcServer` in `package:skir_rpc/skir_rpc.dart`.
+///
+/// ## Handling Request Metadata
+///
+/// The type parameter [RequestMeta] represents request-scoped metadata passed
+/// into every method implementation by your HTTP adapter:
+///
+/// - **Approach 1 (direct framework type):** Use your HTTP framework's request
+///   or headers type directly (e.g., `Service<Request>` in Shelf or
+///   `Service<HttpHeaders>` in `dart:io`).
+/// - **Approach 2 (decoupled domain metadata — recommended):** Extract a small
+///   custom metadata object (e.g., `AuthInfo(userId: ...)`) in your HTTP
+///   adapter before calling [handleRequest], keeping your method
+///   implementations decoupled from the HTTP framework for easy unit testing.
+///   Throw [RpcError] from handlers to return structured HTTP error status
+///   codes and messages.
+///
+/// ## Embedded [Service] (`skir_client`) vs Standalone `RpcServer` (`skir_rpc`)
+///
+/// - Use [Service] when you already have an HTTP/1.1 server or framework router
+///   and only need unary JSON RPCs with zero extra dependencies.
+/// - Use `RpcServer` from `skir_rpc` when you want a standalone single-port
+///   HTTP/2 + HTTP/1.1 server with streaming RPCs, multiplexing, compression,
+///   interceptors, health checking, and TLS/mTLS (while remaining 100%
+///   wire-compatible with [SimpleRpcClient], `?list`, and `?studio`).
 ///
 /// See https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart
 /// for a full example of how to create a SkirRPC service and install it on an
@@ -397,13 +428,12 @@ class Service<RequestMeta> implements RequestHandler<RequestMeta> {
       }
 
       format = 'readable';
-      final requestField = reqBodyJson['request'];
-      if (requestField == null) {
+      if (!reqBodyJson.containsKey('request')) {
         return RawResponse._badRequest(
           'bad request: missing \'request\' field in JSON',
         );
       }
-      requestData = requestField;
+      requestData = reqBodyJson['request'];
       requestDataIsJson = true;
     } else {
       // A colon-separated string
@@ -491,6 +521,10 @@ class Service<RequestMeta> implements RequestHandler<RequestMeta> {
         requestMeta: requestMeta,
       );
       options.errorLogger(errorInfo);
+      if (e is RpcError) {
+        return RawResponse._serverError(e.message, e.code.httpStatus);
+      }
+      // ignore: deprecated_member_use_from_same_package
       if (e is ServiceError) {
         return e.toRawResponse();
       } else {

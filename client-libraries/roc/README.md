@@ -4,6 +4,14 @@
 
 [skir.build/](https://skir.build/)
 
+## Features
+
+- **Serializers & Reflection:** Full Skir dense JSON, readable JSON, binary (`"skir"`), `TypeDescriptor`, `Timestamp`, `Option`, and `Recursive` support.
+- **All 4 SkirRPC Method Descriptors:** `Method`, `ResponseStreamingMethod`, `RequestStreamingMethod`, `BidiStreamingMethod`, and `AnyMethod`.
+- **Core SkirRPC Types:** Immutable case-insensitive multi-value `Headers`, canonical 16-code `RpcErrorCode`, and structured `RpcError` with typed cross-language error details (`with_detail`, `get_detail`, `get_details`).
+- **Embedded HTTP/1.1 Unary RPC:** `Service`, `EffectfulService`, and `SimpleRpcClient` (`POST`-only, compatible with both HTTP/1.1 `Service` and HTTP/2 `RpcServer`).
+- For streaming RPCs, framed `application/skir` transport, interceptors, and built-in health checking, see the companion [`skir-roc-rpc`](../roc-rpc/README.md) package.
+
 ## Installation
 
 Add `skir` as a package dependency in your Roc `app` header using a release bundle URL from [`gepheum/skir-roc-client`](https://github.com/gepheum/skir-roc-client/releases) (or a local path to `main.roc`):

@@ -1,8 +1,34 @@
 ///|
-/// Immutable RPC service runtime.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+/// existing HTTP/1.1 server, router, or serverless handler.
 ///
-/// Create with `Service::new`, then call `handle_request` for each incoming
-/// request payload.
+/// For a standalone HTTP/2 + streaming server (supporting unary,
+/// response-streaming, request-streaming, and bidirectional streaming), see
+/// `RpcServer` in `gepheum/skir-rpc`.
+///
+/// ## Handling Request Metadata
+///
+/// The `Meta` type parameter passes per-request context (headers, auth info,
+/// trace IDs, etc.) into every method handler:
+/// - **Approach 1 (Framework request/headers directly):** Use your HTTP
+///   framework's request or headers type as `Meta` when you want handlers to
+///   read arbitrary headers directly.
+/// - **Approach 2 (Decoupled domain metadata):** Extract a small custom struct
+///   (e.g. `AuthInfo`) in your HTTP handler before calling `handle_request`,
+///   decoupling method implementations from the HTTP layer for straightforward
+///   unit testing. Handlers can raise `@client.RpcError` (e.g.
+///   `Unauthenticated`, `InvalidArgument`, `NotFound`) to return structured
+///   HTTP status codes and Skir error headers.
+///
+/// ## Embedded `Service` (`skir-client-async`) vs Standalone `RpcServer` (`skir-rpc`)
+///
+/// - **Use `Service` (`gepheum/skir-client-async`)** when you want a
+///   framework-agnostic unary JSON dispatcher mounted inside an existing
+///   HTTP/1.1 server or router.
+/// - **Use `RpcServer` (`gepheum/skir-rpc`)** when you want a standalone
+///   single-port HTTP/2 + HTTP/1.1 server with all 4 streaming RPC modes,
+///   compression, deadlines, cancellation, interceptors, health checking, and
+///   full backward compatibility with `SimpleRpcClient` and Skir Studio.
 pub struct Service[Meta] {
   priv unrecognized_values : @client.UnrecognizedValues
   priv can_send_unknown_error_message : (MethodErrorInfo[Meta]) -> Bool
@@ -13,25 +39,16 @@ pub struct Service[Meta] {
 }
 
 ///|
-/// Handles a single incoming request body and returns a raw response.
+/// Handles a single incoming request body and returns a `RawResponse`.
 ///
-/// The `body` parameter must match the HTTP method exactly:
-/// - for POST requests, pass the raw HTTP request body text;
-/// - for GET requests, pass the percent-decoded query fragment.
+/// The `body` parameter must match the HTTP method:
+/// - for `POST` requests, pass the raw HTTP request body text;
+/// - for `GET` requests, pass the percent-decoded query fragment obtained via
+///   `get_percent_decoded_query_from_url(request.path)`.
 ///
-/// For GET requests, obtain this value with
-/// `get_percent_decoded_query_from_url(request.path)`.
-///
-/// Example from e2e (`start_service.mbt`):
-/// `let body_text = match request.meth {`
-/// `  Get => @client_async.get_percent_decoded_query_from_url(request.path)`
-/// `  _ => body.read_all().text()`
-/// `}`
-/// `let response = service.handle_request(body_text, ())`
-/// `conn.send_response(response.status_code, response.status_text, extra_headers={`
-/// `  "Content-Type": response.content_type,`
-/// `})`
-/// `conn.write_string(response.data)`
+/// Forward `response.headers` along with `Content-Type: response.content_type`
+/// so structured SkirRPC error headers (`skir-status`, `skir-message`,
+/// `skir-error-details-bin`) are preserved for `SimpleRpcClient`.
 pub async fn[Meta] Service::handle_request(
   self : Service[Meta],
   body : String,
@@ -54,21 +71,19 @@ pub async fn[Meta] Service::handle_request(
 }
 
 ///|
-/// Raw HTTP-like response returned by the service runtime.
-///
-/// This is primarily produced by `Service::handle_request`.
+/// Raw HTTP-like response returned by `Service::handle_request`.
 pub(all) struct RawResponse {
   data : String
   status_code : Int32
   status_text : String
   content_type : String
+  /// Additional HTTP response headers (including `skir-status`, `skir-message`,
+  /// `skir-error-details-bin`, and any custom headers from `RpcError`).
+  headers : @client.Headers
 }
 
 ///|
-/// HTTP status codes used by service-side errors.
-///
-/// The constructors mirror common 4xx/5xx responses and can be converted
-/// to integers via `HttpErrorCode::as_int`.
+/// HTTP status codes used by legacy `ServiceError`.
 #derive(Eq, Hash, Debug)
 pub(all) enum HttpErrorCode {
   Code_400_BadRequest
@@ -161,20 +176,19 @@ pub fn HttpErrorCode::as_int(self : HttpErrorCode) -> Int32 {
 }
 
 ///|
-/// Error returned by method implementations.
+/// Legacy error returned by method implementations.
 ///
-/// - `message` is logged and may be returned to clients depending on policy.
-/// - `status_code` when present drives the HTTP response code.
+/// Prefer raising `@client.RpcError` with `MethodEntry::rpc` for structured
+/// status codes, headers, and typed error details.
+#deprecated("Use @client.RpcError with MethodEntry::rpc instead")
 pub(all) struct ServiceError {
   message : String
   status_code : HttpErrorCode?
 }
 
 ///|
-/// Builds a `ServiceError`.
-///
-/// Example:
-/// `ServiceError::new("user_id must be non-zero", status_code=Some(HttpErrorCode::Code_400_BadRequest))`
+/// Builds a legacy `ServiceError`.
+#deprecated("Use @client.RpcError::new instead")
 pub fn ServiceError::new(
   message : String,
   status_code~ : HttpErrorCode? = None,
@@ -192,26 +206,79 @@ pub(all) struct MethodErrorInfo[Meta] {
 }
 
 ///|
+enum InvocationOutcome {
+  Success(String)
+  LegacyError(ServiceError)
+  StructuredError(@client.RpcError)
+  UnknownError(String)
+}
+
+///|
 /// Precompiled method entry consumed by `Service::new`.
 ///
-/// Entries are created through `MethodEntry::new`.
+/// Create entries with `MethodEntry::rpc` (recommended, using `@client.RpcError`)
+/// or the legacy `MethodEntry::new` (using `ServiceError`).
 pub struct MethodEntry[Meta] {
   priv name : String
   priv number : Int32
   priv doc : String
   priv request_type_descriptor_json : Json
   priv response_type_descriptor_json : Json
-  priv invoke : async (String, @client.UnrecognizedValues, Bool, Meta) -> Result[
-    String,
-    ServiceError,
-  ]
+  priv invoke : async (String, @client.UnrecognizedValues, Bool, Meta) -> InvocationOutcome
 }
 
 ///|
-/// Creates a method entry from generated method metadata and an implementation.
+/// Creates a method entry backed by an async handler that returns `Resp` and
+/// may raise `@client.RpcError` (or any other `Error`).
 ///
-/// Example from e2e:
-/// `let get_user = @client_async.MethodEntry::new(@skirout_service_skir.get_user_method, (req, _meta) => { ... })`
+/// - Raised `@client.RpcError` values are never masked: they are mapped to
+///   their canonical HTTP status code and include `skir-status`,
+///   percent-encoded `skir-message`, `skir-error-details-bin` (when details
+///   are attached), and any custom headers from the error.
+/// - Any other raised `Error` is treated as an unexpected `500 Internal Server
+///   Error`, governed by `can_send_unknown_error_message`.
+pub fn[Req, Resp, Meta] MethodEntry::rpc(
+  rpc_method : @client.Method[Req, Resp],
+  impl_fn : async (Req, Meta) -> Resp,
+) -> MethodEntry[Meta] {
+  let req_serializer = rpc_method.request_serializer
+  let resp_serializer = rpc_method.response_serializer
+  {
+    name: rpc_method.name,
+    number: rpc_method.number,
+    doc: rpc_method.doc,
+    request_type_descriptor_json: req_serializer.type_descriptor().as_json(),
+    response_type_descriptor_json: resp_serializer.type_descriptor().as_json(),
+    invoke: (request_json, unrecognized_values, readable, meta) => {
+      let req = match
+        req_serializer.from_json_code(request_json, unrecognized_values~) {
+        Ok(v) => v
+        Err(e) =>
+          return LegacyError({
+            message: "bad request: can't parse JSON: " + e,
+            status_code: Some(HttpErrorCode::Code_400_BadRequest),
+          })
+      }
+
+      let resp = impl_fn(req, meta) catch {
+        @client.RpcError(..) as rpc_err => return StructuredError(rpc_err)
+        err => return UnknownError(err.to_string())
+      }
+      let response_json = if readable {
+        resp_serializer.to_readable_json(resp).stringify()
+      } else {
+        resp_serializer.to_dense_json_code(resp)
+      }
+      Success(response_json)
+    },
+  }
+}
+
+///|
+/// Creates a method entry using the legacy `Result[Resp, ServiceError]` handler
+/// signature.
+///
+/// Prefer `MethodEntry::rpc` with `@client.RpcError` for new code.
 pub fn[Req, Resp, Meta] MethodEntry::new(
   rpc_method : @client.Method[Req, Resp],
   impl_fn : async (Req, Meta) -> Result[Resp, ServiceError],
@@ -229,24 +296,26 @@ pub fn[Req, Resp, Meta] MethodEntry::new(
         req_serializer.from_json_code(request_json, unrecognized_values~) {
         Ok(v) => v
         Err(e) =>
-          return Err(
-            ServiceError::new(
-              "bad request: can't parse JSON: " + e,
-              status_code=Some(HttpErrorCode::Code_400_BadRequest),
-            ),
-          )
+          return LegacyError({
+            message: "bad request: can't parse JSON: " + e,
+            status_code: Some(HttpErrorCode::Code_400_BadRequest),
+          })
       }
 
-      match impl_fn(req, meta) {
+      let res = impl_fn(req, meta) catch {
+        @client.RpcError(..) as rpc_err => return StructuredError(rpc_err)
+        err => return UnknownError(err.to_string())
+      }
+      match res {
         Ok(resp) => {
           let response_json = if readable {
             resp_serializer.to_readable_json(resp).stringify()
           } else {
             resp_serializer.to_dense_json_code(resp)
           }
-          Ok(response_json)
+          Success(response_json)
         }
-        Err(service_err) => Err(service_err)
+        Err(service_err) => LegacyError(service_err)
       }
     },
   }
@@ -256,23 +325,27 @@ pub fn[Req, Resp, Meta] MethodEntry::new(
 /// Builds a `Service` from method entries and runtime hooks.
 ///
 /// Parameters:
-/// - `methods`: registered RPC methods (required).
-/// - `unrecognized_values`: controls whether unknown fields are preserved or
-///   dropped during request decoding (default: `Drop`).
-/// - `can_send_unknown_error_message`: decides whether unknown/internal error
-///   details can be sent back to clients (default: `_ => false`).
-/// - `error_logger`: receives method error context for logging/observability
-///   (default: prints `method_name` + `error_message`).
-/// - `studio_app_js_url`: JS bundle URL used by the built-in `"studio"`
-///   endpoint (default: Skir CDN standalone URL).
+/// - `methods`: registered unary RPC methods (required).
+/// - `keep_unrecognized_values`: Whether to keep unrecognized fields/variants
+///   when deserializing incoming requests. Defaults to `false`.
 ///
-/// Example from e2e:
-/// `@client_async.Service::new(`
-/// `  [get_user, add_user],`
-/// `  unrecognized_values=@client.UnrecognizedValues::Keep,`
-/// `)`
+///   **WARNING:** Only enable this for data from trusted sources. Malicious
+///   actors could inject fields with IDs not yet defined in your schema. If
+///   you preserve this data and later define those IDs in a future schema
+///   version, the injected data could be deserialized as valid fields, leading
+///   to security vulnerabilities or data corruption.
+/// - `unrecognized_values`: Legacy enum form of `keep_unrecognized_values`
+///   (defaults to `Drop`). If either `keep_unrecognized_values = true` or
+///   `unrecognized_values = Keep` is passed, unrecognized values are preserved.
+/// - `can_send_unknown_error_message`: decides whether unknown/internal error
+///   details can be sent back to clients (default: `_ => false`). Never masks
+///   explicit `@client.RpcError` values.
+/// - `error_logger`: receives method error context for logging/observability.
+/// - `studio_app_js_url`: JS bundle URL used by the built-in `"studio"`
+///   endpoint.
 pub fn[Meta] Service::new(
   methods : Array[MethodEntry[Meta]],
+  keep_unrecognized_values~ : Bool = false,
   unrecognized_values~ : @client.UnrecognizedValues = @client.UnrecognizedValues::Drop,
   can_send_unknown_error_message~ : (MethodErrorInfo[Meta]) -> Bool = _ => false,
   error_logger~ : (MethodErrorInfo[Meta]) -> Unit = info => {
@@ -285,6 +358,11 @@ pub fn[Meta] Service::new(
   },
   studio_app_js_url~ : String = "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
 ) -> Result[Service[Meta], String] {
+  let effective_unrecognized = if keep_unrecognized_values {
+    @client.UnrecognizedValues::Keep
+  } else {
+    unrecognized_values
+  }
   let by_num = @hashmap.HashMap([], capacity=methods.length())
   let by_name = @hashmap.HashMap([], capacity=methods.length())
   for _, entry in methods {
@@ -300,7 +378,7 @@ pub fn[Meta] Service::new(
   }
 
   Ok({
-    unrecognized_values,
+    unrecognized_values: effective_unrecognized,
     can_send_unknown_error_message,
     error_logger,
     studio_app_js_url,
@@ -464,8 +542,39 @@ async fn[Meta] Service::invoke_entry(
   meta : Meta,
 ) -> RawResponse {
   match (entry.invoke)(request_json, unrecognized_values, readable, meta) {
-    Ok(response_json) => raw_ok_json(response_json)
-    Err(service_error) =>
+    Success(response_json) => raw_ok_json(response_json)
+    StructuredError(rpc_err) => {
+      let code = rpc_err.code()
+      let http_status = code.to_http_status()
+      let msg = rpc_err.message()
+      let info : MethodErrorInfo[Meta] = {
+        error_message: msg,
+        method_name: entry.name,
+        status_code: http_status_to_error_code(http_status),
+        request_meta: meta,
+      }
+      (self.error_logger)(info)
+      let headers = rpc_err.headers().copy()
+      headers.set("skir-status", code.wire_number().to_string())
+      if msg != "" {
+        headers.set("skir-message", @client.percent_encode_rpc_message(msg))
+      }
+      let details = rpc_err.raw_details()
+      if !details.is_empty() {
+        headers.set(
+          "skir-error-details-bin",
+          @client.encode_error_details_base64(details),
+        )
+      }
+      {
+        data: msg,
+        status_code: http_status,
+        status_text: http_status_int_text(http_status),
+        content_type: "text/plain; charset=utf-8",
+        headers,
+      }
+    }
+    LegacyError(service_error) =>
       match service_error.status_code {
         Some(status_code) => {
           let msg = if service_error.message == "" {
@@ -503,6 +612,26 @@ async fn[Meta] Service::invoke_entry(
           raw_server_error(msg, HttpErrorCode::Code_500_InternalServerError)
         }
       }
+    UnknownError(err_msg) => {
+      let info : MethodErrorInfo[Meta] = {
+        error_message: err_msg,
+        method_name: entry.name,
+        status_code: None,
+        request_meta: meta,
+      }
+      let can_send = (self.can_send_unknown_error_message)(info)
+      (self.error_logger)(info)
+      let msg = if can_send {
+        if err_msg == "" {
+          "server error"
+        } else {
+          "server error: " + err_msg
+        }
+      } else {
+        "server error"
+      }
+      raw_server_error(msg, HttpErrorCode::Code_500_InternalServerError)
+    }
   }
 }
 
@@ -513,6 +642,7 @@ fn raw_ok_json(data : String) -> RawResponse {
     status_code: 200,
     status_text: "OK",
     content_type: "application/json",
+    headers: @client.Headers::empty(),
   }
 }
 
@@ -523,6 +653,7 @@ fn raw_ok_html(data : String) -> RawResponse {
     status_code: 200,
     status_text: "OK",
     content_type: "text/html; charset=utf-8",
+    headers: @client.Headers::empty(),
   }
 }
 
@@ -533,6 +664,7 @@ fn raw_bad_request(msg : String) -> RawResponse {
     status_code: 400,
     status_text: "Bad Request",
     content_type: "text/plain; charset=utf-8",
+    headers: @client.Headers::empty(),
   }
 }
 
@@ -543,6 +675,7 @@ fn raw_server_error(msg : String, status_code : HttpErrorCode) -> RawResponse {
     status_code: status_code.as_int(),
     status_text: http_status_text(status_code),
     content_type: "text/plain; charset=utf-8",
+    headers: @client.Headers::empty(),
   }
 }
 
@@ -575,9 +708,6 @@ fn html_escape_attr(s : String) -> String {
 /// Extracts the query section from a URL path and percent-decodes it.
 ///
 /// Returns `""` if the URL has no `?query` section.
-///
-/// Example from e2e:
-/// `Get => @client_async.get_percent_decoded_query_from_url(request.path)`
 pub fn get_percent_decoded_query_from_url(path : String) -> String {
   let i = match path.find("?") {
     Some(v) => v
@@ -625,6 +755,49 @@ fn hex_value(b : Byte) -> Int32? {
     Some(10 + (b - b'A').to_int())
   } else {
     None
+  }
+}
+
+///|
+fn http_status_to_error_code(status : Int32) -> HttpErrorCode? {
+  match status {
+    400 => Some(Code_400_BadRequest)
+    401 => Some(Code_401_Unauthorized)
+    403 => Some(Code_403_Forbidden)
+    404 => Some(Code_404_NotFound)
+    408 => Some(Code_408_RequestTimeout)
+    409 => Some(Code_409_Conflict)
+    412 => Some(Code_412_PreconditionFailed)
+    416 => Some(Code_416_RangeNotSatisfiable)
+    422 => Some(Code_422_UnprocessableContent)
+    429 => Some(Code_429_TooManyRequests)
+    500 => Some(Code_500_InternalServerError)
+    501 => Some(Code_501_NotImplemented)
+    502 => Some(Code_502_BadGateway)
+    503 => Some(Code_503_ServiceUnavailable)
+    504 => Some(Code_504_GatewayTimeout)
+    _ => None
+  }
+}
+
+///|
+fn http_status_int_text(status : Int32) -> String {
+  match status {
+    200 => "OK"
+    400 => "Bad Request"
+    401 => "Unauthorized"
+    403 => "Forbidden"
+    404 => "Not Found"
+    408 => "Request Timeout"
+    409 => "Conflict"
+    429 => "Too Many Requests"
+    499 => "Client Closed Request"
+    500 => "Internal Server Error"
+    501 => "Not Implemented"
+    502 => "Bad Gateway"
+    503 => "Service Unavailable"
+    504 => "Gateway Timeout"
+    _ => "Error"
   }
 }
 

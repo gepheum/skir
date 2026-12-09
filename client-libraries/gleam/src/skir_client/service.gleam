@@ -8,6 +8,7 @@ import gleam/result
 import gleam/string
 import skir_client/internal/json_utils
 import skir_client/method.{type Method}
+import skir_client/rpc_error.{type RpcError}
 import skir_client/serializer
 import skir_client/type_descriptor
 
@@ -101,9 +102,14 @@ pub type ServiceErrorInfo(req_meta, state) {
 // Internal: type-erased method
 // =============================================================================
 
+type HandlerError {
+  LegacyServiceError(ServiceError)
+  CanonicalRpcError(RpcError)
+}
+
 type InvokeFn(req_meta, state, message) =
   fn(dynamic.Dynamic, Bool, Bool, req_meta, state) ->
-    #(Result(String, ServiceError), req_meta, message)
+    #(Result(String, HandlerError), req_meta, message)
 
 type ErasedMethod(req_meta, state, message) {
   ErasedMethod(
@@ -142,17 +148,91 @@ fn make_erased_method(
       )
     {
       Error(errors) -> #(
-        Error(ServiceError(
-          status: E400xBadRequest,
-          message: "bad request: " <> json_utils.decode_errors_to_string(errors),
-        )),
+        Error(
+          LegacyServiceError(ServiceError(
+            status: E400xBadRequest,
+            message: "bad request: "
+              <> json_utils.decode_errors_to_string(errors),
+          )),
+        ),
         req_meta,
         empty_message,
       )
       Ok(req) ->
         case handler(req, req_meta, state) {
           #(Error(e), new_req_meta, new_state) -> #(
-            Error(e),
+            Error(LegacyServiceError(e)),
+            new_req_meta,
+            new_state,
+          )
+          #(Ok(response_value), new_req_meta, new_state) -> {
+            let json_str = case readable {
+              True ->
+                serializer.to_readable_json_code(
+                  method.response_serializer,
+                  response_value,
+                )
+              False ->
+                serializer.to_dense_json_code(
+                  method.response_serializer,
+                  response_value,
+                )
+            }
+            #(Ok(json_str), new_req_meta, new_state)
+          }
+        }
+    }
+  }
+
+  ErasedMethod(
+    name: method.name,
+    number: method.number,
+    doc: method.doc,
+    request_type_descriptor_json: request_td_json,
+    response_type_descriptor_json: response_td_json,
+    invoke: invoke,
+  )
+}
+
+fn make_erased_rpc_method(
+  method: Method(req, resp),
+  empty_message: message,
+  handler: fn(req, req_meta, state) ->
+    #(Result(resp, RpcError), req_meta, message),
+) -> ErasedMethod(req_meta, state, message) {
+  let request_td_json =
+    method.request_serializer
+    |> serializer.type_descriptor()
+    |> type_descriptor.type_descriptor_to_json()
+  let response_td_json =
+    method.response_serializer
+    |> serializer.type_descriptor()
+    |> type_descriptor.type_descriptor_to_json()
+
+  let invoke = fn(request_dynamic, keep_bool, readable, req_meta, state) {
+    case
+      decode.run(
+        request_dynamic,
+        serializer.json_decoder_with_options(
+          method.request_serializer,
+          keep_unrecognized_values: keep_bool,
+        ),
+      )
+    {
+      Error(errors) -> #(
+        Error(
+          CanonicalRpcError(rpc_error.new(
+            rpc_error.InvalidArgument,
+            "bad request: " <> json_utils.decode_errors_to_string(errors),
+          )),
+        ),
+        req_meta,
+        empty_message,
+      )
+      Ok(req) ->
+        case handler(req, req_meta, state) {
+          #(Error(e), new_req_meta, new_state) -> #(
+            Error(CanonicalRpcError(e)),
             new_req_meta,
             new_state,
           )
@@ -189,20 +269,44 @@ fn make_erased_method(
 // Service
 // =============================================================================
 
-/// Dispatches RPC requests to registered methods.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+/// existing HTTP/1.1 server, router, or serverless handler (for example Mist
+/// or Wisp). For a standalone HTTP/2 + streaming server, see `RpcServer` in
+/// the `skir_rpc` package.
+///
+/// ## Handling Request Metadata
+///
+/// The `req_meta` type parameter lets you pass per-request context (such as
+/// authentication or HTTP headers) into your method handlers:
+///
+/// - **Approach 1 (Direct framework request / headers):** Use your HTTP
+///   framework's request or headers type directly as `req_meta`.
+/// - **Approach 2 (Custom metadata type — recommended):** Define a small
+///   application-specific `RequestMeta` record (e.g. `AuthContext(user_id)`)
+///   constructed in your HTTP handler before calling `handle_request`. This
+///   decouples your RPC handlers from the HTTP framework and makes unit
+///   testing trivial. Return `Error(rpc_error.new(...))` via `add_rpc_method`
+///   to signal canonical RPC errors.
+///
+/// ## Embedded `Service` (`skir_client`) vs Standalone `RpcServer` (`skir_rpc`)
+///
+/// - Use **`Service`** when you want to mount unary JSON SkirRPC endpoints
+///   inside an existing HTTP/1.1 web application with zero extra dependencies.
+/// - Use **`RpcServer`** (`skir_rpc`) when you want a standalone single-port
+///   HTTP/2 + HTTP/1.1 server with all 4 RPC streaming modes, compression,
+///   interceptors, deadlines, trailing headers, TLS/mTLS, and built-in health
+///   checking.
 ///
 /// Type parameters:
 /// - `req_meta`: per-request metadata supplied by your HTTP handler
 /// - `state`: application state
-/// - `message`: application state update, will be returned by `handle_request`
+/// - `message`: application state update, returned by `handle_request`
 ///
 /// Example setup:
 /// ```gleam
 /// service.new(empty_message: option.None)
-/// |> service.add_method(user_out.get_user_method(), get_user)
-/// |> service.add_method(user_out.add_user_method(), add_user)
-/// |> service.set_keep_unrecognized_values(True)
-/// |> service.set_can_send_unknown_error_message(fn(_info) { True })
+/// |> service.add_rpc_method(user_out.get_user_method(), get_user)
+/// |> service.add_rpc_method(user_out.add_user_method(), add_user)
 /// ```
 pub opaque type Service(req_meta, state, message) {
   Service(
@@ -267,10 +371,38 @@ pub fn add_method(
   )
 }
 
-/// Controls whether unknown request fields are preserved while decoding.
+/// Registers one method implementation returning canonical `RpcError` values.
 ///
-/// Only enable this for data from trusted sources. Malicious actors could
-/// inject fields with IDs not yet defined in your schema.
+/// Your `handler` receives the deserialized request, request metadata, and
+/// application state, and returns:
+/// - `Ok(response)` for success
+/// - `Error(RpcError)` for canonical SkirRPC errors (mapped to HTTP status
+///   via `rpc_error.to_http_status`, never masked by
+///   `can_send_unknown_error_message`)
+/// - a message which will be returned by `handle_request` and can be used to
+///   update the application state.
+pub fn add_rpc_method(
+  service: Service(req_meta, state, message),
+  method: Method(req, resp),
+  handler: fn(req, req_meta, state) ->
+    #(Result(resp, RpcError), req_meta, message),
+) -> Service(req_meta, state, message) {
+  let erased = make_erased_rpc_method(method, service.empty_message, handler)
+  Service(
+    ..service,
+    by_number: dict.insert(service.by_number, erased.number, erased),
+    by_name: dict.insert(service.by_name, erased.name, erased),
+  )
+}
+
+/// Controls whether unknown request fields are preserved while decoding.
+/// Defaults to `False`.
+///
+/// **WARNING:** Only enable this for data from trusted sources. Malicious
+/// actors could inject fields with IDs not yet defined in your schema. If you
+/// preserve this data and later define those IDs in a future schema version,
+/// the injected data could be deserialized as valid fields, leading to
+/// security vulnerabilities or data corruption.
 pub fn set_keep_unrecognized_values(
   service: Service(req_meta, state, message),
   keep: Bool,
@@ -450,7 +582,7 @@ fn invoke_entry(
         content_type: "application/json",
         data: response_json,
       )
-    Error(ServiceError(status: status, message: msg) as err) -> {
+    Error(LegacyServiceError(ServiceError(status: status, message: msg) as err)) -> {
       let info =
         ErrorInfo(
           error: err,
@@ -462,11 +594,11 @@ fn invoke_entry(
       service.error_logger(info)
       RawResponse(
         status_code: error_status_to_http_code(status),
-        content_type: "text/plain",
+        content_type: "text/plain; charset=utf-8",
         data: msg,
       )
     }
-    Error(UnknownError(message: msg) as err) -> {
+    Error(LegacyServiceError(UnknownError(message: msg) as err)) -> {
       let info =
         ErrorInfo(
           error: err,
@@ -478,11 +610,28 @@ fn invoke_entry(
       service.error_logger(info)
       RawResponse(
         status_code: 500,
-        content_type: "text/plain",
+        content_type: "text/plain; charset=utf-8",
         data: case service.can_send_unknown_error_message(info) {
           True -> "server error: " <> msg
           False -> "server error"
         },
+      )
+    }
+    Error(CanonicalRpcError(err)) -> {
+      let http_status = rpc_error.to_http_status(err.code)
+      let info =
+        ErrorInfo(
+          error: UnknownError(message: err.message),
+          message: err.message,
+          method_name: entry.name,
+          req_meta: new_req_meta,
+          state: state,
+        )
+      service.error_logger(info)
+      RawResponse(
+        status_code: http_status,
+        content_type: "text/plain; charset=utf-8",
+        data: err.message,
       )
     }
   }
@@ -601,9 +750,13 @@ fn parse_colon_format(
     Error(_) ->
       Error("invalid request format; expected name:number:format:requestJson")
     Ok(#(name, number_str, format, request_json)) -> {
-      let method_id = case int.parse(number_str) {
-        Ok(n) if n > 0 -> MethodIdNumber(n)
-        _ -> MethodIdName(name)
+      let method_id = case number_str {
+        "" -> MethodIdName(name)
+        _ ->
+          case int.parse(number_str) {
+            Ok(n) -> MethodIdNumber(n)
+            Error(_) -> MethodIdName(name)
+          }
       }
       let readable = format == "readable"
       case json.parse(from: request_json, using: decode.dynamic) {

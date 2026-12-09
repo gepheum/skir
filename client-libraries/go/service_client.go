@@ -10,28 +10,13 @@ import (
 	"strings"
 )
 
-// RpcError is returned by [InvokeRemote] when the server responds with a
-// non-2xx HTTP status code or when a network-level failure occurs.
-type RpcError struct {
-	// StatusCode is the HTTP status code returned by the server, or 0 for
-	// network-level failures (e.g. DNS error, connection refused, timeout).
-	StatusCode int
-	// Message is the error description.
-	Message string
-}
-
-func (e *RpcError) Error() string {
-	if e.StatusCode != 0 {
-		return fmt.Sprintf("rpc error %d: %s", e.StatusCode, e.Message)
-	}
-	return "rpc error: " + e.Message
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
-// ServiceClient
+// ServiceClient (Deprecated)
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ServiceClient sends Skir RPC requests to a remote service.
+//
+// Deprecated: Use [SimpleRpcClient] and [InvokeSimple] instead.
 type ServiceClient struct {
 	serviceUrl     string
 	defaultHeaders map[string]string
@@ -39,10 +24,14 @@ type ServiceClient struct {
 }
 
 // ServiceClientOption is a functional option for NewServiceClient.
+//
+// Deprecated: Use [SimpleRpcClientOption] with [NewSimpleRpcClient] instead.
 type ServiceClientOption func(*ServiceClient)
 
 // WithDefaultHeader returns a ServiceClientOption that adds a default header
 // sent with every request.
+//
+// Deprecated: Use [WithSimpleDefaultHeaders] with [NewSimpleRpcClient] instead.
 func WithDefaultHeader(key, value string) ServiceClientOption {
 	return func(c *ServiceClient) {
 		c.defaultHeaders[key] = value
@@ -52,6 +41,8 @@ func WithDefaultHeader(key, value string) ServiceClientOption {
 // WithHttpClient returns a ServiceClientOption that replaces the default HTTP
 // client with the provided one, useful for testing with httptest servers or for
 // custom transports (e.g. adding TLS configuration).
+//
+// Deprecated: Use [WithSimpleHttpClient] with [NewSimpleRpcClient] instead.
 func WithHttpClient(client *http.Client) ServiceClientOption {
 	return func(c *ServiceClient) {
 		c.httpClient = client
@@ -60,6 +51,8 @@ func WithHttpClient(client *http.Client) ServiceClientOption {
 
 // NewServiceClient creates a ServiceClient that sends all requests to
 // serviceUrl.
+//
+// Deprecated: Use [NewSimpleRpcClient] instead.
 func NewServiceClient(serviceUrl string, opts ...ServiceClientOption) *ServiceClient {
 	c := &ServiceClient{
 		serviceUrl:     serviceUrl,
@@ -79,10 +72,12 @@ func (c *ServiceClient) Close() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// InvokeRemote
+// InvokeRemote (Deprecated)
 // ─────────────────────────────────────────────────────────────────────────────
 
 // InvokeOption is a functional option for InvokeRemote.
+//
+// Deprecated: Use [SimpleCallOption] with [InvokeSimple] instead.
 type InvokeOption func(*invokeConfig)
 
 type invokeConfig struct {
@@ -91,6 +86,8 @@ type invokeConfig struct {
 
 // WithHeader returns an InvokeOption that adds an HTTP header for a single
 // InvokeRemote call, overriding any default header with the same name.
+//
+// Deprecated: Use [WithSimpleCallHeaders] with [InvokeSimple] instead.
 func WithHeader(key, value string) InvokeOption {
 	return func(cfg *invokeConfig) {
 		if cfg.extraHeaders == nil {
@@ -104,15 +101,7 @@ func WithHeader(key, value string) InvokeOption {
 // response. The provided context controls the deadline and cancellation of the
 // underlying HTTP request.
 //
-// Because Go generics do not allow generic methods on structs, InvokeRemote is
-// a package-level function rather than a method on ServiceClient.
-//
-// Example:
-//
-//	client := skir_client.NewServiceClient("https://example.com/api")
-//	defer client.Close()
-//
-//	resp, err := skir_client.InvokeRemote(ctx, client, MyMethod(), MyRequest{...})
+// Deprecated: Use [SimpleRpcClient] and [InvokeSimple] instead.
 func InvokeRemote[Req, Resp any](
 	ctx context.Context,
 	client *ServiceClient,
@@ -177,8 +166,10 @@ func InvokeRemote[Req, Resp any](
 			msg += ": " + string(respBody)
 		}
 		return zero, &RpcError{
+			Code:       RpcErrorCodeFromHttpStatus(httpResp.StatusCode),
 			StatusCode: httpResp.StatusCode,
 			Message:    msg,
+			Headers:    HeadersFromHttpHeader(httpResp.Header),
 		}
 	}
 

@@ -1,0 +1,29 @@
+(executable
+ (name discover)
+ (modules discover)
+ (libraries unix))
+
+(rule
+ (targets c_flags.sexp c_library_flags.sexp)
+ (action (run ./discover.exe)))
+
+(library
+ (name skir_rpc)
+ (public_name skir_rpc)
+ (modules
+  framing
+  compression
+  timeout
+  hpack
+  http2
+  tls_transport
+  health
+  rpc_server
+  streaming_rpc_client
+  skir_rpc)
+ (libraries skir_client unix threads)
+ (foreign_stubs
+  (language c)
+  (names skir_rpc_stubs)
+  (flags (:standard (:include c_flags.sexp))))
+ (c_library_flags (:include c_library_flags.sexp)))

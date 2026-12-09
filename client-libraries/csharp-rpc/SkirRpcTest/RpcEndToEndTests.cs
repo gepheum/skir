@@ -1,0 +1,485 @@
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json.Nodes;
+using SkirClient;
+using SkirRpc;
+
+namespace SkirRpcTest;
+
+public class RpcEndToEndTests
+{
+    private static readonly Method<string, string> EchoMethod =
+        new("Echo", 100, "Echoes a string", Serializers.String, Serializers.String);
+
+    private static readonly ResponseStreamingMethod<int, int> CountUpMethod =
+        new("CountUp", 101, "Counts from 0 to N-1", Serializers.Int32, Serializers.Int32);
+
+    private static readonly RequestStreamingMethod<int, int> SumMethod =
+        new("Sum", 102, "Sums incoming ints", Serializers.Int32, Serializers.Int32);
+
+    private static readonly BidiStreamingMethod<string, string> ChatMethod =
+        new("Chat", 103, "Echoes chat messages", Serializers.String, Serializers.String);
+
+    private static readonly ResponseStreamingMethod<int, int> SlowStreamMethod =
+        new("SlowStream", 104, "Emits ticks until cancelled", Serializers.Int32, Serializers.Int32);
+
+    private static readonly Method<string, string> FailMethod =
+        new("Fail", 105, "Throws structured errors", Serializers.String, Serializers.String);
+
+    [Fact]
+    public async Task AllFourModesHeadersTrailersAndUsingStreamWriter()
+    {
+        await using var server = new RpcServer(new RpcServerOptions<object?>
+        {
+            BasePath = "/rpc",
+            ResponseCompression = "gzip",
+        });
+
+        server
+            .AddMethod(EchoMethod, (req, ctx) =>
+            {
+                ctx.ResponseHeaders.Set("x-echo-req-id", ctx.RequestHeaders.Get("x-req-id") ?? "none");
+                ctx.ResponseTrailers.Append("x-trail", "a").Append("x-trail", "b");
+                return Task.FromResult($"echo:{req}");
+            })
+            .AddMethod(CountUpMethod, StreamWriters.UsingStreamWriter<int, int, object?>(
+                async (count, writer, ctx) =>
+                {
+                    ctx.ResponseHeaders.Set("x-count", count.ToString());
+                    await ctx.FlushResponseHeadersAsync();
+                    for (int i = 0; i < count; i++)
+                    {
+                        await writer.WriteAsync(i, ctx.CancellationToken);
+                    }
+                    ctx.ResponseTrailers.Set("x-done", "yes");
+                }))
+            .AddMethod(SumMethod, async (reqs, ctx) =>
+            {
+                int sum = 0;
+                await foreach (int n in reqs.WithCancellation(ctx.CancellationToken))
+                    sum += n;
+                ctx.ResponseTrailers.Set("x-sum-done", "true");
+                return sum;
+            })
+            .AddMethod(ChatMethod, (reqs, ctx) => EchoChatAsync(reqs, ctx.CancellationToken));
+
+        var addr = await server.ListenAsync();
+        await using var client = new StreamingRpcClient(
+            addr.Url,
+            new StreamingRpcClientOptions { RequestCompression = "gzip" });
+
+        // 1. Unary + headers + trailers + gzip (large payload > 256 bytes)
+        Headers? respHeaders = null;
+        Headers? respTrailers = null;
+        string big = new('x', 1000);
+        string echoed = await client.InvokeRemoteAsync(
+            EchoMethod,
+            big,
+            new CallOptions
+            {
+                Headers = Headers.Of(("x-req-id", "req-42")),
+                OnHeaders = h => respHeaders = h,
+                OnTrailers = t => respTrailers = t,
+            });
+        Assert.Equal($"echo:{big}", echoed);
+        Assert.Equal("req-42", respHeaders?.Get("x-echo-req-id"));
+        Assert.Equal(["a", "b"], respTrailers?.GetAll("x-trail"));
+
+        // 2. Response streaming (via UsingStreamWriter)
+        await using var streamCall = client.InvokeRemoteAsync(CountUpMethod, 5);
+        var nums = new List<int>();
+        await foreach (int n in streamCall)
+            nums.Add(n);
+        Assert.Equal([0, 1, 2, 3, 4], nums);
+        Assert.Equal("5", (await streamCall.HeadersAsync).Get("x-count"));
+        Assert.Equal("yes", (await streamCall.TrailersAsync).Get("x-done"));
+
+        // 3. Request streaming (IEnumerable + OpenStreamAsync)
+        int sum1 = await client.InvokeRemoteAsync(SumMethod, [10, 20, 30]);
+        Assert.Equal(60, sum1);
+
+        await using var writable = client.OpenStreamAsync(SumMethod);
+        await writable.WriteAsync(1);
+        await writable.WriteAsync(2);
+        await writable.WriteAsync(3);
+        writable.End();
+        Assert.Equal(6, await writable.ResponseAsync);
+        Assert.Equal("true", (await writable.TrailersAsync).Get("x-sum-done"));
+
+        // 4. Full-duplex bidirectional streaming
+        await using var duplex = client.OpenStreamAsync(ChatMethod);
+        await duplex.WriteAsync("hi");
+        await using var e = duplex.GetAsyncEnumerator();
+        Assert.True(await e.MoveNextAsync());
+        Assert.Equal("reply:hi", e.Current);
+
+        await duplex.WriteAsync("bye");
+        Assert.True(await e.MoveNextAsync());
+        Assert.Equal("reply:bye", e.Current);
+
+        duplex.End();
+        Assert.False(await e.MoveNextAsync());
+    }
+
+    [Fact]
+    public async Task DeflateAndBrotliCompressionRoundTrip()
+    {
+        foreach (string codec in new[] { "deflate", "br" })
+        {
+            await using var server = new RpcServer(new RpcServerOptions<object?>
+            {
+                ResponseCompression = codec,
+            });
+            server.AddMethod(EchoMethod, (req, _) => Task.FromResult(req));
+            var addr = await server.ListenAsync();
+
+            await using var client = new StreamingRpcClient(
+                addr.Url,
+                new StreamingRpcClientOptions { RequestCompression = codec });
+            string payload = new('K', 2000);
+            string res = await client.InvokeRemoteAsync(EchoMethod, payload);
+            Assert.Equal(payload, res);
+        }
+    }
+
+    [Fact]
+    public async Task TypedErrorDetailsMidStreamErrorsAndCancellation()
+    {
+        var serverCancelledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var server = new RpcServer();
+        server
+            .AddMethod(FailMethod, (req, _) =>
+            {
+                throw new RpcException(
+                    RpcErrorCode.ResourceExhausted,
+                    $"quota:{req}",
+                    headers: Headers.Of(("x-retry-after", "500")))
+                    .WithDetail(Serializers.String, "quota-detail")
+                    .WithDetail(Serializers.Int32, 100);
+            })
+            .AddMethod(SlowStreamMethod, (delayMs, ctx) => EmitUntilCancelledAsync(delayMs, ctx, serverCancelledTcs));
+
+        var addr = await server.ListenAsync();
+        await using var client = new StreamingRpcClient(addr.Url);
+
+        // Structured error details
+        var err = await Assert.ThrowsAsync<RpcException>(() => client.InvokeRemoteAsync(FailMethod, "u1"));
+        Assert.Equal(RpcErrorCode.ResourceExhausted, err.Code);
+        Assert.Equal("quota:u1", err.Message);
+        Assert.Equal("500", err.Headers.Get("x-retry-after"));
+        Assert.Equal("quota-detail", err.GetDetail(Serializers.String));
+        Assert.Equal(100, err.GetDetail(Serializers.Int32));
+
+        // Client early break -> RST_STREAM -> cancels server handler
+        await using (var call = client.InvokeRemoteAsync(SlowStreamMethod, 20))
+        {
+            await foreach (int tick in call)
+            {
+                if (tick >= 1)
+                {
+                    call.Cancel();
+                    break;
+                }
+            }
+        }
+        await serverCancelledTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task DeadlinesAndParentContextCascading()
+    {
+        var downstreamCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var downstream = new RpcServer();
+        downstream.AddMethod(EchoMethod, async (req, ctx) =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ctx.CancellationToken);
+                return req;
+            }
+            catch (OperationCanceledException)
+            {
+                downstreamCancelled.TrySetResult();
+                throw;
+            }
+        });
+        var downAddr = await downstream.ListenAsync();
+        await using var downClient = new StreamingRpcClient(downAddr.Url);
+
+        await using var frontend = new RpcServer();
+        frontend.AddMethod(EchoMethod, (req, ctx) =>
+            downClient.InvokeRemoteAsync(EchoMethod, req, new CallOptions { ParentContext = ctx }));
+        var frontAddr = await frontend.ListenAsync();
+        await using var frontClient = new StreamingRpcClient(frontAddr.Url);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            frontClient.InvokeRemoteAsync(EchoMethod, "slow", new CallOptions { Timeout = TimeSpan.FromMilliseconds(150) }));
+        Assert.Equal(RpcErrorCode.DeadlineExceeded, ex.Code);
+        await downstreamCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task ServerAndClientInterceptorsAndUnaryRetries()
+    {
+        int attempts = 0;
+        await using var server = new RpcServer();
+        server
+            .Use((call, next) =>
+            {
+                call.Context.ResponseHeaders.Set("x-server-ic", "yes");
+                return next(call.Requests);
+            })
+            .AddMethod(EchoMethod, (req, ctx) =>
+            {
+                int n = Interlocked.Increment(ref attempts);
+                if (req == "flaky" && n < 3)
+                    throw new RpcException(RpcErrorCode.Unavailable, "try again");
+                return Task.FromResult($"{req}:{ctx.RequestHeaders.Get("x-client-ic")}");
+            });
+
+        var addr = await server.ListenAsync();
+        await using var client = new StreamingRpcClient(
+            addr.Url,
+            new StreamingRpcClientOptions
+            {
+                RetryPolicy = new RetryPolicy
+                {
+                    MaxAttempts = 3,
+                    InitialBackoff = TimeSpan.FromMilliseconds(10),
+                },
+            });
+        client.Use((call, reqs, next) => next(call.WithHeader("x-client-ic", "injected"), reqs));
+
+        Headers? hdrs = null;
+        string res = await client.InvokeRemoteAsync(EchoMethod, "flaky", new CallOptions { OnHeaders = h => hdrs = h });
+        Assert.Equal("flaky:injected", res);
+        Assert.Equal(3, attempts);
+        Assert.Equal("yes", hdrs?.Get("x-server-ic"));
+    }
+
+    [Fact]
+    public async Task DnsLoadBalancingAndWaitForReady()
+    {
+        await using var s1 = new RpcServer();
+        s1.AddMethod(EchoMethod, (req, _) => Task.FromResult("s1"));
+        var a1 = await s1.ListenAsync();
+
+        await using var s2 = new RpcServer();
+        s2.AddMethod(EchoMethod, (req, _) => Task.FromResult("s2"));
+        var a2 = await s2.ListenAsync();
+
+        // Static multi-endpoint RoundRobin
+        await using var rrClient = new StreamingRpcClient(
+            [a1.Url, a2.Url],
+            new StreamingRpcClientOptions { LoadBalancingPolicy = LoadBalancingPolicy.RoundRobin });
+
+        var seen = new HashSet<string>();
+        for (int i = 0; i < 6; i++)
+            seen.Add(await rrClient.InvokeRemoteAsync(EchoMethod, "ping"));
+        Assert.Equal(2, seen.Count);
+
+        // dns:/// with custom DnsResolver + ConnectAsync
+        await using var dnsClient = new StreamingRpcClient(
+            $"dns:///my-svc.local:{a1.Port}",
+            new StreamingRpcClientOptions
+            {
+                DnsResolver = (_, _) => Task.FromResult<IReadOnlyList<string>>(["127.0.0.1"]),
+                DnsRefreshInterval = TimeSpan.FromSeconds(60),
+            });
+        await dnsClient.ConnectAsync();
+        Assert.Equal("s1", await dnsClient.InvokeRemoteAsync(EchoMethod, "ping"));
+
+        // WaitForReady waits for server to start on an initially-closed port
+        int waitPort;
+        using (var tmp = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+        {
+            tmp.Start();
+            waitPort = ((IPEndPoint)tmp.LocalEndpoint).Port;
+        }
+        await using var delayedServer = new RpcServer();
+        delayedServer.AddMethod(EchoMethod, (req, _) => Task.FromResult($"ready:{req}"));
+
+        await using var wfrClient = new StreamingRpcClient(
+            $"http://127.0.0.1:{waitPort}",
+            new StreamingRpcClientOptions { WaitForReady = true });
+
+        Task<string> pendingCall = wfrClient.InvokeRemoteAsync(
+            EchoMethod,
+            "hello",
+            new CallOptions { Timeout = TimeSpan.FromSeconds(5) });
+
+        await Task.Delay(150);
+        await delayedServer.ListenAsync(port: waitPort);
+        Assert.Equal("ready:hello", await pendingCall);
+    }
+
+    [Fact]
+    public async Task HealthCheckWatchHealthzListStudioCorsAndSimpleRpcClient()
+    {
+        await using var server = new RpcServer(new RpcServerOptions<object?>
+        {
+            BasePath = "/api",
+            EnableCors = true,
+        });
+        server
+            .AddMethod(EchoMethod, (req, _) => Task.FromResult($"hi:{req}"))
+            .AddMethod(CountUpMethod, (n, _) => CountAsync(n))
+            .SetHealthStatus("orders", ServingStatus.Serving);
+
+        var addr = await server.ListenAsync();
+        await using var client = new StreamingRpcClient(addr.Url);
+
+        // Health Check
+        Assert.Equal(ServingStatus.Serving, await client.CheckHealthAsync(""));
+        Assert.Equal(ServingStatus.Serving, await client.CheckHealthAsync("orders"));
+        var nf = await Assert.ThrowsAsync<RpcException>(() => client.CheckHealthAsync("missing"));
+        Assert.Equal(RpcErrorCode.NotFound, nf.Code);
+
+        // Health Watch
+        using var watchCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var watched = new List<ServingStatus>();
+        var watchTask = Task.Run(async () =>
+        {
+            await foreach (var st in client.WatchHealthAsync("orders", cancellationToken: watchCts.Token))
+            {
+                watched.Add(st);
+                if (watched.Count == 2)
+                {
+                    watchCts.Cancel();
+                    break;
+                }
+            }
+        });
+        await Task.Delay(100);
+        server.SetHealthStatus("orders", ServingStatus.NotServing);
+        await watchTask;
+        Assert.Equal([ServingStatus.Serving, ServingStatus.NotServing], watched);
+
+        // HTTP/1.1 SimpleRpcClient against RpcServer
+        using var simple = new SimpleRpcClient(addr.Url);
+        Assert.Equal("hi:simple", await simple.InvokeRemoteAsync(EchoMethod, "simple"));
+
+        // Plain HTTP/1.1 probes: /healthz, ?list, ?studio, GET query-string RPC, OPTIONS CORS
+        using var http = new HttpClient();
+        var healthzOk = await http.GetAsync($"{addr.Url}/healthz");
+        Assert.Equal(HttpStatusCode.OK, healthzOk.StatusCode);
+        Assert.Equal("SERVING", await healthzOk.Content.ReadAsStringAsync());
+
+        var healthzOrders = await http.GetAsync($"{addr.Url}/healthz?service=orders");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, healthzOrders.StatusCode);
+        Assert.Equal("NOT_SERVING", await healthzOrders.Content.ReadAsStringAsync());
+
+        var listResp = await http.GetStringAsync($"{addr.Url}?list");
+        var listJson = JsonNode.Parse(listResp)!.AsObject();
+        var methodsArr = listJson["methods"]!.AsArray();
+        Assert.Equal(2, methodsArr.Count); // excludes -1 and -2
+
+        var studioResp = await http.GetStringAsync($"{addr.Url}?studio");
+        Assert.Contains("skir-studio-app", studioResp);
+
+        var getRpc = await http.GetStringAsync($"{addr.Url}?{Uri.EscapeDataString("Echo:100::\"from-get\"")}");
+        Assert.Equal("\"hi:from-get\"", getRpc);
+
+        using var optReq = new HttpRequestMessage(HttpMethod.Options, addr.Url);
+        var optResp = await http.SendAsync(optReq);
+        Assert.Equal(HttpStatusCode.NoContent, optResp.StatusCode);
+        Assert.True(optResp.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]
+    public async Task TlsAndMutualTlsWithClientCertificateInspection()
+    {
+        using var caKey = RSA.Create(2048);
+        var caReq = new CertificateRequest("CN=SkirTestCA", caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        caReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        caReq.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        using var caCert = caReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+
+        using var serverKey = RSA.Create(2048);
+        var srvReq = new CertificateRequest("CN=localhost", serverKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddIpAddress(IPAddress.Loopback);
+        san.AddDnsName("localhost");
+        srvReq.CertificateExtensions.Add(san.Build());
+        using var serverCertRaw = srvReq.Create(caCert, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10), BitConverter.GetBytes(1L));
+        using var serverCert = X509CertificateLoader.LoadPkcs12(serverCertRaw.CopyWithPrivateKey(serverKey).Export(X509ContentType.Pkcs12), null);
+
+        using var clientKey = RSA.Create(2048);
+        var cliReq = new CertificateRequest("CN=skir-client-1", clientKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var clientCertRaw = cliReq.Create(caCert, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10), BitConverter.GetBytes(2L));
+        using var clientCert = X509CertificateLoader.LoadPkcs12(clientCertRaw.CopyWithPrivateKey(clientKey).Export(X509ContentType.Pkcs12), null);
+
+        string caPem = caCert.ExportCertificatePem();
+
+        await using var server = new RpcServer(new RpcServerOptions<object?>
+        {
+            Tls = new TlsServerOptions
+            {
+                ServerCertificate = serverCert,
+                CaPem = caPem,
+                RequireClientCert = true,
+            },
+        });
+        server.AddMethod(EchoMethod, (req, ctx) =>
+            Task.FromResult($"{req}|peer={ctx.TlsPeerCertificate?.Subject}"));
+
+        var addr = await server.ListenAsync();
+        Assert.StartsWith("https://", addr.Url);
+
+        await using var client = new StreamingRpcClient(
+            addr.Url,
+            new StreamingRpcClientOptions
+            {
+                Tls = new TlsClientOptions
+                {
+                    CaPem = caPem,
+                    ClientCertificate = clientCert,
+                },
+            });
+
+        string res = await client.InvokeRemoteAsync(EchoMethod, "secure");
+        Assert.Contains("secure|peer=CN=skir-client-1", res);
+    }
+
+    private static async IAsyncEnumerable<string> EchoChatAsync(
+        IAsyncEnumerable<string> reqs,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (string msg in reqs.WithCancellation(ct))
+        {
+            yield return $"reply:{msg}";
+        }
+    }
+
+    private static async IAsyncEnumerable<int> CountAsync(int n)
+    {
+        for (int i = 0; i < n; i++)
+            yield return i;
+        await Task.CompletedTask;
+    }
+
+    private static async IAsyncEnumerable<int> EmitUntilCancelledAsync(
+        int delayMs,
+        ServerCallContext<object?> ctx,
+        TaskCompletionSource cancelledTcs)
+    {
+        try
+        {
+            await ctx.FlushResponseHeadersAsync();
+            for (int i = 0; i < 1000; i++)
+            {
+                yield return i;
+                await Task.Delay(delayMs, ctx.CancellationToken);
+            }
+        }
+        finally
+        {
+            if (ctx.CancellationToken.IsCancellationRequested)
+                cancelledTcs.TrySetResult();
+        }
+    }
+}

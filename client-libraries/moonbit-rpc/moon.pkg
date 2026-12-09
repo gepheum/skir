@@ -1,0 +1,18 @@
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/hashmap",
+  "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/async",
+  "moonbitlang/async/aqueue",
+  "moonbitlang/async/socket",
+  "moonbitlang/async/tls",
+  "moonbitlang/async/gzip",
+  "moonbitlang/async/io",
+  "gepheum/skir-client" @client,
+}
+
+import {
+  "moonbitlang/async/process",
+  "moonbitlang/async/http",
+} for "wbtest"

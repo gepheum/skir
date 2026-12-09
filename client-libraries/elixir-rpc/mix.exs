@@ -1,0 +1,41 @@
+defmodule SkirRpc.MixProject do
+  use Mix.Project
+
+  @version "0.1.0"
+
+  def project do
+    if String.to_integer(System.otp_release()) < 27 do
+      raise Mix.Error, message: "skir_rpc requires Erlang/OTP 27 or later"
+    end
+
+    [
+      app: :skir_rpc,
+      version: @version,
+      elixir: "~> 1.18",
+      start_permanent: Mix.env() == :prod,
+      deps: deps(),
+      description: "Full HTTP/2 and streaming SkirRPC server and client for Elixir",
+      name: "skir_rpc",
+      source_url: "https://github.com/gepheum/skir",
+      homepage_url: "https://skir.build/docs/elixir",
+      package: [
+        links: %{
+          "GitHub" => "https://github.com/gepheum/skir/tree/main/client-libraries/elixir-rpc",
+          "Documentation" => "https://skir.build/docs/elixir"
+        },
+        licenses: ["MIT"],
+        files: ["lib", "mix.exs", "README.md", "LICENSE"]
+      ]
+    ]
+  end
+
+  def application do
+    [extra_applications: [:logger, :ssl, :inets, :public_key, :crypto]]
+  end
+
+  defp deps do
+    [
+      {:skir_elixir, path: "../elixir"}
+    ]
+  end
+end

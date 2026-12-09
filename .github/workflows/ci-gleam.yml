@@ -24,8 +24,18 @@ jobs:
         run: |
           npm ci --legacy-peer-deps
           npm run build
+      - name: Build TypeScript SkirRPC library (for cross-language interop tests)
+        run: |
+          (cd client-libraries/typescript && npm ci && npm run build)
+          (cd client-libraries/typescript-rpc && npm ci && npm run build)
       - name: Verify Gleam client library formatting, build & unit tests
         working-directory: client-libraries/gleam
+        run: |
+          gleam format --check src test
+          gleam build
+          gleam test
+      - name: Verify Gleam SkirRPC library formatting, build & unit/E2E/interop tests
+        working-directory: client-libraries/gleam-rpc
         run: |
           gleam format --check src test
           gleam build

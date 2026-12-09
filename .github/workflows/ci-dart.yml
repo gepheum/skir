@@ -22,8 +22,19 @@ jobs:
         run: |
           npm ci --legacy-peer-deps
           npm run build
+      - name: Build TypeScript SkirRPC library (for cross-language interop tests)
+        run: |
+          (cd client-libraries/typescript && npm ci && npm run build)
+          (cd client-libraries/typescript-rpc && npm ci && npm run build)
       - name: Verify Dart client library formatting, analysis & unit tests
         working-directory: client-libraries/dart
+        run: |
+          dart pub get
+          dart format --output=none --set-exit-if-changed .
+          dart analyze --fatal-infos
+          dart test
+      - name: Verify Dart SkirRPC library formatting, analysis & unit/E2E/interop tests
+        working-directory: client-libraries/dart-rpc
         run: |
           dart pub get
           dart format --output=none --set-exit-if-changed .

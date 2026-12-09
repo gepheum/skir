@@ -6,7 +6,7 @@ import Foundation
 
 /// Serializes and deserializes values of type `T` in both JSON and binary
 /// formats.
-public final class Serializer<T> {
+public final class Serializer<T>: @unchecked Sendable {
   let adapter: any TypeAdapter<T>
 
   // MARK: - Public API
@@ -95,7 +95,7 @@ public final class Serializer<T> {
   }
 }
 
-public struct SkirError: Error, CustomStringConvertible {
+public struct SkirError: Error, Sendable, CustomStringConvertible {
   public let description: String
   public init(_ message: String) { self.description = message }
 }

@@ -1,69 +1,70 @@
 import Foundation
 
-/// Dispatches Skir RPC requests to registered method implementations.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an existing
+/// HTTP/1.1 server, router, or serverless handler (such as Vapor, Hummingbird, or AWS Lambda).
 ///
-/// `Meta` carries per-request context (e.g. HTTP headers, an authenticated
-/// user identity) from your HTTP handler into each method implementation.
-/// Use `Void` if you don't need per-request metadata.
+/// For a standalone HTTP/2 + HTTP/1.1 server with streaming RPCs, compression, interceptors,
+/// health checking, and graceful `GOAWAY` draining, see `RpcServer` in the `SkirRpc` package.
 ///
-/// ## Quick-start
+/// ## Handling Request Metadata
 ///
-/// 1. Define a metadata type (or use `Void`):
-///    ```swift
-///    struct RequestMeta { let userId: String }
-///    ```
+/// `Meta` carries per-request context (such as HTTP headers or an authenticated user identity)
+/// from your HTTP handler into each method implementation. Use `Void` if you do not need
+/// per-request metadata.
 ///
-/// 2. Implement methods as a struct (or class):
-///    ```swift
-///    struct ServiceImpl {
-///        func getUser(_ req: MySvc_skir.GetUserRequest, meta: RequestMeta) async throws
-///                -> MySvc_skir.GetUserResponse {
-///            // ... your logic here ...
-///            // Throw a ServiceError to control the HTTP response status:
-///            // throw ServiceError(statusCode: ._404_NotFound, message: "not found")
-///        }
+/// **Approach 1 — Pass your framework's request or headers directly:**
+/// ```swift
+/// let service = try Service<Headers>(methods: [
+///   .init(MySvc_skir.getUser) { req, headers in
+///     guard let token = headers.get("authorization") else {
+///       throw RpcError(.unauthenticated, "Missing authorization header")
+///     }
+///     return try await fetchUser(req.userId, token: token)
+///   },
+/// ])
+/// ```
 ///
-///        func addUser(_ req: MySvc_skir.AddUserRequest, meta: RequestMeta) async throws
-///                -> MySvc_skir.AddUserResponse { ... }
-///    }
-///    ```
+/// **Approach 2 — Use a simplified custom metadata type decoupled from the HTTP framework
+/// (recommended for easy unit testing):**
+/// ```swift
+/// struct RequestMeta: Sendable { let userId: String }
 ///
-/// 3. Build the service:
-///    ```swift
-///    let impl = ServiceImpl()
-///    let service = try Service<RequestMeta>(methods: [
-///        .init(MySvc_skir.getUser()) { req, meta in try await impl.getUser(req, meta: meta) },
-///        .init(MySvc_skir.addUser()) { req, meta in try await impl.addUser(req, meta: meta) },
-///    ])
-///    ```
+/// let service = try Service<RequestMeta>(methods: [
+///   .init(MySvc_skir.getUser) { req, meta in
+///     guard !meta.userId.isEmpty else {
+///       throw RpcError(.unauthenticated, "Unauthenticated")
+///     }
+///     return try await fetchUser(req.userId, caller: meta.userId)
+///   },
+/// ])
+/// ```
 ///
-/// 4. Wire into your HTTP framework (e.g. Vapor). The service accepts both
-///    POST requests (pass the raw body) and GET requests (pass the decoded
-///    query string — the part of the URL after `?`):
-///    ```swift
-///    app.on(.POST, .GET, "myapi") { req async in
-///        let body: String
-///        if req.method == .GET {
-///            body = req.url.query ?? ""   // decoded query string
-///        } else {
-///            body = req.body.string ?? ""
-///        }
-///        let meta = RequestMeta(userId: req.headers.first(name: "X-User-Id") ?? "")
-///        let raw = await service.handleRequest(body, meta: meta)
-///        return Response(status: .init(statusCode: raw.statusCode), body: .init(string: raw.data))
-///    }
-///    ```
-public final class Service<Meta> {
-  /// Creates a `Service` ready to handle requests.
+/// ## Embedded `Service` (`SkirClient`) vs Standalone `RpcServer` (`SkirRpc`)
+///
+/// - **Use `Service` (`SkirClient`)** when you already have an HTTP/1.1 web server or serverless
+///   runtime, only need unary RPCs, and want zero third-party networking dependencies.
+/// - **Use `RpcServer` (`SkirRpc`)** when you want a standalone HTTP/2 + HTTP/1.1 server
+///   supporting all four RPC modes (unary, response-streaming, request-streaming, bidirectional
+///   streaming), per-message compression, trailing headers, typed `RpcError` details,
+///   interceptors, health checking, and graceful shutdown. `RpcServer` is an unconditional wire
+///   superset of `Service` and automatically serves HTTP/1.1 `SimpleRpcClient`, `?list`, and
+///   `?studio` requests on the same port.
+public final class Service<Meta>: @unchecked Sendable {
+  /// Creates a `Service` ready to handle HTTP/1.1 unary requests.
   ///
   /// - Parameters:
-  ///   - methods: The method implementations to register. Throws if two
+  ///   - methods: The unary method implementations to register. Throws if two
   ///     methods share the same number.
-  ///   - keepUnrecognizedValues: When `true`, unrecognized fields in
-  ///     requests are preserved. Only enable for trusted sources.
-  ///     Defaults to `false`.
-  ///   - canSendUnknownErrorMessage: Predicate for whether the message of
-  ///     an unknown (non-`ServiceError`) error may be sent to the client.
+  ///   - keepUnrecognizedValues: Whether to keep unrecognized fields when
+  ///     deserializing requests. Defaults to `false`.
+  ///
+  ///     **WARNING:** Only enable this for data from trusted sources. Malicious actors
+  ///     could inject fields with IDs not yet defined in your schema. If you preserve
+  ///     this data and later define those IDs in a future schema version, the injected
+  ///     data could be deserialized as valid fields, leading to security vulnerabilities
+  ///     or data corruption.
+  ///   - canSendUnknownErrorMessage: Predicate for whether the message of an unknown
+  ///     (non-``RpcError`` / non-``ServiceError``) error may be sent to the client.
   ///     Defaults to always returning `false` to avoid leaking internals.
   ///   - errorLogger: Callback invoked on every method error. Defaults to
   ///     printing the method name and error to stderr.
@@ -86,17 +87,17 @@ public final class Service<Meta> {
     self.studioAppJsUrl = studioAppJsUrl
 
     var byNum: [Int64: MethodEntry] = [:]
-    var byName: [String: Int64] = [:]
+    var byName: [String: [Int64]] = [:]
     for m in methods {
       let entry = m.entry
       guard byNum[entry.number] == nil else {
-        throw ServiceError(
-          statusCode: ._500_InternalServerError,
-          message: "skir: method number \(entry.number) already registered"
+        throw RpcError(
+          .alreadyExists,
+          "skir: method number \(entry.number) already registered"
         )
       }
       byNum[entry.number] = entry
-      byName[entry.name] = entry.number
+      byName[entry.name, default: []].append(entry.number)
     }
     self.byNum = byNum
     self.byName = byName
@@ -133,8 +134,8 @@ public final class Service<Meta> {
 
   /// Context passed to the error logger when a method returns an error.
   public struct MethodErrorInfo {
-    /// The error returned by the method. Cast to `ServiceError` to
-    /// distinguish HTTP errors from unknown internal errors.
+    /// The error returned by the method. Cast to ``RpcError`` (or deprecated ``ServiceError``)
+    /// to distinguish explicit RPC errors from unexpected internal errors.
     public let error: Error
     /// The name of the method that failed.
     public let methodName: String
@@ -148,20 +149,19 @@ public final class Service<Meta> {
   // MethodImpl
   // =========================================================================
 
-  /// Pairs a method descriptor with its server-side implementation.
+  /// Pairs a unary method descriptor with its server-side implementation.
   ///
   /// Pass an array of these to `Service.init(methods:)`.
   public struct MethodImpl {
-    // internal so MethodImpl (which is public) can hold it
     let entry: MethodEntry
 
-    /// Creates a method implementation.
+    /// Creates a unary method implementation.
     ///
     /// - Parameters:
-    ///   - method: The method descriptor (name, number, serializers).
+    ///   - method: The unary method descriptor (name, number, serializers).
     ///   - impl: The handler closure. It receives the deserialized request
-    ///     and the per-request metadata. Throw `ServiceError` to send a
-    ///     specific HTTP status code; any other error produces a 500.
+    ///     and the per-request metadata. Throw ``RpcError`` to send a
+    ///     specific canonical error code and HTTP status; any other error produces a 500.
     public init<Request, Response>(
       _ method: SkirClient.Method<Request, Response>,
       impl: @escaping (Request, Meta) async throws -> Response
@@ -179,9 +179,9 @@ public final class Service<Meta> {
           do {
             req = try reqSerializer.fromJson(requestJson, keepUnrecognized: keepUnrecognized)
           } catch {
-            throw ServiceError(
-              statusCode: ._400_BadRequest,
-              message: "bad request: can't parse JSON: \(error)"
+            throw RpcError(
+              .invalidArgument,
+              "bad request: can't parse JSON: \(error)"
             )
           }
           let resp = try await impl(req, meta)
@@ -214,11 +214,31 @@ public final class Service<Meta> {
   private let errorLogger: (MethodErrorInfo) -> Void
   private let studioAppJsUrl: String
   private let byNum: [Int64: MethodEntry]
-  private let byName: [String: Int64]
+  private let byName: [String: [Int64]]
 
   // =========================================================================
   // Request handling implementation
   // =========================================================================
+
+  private enum MethodLookupResult {
+    case found(MethodEntry)
+    case error(ServiceRawResponse)
+  }
+
+  private func resolveByName(_ name: String) -> MethodLookupResult {
+    guard let numbers = byName[name], !numbers.isEmpty else {
+      return .error(ServiceRawResponse.badRequest("bad request: method not found: \(name)"))
+    }
+    if numbers.count > 1 {
+      return .error(
+        ServiceRawResponse.badRequest(
+          "bad request: method name '\(name)' is ambiguous; specify method number"))
+    }
+    guard let entry = byNum[numbers[0]] else {
+      return .error(ServiceRawResponse.badRequest("bad request: method not found: \(name)"))
+    }
+    return .found(entry)
+  }
 
   private func serveList() -> ServiceRawResponse {
     let entries = byNum.values.sorted { $0.number < $1.number }
@@ -276,20 +296,26 @@ public final class Service<Meta> {
       }
       entry = e
     } else if let name = methodVal as? String {
-      guard let number = byName[name], let e = byNum[number] else {
-        return ServiceRawResponse.badRequest("bad request: method not found: \(methodVal)")
+      switch resolveByName(name) {
+      case .found(let e): entry = e
+      case .error(let resp): return resp
       }
-      entry = e
     } else {
       return ServiceRawResponse.badRequest(
         "bad request: 'method' field must be a string or integer")
     }
-    guard let requestVal = obj["request"] else {
+    guard obj.keys.contains("request"), let requestVal = obj["request"] else {
       return ServiceRawResponse.badRequest("bad request: missing 'request' field in JSON")
     }
-    guard let requestData = try? JSONSerialization.data(withJSONObject: requestVal),
-      let requestJson = String(data: requestData, encoding: .utf8)
-    else {
+    let requestJson: String
+    if requestVal is NSNull {
+      requestJson = "null"
+    } else if let requestData = try? JSONSerialization.data(
+      withJSONObject: requestVal, options: .fragmentsAllowed),
+      let serialized = String(data: requestData, encoding: .utf8)
+    {
+      requestJson = serialized
+    } else {
       return ServiceRawResponse.badRequest("bad request: cannot re-serialize 'request' field")
     }
     return await invokeEntry(
@@ -315,10 +341,10 @@ public final class Service<Meta> {
 
     let entry: MethodEntry
     if numberStr.isEmpty {
-      guard let number = byName[nameStr], let e = byNum[number] else {
-        return ServiceRawResponse.badRequest("bad request: method not found: \(nameStr)")
+      switch resolveByName(nameStr) {
+      case .found(let e): entry = e
+      case .error(let resp): return resp
       }
-      entry = e
     } else {
       guard let number = Int64(numberStr) else {
         return ServiceRawResponse.badRequest("bad request: can't parse method number")
@@ -357,12 +383,24 @@ public final class Service<Meta> {
         requestMeta: meta
       )
       errorLogger(info)
-      if let svcErr = error as? ServiceError {
+      if let rpcErr = error as? RpcError {
+        let httpStatus = rpcErr.code.httpStatus
+        let msg = rpcErr.message.isEmpty ? httpStatusText(httpStatus) : rpcErr.message
+        var headers = rpcErr.headers
+        headers.set("skir-status", String(rpcErr.code.wireNumber))
+        if !rpcErr.message.isEmpty {
+          headers.set("skir-message", encodeSkirStatusMessage(rpcErr.message))
+        }
+        if !rpcErr.rawDetails.isEmpty {
+          headers.set("skir-status-details-bin", encodeRpcErrorDetailsBase64(rpcErr.rawDetails))
+        }
+        return ServiceRawResponse.serverError(msg, statusCode: httpStatus, headers: headers)
+      } else if let svcErr = error as? _LegacyServiceError {
         let msg =
-          svcErr.message.isEmpty
-          ? httpStatusText(svcErr.statusCode.asInt)
-          : svcErr.message
-        return ServiceRawResponse.serverError(msg, statusCode: svcErr.statusCode.asInt)
+          svcErr.legacyMessage.isEmpty
+          ? httpStatusText(svcErr.legacyStatusCode)
+          : svcErr.legacyMessage
+        return ServiceRawResponse.serverError(msg, statusCode: svcErr.legacyStatusCode)
       } else {
         let msg =
           canSendUnknownErrorMessage(info)
@@ -417,9 +455,12 @@ private func httpStatusText(_ code: Int) -> String {
   case 409: return "Conflict"
   case 422: return "Unprocessable Entity"
   case 429: return "Too Many Requests"
+  case 499: return "Client Closed Request"
   case 500: return "Internal Server Error"
+  case 501: return "Not Implemented"
   case 502: return "Bad Gateway"
   case 503: return "Service Unavailable"
+  case 504: return "Gateway Timeout"
   default: return "Error"
   }
 }
@@ -431,13 +472,28 @@ private func httpStatusText(_ code: Int) -> String {
 /// The raw HTTP response to return from a service handler.
 ///
 /// Pass these fields directly to your HTTP framework's response writer.
-public struct ServiceRawResponse {
+public struct ServiceRawResponse: Sendable {
   /// The response body.
   public let data: String
   /// The HTTP status code (e.g. 200, 400, 500).
   public let statusCode: Int
   /// The value for the `Content-Type` response header.
   public let contentType: String
+  /// Additional HTTP response headers (e.g. structured `skir-status` / `skir-message` /
+  /// `skir-status-details-bin` headers on ``RpcError`` responses).
+  public let headers: Headers
+
+  public init(
+    data: String,
+    statusCode: Int,
+    contentType: String,
+    headers: Headers = .empty
+  ) {
+    self.data = data
+    self.statusCode = statusCode
+    self.contentType = contentType
+    self.headers = headers
+  }
 
   static func okJson(_ data: String) -> ServiceRawResponse {
     ServiceRawResponse(data: data, statusCode: 200, contentType: "application/json")
@@ -451,8 +507,15 @@ public struct ServiceRawResponse {
     ServiceRawResponse(data: msg, statusCode: 400, contentType: "text/plain; charset=utf-8")
   }
 
-  static func serverError(_ msg: String, statusCode: Int) -> ServiceRawResponse {
-    ServiceRawResponse(data: msg, statusCode: statusCode, contentType: "text/plain; charset=utf-8")
+  static func serverError(_ msg: String, statusCode: Int, headers: Headers = .empty)
+    -> ServiceRawResponse
+  {
+    ServiceRawResponse(
+      data: msg,
+      statusCode: statusCode,
+      contentType: "text/plain; charset=utf-8",
+      headers: headers
+    )
   }
 }
 
@@ -461,7 +524,7 @@ public struct ServiceRawResponse {
 // =========================================================================
 
 /// An HTTP error status code (4xx or 5xx).
-public enum HttpErrorCode: Int {
+public enum HttpErrorCode: Int, Sendable {
   case _400_BadRequest = 400
   case _401_Unauthorized = 401
   case _402_PaymentRequired = 402
@@ -508,20 +571,26 @@ public enum HttpErrorCode: Int {
 }
 
 // =========================================================================
-// ServiceError
+// ServiceError (Deprecated)
 // =========================================================================
 
-/// Throw this from a method implementation to control the HTTP response
-/// sent to the client on error.
-///
-/// Any other error propagated from a method implementation results in a 500
-/// response; the message is optionally forwarded to the client via
-/// `Service.init(canSendUnknownErrorMessage:)`.
-public struct ServiceError: Error {
+/// Internal protocol so `Service` and `RpcServer` can recognize deprecated `ServiceError`
+/// without triggering compiler deprecation warnings.
+public protocol _LegacyServiceError: Error {
+  var legacyStatusCode: Int { get }
+  var legacyMessage: String { get }
+}
+
+/// Legacy HTTP status error. Prefer throwing ``RpcError`` in new code.
+@available(*, deprecated, message: "Use RpcError instead.")
+public struct ServiceError: _LegacyServiceError, Sendable {
   /// The HTTP status code to send (e.g. 400, 403, 404, 500).
   public let statusCode: HttpErrorCode
   /// The message to send to the client.
   public let message: String
+
+  public var legacyStatusCode: Int { statusCode.asInt }
+  public var legacyMessage: String { message }
 
   public init(statusCode: HttpErrorCode, message: String) {
     self.statusCode = statusCode

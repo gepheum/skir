@@ -19,11 +19,20 @@ jobs:
         run: |
           npm ci --legacy-peer-deps
           npm run build
+      - name: Build TypeScript SkirRPC library (for cross-language interop tests)
+        run: |
+          (cd client-libraries/typescript && npm ci && npm run build)
+          (cd client-libraries/typescript-rpc && npm ci && npm run build)
       - name: Verify Swift client library formatting, build & unit tests
         working-directory: client-libraries/swift
         run: |
           find Sources Tests -name "*.swift" -exec xcrun swift-format format --in-place {} +
           git diff --exit-code Sources Tests
+          swift build
+          swift test
+      - name: Verify Swift SkirRPC library build & unit/E2E/interop tests
+        working-directory: client-libraries/swift-rpc
+        run: |
           swift build
           swift test
       - name: Verify Swift E2E tests formatting & test suite

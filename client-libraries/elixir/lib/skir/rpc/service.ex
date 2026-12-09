@@ -1,14 +1,34 @@
 defmodule Skir.RPC.Service do
   @moduledoc """
-  In-process SkirRPC dispatcher.
+  Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+  existing HTTP/1.1 server, router, or serverless handler (such as Plug or Phoenix).
+  For a standalone HTTP/2 + streaming server, see `SkirRpc.RpcServer` in `skir_rpc`.
 
   `handle_request/3` accepts the raw SkirRPC payload used by both POST bodies and
-  decoded GET query strings, and returns a transport-neutral `RawResponse`.
+  decoded GET query strings, and returns a transport-neutral `Skir.RPC.RawResponse`.
+
+  ## Handling Request Metadata
+
+  Each handler receives `(request, request_metadata)`:
+
+  1. **Pass framework request/headers directly:** Pass the `%Plug.Conn{}` or `%Skir.Headers{}`
+     straight into `handle_request(service, body, conn)` when handlers need full HTTP context.
+  2. **Extract a simplified custom metadata struct:** Parse authentication headers in your HTTP
+     adapter before calling `handle_request/3` (e.g. `%{user_id: "..."}`), keeping handlers
+     decoupled from the web framework and trivial to unit-test. Raise or return `Skir.RpcError`
+     for structured domain/auth errors.
+
+  ## Embedded `Service` (`skir_elixir`) vs Standalone `RpcServer` (`skir_rpc`)
+
+  - Use **`Skir.RPC.Service`** (`Skir.Service`) when you already have an HTTP/1.1 router
+    (Plug, Phoenix, Bandits/Cowboy) and only need unary JSON RPCs with zero extra dependencies.
+  - Use **`SkirRpc.RpcServer`** (`skir_rpc`) when you want a standalone single-port HTTP/2 +
+    HTTP/1.1 server with streaming RPCs (response, request, bidi), compression, interceptors,
+    trailing headers, deadlines/cancellation, health checking, and TLS/mTLS.
   """
 
-  alias Skir.JsonWriter
+  alias Skir.{JsonWriter, RpcError, RpcErrorCode, Utf8}
   alias Skir.RPC.{ErrorInfo, RawResponse, ServiceError, TypeDescriptor, UnknownError}
-  alias Skir.Utf8
 
   @default_studio_url "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
   @default_max_request_bytes 4_194_304
@@ -21,10 +41,25 @@ defmodule Skir.RPC.Service do
             by_number: %{}
 
   @type handler :: (term(), term() ->
-                      {:ok, term()} | {:error, ServiceError.t() | UnknownError.t()})
+                      {:ok, term()} | {:error, RpcError.t() | ServiceError.t() | UnknownError.t()})
   @type t :: %__MODULE__{}
 
-  @doc "Creates a service. Options configure unknown fields, error disclosure/logging, Studio, and request size."
+  @doc """
+  Creates a service.
+
+  ## Options
+  - `:keep_unrecognized_values` — Whether to preserve unknown request fields when deserializing.
+    Defaults to `false`.
+
+    **WARNING:** Only enable this for data from trusted sources. Malicious actors could inject
+    fields with IDs not yet defined in your schema. If you preserve this data and later define
+    those IDs in a future schema version, the injected data could be deserialized as valid fields,
+    leading to security vulnerabilities or data corruption.
+  - `:can_send_unknown_error_message` — boolean or predicate `(ErrorInfo.t() -> boolean())`. Default: `false`.
+  - `:error_logger` — callback receiving `Skir.RPC.ErrorInfo`.
+  - `:studio_app_js_url` — JavaScript URL loaded by the RPC Studio page.
+  - `:max_request_bytes` — maximum raw request size in bytes (default `4_194_304`).
+  """
   @spec new(keyword()) :: t()
   def new(opts \\ []) when is_list(opts) do
     service = %__MODULE__{
@@ -67,7 +102,14 @@ defmodule Skir.RPC.Service do
     %{service | by_number: Map.put(service.by_number, method.number, entry)}
   end
 
-  @doc "Controls preservation of unknown request fields."
+  @doc """
+  Controls preservation of unknown request fields. Defaults to `false`.
+
+  **WARNING:** Only enable this for data from trusted sources. Malicious actors could inject
+  fields with IDs not yet defined in your schema. If you preserve this data and later define
+  those IDs in a future schema version, the injected data could be deserialized as valid fields,
+  leading to security vulnerabilities or data corruption.
+  """
   @spec set_keep_unrecognized_values(t(), boolean()) :: t()
   def set_keep_unrecognized_values(%__MODULE__{} = service, value) when is_boolean(value),
     do: %{service | keep_unrecognized_values: value}
@@ -284,6 +326,9 @@ defmodule Skir.RPC.Service do
         {:ok, response} ->
           encode_success(method, response, mode)
 
+        {:error, %RpcError{} = error} ->
+          rpc_controlled_error(service, method, error, metadata)
+
         {:error, %ServiceError{} = error} ->
           controlled_error(service, method, error, metadata)
 
@@ -301,6 +346,9 @@ defmodule Skir.RPC.Service do
           )
       end
     rescue
+      error in RpcError ->
+        rpc_controlled_error(service, method, error, metadata)
+
       error in ServiceError ->
         controlled_error(service, method, error, metadata)
 
@@ -327,6 +375,41 @@ defmodule Skir.RPC.Service do
       {:error, error} ->
         text(500, "server error: can't serialize response to JSON: " <> Exception.message(error))
     end
+  end
+
+  defp rpc_controlled_error(service, method, %RpcError{} = error, metadata) do
+    info = %ErrorInfo{
+      kind: :controlled,
+      message: error.message,
+      method_name: method.name,
+      request_metadata: metadata,
+      error: error,
+      stacktrace: nil
+    }
+
+    safe_log(service, info)
+    http_status = RpcErrorCode.to_http_status(error.code)
+
+    headers = [
+      {"skir-status", Integer.to_string(RpcErrorCode.to_wire_number(error.code))},
+      {"skir-message", URI.encode(error.message)}
+    ]
+
+    headers =
+      case error.details do
+        [] ->
+          headers
+
+        details ->
+          headers ++ [{"skir-status-details-bin", RpcError.encode_details_base64(details)}]
+      end
+
+    %RawResponse{
+      status_code: http_status,
+      content_type: "text/plain; charset=utf-8",
+      data: error.message,
+      headers: headers
+    }
   end
 
   defp controlled_error(service, method, %ServiceError{} = error, metadata) do

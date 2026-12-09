@@ -1,4 +1,5 @@
 import InternalJson
+import InternalRpc
 import InternalSerializer
 import http.Header
 import http.Method as HttpMethod
@@ -71,9 +72,26 @@ Skir :: [].{
 	array_serializer = |inner| InternalSerializer.keyed_array_serializer(inner, "")
 
 	# =========================================================================
-	# SkirRPC: Method, ServiceError, RawResponse, Service, EffectfulService, ServiceClient
+	# SkirRPC Core Types: Method Descriptors, Headers, RpcErrorCode, RpcError
 	# =========================================================================
 
+	## Immutable, case-insensitive, multi-value HTTP/RPC header container.
+	## Use `set` to replace existing values and `append` to add another value.
+	Headers : InternalRpc.Headers
+
+	## Canonical SkirRPC error codes (16 non-OK codes aligned 1:1 with gRPC).
+	RpcErrorCode : InternalRpc.RpcErrorCode
+
+	## A typed Skir error detail serialized onto an `RpcError`.
+	PackedErrorDetail : InternalRpc.PackedErrorDetail
+
+	## Structured SkirRPC error carrying a canonical `RpcErrorCode`, message,
+	## optional typed Skir error details, and optional response headers.
+	RpcError : InternalRpc.RpcError
+
+	## Descriptor for a unary SkirRPC method (`req -> resp`).
+	##
+	## `number` is the explicit method number declared in the `.skir` schema.
 	Method(req, resp) := {
 		name : Str,
 		number : I64,
@@ -82,6 +100,92 @@ Skir :: [].{
 		doc : Str,
 	}
 
+	## Descriptor for a server-streaming (response-streaming) SkirRPC method
+	## (`req -> stream resp`).
+	##
+	## `number` is the explicit method number declared in the `.skir` schema.
+	ResponseStreamingMethod(req, resp) := {
+		name : Str,
+		number : I64,
+		request_serializer : Serializer(req),
+		response_serializer : Serializer(resp),
+		doc : Str,
+	}
+
+	## Descriptor for a client-streaming (request-streaming) SkirRPC method
+	## (`stream req -> resp`).
+	##
+	## `number` is the explicit method number declared in the `.skir` schema.
+	RequestStreamingMethod(req, resp) := {
+		name : Str,
+		number : I64,
+		request_serializer : Serializer(req),
+		response_serializer : Serializer(resp),
+		doc : Str,
+	}
+
+	## Descriptor for a bidirectional-streaming SkirRPC method
+	## (`stream req -> stream resp`).
+	##
+	## `number` is the explicit method number declared in the `.skir` schema.
+	BidiStreamingMethod(req, resp) := {
+		name : Str,
+		number : I64,
+		request_serializer : Serializer(req),
+		response_serializer : Serializer(resp),
+		doc : Str,
+	}
+
+	## Discriminated union covering all 4 SkirRPC method descriptor kinds.
+	AnyMethod(req, resp) := [
+		Unary(Method(req, resp)),
+		ResponseStreaming(ResponseStreamingMethod(req, resp)),
+		RequestStreaming(RequestStreamingMethod(req, resp)),
+		BidiStreaming(BidiStreamingMethod(req, resp)),
+	].{
+		name : AnyMethod(req, resp) -> Str
+		name = |m| match m {
+			Unary(d) => d.name
+			ResponseStreaming(d) => d.name
+			RequestStreaming(d) => d.name
+			BidiStreaming(d) => d.name
+		}
+
+		number : AnyMethod(req, resp) -> I64
+		number = |m| match m {
+			Unary(d) => d.number
+			ResponseStreaming(d) => d.number
+			RequestStreaming(d) => d.number
+			BidiStreaming(d) => d.number
+		}
+
+		doc : AnyMethod(req, resp) -> Str
+		doc = |m| match m {
+			Unary(d) => d.doc
+			ResponseStreaming(d) => d.doc
+			RequestStreaming(d) => d.doc
+			BidiStreaming(d) => d.doc
+		}
+
+		request_stream : AnyMethod(req, resp) -> Bool
+		request_stream = |m| match m {
+			Unary(_) => False
+			ResponseStreaming(_) => False
+			RequestStreaming(_) => True
+			BidiStreaming(_) => True
+		}
+
+		response_stream : AnyMethod(req, resp) -> Bool
+		response_stream = |m| match m {
+			Unary(_) => False
+			ResponseStreaming(_) => True
+			RequestStreaming(_) => False
+			BidiStreaming(_) => True
+		}
+	}
+
+	## DEPRECATED: Prefer `RpcError` with `add_rpc_method` / `add_stateless_rpc_method`.
+	## Retained for 100% backward compatibility with existing `Service.add_method` handlers.
 	ServiceError := [
 		HttpError({ status_code : U16, message : Str }),
 		UnknownError(Str),
@@ -112,27 +216,85 @@ Skir :: [].{
 		}
 	}
 
+	## Raw HTTP response produced by `Service` / `EffectfulService`.
 	RawResponse := {
 		data : Str,
 		status_code : U16,
 		content_type : Str,
+		headers : Headers ?? InternalRpc.Headers.empty,
 	}.{
 		is_eq : RawResponse, RawResponse -> Bool
-		is_eq = |a, b| a.data == b.data and a.status_code == b.status_code and a.content_type == b.content_type
+		is_eq = |a, b|
+			a.data == b.data
+				and a.status_code == b.status_code
+				and a.content_type == b.content_type
+				and a.headers == b.headers
 
+		## Converts this `RawResponse` to an `http.Response`, setting
+		## `Content-Type` and any structured SkirRPC headers (`skir-status`,
+		## `skir-message`, `skir-error-details-bin`).
 		to_http_response : RawResponse -> Response
-		to_http_response = |raw|
-			Response.from_status(raw.status_code)
-				.add_header("Content-Type", raw.content_type)
-				.with_body(Str.to_utf8(raw.data))
+		to_http_response = |raw| {
+			var $resp =
+				Response.from_status(raw.status_code)
+					.add_header("Content-Type", raw.content_type)
+			for (k, v) in raw.headers.entries() {
+				$resp = $resp.add_header(k, v)
+			}
+			$resp.with_body(Str.to_utf8(raw.data))
+		}
+
+		## Converts this `RawResponse` to an `http.Response` with additional
+		## custom HTTP headers merged in.
+		to_http_response_with_headers : RawResponse, Headers -> Response
+		to_http_response_with_headers = |raw, extra_headers| {
+			merged = extra_headers.overridden_with(raw.headers)
+			var $resp =
+				Response.from_status(raw.status_code)
+					.add_header("Content-Type", raw.content_type)
+			for (k, v) in merged.entries() {
+				$resp = $resp.add_header(k, v)
+			}
+			$resp.with_body(Str.to_utf8(raw.data))
+		}
 	}
 
+	## Configuration options for `Service` and `EffectfulService`.
 	ServiceOptions := {
+		## Whether to preserve unrecognized fields and enum variants when
+		## deserializing incoming requests. Defaults to `False`.
+		##
+		## **WARNING:** Only enable this for data from trusted sources.
+		## Malicious actors could inject fields with IDs not yet defined in
+		## your schema. If you preserve this data and later define those IDs
+		## in a future schema version, the injected data could be deserialized
+		## as valid fields, leading to security vulnerabilities or data
+		## corruption.
 		keep_unrecognized_values : Bool ?? False,
+
+		## Whether unknown error messages from deprecated `ServiceError.UnknownError`
+		## may be returned to clients. Defaults to `False`.
+		## Note: `RpcError` messages are always returned unmasked.
 		can_send_unknown_error_message : Bool ?? False,
-		studio_app_js_url : Str ?? "https://cdn.jsdelivr.net/npm/skir-studio-app@latest/dist/skir-studio-app.js",
+
+		## URL of the standalone Skir Studio bundle loaded when clients request
+		## `""` or `"studio"`.
+		studio_app_js_url : Str ?? "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
 	}
 
+	## Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into
+	## an existing HTTP/1.1 server, router, or serverless handler.
+	##
+	## For streaming RPCs (server-streaming, client-streaming, bidi-streaming),
+	## `application/skir` framing, timeouts, interceptors, and built-in health
+	## checks, see `RpcServer` in the companion `skir-roc-rpc` package.
+	##
+	## ### Handling Request Metadata
+	## - **Approach 1:** Pass your HTTP platform's request or `Skir.Headers`
+	##   directly as `meta`.
+	## - **Approach 2:** Extract a simplified custom metadata record (e.g.
+	##   `{ user_id : Str, is_admin : Bool }`) before calling `handle_request`
+	##   so method handlers stay decoupled from HTTP and trivial to unit test.
 	Service(meta, state) :: {
 		options : ServiceOptions,
 		entries : List(PureEntry(meta, state)),
@@ -149,8 +311,9 @@ Skir :: [].{
 			entries: [],
 		}
 
-		add_method : Service(meta, state), Method(req, resp), (req, meta, state -> (Try(resp, ServiceError), state)) -> Service(meta, state)
-		add_method = |svc, method, handler| {
+		## Registers a unary RPC method handler returning `Try(resp, RpcError)`.
+		add_rpc_method : Service(meta, state), Method(req, resp), (req, meta, state -> (Try(resp, RpcError), state)) -> Service(meta, state)
+		add_rpc_method = |svc, method, handler| {
 			req_td = InternalSerializer.type_descriptor_to_json_value(method.request_serializer.type_descriptor())
 			resp_td = InternalSerializer.type_descriptor_to_json_value(method.response_serializer.type_descriptor())
 			entry : PureEntry(meta, state)
@@ -164,11 +327,11 @@ Skir :: [].{
 				},
 				invoke_fn: |req_jv, keep, readable, req_meta, st| {
 					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
-						Err(parse_err) => (Err(ServiceError.bad_request("bad request: ${parse_err}")), st)
+						Err(parse_err) => (Err(RpcErr(InternalRpc.RpcError.new(InvalidArgument, "bad request: ${parse_err}"))), st)
 						Ok(req_val) => {
 							(res, next_st) = handler(req_val, req_meta, st)
 							match res {
-								Err(e) => (Err(e), next_st)
+								Err(e) => (Err(RpcErr(e)), next_st)
 								Ok(resp_val) => {
 									resp_str =
 										if readable {
@@ -190,10 +353,60 @@ Skir :: [].{
 			}
 		}
 
+		## Registers a stateless unary RPC method handler returning `Try(resp, RpcError)`.
+		add_stateless_rpc_method : Service(meta, {}), Method(req, resp), (req, meta -> Try(resp, RpcError)) -> Service(meta, {})
+		add_stateless_rpc_method = |svc, method, handler|
+			add_rpc_method(svc, method, |req, req_meta, _| (handler(req, req_meta), {}))
+
+		## DEPRECATED: Prefer `add_rpc_method` with `RpcError`.
+		add_method : Service(meta, state), Method(req, resp), (req, meta, state -> (Try(resp, ServiceError), state)) -> Service(meta, state)
+		add_method = |svc, method, handler| {
+			req_td = InternalSerializer.type_descriptor_to_json_value(method.request_serializer.type_descriptor())
+			resp_td = InternalSerializer.type_descriptor_to_json_value(method.response_serializer.type_descriptor())
+			entry : PureEntry(meta, state)
+			entry = {
+				meta_info: {
+					name: method.name,
+					number: method.number,
+					doc: method.doc,
+					request_td: req_td,
+					response_td: resp_td,
+				},
+				invoke_fn: |req_jv, keep, readable, req_meta, st| {
+					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
+						Err(parse_err) => (Err(LegacyServiceErr(ServiceError.bad_request("bad request: ${parse_err}"))), st)
+						Ok(req_val) => {
+							(res, next_st) = handler(req_val, req_meta, st)
+							match res {
+								Err(e) => (Err(LegacyServiceErr(e)), next_st)
+								Ok(resp_val) => {
+									resp_str =
+										if readable {
+											method.response_serializer.to_readable_json(resp_val)
+										} else {
+											method.response_serializer.to_dense_json(resp_val)
+										}
+									(Ok(resp_str), next_st)
+								}
+							}
+						}
+					}
+				},
+			}
+			filtered = List.keep_if(svc.entries, |existing| existing.meta_info.number != method.number)
+			Service.{
+				options: svc.options,
+				entries: List.append(filtered, entry),
+			}
+		}
+
+		## DEPRECATED: Prefer `add_stateless_rpc_method` with `RpcError`.
 		add_stateless_method : Service(meta, {}), Method(req, resp), (req, meta -> Try(resp, ServiceError)) -> Service(meta, {})
 		add_stateless_method = |svc, method, handler|
 			add_method(svc, method, |req, req_meta, _| (handler(req, req_meta), {}))
 
+		## Dispatches a raw SkirRPC unary request body (colon-separated format,
+		## JSON object format, `"list"`, `"studio"`, or `""`).
 		handle_request : Service(meta, state), Str, meta, state -> (RawResponse, state)
 		handle_request = |svc, raw_body, req_meta, st| {
 			if Str.is_empty(raw_body) or raw_body == "studio" {
@@ -213,18 +426,18 @@ Skir :: [].{
 					st,
 				)
 				Ok(parsed) => {
-					var $found = None
+					var $matches_list = []
 					for entry in svc.entries {
 						matches = match parsed.lookup {
 							ByNumber(num) => entry.meta_info.number == num
 							ByName(nm) => entry.meta_info.name == nm
 						}
 						if matches {
-							$found = Some(entry)
+							$matches_list = List.append($matches_list, entry)
 						}
 					}
-					match $found {
-						None => (
+					match $matches_list {
+						[] => (
 							{
 								data: "bad request: method not found",
 								status_code: 400,
@@ -232,7 +445,7 @@ Skir :: [].{
 							},
 							st,
 						)
-						Some(entry) => {
+						[entry] => {
 							(res, next_st) = (entry.invoke_fn)(
 								parsed.request_jv,
 								svc.options.keep_unrecognized_values,
@@ -249,24 +462,52 @@ Skir :: [].{
 									},
 									next_st,
 								)
-								Err(svc_err) => (
-									error_to_raw_response(svc_err, svc.options.can_send_unknown_error_message),
+								Err(handler_err) => (
+									handler_error_to_raw_response(handler_err, svc.options.can_send_unknown_error_message),
 									next_st,
 								)
 							}
 						}
+						_ => (
+							{
+								data: "bad request: ambiguous method name",
+								status_code: 400,
+								content_type: "text/plain; charset=utf-8",
+							},
+							st,
+						)
 					}
 				}
 			}
 		}
 
+		## Dispatches a raw SkirRPC unary request body without state.
 		handle_stateless_request : Service(meta, {}), Str, meta -> RawResponse
 		handle_stateless_request = |svc, raw_body, req_meta| {
 			(resp, _) = handle_request(svc, raw_body, req_meta, {})
 			resp
 		}
+
+		## Handles a full `http.Request`, supporting both `POST` (UTF-8 body)
+		## and `GET` (percent-encoded query string after `?`, e.g. `?list`,
+		## `?studio`, or `?MyMethod%3A123%3A%3A...`).
+		handle_http_request : Service(meta, state), Request, meta, state -> (Response, state)
+		handle_http_request = |svc, http_req, req_meta, st| {
+			raw_body = extract_http_request_body(http_req)
+			(raw_resp, next_st) = handle_request(svc, raw_body, req_meta, st)
+			(raw_resp.to_http_response(), next_st)
+		}
+
+		## Stateless variant of `handle_http_request`.
+		handle_stateless_http_request : Service(meta, {}), Request, meta -> Response
+		handle_stateless_http_request = |svc, http_req, req_meta| {
+			(resp, _) = handle_http_request(svc, http_req, req_meta, {})
+			resp
+		}
 	}
 
+	## Effectful variant of `Service` whose method handlers may perform platform
+	## I/O (`=>`).
 	EffectfulService(meta) :: {
 		options : ServiceOptions,
 		entries : List(EffectfulEntry(meta)),
@@ -283,8 +524,9 @@ Skir :: [].{
 			entries: [],
 		}
 
-		add_method : EffectfulService(meta), Method(req, resp), (req, meta => Try(resp, ServiceError)) -> EffectfulService(meta)
-		add_method = |svc, method, handler!| {
+		## Registers an effectful unary RPC method handler returning `Try(resp, RpcError)`.
+		add_rpc_method : EffectfulService(meta), Method(req, resp), (req, meta => Try(resp, RpcError)) -> EffectfulService(meta)
+		add_rpc_method = |svc, method, handler!| {
 			req_td = InternalSerializer.type_descriptor_to_json_value(method.request_serializer.type_descriptor())
 			resp_td = InternalSerializer.type_descriptor_to_json_value(method.response_serializer.type_descriptor())
 			entry : EffectfulEntry(meta)
@@ -298,11 +540,11 @@ Skir :: [].{
 				},
 				invoke!: |req_jv, keep, readable, req_meta| {
 					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
-						Err(parse_err) => Err(ServiceError.bad_request("bad request: ${parse_err}"))
+						Err(parse_err) => Err(RpcErr(InternalRpc.RpcError.new(InvalidArgument, "bad request: ${parse_err}")))
 						Ok(req_val) => {
 							res = handler!(req_val, req_meta)
 							match res {
-								Err(e) => Err(e)
+								Err(e) => Err(RpcErr(e))
 								Ok(resp_val) => {
 									resp_str =
 										if readable {
@@ -324,6 +566,49 @@ Skir :: [].{
 			}
 		}
 
+		## DEPRECATED: Prefer `add_rpc_method` with `RpcError`.
+		add_method : EffectfulService(meta), Method(req, resp), (req, meta => Try(resp, ServiceError)) -> EffectfulService(meta)
+		add_method = |svc, method, handler!| {
+			req_td = InternalSerializer.type_descriptor_to_json_value(method.request_serializer.type_descriptor())
+			resp_td = InternalSerializer.type_descriptor_to_json_value(method.response_serializer.type_descriptor())
+			entry : EffectfulEntry(meta)
+			entry = {
+				meta_info: {
+					name: method.name,
+					number: method.number,
+					doc: method.doc,
+					request_td: req_td,
+					response_td: resp_td,
+				},
+				invoke!: |req_jv, keep, readable, req_meta| {
+					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
+						Err(parse_err) => Err(LegacyServiceErr(ServiceError.bad_request("bad request: ${parse_err}")))
+						Ok(req_val) => {
+							res = handler!(req_val, req_meta)
+							match res {
+								Err(e) => Err(LegacyServiceErr(e))
+								Ok(resp_val) => {
+									resp_str =
+										if readable {
+											method.response_serializer.to_readable_json(resp_val)
+										} else {
+											method.response_serializer.to_dense_json(resp_val)
+										}
+									Ok(resp_str)
+								}
+							}
+						}
+					}
+				},
+			}
+			filtered = List.keep_if(svc.entries, |existing| existing.meta_info.number != method.number)
+			EffectfulService.{
+				options: svc.options,
+				entries: List.append(filtered, entry),
+			}
+		}
+
+		## Dispatches a raw SkirRPC unary request body effectfully.
 		handle_request! : EffectfulService(meta), Str, meta => RawResponse
 		handle_request! = |svc, raw_body, req_meta| {
 			if Str.is_empty(raw_body) or raw_body == "studio" {
@@ -340,23 +625,23 @@ Skir :: [].{
 					content_type: "text/plain; charset=utf-8",
 				}
 				Ok(parsed) => {
-					var $found = None
+					var $matches_list = []
 					for entry in svc.entries {
 						matches = match parsed.lookup {
 							ByNumber(num) => entry.meta_info.number == num
 							ByName(nm) => entry.meta_info.name == nm
 						}
 						if matches {
-							$found = Some(entry)
+							$matches_list = List.append($matches_list, entry)
 						}
 					}
-					match $found {
-						None => {
+					match $matches_list {
+						[] => {
 							data: "bad request: method not found",
 							status_code: 400,
 							content_type: "text/plain; charset=utf-8",
 						}
-						Some(entry) => {
+						[entry] => {
 							invoke_fn! = entry.invoke!
 							res = invoke_fn!(
 								parsed.request_jv,
@@ -370,26 +655,163 @@ Skir :: [].{
 									status_code: 200,
 									content_type: "application/json",
 								}
-								Err(svc_err) =>
-									error_to_raw_response(svc_err, svc.options.can_send_unknown_error_message)
+								Err(handler_err) =>
+									handler_error_to_raw_response(handler_err, svc.options.can_send_unknown_error_message)
 							}
+						}
+						_ => {
+							data: "bad request: ambiguous method name",
+							status_code: 400,
+							content_type: "text/plain; charset=utf-8",
 						}
 					}
 				}
 			}
 		}
+
+		## Handles a full `http.Request` effectfully, supporting both `POST` and `GET`.
+		handle_http_request! : EffectfulService(meta), Request, meta => Response
+		handle_http_request! = |svc, http_req, req_meta| {
+			raw_body = extract_http_request_body(http_req)
+			raw_resp = handle_request!(svc, raw_body, req_meta)
+			raw_resp.to_http_response()
+		}
 	}
 
 	# =========================================================================
-	# ServiceClient
+	# SimpleRpcClient (HTTP/1.1 POST-only unary client)
 	# =========================================================================
 
+	## Construction options for `SimpleRpcClient`.
+	SimpleRpcClientOptions := {
+		## Default headers sent with every RPC request (can be overridden per call).
+		default_headers : Headers ?? InternalRpc.Headers.empty,
+
+		## Whether to keep unrecognized values when deserializing responses.
+		## Defaults to `True`.
+		keep_unrecognized_values : Bool ?? True,
+	}
+
+	## Per-call options for `SimpleRpcClient`.
+	SimpleCallOptions := {
+		## Per-call headers overriding matching `default_headers`.
+		headers : Headers ?? InternalRpc.Headers.empty,
+
+		## Optional per-call override for `keep_unrecognized_values`.
+		## When `None`, inherits the client's `keep_unrecognized_values` (default `True`).
+		keep_unrecognized_values : Option(Bool) ?? None,
+
+		## Optional HTTP request timeout.
+		timeout_ms : [TimeoutMilliseconds(U64), NoTimeout] ?? NoTimeout,
+	}
+
+	## Zero-extra-dependency HTTP/1.1 unary SkirRPC client compatible with both
+	## HTTP/1.1 `Service` and HTTP/2 `RpcServer` endpoints.
+	##
+	## Always sends `POST` requests. For streaming RPCs, framed `application/skir`
+	## calls, interceptors, trailing headers, and retries, see `StreamingRpcClient`
+	## in the companion `skir-roc-rpc` package.
+	SimpleRpcClient :: {
+		service_url : Str,
+		default_headers : Headers,
+		keep_unrecognized_values : Bool,
+	}.{
+
+		## Creates a `SimpleRpcClient` targeting `service_url` with default options.
+		## `service_url` must start with `http://` or `https://` and must not
+		## contain a query string (`?`) or fragment (`#`).
+		new : Str -> Try(SimpleRpcClient, Str)
+		new = |raw_url| with_options(raw_url, {})
+
+		## Creates a `SimpleRpcClient` with explicit options.
+		with_options : Str, SimpleRpcClientOptions -> Try(SimpleRpcClient, Str)
+		with_options = |raw_url, opts| {
+			validate_service_url(raw_url)?
+			Ok(
+				SimpleRpcClient.{
+					service_url: raw_url,
+					default_headers: opts.default_headers,
+					keep_unrecognized_values: opts.keep_unrecognized_values,
+				},
+			)
+		}
+
+		url : SimpleRpcClient -> Str
+		url = |client| client.service_url
+
+		default_headers : SimpleRpcClient -> Headers
+		default_headers = |client| client.default_headers
+
+		## Builds a `POST` `http.Request` for a unary SkirRPC method.
+		build_request : SimpleRpcClient, Method(req, resp), req, SimpleCallOptions -> Request
+		build_request = |client, method, req_val, opts| {
+			dense_req = method.request_serializer.to_dense_json(req_val)
+			body_str = "${method.name}:${I64.to_str(method.number)}::${dense_req}"
+			merged_headers =
+				client.default_headers
+					.overridden_with(opts.headers)
+					.set("content-type", "text/plain; charset=utf-8")
+			Request.from_method(HttpMethod.POST)
+				.with_uri(client.service_url)
+				.with_headers(merged_headers.to_http_headers())
+				.with_body(Str.to_utf8(body_str))
+				.with_timeout(opts.timeout_ms)
+		}
+
+		## Decodes an `http.Response` into a typed response or structured `RpcError`
+		## (reading `skir-status`, `skir-message`, and `skir-error-details-bin`
+		## headers with HTTP status code fallback).
+		decode_response : Method(req, resp), Response, Bool -> Try(resp, RpcError)
+		decode_response = |method, http_resp, keep| {
+			status = Response.status(http_resp)
+			hdrs = InternalRpc.Headers.from_http_headers(Response.headers(http_resp))
+			body_str = Str.from_utf8_lossy(Response.body(http_resp))
+			has_err_status = match hdrs.get("skir-status") {
+				Some(s) => s != "0" and InternalRpc.to_ascii_lower(Str.trim(s)) != "ok"
+				None => False
+			}
+			if status == 200 and !has_err_status {
+				match method.response_serializer.from_json_with_options(body_str, keep) {
+					Ok(val) => Ok(val)
+					Err(err) => Err(InternalRpc.RpcError.new(Internal, "failed to decode response: ${err}").with_headers(hdrs))
+				}
+			} else {
+				Err(InternalRpc.RpcError.from_http_headers(status, hdrs, body_str))
+			}
+		}
+
+		## Invokes a unary SkirRPC method using a platform-supplied HTTP sender.
+		invoke! : SimpleRpcClient, (Request => Try(Response, Str)), Method(req, resp), req, SimpleCallOptions => Try(resp, RpcError)
+		invoke! = |client, send!, method, req_val, opts| {
+			http_req = build_request(client, method, req_val, opts)
+			keep = match opts.keep_unrecognized_values {
+				Some(k) => k
+				None => client.keep_unrecognized_values
+			}
+			match send!(http_req) {
+				Err(t_err) => Err(InternalRpc.RpcError.new(Unavailable, t_err))
+				Ok(http_resp) => decode_response(method, http_resp, keep)
+			}
+		}
+
+		## Alias for `invoke!` matching cross-language `invoke_remote` naming.
+		invoke_remote! : SimpleRpcClient, (Request => Try(Response, Str)), Method(req, resp), req, SimpleCallOptions => Try(resp, RpcError)
+		invoke_remote! = |client, send!, method, req_val, opts|
+			invoke!(client, send!, method, req_val, opts)
+	}
+
+	# =========================================================================
+	# ServiceClient (DEPRECATED: Prefer SimpleRpcClient)
+	# =========================================================================
+
+	## DEPRECATED: Prefer `SimpleCallOptions` with `SimpleRpcClient`.
 	CallOptions := {
 		headers : List(Header) ?? [],
 		keep_unrecognized_values : Bool ?? False,
 		timeout_ms : [TimeoutMilliseconds(U64), NoTimeout] ?? NoTimeout,
 	}
 
+	## DEPRECATED: Prefer `RpcError` with `SimpleRpcClient`.
 	RpcClientError(transport_err) := [
 		TransportError(transport_err),
 		ServerError({ status_code : U16, message : Str }),
@@ -405,24 +827,13 @@ Skir :: [].{
 		}
 	}
 
+	## DEPRECATED: Prefer `SimpleRpcClient` for structured `RpcError` decoding,
+	## case-insensitive `Headers`, and `keep_unrecognized_values = True` default.
+	## Retained for 100% backward compatibility.
 	ServiceClient :: { service_url : Str }.{
 		new : Str -> Try(ServiceClient, Str)
 		new = |raw_url| {
-			if !(Str.starts_with(raw_url, "http://") or Str.starts_with(raw_url, "https://")) {
-				return Err("service_url must start with http:// or https://")
-			}
-			if Str.contains(raw_url, "?") {
-				return Err("service_url must not contain a query string ('?')")
-			}
-			rest =
-				if Str.starts_with(raw_url, "https://") {
-					Str.drop_prefix(raw_url, "https://")
-				} else {
-					Str.drop_prefix(raw_url, "http://")
-				}
-			if Str.is_empty(rest) or Str.starts_with(rest, "/") {
-				return Err("service_url missing host")
-			}
+			validate_service_url(raw_url)?
 			Ok(ServiceClient.{ service_url: raw_url })
 		}
 
@@ -471,6 +882,11 @@ Skir :: [].{
 # Private SkirRPC helpers (not exposed on `Skir`)
 # =============================================================================
 
+HandlerError : [
+	RpcErr(Skir.RpcError),
+	LegacyServiceErr(Skir.ServiceError),
+]
+
 MethodMeta : {
 	name : Str,
 	number : I64,
@@ -481,18 +897,54 @@ MethodMeta : {
 
 PureEntry(meta, state) : {
 	meta_info : MethodMeta,
-	invoke_fn : InternalJson.JsonValue, Bool, Bool, meta, state -> (Try(Str, Skir.ServiceError), state),
+	invoke_fn : InternalJson.JsonValue, Bool, Bool, meta, state -> (Try(Str, HandlerError), state),
 }
 
 EffectfulEntry(meta) : {
 	meta_info : MethodMeta,
-	invoke! : InternalJson.JsonValue, Bool, Bool, meta => Try(Str, Skir.ServiceError),
+	invoke! : InternalJson.JsonValue, Bool, Bool, meta => Try(Str, HandlerError),
 }
 
 ParsedRpcCall : {
 	lookup : [ByNumber(I64), ByName(Str)],
 	readable : Bool,
 	request_jv : InternalJson.JsonValue,
+}
+
+validate_service_url : Str -> Try({}, Str)
+validate_service_url = |raw_url| {
+	if !(Str.starts_with(raw_url, "http://") or Str.starts_with(raw_url, "https://")) {
+		return Err("service_url must start with http:// or https://")
+	}
+	if Str.contains(raw_url, "?") {
+		return Err("service_url must not contain a query string ('?')")
+	}
+	if Str.contains(raw_url, "#") {
+		return Err("service_url must not contain a fragment ('#')")
+	}
+	rest =
+		if Str.starts_with(raw_url, "https://") {
+			Str.drop_prefix(raw_url, "https://")
+		} else {
+			Str.drop_prefix(raw_url, "http://")
+		}
+	if Str.is_empty(rest) or Str.starts_with(rest, "/") {
+		return Err("service_url missing host")
+	}
+	Ok({})
+}
+
+extract_http_request_body : Request -> Str
+extract_http_request_body = |http_req| {
+	if Request.method_str(http_req) == "GET" {
+		uri = Request.uri(http_req)
+		match Str.split_first(uri, "?") {
+			Ok(parts) => InternalRpc.percent_decode(parts.after)
+			Err(_) => ""
+		}
+	} else {
+		Str.from_utf8_lossy(Request.body(http_req))
+	}
 }
 
 render_studio_html : Str -> Skir.RawResponse
@@ -594,20 +1046,32 @@ parse_rpc_request_body = |raw_body| {
 	}
 }
 
-error_to_raw_response : Skir.ServiceError, Bool -> Skir.RawResponse
-error_to_raw_response = |err, can_send_unknown| match err {
-	HttpError(info) => {
-		status = if (info.status_code >= 400 and info.status_code <= 599) info.status_code else 500
+handler_error_to_raw_response : HandlerError, Bool -> Skir.RawResponse
+handler_error_to_raw_response = |err, can_send_unknown| match err {
+	RpcErr(rpc_err) => {
+		status = rpc_err.code.to_http_status()
+		hdrs = rpc_err.to_http_headers()
 		{
-			data: info.message,
+			data: rpc_err.message,
 			status_code: status,
 			content_type: "text/plain; charset=utf-8",
+			headers: hdrs,
 		}
 	}
-	UnknownError(msg) => {
-		data: if (can_send_unknown) msg else "internal server error",
-		status_code: 500,
-		content_type: "text/plain; charset=utf-8",
+	LegacyServiceErr(svc_err) => match svc_err {
+		HttpError(info) => {
+			status = if (info.status_code >= 400 and info.status_code <= 599) info.status_code else 500
+			{
+				data: info.message,
+				status_code: status,
+				content_type: "text/plain; charset=utf-8",
+			}
+		}
+		UnknownError(msg) => {
+			data: if (can_send_unknown) msg else "internal server error",
+			status_code: 500,
+			content_type: "text/plain; charset=utf-8",
+		}
 	}
 }
 
@@ -679,7 +1143,7 @@ expect {
 		and s_ser.from_bytes(Str.to_utf8("\"json_fallback\"")) == Ok("json_fallback")
 }
 
-# 5. Service & ServiceClient end-to-end (Studio, list, colon RPC, JSON RPC with null request)
+# 5. Legacy Service & ServiceClient backward compatibility
 expect {
 	echo_method : Skir.Method(Skir.Option(I32), Str)
 	echo_method = {
@@ -720,4 +1184,108 @@ expect {
 		and Try.is_ok(client_ok)
 		and Try.is_err(client_bad_query)
 		and Try.is_err(client_bad_scheme)
+}
+
+# 6. All 4 method descriptor types & AnyMethod union
+expect {
+	u : Skir.Method(Str, Str)
+	u = { name: "Unary", number: 1, request_serializer: Skir.string_serializer(), response_serializer: Skir.string_serializer(), doc: "u" }
+	rs : Skir.ResponseStreamingMethod(Str, Str)
+	rs = { name: "ServerStream", number: 2, request_serializer: Skir.string_serializer(), response_serializer: Skir.string_serializer(), doc: "rs" }
+	qs : Skir.RequestStreamingMethod(Str, Str)
+	qs = { name: "ClientStream", number: 3, request_serializer: Skir.string_serializer(), response_serializer: Skir.string_serializer(), doc: "qs" }
+	bs : Skir.BidiStreamingMethod(Str, Str)
+	bs = { name: "BidiStream", number: 4, request_serializer: Skir.string_serializer(), response_serializer: Skir.string_serializer(), doc: "bs" }
+
+	any_u : Skir.AnyMethod(Str, Str)
+	any_u = Unary(u)
+	any_rs : Skir.AnyMethod(Str, Str)
+	any_rs = ResponseStreaming(rs)
+	any_qs : Skir.AnyMethod(Str, Str)
+	any_qs = RequestStreaming(qs)
+	any_bs : Skir.AnyMethod(Str, Str)
+	any_bs = BidiStreaming(bs)
+
+	!any_u.request_stream()
+		and !any_u.response_stream()
+		and !any_rs.request_stream()
+		and any_rs.response_stream()
+		and any_qs.request_stream()
+		and !any_qs.response_stream()
+		and any_bs.request_stream()
+		and any_bs.response_stream()
+		and any_bs.name() == "BidiStream"
+		and any_bs.number() == 4
+}
+
+# 7. Service.add_stateless_rpc_method + SimpleRpcClient round-trip with RpcError & typed details & GET query
+expect {
+	greet_method : Skir.Method(Str, Str)
+	greet_method = {
+		name: "Greet",
+		number: 200,
+		request_serializer: Skir.string_serializer(),
+		response_serializer: Skir.string_serializer(),
+		doc: "Greets a user",
+	}
+
+	svc =
+		Skir.Service.empty()
+			.add_stateless_rpc_method(
+				greet_method,
+				|name, _meta|
+					if Str.is_empty(name) {
+						Err(
+							Skir.RpcError.new(InvalidArgument, "name must not be empty")
+								.with_detail(Skir.string_serializer(), "field:name"),
+						)
+					} else {
+						Ok("hello, ${name}")
+					},
+			)
+
+	client = match Skir.SimpleRpcClient.with_options(
+		"http://localhost:8787/rpc",
+		{ default_headers: Skir.Headers.empty.set("X-App", "roc-test") },
+	) {
+		Ok(c) => c
+		Err(e) => crash e
+	}
+
+	# Success POST round-trip
+	ok_req = client.build_request(greet_method, "Alice", { headers: Skir.Headers.empty.set("X-Trace", "t1") })
+	ok_http_resp = svc.handle_stateless_http_request(ok_req, {})
+	ok_decoded = Skir.SimpleRpcClient.decode_response(greet_method, ok_http_resp, True)
+
+	# Structured RpcError round-trip (headers + typed detail)
+	err_req = client.build_request(greet_method, "", {})
+	err_http_resp = svc.handle_stateless_http_request(err_req, {})
+	err_decoded = Skir.SimpleRpcClient.decode_response(greet_method, err_http_resp, True)
+
+	# GET query-string unary request
+	get_req =
+		Request.from_method(HttpMethod.GET)
+			.with_uri("http://localhost:8787/rpc?Greet%3A200%3A%3A%22Bob%22")
+	get_resp = svc.handle_stateless_http_request(get_req, {})
+
+	# URL validation rejects fragments
+	bad_frag = Skir.SimpleRpcClient.new("http://localhost:8787/rpc#frag")
+
+	err_ok = match err_decoded {
+		Err(rpc_err) =>
+			rpc_err.code == InvalidArgument
+				and rpc_err.message == "name must not be empty"
+				and rpc_err.get_detail(Skir.string_serializer()) == Some("field:name")
+		Ok(_) => False
+	}
+
+	ok_req.method_str() == "POST"
+		and Skir.Headers.from_http_headers(ok_req.headers()).get("x-app") == Some("roc-test")
+		and Skir.Headers.from_http_headers(ok_req.headers()).get("x-trace") == Some("t1")
+		and ok_decoded == Ok("hello, Alice")
+		and err_http_resp.status() == 400
+		and err_ok
+		and get_resp.status() == 200
+		and Str.from_utf8_lossy(get_resp.body()) == "\"hello, Bob\""
+		and Try.is_err(bad_frag)
 }

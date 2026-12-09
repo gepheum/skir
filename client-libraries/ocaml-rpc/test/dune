@@ -1,0 +1,10 @@
+(test
+ (name test_skir_rpc)
+ (modules test_skir_rpc)
+ (libraries skir_client skir_rpc unix threads))
+
+(test
+ (name test_ts_interop)
+ (modules test_ts_interop)
+ (deps ts_interop_peer.mjs)
+ (libraries skir_client skir_rpc unix threads))

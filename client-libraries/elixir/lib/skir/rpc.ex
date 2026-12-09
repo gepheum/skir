@@ -9,17 +9,22 @@ end
 defmodule Skir.RPC.RawResponse do
   @moduledoc "Transport-neutral HTTP response returned by `Skir.RPC.Service`."
   @enforce_keys [:status_code, :content_type, :data]
-  defstruct [:status_code, :content_type, :data]
+  defstruct [:status_code, :content_type, :data, headers: []]
 
   @type t :: %__MODULE__{
           status_code: non_neg_integer(),
           content_type: String.t(),
-          data: binary()
+          data: binary(),
+          headers: [{String.t(), String.t()}]
         }
 end
 
 defmodule Skir.RPC.ServiceError do
-  @moduledoc "A controlled RPC error whose status and message may be returned to callers."
+  @moduledoc """
+  Deprecated: use `Skir.RpcError` instead.
+
+  A controlled RPC error whose status and message may be returned to callers.
+  """
   @enforce_keys [:status_code, :message]
   defexception [:status_code, :message]
 

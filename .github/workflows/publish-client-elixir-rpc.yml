@@ -1,0 +1,29 @@
+name: "Publish Client: Elixir RPC (Hex.pm)"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client-libraries/elixir-rpc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.18"
+      - name: Install Hex and Rebar
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+      - name: Verify formatting and compilation
+        run: |
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+      - name: Publish to Hex.pm
+        env:
+          HEX_API_KEY: ${{ secrets.HEXPM_API_KEY }}
+        run: mix hex.publish --yes

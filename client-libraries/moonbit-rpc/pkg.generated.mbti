@@ -1,0 +1,288 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "gepheum/skir-rpc"
+
+import {
+  "gepheum/skir-client",
+  "moonbitlang/async",
+  "moonbitlang/async/tls",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn accept_encoding_header(Map[String, CompressionCodec]) -> String
+
+pub fn build_codec_map(Array[CompressionCodec]) -> Map[String, CompressionCodec]
+
+pub fn decode_end_stream_envelope(Bytes) -> EndStreamEnvelope raise @skir-client.RpcError
+
+pub let default_keepalive_timeout_ms : Int32
+
+pub let default_max_message_bytes : Int32
+
+pub let default_min_compression_bytes : Int32
+
+pub let default_studio_app_js_url : String
+
+pub fn encode_end_stream_frame(EndStreamEnvelope) -> Bytes
+
+pub fn encode_frame(Byte, Bytes) -> Bytes
+
+pub fn encode_hpack_headers(Array[(String, String)]) -> Bytes
+
+pub async fn encode_message_frame(Bytes, CompressionCodec, Int32, Int32) -> Bytes raise @skir-client.RpcError
+
+pub fn format_skir_timeout(Int64) -> String
+
+pub let frame_flag_compressed : Byte
+
+pub let frame_flag_end_stream : Byte
+
+pub let frame_flag_none : Byte
+
+pub fn gzip_codec() -> CompressionCodec
+
+pub let header_skir_accept_encoding : String
+
+pub let header_skir_encoding : String
+
+pub let header_skir_error_details_bin : String
+
+pub let header_skir_message : String
+
+pub let header_skir_status : String
+
+pub let header_skir_timeout : String
+
+pub fn health_check_method() -> @skir-client.Method[String, String]
+
+pub fn health_watch_method() -> @skir-client.ResponseStreamingMethod[String, String]
+
+pub fn identity_codec() -> CompressionCodec
+
+pub fn negotiate_response_codec(String, String?, Map[String, CompressionCodec]) -> CompressionCodec
+
+pub fn parse_skir_timeout(String) -> Int64?
+
+pub let skir_content_type : String
+
+pub fn[Req, Resp, Auth] using_stream_writer(async (Req, StreamWriter[Resp], ServerCallContext[Auth]) -> Unit) -> async (Req, StreamWriter[Resp], ServerCallContext[Auth]) -> Unit
+
+// Errors
+
+// Types and methods
+pub struct BidiDuplexCall[Req, Resp] {
+  // private fields
+}
+pub async fn[Req, Resp] BidiDuplexCall::cancel(Self[Req, Resp]) -> Unit
+pub async fn[Req, Resp] BidiDuplexCall::collect(Self[Req, Resp]) -> Array[Resp] raise @skir-client.RpcError
+pub async fn[Req, Resp] BidiDuplexCall::end(Self[Req, Resp]) -> Unit raise @skir-client.RpcError
+pub fn[Req, Resp] BidiDuplexCall::headers(Self[Req, Resp]) -> @skir-client.Headers
+pub async fn[Req, Resp] BidiDuplexCall::next(Self[Req, Resp]) -> Resp? raise @skir-client.RpcError
+pub fn[Req, Resp] BidiDuplexCall::trailers(Self[Req, Resp]) -> @skir-client.Headers
+pub async fn[Req, Resp] BidiDuplexCall::write(Self[Req, Resp], Req) -> Unit raise @skir-client.RpcError
+
+pub(all) struct CallOptions {
+  headers : @skir-client.Headers
+  timeout_ms : Int32?
+  deadline_ms : Int64?
+  request_compression : String?
+  wait_for_ready : Bool?
+  retry_policy : RetryPolicy?
+  parent_context : ParentContext?
+  on_headers : ((@skir-client.Headers) -> Unit)?
+  on_trailers : ((@skir-client.Headers) -> Unit)?
+}
+pub fn CallOptions::new(headers? : @skir-client.Headers, timeout_ms? : Int32, deadline_ms? : Int64, request_compression? : String, wait_for_ready? : Bool, retry_policy? : RetryPolicy, parent_context? : ParentContext, on_headers? : (@skir-client.Headers) -> Unit, on_trailers? : (@skir-client.Headers) -> Unit) -> Self
+
+pub struct ClientInterceptCall {
+  method_meta : @skir-client.MethodMetadata
+  headers : @skir-client.Headers
+}
+pub fn ClientInterceptCall::with_header(Self, String, String) -> Self
+pub fn ClientInterceptCall::with_headers(Self, @skir-client.Headers) -> Self
+
+pub(all) struct ClientInterceptor {
+  intercept : async (ClientInterceptCall, async (ClientInterceptCall) -> Unit) -> Unit
+}
+
+pub struct ClientWritableCall[Req, Resp] {
+  // private fields
+}
+pub async fn[Req, Resp] ClientWritableCall::cancel(Self[Req, Resp]) -> Unit
+pub async fn[Req, Resp] ClientWritableCall::end(Self[Req, Resp]) -> Unit raise @skir-client.RpcError
+pub fn[Req, Resp] ClientWritableCall::headers(Self[Req, Resp]) -> @skir-client.Headers
+pub async fn[Req, Resp] ClientWritableCall::response(Self[Req, Resp]) -> Resp raise @skir-client.RpcError
+pub fn[Req, Resp] ClientWritableCall::trailers(Self[Req, Resp]) -> @skir-client.Headers
+pub async fn[Req, Resp] ClientWritableCall::write(Self[Req, Resp], Req) -> Unit raise @skir-client.RpcError
+
+pub(all) struct CompressionCodec {
+  name : String
+  compress : async (Bytes) -> Bytes
+  decompress : async (Bytes, Int32) -> Bytes
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecodedFrame {
+  flags : Byte
+  payload : Bytes
+}
+pub fn DecodedFrame::is_compressed(Self) -> Bool
+pub fn DecodedFrame::is_end_stream(Self) -> Bool
+
+pub(all) struct EndStreamEnvelope {
+  code : Int32
+  message : String
+  details : Array[@skir-client.RawErrorDetail]
+  trailers : @skir-client.Headers
+}
+
+pub struct FrameDecoder {
+  // private fields
+}
+pub fn FrameDecoder::finish(Self) -> Unit raise @skir-client.RpcError
+pub fn FrameDecoder::new(max_receive_message_bytes? : Int32) -> Self
+pub fn FrameDecoder::push(Self, Bytes) -> Array[DecodedFrame] raise @skir-client.RpcError
+
+pub struct HpackDecoder {
+  // private fields
+}
+pub fn HpackDecoder::decode(Self, Bytes) -> Array[(String, String)] raise
+pub fn HpackDecoder::new(max_table_size? : Int32) -> Self
+pub fn HpackDecoder::set_max_table_size(Self, Int32) -> Unit
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum LoadBalancingPolicy {
+  RoundRobin
+  PickFirst
+}
+
+pub struct ParentContext {
+  // private fields
+}
+pub fn[Auth] ParentContext::from_server_context(ServerCallContext[Auth]) -> Self
+
+pub(all) struct RetryPolicy {
+  max_attempts : Int32
+  initial_backoff_ms : Int32
+  max_backoff_ms : Int32
+  backoff_multiplier : Double
+  jitter : Double
+  retryable_status_codes : Array[@skir-client.RpcErrorCode]
+}
+pub fn RetryPolicy::new(max_attempts? : Int32, initial_backoff_ms? : Int32, max_backoff_ms? : Int32, backoff_multiplier? : Double, jitter? : Double, retryable_status_codes? : Array[@skir-client.RpcErrorCode]) -> Self
+
+pub struct RpcServer[Auth] {
+  // private fields
+}
+pub fn[Req, Resp, Auth] RpcServer::add_bidi_streaming_method(Self[Auth], @skir-client.BidiStreamingMethod[Req, Resp], async (ServerStreamReader[Req], StreamWriter[Resp], ServerCallContext[Auth]) -> Unit) -> Unit
+pub fn[Req, Resp, Auth] RpcServer::add_method(Self[Auth], @skir-client.Method[Req, Resp], async (Req, ServerCallContext[Auth]) -> Resp) -> Unit
+pub fn[Req, Resp, Auth] RpcServer::add_request_streaming_method(Self[Auth], @skir-client.RequestStreamingMethod[Req, Resp], async (ServerStreamReader[Req], ServerCallContext[Auth]) -> Resp) -> Unit
+pub fn[Req, Resp, Auth] RpcServer::add_response_streaming_method(Self[Auth], @skir-client.ResponseStreamingMethod[Req, Resp], async (Req, StreamWriter[Resp], ServerCallContext[Auth]) -> Unit) -> Unit
+pub fn[Auth] RpcServer::get_health_status(Self[Auth], String) -> ServingStatus?
+pub async fn[Auth, G] RpcServer::listen(Self[Auth], @async.TaskGroup[G], host? : String, port? : Int32) -> ServerAddress
+pub fn[Auth] RpcServer::new(auth_extractor~ : async (@skir-client.Headers) -> Auth, base_path? : String, keep_unrecognized_values? : Bool, response_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, codecs? : Array[CompressionCodec], enable_cors? : Bool, enable_health_service? : Bool, studio_app_js_url? : String, can_send_unknown_error_message? : (ServerErrorInfo[Auth]) -> Bool, error_logger? : (ServerErrorInfo[Auth]) -> Unit, interceptors? : Array[ServerInterceptor[Auth]], tls? : TlsServerOptions) -> Self[Auth]
+pub fn RpcServer::new_unauthenticated(base_path? : String, keep_unrecognized_values? : Bool, response_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, codecs? : Array[CompressionCodec], enable_cors? : Bool, enable_health_service? : Bool, studio_app_js_url? : String, can_send_unknown_error_message? : (ServerErrorInfo[Unit]) -> Bool, error_logger? : (ServerErrorInfo[Unit]) -> Unit, interceptors? : Array[ServerInterceptor[Unit]], tls? : TlsServerOptions) -> Self[Unit]
+pub fn[Auth] RpcServer::set_health_status(Self[Auth], String, ServingStatus) -> Unit
+pub async fn[Auth] RpcServer::shutdown(Self[Auth], grace_period_ms? : Int32) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ServerAddress {
+  host : String
+  port : Int32
+  url : String
+}
+
+pub struct ServerCallContext[Auth] {
+  auth : Auth
+  request_headers : @skir-client.Headers
+  response_headers : @skir-client.Headers
+  response_trailers : @skir-client.Headers
+  deadline_epoch_ms : Int64?
+  peer_certificate : Bytes?
+  // private fields
+}
+pub async fn[Auth] ServerCallContext::flush_response_headers(Self[Auth]) -> Unit
+pub fn[Auth] ServerCallContext::is_cancelled(Self[Auth]) -> Bool
+pub fn[Auth] ServerCallContext::on_cancel(Self[Auth], () -> Unit) -> Unit
+
+pub(all) struct ServerErrorInfo[Auth] {
+  method_meta : @skir-client.MethodMetadata
+  error_message : String
+  code : @skir-client.RpcErrorCode
+  auth : Auth?
+  request_headers : @skir-client.Headers
+}
+
+pub(all) struct ServerInterceptCall[Auth] {
+  method_meta : @skir-client.MethodMetadata
+  ctx : ServerCallContext[Auth]
+}
+
+pub(all) struct ServerInterceptor[Auth] {
+  intercept : async (ServerInterceptCall[Auth], async () -> Unit) -> Unit
+}
+
+pub struct ServerStreamReader[T] {
+  // private fields
+}
+pub async fn[T] ServerStreamReader::collect(Self[T]) -> Array[T]
+pub async fn[T] ServerStreamReader::next(Self[T]) -> T?
+
+pub struct ServerStreamingCall[Resp] {
+  // private fields
+}
+pub async fn[Resp] ServerStreamingCall::cancel(Self[Resp]) -> Unit
+pub async fn[Resp] ServerStreamingCall::collect(Self[Resp]) -> Array[Resp] raise @skir-client.RpcError
+pub fn[Resp] ServerStreamingCall::headers(Self[Resp]) -> @skir-client.Headers
+pub async fn[Resp] ServerStreamingCall::next(Self[Resp]) -> Resp? raise @skir-client.RpcError
+pub fn[Resp] ServerStreamingCall::trailers(Self[Resp]) -> @skir-client.Headers
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum ServingStatus {
+  Unknown
+  Serving
+  NotServing
+  ServiceUnknown
+}
+pub fn ServingStatus::from_string(String) -> Self
+pub fn ServingStatus::to_string(Self) -> String
+pub impl Show for ServingStatus
+
+pub struct StreamWriter[T] {
+  // private fields
+}
+pub async fn[T] StreamWriter::write(Self[T], T) -> Unit
+
+pub struct StreamingRpcClient {
+  // private fields
+}
+pub async fn[G] StreamingRpcClient::check_health(Self, @async.TaskGroup[G], service_name? : String, options? : CallOptions) -> ServingStatus raise @skir-client.RpcError
+pub fn StreamingRpcClient::close(Self) -> Unit
+pub async fn[G] StreamingRpcClient::connect(Self, @async.TaskGroup[G]) -> Unit raise @skir-client.RpcError
+pub fn StreamingRpcClient::from_targets(Array[String], default_headers? : @skir-client.Headers, load_balancing_policy? : LoadBalancingPolicy, max_sessions_per_endpoint? : Int32, request_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, keep_unrecognized_values? : Bool, default_timeout_ms? : Int32, wait_for_ready? : Bool, retry_policy? : RetryPolicy, keepalive_interval_ms? : Int32, keepalive_timeout_ms? : Int32, dns_refresh_interval_ms? : Int32, dns_resolver? : async (String) -> Array[String], codecs? : Array[CompressionCodec], interceptors? : Array[ClientInterceptor], tls? : TlsClientOptions) -> Self raise @skir-client.RpcError
+pub async fn[Req, Resp, G] StreamingRpcClient::invoke_remote(Self, @async.TaskGroup[G], @skir-client.Method[Req, Resp], Req, options? : CallOptions) -> Resp raise @skir-client.RpcError
+pub async fn[Req, Resp, G] StreamingRpcClient::invoke_request_stream(Self, @async.TaskGroup[G], @skir-client.RequestStreamingMethod[Req, Resp], Array[Req], options? : CallOptions) -> Resp raise @skir-client.RpcError
+pub async fn[Req, Resp, G] StreamingRpcClient::invoke_response_stream(Self, @async.TaskGroup[G], @skir-client.ResponseStreamingMethod[Req, Resp], Req, options? : CallOptions) -> ServerStreamingCall[Resp] raise @skir-client.RpcError
+pub fn StreamingRpcClient::new(String, default_headers? : @skir-client.Headers, load_balancing_policy? : LoadBalancingPolicy, max_sessions_per_endpoint? : Int32, request_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, keep_unrecognized_values? : Bool, default_timeout_ms? : Int32, wait_for_ready? : Bool, retry_policy? : RetryPolicy, keepalive_interval_ms? : Int32, keepalive_timeout_ms? : Int32, dns_refresh_interval_ms? : Int32, dns_resolver? : async (String) -> Array[String], codecs? : Array[CompressionCodec], interceptors? : Array[ClientInterceptor], tls? : TlsClientOptions) -> Self raise @skir-client.RpcError
+pub async fn[Req, Resp, G] StreamingRpcClient::open_bidi_stream(Self, @async.TaskGroup[G], @skir-client.BidiStreamingMethod[Req, Resp], options? : CallOptions) -> BidiDuplexCall[Req, Resp] raise @skir-client.RpcError
+pub async fn[Req, Resp, G] StreamingRpcClient::open_client_stream(Self, @async.TaskGroup[G], @skir-client.RequestStreamingMethod[Req, Resp], options? : CallOptions) -> ClientWritableCall[Req, Resp] raise @skir-client.RpcError
+pub async fn[G] StreamingRpcClient::watch_health(Self, @async.TaskGroup[G], service_name? : String, options? : CallOptions) -> ServerStreamingCall[ServingStatus] raise @skir-client.RpcError
+
+pub(all) struct TlsClientOptions {
+  trust : @tls.TrustedRoot
+  sni : Bool
+  host : String?
+}
+pub fn TlsClientOptions::new(trust? : @tls.TrustedRoot, sni? : Bool, host? : String) -> Self
+
+pub(all) struct TlsServerOptions {
+  certificate_file : String
+  private_key_file : String
+  certificate_type : @tls.X509FileType
+  private_key_type : @tls.X509FileType
+}
+pub fn TlsServerOptions::new(certificate_file~ : String, private_key_file~ : String, certificate_type? : @tls.X509FileType, private_key_type? : @tls.X509FileType) -> Self
+
+// Type aliases
+
+// Traits

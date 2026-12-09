@@ -1,29 +1,27 @@
 ///|
-/// Error returned by the RPC client.
+/// Legacy error returned by the deprecated `ServiceClient`.
 ///
 /// `status_code=0` represents transport/decoding failures.
+#deprecated("Use SimpleRpcClient and @client.RpcError instead")
 pub(all) struct RpcError {
   status_code : Int32
   message : String
 }
 
 ///|
-/// Client for invoking methods on a remote Skir service endpoint.
+/// Legacy HTTP/1.1 unary client.
 ///
-/// Construct with `ServiceClient::new` and call `invoke_remote`.
+/// Deprecated in favor of `SimpleRpcClient` (for HTTP/1.1 unary RPCs) and
+/// `StreamingRpcClient` in `gepheum/skir-rpc` (for HTTP/2 + streaming RPCs).
+#deprecated("Use SimpleRpcClient instead")
 pub struct ServiceClient {
   priv service_url : String
   priv default_headers : @hashmap.HashMap[String, String]
 }
 
 ///|
-/// Creates a service client.
-///
-/// - `default_headers` is copied so later caller mutations do not affect
-///   the client.
-///
-/// Example from e2e:
-/// `let client = @client_async.ServiceClient::new("http://localhost:8787/myapi")`
+/// Creates a legacy `ServiceClient`.
+#deprecated("Use SimpleRpcClient::new instead")
 pub fn ServiceClient::new(
   service_url : String,
   default_headers~ : @hashmap.HashMap[String, String] = @hashmap.HashMap([]),
@@ -37,12 +35,8 @@ pub fn ServiceClient::new(
 }
 
 ///|
-/// Invokes a remote method and decodes the typed response.
-///
-/// `extra_headers` are merged on top of `default_headers` for this call.
-///
-/// Example from e2e:
-/// `client.invoke_remote(@skirout_service_skir.get_user_method, get_req, [])`
+/// Invokes a remote unary method using the legacy `ServiceClient`.
+#deprecated("Use SimpleRpcClient::invoke_remote instead")
 pub async fn[Req, Resp] ServiceClient::invoke_remote(
   self : ServiceClient,
   rpc_method : @client.Method[Req, Resp],

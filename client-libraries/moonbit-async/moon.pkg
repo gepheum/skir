@@ -3,10 +3,19 @@ import {
   "moonbitlang/core/hashmap",
   "moonbitlang/core/string",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/async",
   "moonbitlang/async/http",
   "gepheum/skir-client" @client,
 }
 
+import {
+  "moonbitlang/async/socket",
+} for "wbtest"
+
 options(
-  targets: { "service_client.mbt": [ "native", "js" ] },
+  targets: {
+    "service_client.mbt": [ "native", "js" ],
+    "simple_rpc_client.mbt": [ "native", "js" ],
+    "simple_rpc_client_wbtest.mbt": [ "native" ],
+  },
 )

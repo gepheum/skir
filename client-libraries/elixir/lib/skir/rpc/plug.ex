@@ -83,6 +83,11 @@ defmodule Skir.RPC.Plug do
   end
 
   defp send_raw(conn, raw) do
+    conn =
+      Enum.reduce(raw.headers || [], conn, fn {k, v}, acc ->
+        Plug.Conn.put_resp_header(acc, k, v)
+      end)
+
     conn
     |> Plug.Conn.put_resp_header("content-type", raw.content_type)
     |> Plug.Conn.send_resp(raw.status_code, raw.data)

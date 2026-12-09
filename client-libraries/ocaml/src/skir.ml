@@ -2823,24 +2823,576 @@ module Internal = struct
 end
 
 (* =============================================================================
-   Method, Service, and Service_client (SkirRPC)
+   Method Descriptors, Headers, Rpc_error, Service, and Simple_rpc_client
    ============================================================================= *)
 
+(** Descriptor for a unary RPC method (single request -> single response). *)
 module Method = struct
   type ('req, 'resp) t = {
     name : string;
+        (** Name of the method as declared in the [.skir] file. *)
     number : int64;
+        (** Stable unique numeric identifier for the method, used for
+            rename-proof wire routing. *)
     request_serializer : 'req serializer;
     response_serializer : 'resp serializer;
     doc : string;
   }
+
+  let request_stream (_ : ('req, 'resp) t) = false
+  let response_stream (_ : ('req, 'resp) t) = false
 end
 
+(** Descriptor for a response-streaming RPC method (single request -> stream of
+    responses). *)
+module Response_streaming_method = struct
+  type ('req, 'resp) t = {
+    name : string;
+        (** Name of the method as declared in the [.skir] file. *)
+    number : int64;
+        (** Stable unique numeric identifier for the method, used for
+            rename-proof wire routing. *)
+    request_serializer : 'req serializer;
+    response_serializer : 'resp serializer;
+    doc : string;
+  }
+
+  let request_stream (_ : ('req, 'resp) t) = false
+  let response_stream (_ : ('req, 'resp) t) = true
+end
+
+(** Descriptor for a request-streaming RPC method (stream of requests -> single
+    response). *)
+module Request_streaming_method = struct
+  type ('req, 'resp) t = {
+    name : string;
+        (** Name of the method as declared in the [.skir] file. *)
+    number : int64;
+        (** Stable unique numeric identifier for the method, used for
+            rename-proof wire routing. *)
+    request_serializer : 'req serializer;
+    response_serializer : 'resp serializer;
+    doc : string;
+  }
+
+  let request_stream (_ : ('req, 'resp) t) = true
+  let response_stream (_ : ('req, 'resp) t) = false
+end
+
+(** Descriptor for a bidirectional-streaming RPC method (stream of requests ->
+    stream of responses). *)
+module Bidi_streaming_method = struct
+  type ('req, 'resp) t = {
+    name : string;
+        (** Name of the method as declared in the [.skir] file. *)
+    number : int64;
+        (** Stable unique numeric identifier for the method, used for
+            rename-proof wire routing. *)
+    request_serializer : 'req serializer;
+    response_serializer : 'resp serializer;
+    doc : string;
+  }
+
+  let request_stream (_ : ('req, 'resp) t) = true
+  let response_stream (_ : ('req, 'resp) t) = true
+end
+
+(** Type-erased metadata for any SkirRPC method descriptor. *)
+module Any_method = struct
+  type t = {
+    name : string;
+    number : int64;
+    doc : string;
+    request_stream : bool;
+    response_stream : bool;
+    request_type_descriptor : unit -> Type_descriptor.t;
+    response_type_descriptor : unit -> Type_descriptor.t;
+  }
+
+  let of_method (m : ('req, 'resp) Method.t) : t =
+    {
+      name = m.name;
+      number = m.number;
+      doc = m.doc;
+      request_stream = false;
+      response_stream = false;
+      request_type_descriptor = (fun () -> type_descriptor m.request_serializer);
+      response_type_descriptor =
+        (fun () -> type_descriptor m.response_serializer);
+    }
+
+  let of_response_streaming_method
+      (m : ('req, 'resp) Response_streaming_method.t) : t =
+    {
+      name = m.name;
+      number = m.number;
+      doc = m.doc;
+      request_stream = false;
+      response_stream = true;
+      request_type_descriptor = (fun () -> type_descriptor m.request_serializer);
+      response_type_descriptor =
+        (fun () -> type_descriptor m.response_serializer);
+    }
+
+  let of_request_streaming_method
+      (m : ('req, 'resp) Request_streaming_method.t) : t =
+    {
+      name = m.name;
+      number = m.number;
+      doc = m.doc;
+      request_stream = true;
+      response_stream = false;
+      request_type_descriptor = (fun () -> type_descriptor m.request_serializer);
+      response_type_descriptor =
+        (fun () -> type_descriptor m.response_serializer);
+    }
+
+  let of_bidi_streaming_method (m : ('req, 'resp) Bidi_streaming_method.t) : t =
+    {
+      name = m.name;
+      number = m.number;
+      doc = m.doc;
+      request_stream = true;
+      response_stream = true;
+      request_type_descriptor = (fun () -> type_descriptor m.request_serializer);
+      response_type_descriptor =
+        (fun () -> type_descriptor m.response_serializer);
+    }
+end
+
+type ('req, 'res) method_ = ('req, 'res) Method.t
+type ('req, 'res) response_streaming_method =
+  ('req, 'res) Response_streaming_method.t
+type ('req, 'res) request_streaming_method =
+  ('req, 'res) Request_streaming_method.t
+type ('req, 'res) bidi_streaming_method = ('req, 'res) Bidi_streaming_method.t
+type any_method = Any_method.t
+
+(** Immutable, case-insensitive, multi-value HTTP/RPC headers container.
+    All header names are normalized to ASCII lowercase. *)
+module Headers = struct
+  type t = (string * string) list
+
+  let norm k = String.lowercase_ascii (String.trim k)
+
+  let empty : t = []
+
+  let of_list (pairs : (string * string) list) : t =
+    List.map (fun (k, v) -> (norm k, v)) pairs
+
+  let from_multi_map (m : (string * string list) list) : t =
+    List.concat_map
+      (fun (k, vs) ->
+        let lk = norm k in
+        List.map (fun v -> (lk, v)) vs)
+      m
+
+  let delete (k : string) (h : t) : t =
+    let lk = norm k in
+    List.filter (fun (ek, _) -> ek <> lk) h
+
+  let set (k : string) (v : string) (h : t) : t =
+    let lk = norm k in
+    delete lk h @ [ (lk, v) ]
+
+  let append (k : string) (v : string) (h : t) : t =
+    let lk = norm k in
+    h @ [ (lk, v) ]
+
+  let get_all (k : string) (h : t) : string list =
+    let lk = norm k in
+    List.filter_map (fun (ek, v) -> if ek = lk then Some v else None) h
+
+  let get_first (k : string) (h : t) : string option =
+    let lk = norm k in
+    List.find_map (fun (ek, v) -> if ek = lk then Some v else None) h
+
+  let get (k : string) (h : t) : string option =
+    match get_all k h with
+    | [] -> None
+    | vs -> Some (String.concat ", " vs)
+
+  let has (k : string) (h : t) : bool =
+    let lk = norm k in
+    List.exists (fun (ek, _) -> ek = lk) h
+
+  let is_empty (h : t) : bool = h = []
+
+  let entries (h : t) : (string * string) list = h
+
+  let to_multi_map (h : t) : (string * string list) list =
+    let order = ref [] in
+    let tbl = Hashtbl.create 16 in
+    List.iter
+      (fun (k, v) ->
+        match Hashtbl.find_opt tbl k with
+        | None ->
+          order := k :: !order;
+          Hashtbl.add tbl k [ v ]
+        | Some vs -> Hashtbl.replace tbl k (vs @ [ v ]))
+      h;
+    List.rev_map (fun k -> (k, Hashtbl.find tbl k)) !order
+
+  let overridden_with (base : t) (overrides : t) : t =
+    let override_keys = Hashtbl.create 8 in
+    List.iter (fun (k, _) -> Hashtbl.replace override_keys k ()) overrides;
+    let kept =
+      List.filter (fun (k, _) -> not (Hashtbl.mem override_keys k)) base
+    in
+    kept @ overrides
+
+  let merged_with (base : t) (extra : t) : t = base @ extra
+
+  (** Mutable builder for assembling response headers and trailers. *)
+  module Builder = struct
+    type builder = { mutable entries : t }
+
+    let create () : builder = { entries = empty }
+    let of_headers (h : t) : builder = { entries = h }
+    let set (b : builder) (k : string) (v : string) = b.entries <- set k v b.entries
+    let append (b : builder) (k : string) (v : string) = b.entries <- append k v b.entries
+    let delete (b : builder) (k : string) = b.entries <- delete k b.entries
+    let get (b : builder) (k : string) = get k b.entries
+    let get_first (b : builder) (k : string) = get_first k b.entries
+    let get_all (b : builder) (k : string) = get_all k b.entries
+    let has (b : builder) (k : string) = has k b.entries
+    let is_empty (b : builder) = is_empty b.entries
+    let build (b : builder) : t = b.entries
+  end
+end
+
+(** Canonical 16 non-OK SkirRPC error codes, aligned 1:1 with gRPC status codes
+    1..16 (wire 0 is internal OK). *)
+type rpc_error_code =
+  | Cancelled
+  | Unknown
+  | Invalid_argument
+  | Deadline_exceeded
+  | Not_found
+  | Already_exists
+  | Permission_denied
+  | Resource_exhausted
+  | Failed_precondition
+  | Aborted
+  | Out_of_range
+  | Unimplemented
+  | Internal
+  | Unavailable
+  | Data_loss
+  | Unauthenticated
+
+(** Canonical SkirRPC error with status code, message, headers, trailers, and
+    typed Skir error details. *)
+module Rpc_error = struct
+  type code = rpc_error_code
+
+  type raw_detail = {
+    type_id : string;
+    payload : string;
+  }
+
+  type t = {
+    code : rpc_error_code;
+    message : string;
+    headers : Headers.t;
+    trailers : Headers.t;
+    raw_details : raw_detail list;
+  }
+
+  exception Rpc_exn of t
+
+  let wire_number = function
+    | Cancelled -> 1
+    | Unknown -> 2
+    | Invalid_argument -> 3
+    | Deadline_exceeded -> 4
+    | Not_found -> 5
+    | Already_exists -> 6
+    | Permission_denied -> 7
+    | Resource_exhausted -> 8
+    | Failed_precondition -> 9
+    | Aborted -> 10
+    | Out_of_range -> 11
+    | Unimplemented -> 12
+    | Internal -> 13
+    | Unavailable -> 14
+    | Data_loss -> 15
+    | Unauthenticated -> 16
+
+  let of_wire_number = function
+    | 1 -> Some Cancelled
+    | 2 -> Some Unknown
+    | 3 -> Some Invalid_argument
+    | 4 -> Some Deadline_exceeded
+    | 5 -> Some Not_found
+    | 6 -> Some Already_exists
+    | 7 -> Some Permission_denied
+    | 8 -> Some Resource_exhausted
+    | 9 -> Some Failed_precondition
+    | 10 -> Some Aborted
+    | 11 -> Some Out_of_range
+    | 12 -> Some Unimplemented
+    | 13 -> Some Internal
+    | 14 -> Some Unavailable
+    | 15 -> Some Data_loss
+    | 16 -> Some Unauthenticated
+    | _ -> None
+
+  let code_to_string = function
+    | Cancelled -> "cancelled"
+    | Unknown -> "unknown"
+    | Invalid_argument -> "invalid_argument"
+    | Deadline_exceeded -> "deadline_exceeded"
+    | Not_found -> "not_found"
+    | Already_exists -> "already_exists"
+    | Permission_denied -> "permission_denied"
+    | Resource_exhausted -> "resource_exhausted"
+    | Failed_precondition -> "failed_precondition"
+    | Aborted -> "aborted"
+    | Out_of_range -> "out_of_range"
+    | Unimplemented -> "unimplemented"
+    | Internal -> "internal"
+    | Unavailable -> "unavailable"
+    | Data_loss -> "data_loss"
+    | Unauthenticated -> "unauthenticated"
+
+  let code_of_string s =
+    match String.lowercase_ascii (String.trim s) with
+    | "cancelled" -> Some Cancelled
+    | "unknown" -> Some Unknown
+    | "invalid_argument" -> Some Invalid_argument
+    | "deadline_exceeded" -> Some Deadline_exceeded
+    | "not_found" -> Some Not_found
+    | "already_exists" -> Some Already_exists
+    | "permission_denied" -> Some Permission_denied
+    | "resource_exhausted" -> Some Resource_exhausted
+    | "failed_precondition" -> Some Failed_precondition
+    | "aborted" -> Some Aborted
+    | "out_of_range" -> Some Out_of_range
+    | "unimplemented" -> Some Unimplemented
+    | "internal" -> Some Internal
+    | "unavailable" -> Some Unavailable
+    | "data_loss" -> Some Data_loss
+    | "unauthenticated" -> Some Unauthenticated
+    | _ -> None
+
+  let to_http_status = function
+    | Cancelled -> 499
+    | Unknown -> 500
+    | Invalid_argument -> 400
+    | Deadline_exceeded -> 504
+    | Not_found -> 404
+    | Already_exists -> 409
+    | Permission_denied -> 403
+    | Resource_exhausted -> 429
+    | Failed_precondition -> 400
+    | Aborted -> 409
+    | Out_of_range -> 400
+    | Unimplemented -> 501
+    | Internal -> 500
+    | Unavailable -> 503
+    | Data_loss -> 500
+    | Unauthenticated -> 401
+
+  let of_http_status = function
+    | 499 -> Cancelled
+    | 400 | 422 -> Invalid_argument
+    | 408 | 504 -> Deadline_exceeded
+    | 404 -> Not_found
+    | 409 -> Already_exists
+    | 403 -> Permission_denied
+    | 429 -> Resource_exhausted
+    | 412 -> Failed_precondition
+    | 416 -> Out_of_range
+    | 501 -> Unimplemented
+    | 502 | 503 -> Unavailable
+    | 401 -> Unauthenticated
+    | s when s >= 400 && s < 500 -> Failed_precondition
+    | s when s >= 500 && s < 600 -> Internal
+    | _ -> Unknown
+
+  (* Deterministic cross-language type ID derived from the TypeDescriptor JSON. *)
+  let type_id_of_serializer (ser : 'a serializer) : string =
+    let td_json = Type_descriptor.to_json (type_descriptor ser) in
+    match td_json with
+    | Json.Object fields -> (
+      match List.assoc_opt "type" fields with
+      | Some (Json.Object type_fields) -> (
+        let kind =
+          match List.assoc_opt "kind" type_fields with
+          | Some (Json.String k) -> k
+          | _ -> "unknown"
+        in
+        match List.assoc_opt "value" type_fields with
+        | Some (Json.String v) -> kind ^ ":" ^ v
+        | Some v -> kind ^ ":" ^ Json.to_string ~pretty:false v
+        | None -> kind ^ ":null")
+      | _ -> "unknown")
+    | _ -> "unknown"
+
+  let encode_u16_be buf n =
+    Buffer.add_char buf (Char.chr ((n lsr 8) land 0xFF));
+    Buffer.add_char buf (Char.chr (n land 0xFF))
+
+  let encode_u32_be buf n =
+    Buffer.add_char buf (Char.chr ((n lsr 24) land 0xFF));
+    Buffer.add_char buf (Char.chr ((n lsr 16) land 0xFF));
+    Buffer.add_char buf (Char.chr ((n lsr 8) land 0xFF));
+    Buffer.add_char buf (Char.chr (n land 0xFF))
+
+  let decode_u16_be s off =
+    ((Char.code (String.unsafe_get s off)) lsl 8)
+    lor (Char.code (String.unsafe_get s (off + 1)))
+
+  let decode_u32_be s off =
+    ((Char.code (String.unsafe_get s off)) lsl 24)
+    lor ((Char.code (String.unsafe_get s (off + 1))) lsl 16)
+    lor ((Char.code (String.unsafe_get s (off + 2))) lsl 8)
+    lor (Char.code (String.unsafe_get s (off + 3)))
+
+  (** Binary wire packing of typed error details:
+      [[count: u16 BE]] followed by [count] entries of
+      [[typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload]]. *)
+  let encode_details_bin (details : raw_detail list) : string =
+    if details = [] then ""
+    else
+      let buf = Buffer.create 64 in
+      encode_u16_be buf (List.length details);
+      List.iter
+        (fun d ->
+          encode_u16_be buf (String.length d.type_id);
+          Buffer.add_string buf d.type_id;
+          encode_u32_be buf (String.length d.payload);
+          Buffer.add_string buf d.payload)
+        details;
+      Buffer.contents buf
+
+  let decode_details_bin (raw : string) : raw_detail list =
+    let len = String.length raw in
+    if len < 2 then []
+    else
+      let count = decode_u16_be raw 0 in
+      let rec loop idx acc remaining =
+        if remaining <= 0 || idx + 2 > len then List.rev acc
+        else
+          let tid_len = decode_u16_be raw idx in
+          let idx = idx + 2 in
+          if idx + tid_len + 4 > len then List.rev acc
+          else
+            let type_id = String.sub raw idx tid_len in
+            let idx = idx + tid_len in
+            let payload_len = decode_u32_be raw idx in
+            let idx = idx + 4 in
+            if payload_len < 0 || idx + payload_len > len then List.rev acc
+            else
+              let payload = String.sub raw idx payload_len in
+              loop (idx + payload_len) ({ type_id; payload } :: acc)
+                (remaining - 1)
+      in
+      loop 2 [] count
+
+  let encode_details_base64 (details : raw_detail list) : string =
+    if details = [] then "" else Base64.encode (encode_details_bin details)
+
+  let decode_details_base64 (b64 : string) : raw_detail list =
+    if String.trim b64 = "" then []
+    else
+      match Base64.decode b64 with
+      | Ok raw -> decode_details_bin raw
+      | Error _ -> []
+
+  let create ?(headers = Headers.empty) ?(trailers = Headers.empty)
+      ?(raw_details = []) (code : rpc_error_code) (message : string) : t =
+    { code; message; headers; trailers; raw_details }
+
+  (** Attach a typed Skir error detail to this error (returns a new error). *)
+  let with_detail (ser : 'a serializer) (detail : 'a) (err : t) : t =
+    let type_id = type_id_of_serializer ser in
+    let payload = to_dense_json_code ser detail in
+    { err with raw_details = err.raw_details @ [ { type_id; payload } ] }
+
+  (** Extract all typed error details matching [ser]. *)
+  let get_details (ser : 'a serializer) (err : t) : 'a list =
+    let target_id = type_id_of_serializer ser in
+    List.filter_map
+      (fun d ->
+        if d.type_id = target_id then
+          match from_bytes ~unrecognized_values:Keep ser d.payload with
+          | Ok v -> Some v
+          | Error _ -> None
+        else None)
+      err.raw_details
+
+  (** Extract the first typed error detail matching [ser], if present. *)
+  let get_detail (ser : 'a serializer) (err : t) : 'a option =
+    match get_details ser err with
+    | x :: _ -> Some x
+    | [] -> None
+
+  let raise_error ?headers ?trailers ?raw_details code message =
+    raise (Rpc_exn (create ?headers ?trailers ?raw_details code message))
+
+  let to_string (err : t) : string =
+    if err.message = "" then Printf.sprintf "Rpc_error(%s)" (code_to_string err.code)
+    else Printf.sprintf "Rpc_error(%s): %s" (code_to_string err.code) err.message
+end
+
+(** Deprecated HTTP status error; use {!Rpc_error} instead. *)
+module Service_error = struct
+  type t = {
+    status_code : int;
+    message : string;
+  }
+
+  exception Service_exn of t
+end
+[@@ocaml.deprecated "Use Rpc_error instead."]
+
+let rpc_error_code_to_string = Rpc_error.code_to_string
+let rpc_error_code_of_string = Rpc_error.code_of_string
+let rpc_error_code_to_wire_number = Rpc_error.wire_number
+let rpc_error_code_of_wire_number = Rpc_error.of_wire_number
+let rpc_error_code_to_http_status = Rpc_error.to_http_status
+let rpc_error_code_of_http_status = Rpc_error.of_http_status
+
+(** Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an
+    existing HTTP/1.1 server, router, or serverless handler.
+
+    For a standalone HTTP/2 + streaming server (unary, response-streaming,
+    request-streaming, and bidirectional streaming), see [Rpc_server] in
+    [skir_rpc].
+
+    {2 Handling Request Metadata}
+
+    [Service.t] is parameterized by ['meta], the request metadata passed to
+    every method handler:
+    - {b Approach 1:} Pass your HTTP framework's request or headers type
+      directly as ['meta] when handlers need full access to raw headers/cookies.
+    - {b Approach 2:} Define a simplified custom metadata record (e.g.
+      [{ user_id : string }]) extracted in your HTTP route before calling
+      {!handle_request}. This decouples business logic from your HTTP framework,
+      simplifies unit testing, and lets handlers raise {!Rpc_error.Rpc_exn}
+      cleanly.
+
+    {2 Embedded [Service] ([skir_client]) vs Standalone [Rpc_server] ([skir_rpc])}
+
+    - Use [Service] when you already run an HTTP/1.1 server or serverless
+      function and only need unary JSON RPCs with zero extra dependencies.
+    - Use [Rpc_server] when you want a self-hosted single-port HTTP/2 + HTTP/1.1
+      server supporting all 4 streaming modes, compression, interceptors,
+      deadlines, health checks, and TLS/mTLS. *)
 module Service = struct
   type raw_response = {
     status_code : int;
     content_type : string;
     data : string;
+  }
+
+  type 'meta method_error_info = {
+    error : exn;
+    method_name : string;
+    method_number : int64;
+    req_meta : 'meta;
   }
 
   type 'meta erased_method = {
@@ -2854,7 +3406,19 @@ module Service = struct
 
   type 'meta t = {
     mutable keep_unrecognized_values : bool;
+        (** Whether to keep unrecognized values when deserializing requests.
+            Defaults to [false].
+
+            **WARNING:** Only enable this for data from trusted sources.
+            Malicious actors could inject fields with IDs not yet defined in
+            your schema. If you preserve this data and later define those IDs
+            in a future schema version, the injected data could be deserialized
+            as valid fields, leading to security vulnerabilities or data
+            corruption. *)
     mutable can_send_unknown_error_message : bool;
+    mutable can_send_unknown_error_message_fn :
+      ('meta method_error_info -> bool) option;
+    mutable error_logger : ('meta method_error_info -> unit) option;
     mutable studio_app_js_url : string;
     by_number : (int64, 'meta erased_method) Hashtbl.t;
     by_name : (string, 'meta erased_method) Hashtbl.t;
@@ -2864,11 +3428,25 @@ module Service = struct
   let default_studio_url =
     "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
 
-  let create () =
+  (** Create a new embedded HTTP/1.1 unary {!Service.t}.
+
+      @param keep_unrecognized_values Whether to preserve unrecognized fields
+        when deserializing requests. Defaults to [false].
+        **WARNING:** Only enable this for data from trusted sources. Malicious
+        actors could inject fields with IDs not yet defined in your schema. If
+        you preserve this data and later define those IDs in a future schema
+        version, the injected data could be deserialized as valid fields,
+        leading to security vulnerabilities or data corruption. *)
+  let create ?(keep_unrecognized_values = false)
+      ?(can_send_unknown_error_message = false)
+      ?can_send_unknown_error_message_fn ?error_logger
+      ?(studio_app_js_url = default_studio_url) () =
     {
-      keep_unrecognized_values = false;
-      can_send_unknown_error_message = false;
-      studio_app_js_url = default_studio_url;
+      keep_unrecognized_values;
+      can_send_unknown_error_message;
+      can_send_unknown_error_message_fn;
+      error_logger;
+      studio_app_js_url;
       by_number = Hashtbl.create 16;
       by_name = Hashtbl.create 16;
       method_list = [];
@@ -2884,10 +3462,46 @@ module Service = struct
           let resp = handler req meta in
           let out = to_json_code ~readable m.response_serializer resp in
           Ok out
-        with exn ->
+        with
+        | Rpc_error.Rpc_exn err as exn ->
+          let info =
+            {
+              error = exn;
+              method_name = m.name;
+              method_number = m.number;
+              req_meta = meta;
+            }
+          in
+          (match svc.error_logger with Some f -> f info | None -> ());
+          Error (Rpc_error.to_http_status err.code, err.message)
+        | (Service_error.Service_exn se as exn) [@alert "-deprecated"] ->
+          let info =
+            {
+              error = exn;
+              method_name = m.name;
+              method_number = m.number;
+              req_meta = meta;
+            }
+          in
+          (match svc.error_logger with Some f -> f info | None -> ());
+          Error (se.status_code, se.message)
+        | exn ->
+          let info =
+            {
+              error = exn;
+              method_name = m.name;
+              method_number = m.number;
+              req_meta = meta;
+            }
+          in
+          (match svc.error_logger with Some f -> f info | None -> ());
+          let can_send =
+            match svc.can_send_unknown_error_message_fn with
+            | Some f -> f info
+            | None -> svc.can_send_unknown_error_message
+          in
           let msg =
-            if svc.can_send_unknown_error_message then
-              "server error: " ^ Printexc.to_string exn
+            if can_send then "server error: " ^ Printexc.to_string exn
             else "server error"
           in
           Error (500, msg))
@@ -3042,145 +3656,446 @@ module Service = struct
             }))
 end
 
-module Service_client = struct
+(** Zero-extra-dependency HTTP/1.1 unary SkirRPC client compatible with both
+    HTTP/1.1 ({!Service}) and HTTP/2 ([Rpc_server]) SkirRPC services.
+
+    For streaming RPCs, HTTP/2 multiplexing, message compression, interceptors,
+    trailing headers, TLS/mTLS, and [dns:///] load balancing, use
+    [Streaming_rpc_client] in [skir_rpc]. *)
+module Simple_rpc_client = struct
+  type http_response = {
+    status_code : int;
+    headers : Headers.t;
+    body : string;
+  }
+
+  type transport =
+    url:string ->
+    headers:Headers.t ->
+    body:string ->
+    timeout_ms:int option ->
+    (http_response, Rpc_error.t) result
+
   type t = {
+    url : string;
+    scheme : string;
     host : string;
     port : int;
     path : string;
+    default_headers : Headers.t;
+    keep_unrecognized_values : bool;
+    default_timeout_ms : int option;
+    transport : transport option;
+    mutable closed : bool;
   }
 
-  let parse_http_url url =
-    let prefix = "http://" in
-    let plen = String.length prefix in
-    if String.length url < plen || String.sub url 0 plen <> prefix then
-      invalid_arg ("Service_client.create: only http:// URLs are supported: " ^ url);
-    if String.contains url '?' then
-      invalid_arg "Service_client.create: service URL must not contain a query string";
-    let rest = String.sub url plen (String.length url - plen) in
+  let parse_url url =
+    let scheme, rest =
+      if String.length url >= 7 && String.sub url 0 7 = "http://" then
+        ("http", String.sub url 7 (String.length url - 7))
+      else if String.length url >= 8 && String.sub url 0 8 = "https://" then
+        ("https", String.sub url 8 (String.length url - 8))
+      else
+        invalid_arg
+          ("Simple_rpc_client.create: URL must start with http:// or https://: "
+         ^ url)
+    in
+    if String.contains url '?' || String.contains url '#' then
+      invalid_arg
+        "Simple_rpc_client.create: service URL must not contain a query string \
+         or fragment";
     let host_port, path =
       match String.index_opt rest '/' with
       | None -> (rest, "/")
       | Some idx ->
         (String.sub rest 0 idx, String.sub rest idx (String.length rest - idx))
     in
+    let default_port = if scheme = "https" then 443 else 80 in
     let host, port =
-      match String.index_opt host_port ':' with
-      | None -> (host_port, 80)
-      | Some idx ->
-        let h = String.sub host_port 0 idx in
-        let p_str =
-          String.sub host_port (idx + 1) (String.length host_port - idx - 1)
-        in
-        (h, int_of_string p_str)
+      if String.length host_port > 0 && host_port.[0] = '[' then
+        match String.index_opt host_port ']' with
+        | None -> invalid_arg ("Invalid IPv6 host in URL: " ^ url)
+        | Some close_idx ->
+          let h = String.sub host_port 1 (close_idx - 1) in
+          let after =
+            String.sub host_port (close_idx + 1)
+              (String.length host_port - close_idx - 1)
+          in
+          if after = "" then (h, default_port)
+          else if after.[0] = ':' then
+            (h, int_of_string (String.sub after 1 (String.length after - 1)))
+          else invalid_arg ("Invalid port in URL: " ^ url)
+      else
+        match String.rindex_opt host_port ':' with
+        | None -> (host_port, default_port)
+        | Some idx ->
+          let h = String.sub host_port 0 idx in
+          let p_str =
+            String.sub host_port (idx + 1) (String.length host_port - idx - 1)
+          in
+          (h, int_of_string p_str)
     in
-    { host; port; path }
+    (scheme, host, port, path)
 
-  let create url = parse_http_url url
+  (** Create a {!Simple_rpc_client.t}.
 
-  let invoke_remote ?(headers = []) (client : t)
-      (m : ('req, 'resp) Method.t) (req : 'req) : ('resp, string) result =
-    let req_json = to_dense_json_code m.request_serializer req in
-    let body =
-      Printf.sprintf "%s:%Ld::%s" m.name m.number req_json
+      @param default_headers Headers attached to every request (can be
+        overridden per call via [~headers]).
+      @param keep_unrecognized_values Whether to keep unrecognized values when
+        deserializing responses. Defaults to [true].
+      @param timeout_ms Optional default per-request timeout in milliseconds.
+      @param transport Optional custom HTTP transport callback (e.g. for HTTPS
+        or mocking). *)
+  let create ?(default_headers = Headers.empty)
+      ?(keep_unrecognized_values = true) ?timeout_ms ?transport (url : string) :
+      t =
+    let scheme, host, port, path = parse_url url in
+    {
+      url;
+      scheme;
+      host;
+      port;
+      path;
+      default_headers;
+      keep_unrecognized_values;
+      default_timeout_ms = timeout_ms;
+      transport;
+      closed = false;
+    }
+
+  let close (client : t) = client.closed <- true
+
+  let percent_decode s =
+    let len = String.length s in
+    let buf = Buffer.create len in
+    let hex_val c =
+      match c with
+      | '0' .. '9' -> Some (Char.code c - Char.code '0')
+      | 'a' .. 'f' -> Some (Char.code c - Char.code 'a' + 10)
+      | 'A' .. 'F' -> Some (Char.code c - Char.code 'A' + 10)
+      | _ -> None
     in
-    try
-      let addr_infos =
-        Unix.getaddrinfo client.host
-          (Int.to_string client.port)
-          [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+    let i = ref 0 in
+    while !i < len do
+      if s.[!i] = '%' && !i + 2 < len then
+        match (hex_val s.[!i + 1], hex_val s.[!i + 2]) with
+        | Some h1, Some h2 ->
+          Buffer.add_char buf (Char.chr ((h1 lsl 4) lor h2));
+          i := !i + 3
+        | _ ->
+          Buffer.add_char buf s.[!i];
+          incr i
+      else (
+        Buffer.add_char buf s.[!i];
+        incr i)
+    done;
+    Buffer.contents buf
+
+  let read_chunked_body ic =
+    let buf = Buffer.create 1024 in
+    let rec loop () =
+      let line = String.trim (input_line ic) in
+      let size_str =
+        match String.index_opt line ';' with
+        | Some idx -> String.trim (String.sub line 0 idx)
+        | None -> line
       in
-      match addr_infos with
-      | [] -> Error ("DNS lookup failed for " ^ client.host)
-      | _ ->
-        let rec connect_any = function
-          | [] -> Error ("Could not connect to " ^ client.host)
-          | [ ai ] ->
-            (try Ok (Unix.open_connection ai.Unix.ai_addr)
-             with exn -> Error (Printexc.to_string exn))
-          | ai :: rest ->
-            (try Ok (Unix.open_connection ai.Unix.ai_addr)
-             with _ -> connect_any rest)
-        in
-        (match connect_any addr_infos with
-        | Error e -> Error e
-        | Ok (ic, oc) ->
-        let cleanup () =
-          (try Unix.shutdown_connection ic with _ -> ());
-          (try close_in_noerr ic with _ -> ());
-          try close_out_noerr oc with _ -> ()
-        in
-        try
-          let hdr_buf = Buffer.create 256 in
-          Buffer.add_string hdr_buf
-            (Printf.sprintf "POST %s HTTP/1.1\r\n" client.path);
-          Buffer.add_string hdr_buf
-            (Printf.sprintf "Host: %s:%d\r\n" client.host client.port);
-          Buffer.add_string hdr_buf
-            "Content-Type: text/plain; charset=utf-8\r\n";
-          Buffer.add_string hdr_buf
-            (Printf.sprintf "Content-Length: %d\r\n" (String.length body));
-          Buffer.add_string hdr_buf "Connection: close\r\n";
-          List.iter
-            (fun (k, v) ->
-              Buffer.add_string hdr_buf (Printf.sprintf "%s: %s\r\n" k v))
-            headers;
-          Buffer.add_string hdr_buf "\r\n";
-          Buffer.add_string hdr_buf body;
-          output_string oc (Buffer.contents hdr_buf);
-          flush oc;
+      let chunk_len = int_of_string ("0x" ^ size_str) in
+      if chunk_len = 0 then (
+        (* Consume trailing headers/CRLF *)
+        (try
+           while String.trim (input_line ic) <> "" do
+             ()
+           done
+         with End_of_file -> ());
+        Buffer.contents buf)
+      else (
+        let data = really_input_string ic chunk_len in
+        Buffer.add_string buf data;
+        ignore (input_line ic);
+        loop ())
+    in
+    loop ()
 
-          let status_line = String.trim (input_line ic) in
-          let status_code =
-            match String.split_on_char ' ' status_line with
-            | _ :: code_s :: _ -> (
-              match int_of_string_opt code_s with Some c -> c | None -> 0)
-            | _ -> 0
-          in
-          let content_length = ref None in
-          (try
-             while true do
-               let line = String.trim (input_line ic) in
-               if line = "" then raise Exit;
-               match String.index_opt line ':' with
-               | None -> ()
-               | Some idx ->
-                 let k =
-                   String.lowercase_ascii (String.trim (String.sub line 0 idx))
-                 in
-                 let v =
-                   String.trim
-                     (String.sub line (idx + 1) (String.length line - idx - 1))
-                 in
-                 if k = "content-length" then
-                   content_length := int_of_string_opt v
-             done
-           with Exit | End_of_file -> ());
-
-          let resp_body =
-            match !content_length with
-            | Some n when n >= 0 -> really_input_string ic n
-            | _ ->
-              let resp_buf = Buffer.create 1024 in
-              let chunk = Bytes.create 4096 in
-              let rec read_all () =
-                let n = input ic chunk 0 4096 in
-                if n > 0 then (
-                  Buffer.add_subbytes resp_buf chunk 0 n;
-                  read_all ())
+  let default_http_transport (client : t) ~(headers : Headers.t)
+      ~(body : string) ~(timeout_ms : int option) :
+      (http_response, Rpc_error.t) result =
+    if client.scheme <> "http" then
+      Error
+        (Rpc_error.create Invalid_argument
+           "Simple_rpc_client requires a custom ~transport for https:// URLs, \
+            or use Skir_rpc.Streaming_rpc_client")
+    else
+      try
+        let addr_infos =
+          Unix.getaddrinfo client.host
+            (Int.to_string client.port)
+            [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+        in
+        match addr_infos with
+        | [] ->
+          Error
+            (Rpc_error.create Unavailable
+               ("DNS lookup failed for " ^ client.host))
+        | _ ->
+          let rec connect_any = function
+            | [] ->
+              Error
+                (Rpc_error.create Unavailable
+                   ("Could not connect to " ^ client.host))
+            | ai :: rest -> (
+              let sock =
+                Unix.socket ai.Unix.ai_family ai.Unix.ai_socktype
+                  ai.Unix.ai_protocol
               in
-              read_all ();
-              Buffer.contents resp_buf
+              try
+                (match timeout_ms with
+                | Some ms when ms > 0 ->
+                  let secs = float_of_int ms /. 1000.0 in
+                  Unix.setsockopt_float sock Unix.SO_RCVTIMEO secs;
+                  Unix.setsockopt_float sock Unix.SO_SNDTIMEO secs
+                | _ -> ());
+                Unix.connect sock ai.Unix.ai_addr;
+                Ok sock
+              with exn ->
+                (try Unix.close sock with _ -> ());
+                if rest = [] then
+                  Error
+                    (Rpc_error.create Unavailable (Printexc.to_string exn))
+                else connect_any rest)
           in
-          cleanup ();
-          if status_code >= 200 && status_code < 300 then
-            from_json_code ~unrecognized_values:Keep m.response_serializer
-              resp_body
-          else
-            Error
-              (Printf.sprintf "HTTP status %d: %s" status_code
-                 (String.trim resp_body))
-        with exn ->
-          cleanup ();
-          Error (Printexc.to_string exn))
-    with exn -> Error (Printexc.to_string exn)
+          match connect_any addr_infos with
+          | Error e -> Error e
+          | Ok sock ->
+            let ic = Unix.in_channel_of_descr sock in
+            let oc = Unix.out_channel_of_descr sock in
+            let cleanup () =
+              (try close_in_noerr ic with _ -> ());
+              try close_out_noerr oc with _ -> ()
+            in
+            try
+              let hdr_buf = Buffer.create 256 in
+              Buffer.add_string hdr_buf
+                (Printf.sprintf "POST %s HTTP/1.1\r\n" client.path);
+              Buffer.add_string hdr_buf
+                (Printf.sprintf "Host: %s:%d\r\n" client.host client.port);
+              Buffer.add_string hdr_buf
+                "Content-Type: text/plain; charset=utf-8\r\n";
+              Buffer.add_string hdr_buf
+                (Printf.sprintf "Content-Length: %d\r\n" (String.length body));
+              Buffer.add_string hdr_buf "Connection: close\r\n";
+              List.iter
+                (fun (k, v) ->
+                  if
+                    k <> "host" && k <> "content-length" && k <> "connection"
+                    && k <> "content-type"
+                  then
+                    Buffer.add_string hdr_buf (Printf.sprintf "%s: %s\r\n" k v))
+                (Headers.entries headers);
+              Buffer.add_string hdr_buf "\r\n";
+              Buffer.add_string hdr_buf body;
+              output_string oc (Buffer.contents hdr_buf);
+              flush oc;
+
+              let status_line = String.trim (input_line ic) in
+              let status_code =
+                match String.split_on_char ' ' status_line with
+                | _ :: code_s :: _ -> (
+                  match int_of_string_opt code_s with Some c -> c | None -> 0)
+                | _ -> 0
+              in
+              let resp_hdrs = Headers.Builder.create () in
+              let content_length = ref None in
+              let is_chunked = ref false in
+              (try
+                 while true do
+                   let line = String.trim (input_line ic) in
+                   if line = "" then raise Exit;
+                   match String.index_opt line ':' with
+                   | None -> ()
+                   | Some idx ->
+                     let k =
+                       String.lowercase_ascii
+                         (String.trim (String.sub line 0 idx))
+                     in
+                     let v =
+                       String.trim
+                         (String.sub line (idx + 1)
+                            (String.length line - idx - 1))
+                     in
+                     Headers.Builder.append resp_hdrs k v;
+                     if k = "content-length" then
+                       content_length := int_of_string_opt v
+                     else if k = "transfer-encoding" then
+                       let lv = String.lowercase_ascii v in
+                       if String.length lv >= 7 then is_chunked := true
+                 done
+               with Exit | End_of_file -> ());
+
+              let resp_body =
+                if !is_chunked then read_chunked_body ic
+                else
+                  match !content_length with
+                  | Some n when n >= 0 -> really_input_string ic n
+                  | _ ->
+                    let resp_buf = Buffer.create 1024 in
+                    let chunk = Bytes.create 4096 in
+                    let rec read_all () =
+                      let n = input ic chunk 0 4096 in
+                      if n > 0 then (
+                        Buffer.add_subbytes resp_buf chunk 0 n;
+                        read_all ())
+                    in
+                    read_all ();
+                    Buffer.contents resp_buf
+              in
+              cleanup ();
+              Ok
+                {
+                  status_code;
+                  headers = Headers.Builder.build resp_hdrs;
+                  body = resp_body;
+                }
+            with
+            | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.ETIMEDOUT), _, _)
+              ->
+              cleanup ();
+              Error (Rpc_error.create Deadline_exceeded "Request timed out")
+            | exn ->
+              cleanup ();
+              Error (Rpc_error.create Unavailable (Printexc.to_string exn))
+      with exn ->
+        Error (Rpc_error.create Unavailable (Printexc.to_string exn))
+
+  let decode_structured_error (resp : http_response) : Rpc_error.t option =
+    let status_opt = Headers.get_first "skir-status" resp.headers in
+    match status_opt with
+    | Some s -> (
+      let code_opt =
+        match int_of_string_opt (String.trim s) with
+        | Some 0 -> None
+        | Some n -> Rpc_error.of_wire_number n
+        | None -> Rpc_error.code_of_string s
+      in
+      match code_opt with
+      | None -> None
+      | Some code ->
+        let msg =
+          match Headers.get_first "skir-message" resp.headers with
+          | Some m -> percent_decode m
+          | None -> String.trim resp.body
+        in
+        let raw_details =
+          match Headers.get_first "skir-status-details-bin" resp.headers with
+          | Some b64 -> Rpc_error.decode_details_base64 b64
+          | None -> (
+            match Headers.get_first "skir-error-details-bin" resp.headers with
+            | Some b64 -> Rpc_error.decode_details_base64 b64
+            | None -> [])
+        in
+        Some
+          (Rpc_error.create ~headers:resp.headers ~raw_details code msg))
+    | None -> None
+
+  (** Invoke a unary RPC method over HTTP/1.1 [POST]. *)
+  let invoke_remote ?(headers = Headers.empty) ?timeout_ms ?deadline_ms
+      ?on_headers (client : t) (m : ('req, 'resp) Method.t) (req : 'req) :
+      ('resp, Rpc_error.t) result =
+    if client.closed then
+      Error (Rpc_error.create Cancelled "Simple_rpc_client is closed")
+    else
+      let now_ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
+      let eff_timeout_ms =
+        let from_deadline =
+          match deadline_ms with
+          | Some dl -> Some (Int64.to_int (Int64.sub dl now_ms))
+          | None -> None
+        in
+        let from_timeout =
+          match timeout_ms with
+          | Some _ as t -> t
+          | None -> client.default_timeout_ms
+        in
+        match (from_timeout, from_deadline) with
+        | Some a, Some b -> Some (min a b)
+        | Some a, None -> Some a
+        | None, Some b -> Some b
+        | None, None -> None
+      in
+      match eff_timeout_ms with
+      | Some ms when ms <= 0 ->
+        Error (Rpc_error.create Deadline_exceeded "Deadline already exceeded")
+      | _ ->
+        let merged_headers =
+          let h = Headers.overridden_with client.default_headers headers in
+          match eff_timeout_ms with
+          | Some ms when not (Headers.has "skir-timeout" h) ->
+            Headers.set "skir-timeout" (Printf.sprintf "%dm" ms) h
+          | _ -> h
+        in
+        let req_json = to_dense_json_code m.request_serializer req in
+        let body = Printf.sprintf "%s:%Ld::%s" m.name m.number req_json in
+        let transport_res =
+          match client.transport with
+          | Some f ->
+            f ~url:client.url ~headers:merged_headers ~body
+              ~timeout_ms:eff_timeout_ms
+          | None ->
+            default_http_transport client ~headers:merged_headers ~body
+              ~timeout_ms:eff_timeout_ms
+        in
+        match transport_res with
+        | Error err -> Error err
+        | Ok resp -> (
+          (match on_headers with Some f -> f resp.headers | None -> ());
+          match decode_structured_error resp with
+          | Some err -> Error err
+          | None ->
+            if resp.status_code >= 200 && resp.status_code < 300 then
+              let policy =
+                if client.keep_unrecognized_values then Keep else Drop
+              in
+              match
+                from_json_code ~unrecognized_values:policy m.response_serializer
+                  resp.body
+              with
+              | Ok v -> Ok v
+              | Error msg ->
+                Error
+                  (Rpc_error.create ~headers:resp.headers Data_loss
+                     ("Failed to parse response JSON: " ^ msg))
+            else
+              let code = Rpc_error.of_http_status resp.status_code in
+              let msg = String.trim resp.body in
+              let raw_details =
+                match
+                  Headers.get_first "skir-status-details-bin" resp.headers
+                with
+                | Some b64 -> Rpc_error.decode_details_base64 b64
+                | None -> (
+                  match
+                    Headers.get_first "skir-error-details-bin" resp.headers
+                  with
+                  | Some b64 -> Rpc_error.decode_details_base64 b64
+                  | None -> [])
+              in
+              Error
+                (Rpc_error.create ~headers:resp.headers ~raw_details code msg))
 end
+
+(** Deprecated alias for {!Simple_rpc_client}. Use {!Simple_rpc_client} instead. *)
+module Service_client = struct
+  type t = Simple_rpc_client.t
+
+  let create url = Simple_rpc_client.create url
+
+  let invoke_remote ?(headers = []) (client : t) (m : ('req, 'resp) Method.t)
+      (req : 'req) : ('resp, string) result =
+    match
+      Simple_rpc_client.invoke_remote ~headers:(Headers.of_list headers) client
+        m req
+    with
+    | Ok v -> Ok v
+    | Error err -> Error (Rpc_error.to_string err)
+end
+[@@ocaml.deprecated "Use Simple_rpc_client instead."]

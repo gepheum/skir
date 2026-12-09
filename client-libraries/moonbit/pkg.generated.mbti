@@ -12,6 +12,14 @@ pub fn bool_serializer() -> Serializer[Bool]
 
 pub fn bytes_serializer() -> Serializer[Bytes]
 
+pub fn decode_error_details_base64(String) -> Array[RawErrorDetail]
+
+pub fn decode_error_details_bin(Bytes) -> Array[RawErrorDetail]
+
+pub fn encode_error_details_base64(Array[RawErrorDetail]) -> String
+
+pub fn encode_error_details_bin(Array[RawErrorDetail]) -> Bytes
+
 pub fn float32_serializer() -> Serializer[Float]
 
 pub fn float64_serializer() -> Serializer[Double]
@@ -28,7 +36,13 @@ pub fn[T] optional_serializer(Serializer[T]) -> Serializer[T?]
 
 pub fn parse_from_json(@json.Json) -> Result[TypeDescriptor, String]
 
+pub fn percent_decode_rpc_message(String) -> String
+
+pub fn percent_encode_rpc_message(String) -> String
+
 pub fn[T] recursive_serializer(Serializer[T]) -> Serializer[Recursive[T]]
+
+pub fn[T] serializer_type_id(Serializer[T]) -> String
 
 pub fn string_serializer() -> Serializer[String]
 
@@ -37,12 +51,43 @@ pub fn timestamp_serializer() -> Serializer[Timestamp]
 pub fn[T] vector_serializer(Serializer[T]) -> Serializer[@vector.Vector[T]]
 
 // Errors
+pub suberror RpcError {
+  RpcError(code~ : RpcErrorCode, message~ : String, headers~ : Headers, details~ : Array[RawErrorDetail])
+}
+pub fn RpcError::code(Self) -> RpcErrorCode
+pub fn[T] RpcError::get_detail(Self, Serializer[T]) -> T?
+pub fn[T] RpcError::get_details(Self, Serializer[T]) -> Array[T]
+pub fn RpcError::headers(Self) -> Headers
+pub fn RpcError::message(Self) -> String
+pub fn RpcError::new(RpcErrorCode, String, headers? : Headers, details? : Array[RawErrorDetail]) -> Self
+pub fn RpcError::raw_details(Self) -> Array[RawErrorDetail]
+pub fn[T] RpcError::with_detail(Self, Serializer[T], T) -> Self
+pub impl Show for RpcError
 
 // Types and methods
+pub(all) enum AnyMethod[T, U] {
+  Unary(Method[T, U])
+  ResponseStreaming(ResponseStreamingMethod[T, U])
+  RequestStreaming(RequestStreamingMethod[T, U])
+  BidiStreaming(BidiStreamingMethod[T, U])
+}
+pub fn[T, U] AnyMethod::metadata(Self[T, U]) -> MethodMetadata
+pub fn[T, U] AnyMethod::request_serializer(Self[T, U]) -> Serializer[T]
+pub fn[T, U] AnyMethod::response_serializer(Self[T, U]) -> Serializer[U]
+
 pub struct ArraySignature {
   item_type : TypeSignature
   key_extractor : String
 }
+
+pub(all) struct BidiStreamingMethod[T, U] {
+  name : String
+  number : Int32
+  request_serializer : Serializer[T]
+  response_serializer : Serializer[U]
+  doc : String
+}
+pub fn[T, U] BidiStreamingMethod::metadata(Self[T, U]) -> MethodMetadata
 
 pub struct EnumConstantVariant {
   name : String
@@ -68,6 +113,29 @@ pub struct EnumWrapperVariant {
   variant_type : TypeSignature
   doc : String
 }
+
+pub struct Headers {
+  // private fields
+}
+pub fn Headers::append(Self, String, String) -> Unit
+pub fn Headers::copy(Self) -> Self
+pub fn Headers::delete(Self, String) -> Unit
+pub fn Headers::empty() -> Self
+pub fn Headers::entries(Self) -> Array[(String, String)]
+pub fn Headers::from_map(Map[String, String]) -> Self
+pub fn Headers::from_multi_map(Map[String, Array[String]]) -> Self
+pub fn Headers::get(Self, String) -> String?
+pub fn Headers::get_all(Self, String) -> Array[String]
+pub fn Headers::get_first(Self, String) -> String?
+pub fn Headers::has(Self, String) -> Bool
+pub fn Headers::is_empty(Self) -> Bool
+pub fn Headers::merged_with(Self, Self) -> Self
+pub fn Headers::of(Array[(String, String)]) -> Self
+pub fn Headers::overridden_with(Self, Self) -> Self
+pub fn Headers::set(Self, String, String) -> Unit
+pub fn Headers::to_multi_map(Self) -> Map[String, Array[String]]
+pub impl Eq for Headers
+pub impl Show for Headers
 
 pub struct Internal_EnumAdapter[T] {
   // private fields
@@ -131,6 +199,16 @@ pub(all) struct Method[T, U] {
   response_serializer : Serializer[U]
   doc : String
 }
+pub fn[T, U] Method::metadata(Self[T, U]) -> MethodMetadata
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MethodMetadata {
+  name : String
+  number : Int32
+  doc : String
+  request_stream : Bool
+  response_stream : Bool
+}
 
 pub enum PrimitiveType {
   Bool
@@ -144,6 +222,12 @@ pub enum PrimitiveType {
   Bytes
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct RawErrorDetail {
+  type_id : String
+  payload : Bytes
+}
+
 pub enum RecordDescriptor {
   Struct(StructRecordDescriptor)
   Enum(EnumRecordDescriptor)
@@ -154,6 +238,51 @@ pub(all) enum Recursive[T] {
   Default
   Some(T)
 }
+
+pub(all) struct RequestStreamingMethod[T, U] {
+  name : String
+  number : Int32
+  request_serializer : Serializer[T]
+  response_serializer : Serializer[U]
+  doc : String
+}
+pub fn[T, U] RequestStreamingMethod::metadata(Self[T, U]) -> MethodMetadata
+
+pub(all) struct ResponseStreamingMethod[T, U] {
+  name : String
+  number : Int32
+  request_serializer : Serializer[T]
+  response_serializer : Serializer[U]
+  doc : String
+}
+pub fn[T, U] ResponseStreamingMethod::metadata(Self[T, U]) -> MethodMetadata
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum RpcErrorCode {
+  Cancelled
+  Unknown
+  InvalidArgument
+  DeadlineExceeded
+  NotFound
+  AlreadyExists
+  PermissionDenied
+  ResourceExhausted
+  FailedPrecondition
+  Aborted
+  OutOfRange
+  Unimplemented
+  Internal
+  Unavailable
+  DataLoss
+  Unauthenticated
+}
+pub fn RpcErrorCode::from_http_status(Int32) -> Self
+pub fn RpcErrorCode::from_string(String) -> Self?
+pub fn RpcErrorCode::from_wire_number(Int32) -> Self?
+pub fn RpcErrorCode::to_http_status(Self) -> Int32
+pub fn RpcErrorCode::to_string(Self) -> String
+pub fn RpcErrorCode::wire_number(Self) -> Int32
+pub impl Show for RpcErrorCode
 
 pub struct Serializer[T] {
   // private fields

@@ -15,16 +15,24 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install OCaml and Dune
+      - name: Install OCaml, Dune, OpenSSL & zlib
         run: |
           sudo apt-get update
-          sudo apt-get install -y ocaml ocaml-dune
+          sudo apt-get install -y ocaml ocaml-dune libssl-dev zlib1g-dev pkg-config
       - name: Install & build Skir compiler
         run: |
           npm ci --legacy-peer-deps
           npm run build
+      - name: Build TypeScript SkirRPC library (for cross-language interop tests)
+        run: |
+          (cd client-libraries/typescript && npm ci && npm run build)
+          (cd client-libraries/typescript-rpc && npm ci && npm run build)
       - name: Verify OCaml client library unit tests
         working-directory: client-libraries/ocaml
+        run: |
+          ./pre_commit.sh
+      - name: Verify OCaml SkirRPC library unit/E2E/interop tests
+        working-directory: client-libraries/ocaml-rpc
         run: |
           ./pre_commit.sh
       - name: Verify OCaml E2E & Golden test suite

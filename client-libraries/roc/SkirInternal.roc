@@ -1,12 +1,43 @@
+import InternalJson
+import InternalRpc
 import InternalSerializer
 
-## Internal runtime helpers called by `skir-roc-gen` generated code.
-## Do not depend on this module directly in application code; use `Skir` instead.
+## Internal runtime helpers called by `skir-roc-gen` generated code and companion
+## `skir-roc-rpc` package. Do not depend on this module directly in application
+## code; use `Skir` instead.
 SkirInternal :: [].{
 	Unrecognized : InternalSerializer.Unrecognized
 	StructFieldSpec(t) : InternalSerializer.StructFieldSpec(t)
 	EnumInspection : InternalSerializer.EnumInspection
 	EnumVariantSpec(t) : InternalSerializer.EnumVariantSpec(t)
+	JsonValue : InternalJson.JsonValue
+
+	json_parse : Str -> Try(JsonValue, Str)
+	json_parse = InternalJson.parse
+
+	json_format_compact : JsonValue -> Str
+	json_format_compact = InternalJson.format_compact
+
+	json_format_pretty : JsonValue -> Str
+	json_format_pretty = InternalJson.format_pretty
+
+	json_find_field : List((Str, JsonValue)), Str -> Try(JsonValue, [NotFound])
+	json_find_field = InternalJson.find_field
+
+	type_descriptor_to_json_value : InternalSerializer.TypeDescriptor -> JsonValue
+	type_descriptor_to_json_value = InternalSerializer.type_descriptor_to_json_value
+
+	serializer_from_jv : InternalSerializer.Serializer(a), JsonValue, Bool -> Try(a, Str)
+	serializer_from_jv = InternalSerializer.serializer_from_jv
+
+	to_ascii_lower : Str -> Str
+	to_ascii_lower = InternalRpc.to_ascii_lower
+
+	percent_encode_uri_component : Str -> Str
+	percent_encode_uri_component = InternalRpc.percent_encode_uri_component
+
+	percent_decode : Str -> Str
+	percent_decode = InternalRpc.percent_decode
 
 	unrecognized_empty : Unrecognized
 	unrecognized_empty = InternalSerializer.Unrecognized.empty

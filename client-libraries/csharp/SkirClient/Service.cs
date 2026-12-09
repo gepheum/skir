@@ -17,32 +17,39 @@ public sealed class RawResponse
     /// <summary>HTTP content type for <see cref="Data"/>.</summary>
     public required string ContentType { get; init; }
 
+    /// <summary>
+    /// Optional structured HTTP headers (for example <c>skir-status</c>, <c>skir-message</c>,
+    /// and <c>skir-error-details-bin</c> on <see cref="RpcException"/> errors).
+    /// </summary>
+    public Headers Headers { get; init; } = Headers.Empty;
+
     internal static RawResponse OkJson(string data) => new()
     {
         Data = data,
         StatusCode = 200,
-        ContentType = "application/json"
+        ContentType = "application/json",
     };
 
     internal static RawResponse OkHtml(string data) => new()
     {
         Data = data,
         StatusCode = 200,
-        ContentType = "text/html; charset=utf-8"
+        ContentType = "text/html; charset=utf-8",
     };
 
     internal static RawResponse BadRequest(string msg) => new()
     {
         Data = msg,
         StatusCode = 400,
-        ContentType = "text/plain; charset=utf-8"
+        ContentType = "text/plain; charset=utf-8",
     };
 
-    internal static RawResponse ServerError(string msg, ushort statusCode) => new()
+    internal static RawResponse ServerError(string msg, ushort statusCode, Headers? headers = null) => new()
     {
         Data = msg,
         StatusCode = statusCode,
-        ContentType = "text/plain; charset=utf-8"
+        ContentType = "text/plain; charset=utf-8",
+        Headers = headers ?? Headers.Empty,
     };
 }
 
@@ -94,9 +101,10 @@ public enum HttpErrorCode : ushort
 }
 
 /// <summary>
-/// Exception thrown by service method implementations to return a specific
-/// HTTP error to the caller.
+/// Legacy exception thrown by service method implementations to return a specific
+/// HTTP error to the caller. Prefer <see cref="RpcException"/> for new code.
 /// </summary>
+[Obsolete("Use RpcException instead.")]
 public sealed class ServiceError : Exception
 {
     /// <summary>The HTTP status code returned by the service.</summary>
@@ -132,22 +140,41 @@ public sealed class MethodErrorInfo<TMeta>
 }
 
 /// <summary>
-/// Runtime router for generated RPC methods.
+/// Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into an existing
+/// HTTP/1.1 server, router, or serverless handler (ASP.NET Core, Azure Functions, AWS Lambda, etc.).
+/// For a standalone HTTP/2 + streaming server, see <c>RpcServer</c> in <c>SkirRpc</c>.
 /// <para>
-/// Build an instance with <see cref="Builder"/>, register generated methods,
-/// then call <see cref="HandleRequest(string, TMeta)"/> from your HTTP endpoint.
+/// <b>Handling Request Metadata</b>
 /// </para>
 /// <para>
-/// Typical setup:
+/// <typeparamref name="TMeta"/> carries per-request metadata (such as authentication context or
+/// request headers) from your HTTP framework into every method handler. Two common patterns:
 /// </para>
-/// <code>
-/// var service = Service&lt;UnitMeta&gt;.Builder()
-///     .AddMethod(Methods.GetUser, (req, _) =&gt;
-///         Task.FromResult(new GetUserResponse { User = null }))
-///     .AddMethod(Methods.AddUser, (req, _) =&gt;
-///         Task.FromResult(AddUserResponse.Default))
-///     .Build();
-/// </code>
+/// <list type="number">
+/// <item>
+/// <description>
+/// <b>Approach 1 (Framework request/headers directly):</b> Use <c>HttpRequest</c> or
+/// <see cref="Headers"/> directly as <typeparamref name="TMeta"/> for quick prototyping.
+/// </description>
+/// </item>
+/// <item>
+/// <description>
+/// <b>Approach 2 (Custom metadata record):</b> Define a small domain record (e.g.
+/// <c>record RequestMeta(string UserId, bool IsAdmin)</c>) extracted once in your HTTP adapter.
+/// This decouples method implementations from the web framework for easy unit testing; handlers
+/// can throw <see cref="RpcException"/> for structured client errors.
+/// </description>
+/// </item>
+/// </list>
+/// <para>
+/// <b>Embedded <see cref="Service{TMeta}"/> (<c>SkirClient</c>) vs Standalone <c>RpcServer</c> (<c>SkirRpc</c>)</b>
+/// </para>
+/// <para>
+/// Use <see cref="Service{TMeta}"/> when you already have an HTTP/1.1 router or serverless handler
+/// and only need unary RPCs with zero extra dependencies. Use <c>RpcServer</c> in <c>SkirRpc</c>
+/// when you want a standalone single-port HTTP/2 + HTTP/1.1 server with all 4 streaming modes,
+/// message compression, interceptors, trailing headers, typed error details, and built-in health checking.
+/// </para>
 /// </summary>
 public sealed class Service<TMeta>
 {
@@ -175,49 +202,16 @@ public sealed class Service<TMeta>
     }
 
     /// <summary>
-    /// Handles one RPC request and returns an HTTP-style response.
+    /// Handles one HTTP/1.1 unary RPC request and returns an HTTP-style response.
     /// <para>
     /// For GET routes, pass the decoded query string as <paramref name="body"/>.
     /// For POST routes, pass the request body text.
     /// </para>
     /// <para>
-    /// The special bodies <c>"studio"</c> and <c>"list"</c> are reserved
-    /// for built-in debug pages.
+    /// The special bodies <c>""</c>, <c>"studio"</c>, and <c>"list"</c> are reserved
+    /// for built-in debug and discovery pages.
     /// </para>
     /// </summary>
-    /// <param name="body">Incoming RPC payload.</param>
-    /// <param name="meta">
-    /// Per-request metadata forwarded to every registered method handler.
-    /// </param>
-    /// <returns>
-    /// A response object containing status code, content type, and body.
-    /// </returns>
-    /// <remarks>
-    /// Example ASP.NET integration:
-    /// <code>
-    /// app.MapGet("/myapi", async (HttpContext ctx) =&gt;
-    /// {
-    ///     string raw = ctx.Request.QueryString.HasValue
-    ///         ? ctx.Request.QueryString.Value![1..]
-    ///         : string.Empty;
-    ///
-    ///     string decoded;
-    ///     try { decoded = Uri.UnescapeDataString(raw); }
-    ///     catch { decoded = raw; }
-    ///
-    ///     RawResponse resp = await service.HandleRequest(decoded, new UnitMeta());
-    ///     return Results.Content(resp.Data, resp.ContentType, Encoding.UTF8, resp.StatusCode);
-    /// });
-    ///
-    /// app.MapPost("/myapi", async (HttpContext ctx) =&gt;
-    /// {
-    ///     using var reader = new StreamReader(ctx.Request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
-    ///     string body = await reader.ReadToEndAsync();
-    ///     RawResponse resp = await service.HandleRequest(body, new UnitMeta());
-    ///     return Results.Content(resp.Data, resp.ContentType, Encoding.UTF8, resp.StatusCode);
-    /// });
-    /// </code>
-    /// </remarks>
     public async Task<RawResponse> HandleRequest(string body, TMeta meta)
     {
         switch (body)
@@ -369,6 +363,23 @@ public sealed class Service<TMeta>
 
             _errorLogger(info);
 
+            if (ex is RpcException rpcEx)
+            {
+                ushort httpStatus = (ushort)rpcEx.Code.ToHttpStatus();
+                string msg = string.IsNullOrEmpty(rpcEx.Message)
+                    ? HttpStatusText(httpStatus)
+                    : rpcEx.Message;
+                var hdrs = rpcEx.Headers.ToBuilder()
+                    .Set("skir-status", rpcEx.Code.ToWireNumber().ToString())
+                    .Set("skir-message", RpcException.EncodeStatusMessage(msg));
+                if (rpcEx.RawDetails.Count > 0)
+                {
+                    hdrs.Set("skir-error-details-bin", RpcException.EncodeErrorDetailsBase64(rpcEx.RawDetails));
+                }
+                return RawResponse.ServerError(msg, httpStatus, hdrs.Build());
+            }
+
+#pragma warning disable CS0618
             if (ex is ServiceError svc)
             {
                 string msg = string.IsNullOrEmpty(svc.Message)
@@ -376,6 +387,7 @@ public sealed class Service<TMeta>
                     : svc.Message;
                 return RawResponse.ServerError(msg, (ushort)svc.StatusCode);
             }
+#pragma warning restore CS0618
 
             string unknownMessage = _canSendUnknownErrorMessage(info)
                 ? $"server error: {ex.Message}"
@@ -398,7 +410,7 @@ public sealed class Service<TMeta>
 
     private static RawResponse ServeStudio(string jsUrl) => RawResponse.OkHtml(StudioHtml(jsUrl));
 
-    private static string StudioHtml(string jsUrl)
+    internal static string StudioHtml(string jsUrl)
     {
         string safe = HtmlEscapeAttr(jsUrl);
         return $"<!DOCTYPE html><html>\n  <head>\n    <meta charset=\"utf-8\" />\n    <title>RPC Studio</title>\n    <link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>%F0%9F%90%99</text></svg>\">\n    <script src=\"{safe}\"></script>\n  </head>\n  <body style=\"margin: 0; padding: 0;\">\n    <skir-studio-app></skir-studio-app>\n  </body>\n</html>";
@@ -421,30 +433,19 @@ public sealed class Service<TMeta>
             409 => "Conflict",
             422 => "Unprocessable Entity",
             429 => "Too Many Requests",
+            499 => "Client Closed Request",
             500 => "Internal Server Error",
+            501 => "Not Implemented",
             502 => "Bad Gateway",
             503 => "Service Unavailable",
+            504 => "Gateway Timeout",
             _ => "Error",
         };
 
     private const string DefaultStudioAppJsUrl =
         "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
 
-    /// <summary>
-    /// Creates a fluent builder for registering generated methods.
-    /// </summary>
-    /// <remarks>
-    /// Start with this method when wiring your service:
-    /// <code>
-    /// var service = Service&lt;UnitMeta&gt;.Builder()
-    ///     .AddMethod(Methods.GetUser, (req, meta) =&gt;
-    ///     {
-    ///         // your domain logic here
-    ///         return Task.FromResult(new GetUserResponse());
-    ///     })
-    ///     .Build();
-    /// </code>
-    /// </remarks>
+    /// <summary>Creates a fluent builder for registering generated methods.</summary>
     public static ServiceBuilder<TMeta> Builder() => new();
 
     internal static string DefaultStudioUrl => DefaultStudioAppJsUrl;
@@ -464,32 +465,9 @@ public sealed class ServiceBuilder<TMeta>
     private readonly Dictionary<string, long> _byName = [];
 
     /// <summary>
-    /// Registers one generated method implementation.
+    /// Registers one generated unary method implementation.
+    /// Throw <see cref="RpcException"/> to return structured client-facing errors.
     /// </summary>
-    /// <typeparam name="TRequest">Generated request type for the method.</typeparam>
-    /// <typeparam name="TResponse">Generated response type for the method.</typeparam>
-    /// <param name="method">Generated method descriptor from the <c>Methods</c> class.</param>
-    /// <param name="impl">
-    /// Method implementation. Throw <see cref="ServiceError"/> to return
-    /// controlled client-facing HTTP errors.
-    /// </param>
-    /// <returns>The same builder for fluent chaining.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// Thrown when another method with the same method number was already
-    /// registered on this builder.
-    /// </exception>
-    /// <remarks>
-    /// Example:
-    /// <code>
-    /// .AddMethod(Methods.AddUser, (req, _) =&gt;
-    /// {
-    ///     if (req.User.UserId == 0)
-    ///         throw new ServiceError(HttpErrorCode._400_BadRequest, "user_id must be non-zero");
-    ///
-    ///     return Task.FromResult(AddUserResponse.Default);
-    /// })
-    /// </code>
-    /// </remarks>
     public ServiceBuilder<TMeta> AddMethod<TRequest, TResponse>(
         Method<TRequest, TResponse> method,
         Func<TRequest, TMeta, Task<TResponse>> impl)
@@ -515,9 +493,10 @@ public sealed class ServiceBuilder<TMeta>
                 }
                 catch (Exception ex)
                 {
-                    throw new ServiceError(
-                        HttpErrorCode._400_BadRequest,
-                        $"bad request: can't parse JSON: {ex.Message}");
+                    throw new RpcException(
+                        RpcErrorCode.InvalidArgument,
+                        $"bad request: can't parse JSON: {ex.Message}",
+                        innerException: ex);
                 }
 
                 TResponse resp = await impl(req, meta).ConfigureAwait(false);
@@ -530,8 +509,14 @@ public sealed class ServiceBuilder<TMeta>
     }
 
     /// <summary>
-    /// Controls whether unknown fields/variants are preserved while decoding
-    /// incoming requests.
+    /// Controls whether unrecognized fields/variants are preserved while decoding
+    /// incoming requests. Defaults to <see langword="false"/>.
+    /// <para>
+    /// **WARNING:** Only enable this for data from trusted sources. Malicious actors could inject
+    /// fields with IDs not yet defined in your schema. If you preserve this data and later define
+    /// those IDs in a future schema version, the injected data could be deserialized as valid fields,
+    /// leading to security vulnerabilities or data corruption.
+    /// </para>
     /// </summary>
     /// <returns>The same builder for fluent chaining.</returns>
     public ServiceBuilder<TMeta> SetKeepUnrecognizedValues(bool keep)

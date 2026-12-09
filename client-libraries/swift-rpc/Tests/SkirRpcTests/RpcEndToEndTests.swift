@@ -1,0 +1,560 @@
+import Foundation
+import SkirClient
+import XCTest
+
+@testable import SkirRpc
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+final class RpcEndToEndTests: XCTestCase {
+
+  // Shared test methods
+  private let echoMethod = SkirClient.Method(
+    name: "Echo", number: 1,
+    requestSerializer: Serializers.string, responseSerializer: Serializers.string,
+    doc: "Echoes a string"
+  )
+  private let countStreamMethod = ResponseStreamingMethod(
+    name: "CountStream", number: 2,
+    requestSerializer: Serializers.int32, responseSerializer: Serializers.int32,
+    doc: "Streams numbers 0..<n"
+  )
+  private let sumStreamMethod = RequestStreamingMethod(
+    name: "SumStream", number: 3,
+    requestSerializer: Serializers.int32, responseSerializer: Serializers.int32,
+    doc: "Sums streamed int32s"
+  )
+  private let chatMethod = BidiStreamingMethod(
+    name: "Chat", number: 4,
+    requestSerializer: Serializers.string, responseSerializer: Serializers.string,
+    doc: "Bidirectional echo chat"
+  )
+
+  // MARK: - 1. All 4 RPC Modes + Headers/Trailers + Compression + Typed Errors
+
+  func testAllFourModesCompressionHeadersAndTypedErrors() async throws {
+    let failMethod = SkirClient.Method(
+      name: "Fail", number: 5,
+      requestSerializer: Serializers.string, responseSerializer: Serializers.string
+    )
+    let midStreamFailMethod = ResponseStreamingMethod(
+      name: "MidStreamFail", number: 6,
+      requestSerializer: Serializers.string, responseSerializer: Serializers.string
+    )
+
+    let server = RpcServer<String>(
+      basePath: "/api",
+      authExtractor: { headers in
+        guard let auth = headers.getFirst("authorization"), auth.hasPrefix("Bearer ") else {
+          throw RpcError(.unauthenticated, "Missing bearer token")
+        }
+        return String(auth.dropFirst("Bearer ".count))
+      },
+      responseCompression: "gzip",
+      minCompressionBytes: 32,
+      enableCors: true,
+      errorLogger: { _ in }
+    )
+
+    server
+      .addMethod(echoMethod) { req, ctx in
+        ctx.responseHeaders.set("x-served-by", "swift-1")
+        ctx.responseTrailers.set("x-caller", ctx.auth)
+        return "echo(\(ctx.auth)):\(req)"
+      }
+      .addMethod(
+        countStreamMethod,
+        handler: usingStreamWriter { n, writer, ctx in
+          ctx.responseHeaders.set("x-stream-count", String(n))
+          ctx.flushResponseHeaders()
+          for i in 0..<n {
+            writer.write(i)
+          }
+          ctx.responseTrailers.set("x-stream-done", "yes")
+        }
+      )
+      .addMethod(sumStreamMethod) { requests, ctx in
+        var sum: Int32 = 0
+        for try await v in requests {
+          sum += v
+        }
+        ctx.responseTrailers.set("x-sum", String(sum))
+        return sum
+      }
+      .addMethod(
+        chatMethod,
+        handler: usingStreamWriter { requests, writer, _ in
+          for try await msg in requests {
+            writer.write("reply:\(msg)")
+          }
+        }
+      )
+      .addMethod(failMethod) { req, _ in
+        throw RpcError(.resourceExhausted, "quota exceeded for \(req)", headers: ["x-retry": "500"])
+          .withDetail(Serializers.string, "detail:\(req)")
+          .withDetail(Serializers.int32, 42)
+      }
+      .addMethod(
+        midStreamFailMethod,
+        handler: usingStreamWriter { _, writer, _ in
+          writer.write("first")
+          writer.write("second")
+          throw RpcError(.aborted, "stream aborted mid-way")
+            .withDetail(Serializers.string, "mid-detail")
+        }
+      )
+
+    let addr = try await server.listen()
+    defer { Task { await server.shutdown(gracePeriod: 1.0) } }
+
+    let client = try StreamingRpcClient(
+      target: addr.url,
+      defaultHeaders: ["authorization": "Bearer alice"],
+      requestCompression: "gzip",
+      minCompressionBytes: 32
+    )
+    defer { Task { await client.close() } }
+    try await client.connect()
+
+    // 1. Unary with headers, trailers, and gzip compression (payload > 32B)
+    let bigText = String(repeating: "hello-swift-skir-", count: 10)
+    let capturedHeaders = Box<Headers>(.empty)
+    let capturedTrailers = Box<Headers>(.empty)
+    let echoRes = try await client.invokeRemote(
+      echoMethod,
+      request: bigText,
+      options: CallOptions(
+        onHeaders: { capturedHeaders.set($0) },
+        onTrailers: { capturedTrailers.set($0) }
+      )
+    )
+    XCTAssertEqual(echoRes, "echo(alice):\(bigText)")
+    XCTAssertEqual(capturedHeaders.get().getFirst("x-served-by"), "swift-1")
+    XCTAssertEqual(capturedHeaders.get().getFirst("skir-encoding"), "gzip")
+    XCTAssertEqual(capturedTrailers.get().getFirst("x-caller"), "alice")
+
+    // 2. Response streaming
+    let stream = client.invokeRemote(countStreamMethod, request: 5)
+    var items: [Int32] = []
+    for try await v in stream {
+      items.append(v)
+    }
+    XCTAssertEqual(items, [0, 1, 2, 3, 4])
+    let streamHdrs = await stream.headers
+    let streamTrls = await stream.trailers
+    XCTAssertEqual(streamHdrs.getFirst("x-stream-count"), "5")
+    XCTAssertEqual(streamTrls.getFirst("x-stream-done"), "yes")
+
+    // 3. Request streaming (array & openStream)
+    let sum1 = try await client.invokeRemote(sumStreamMethod, requests: [10, 20, 30])
+    XCTAssertEqual(sum1, 60)
+
+    let writable = client.openStream(sumStreamMethod)
+    try await writable.write(1)
+    try await writable.write(2)
+    try await writable.write(3)
+    await writable.end()
+    let sum2 = try await writable.response
+    XCTAssertEqual(sum2, 6)
+    let sumTrls = await writable.trailers
+    XCTAssertEqual(sumTrls.getFirst("x-sum"), "6")
+
+    // 4. Bidirectional streaming
+    let duplex = client.openStream(chatMethod)
+    try await duplex.write("one")
+    try await duplex.write("two")
+    await duplex.end()
+    var replies: [String] = []
+    for try await r in duplex {
+      replies.append(r)
+    }
+    XCTAssertEqual(replies, ["reply:one", "reply:two"])
+
+    // 5. Typed RpcError details
+    do {
+      _ = try await client.invokeRemote(failMethod, request: "u1")
+      XCTFail("Expected RpcError")
+    } catch let err as RpcError {
+      XCTAssertEqual(err.code, .resourceExhausted)
+      XCTAssertEqual(err.message, "quota exceeded for u1")
+      XCTAssertEqual(err.headers.getFirst("x-retry"), "500")
+      XCTAssertEqual(err.getDetail(Serializers.string), "detail:u1")
+      XCTAssertEqual(err.getDetail(Serializers.int32), 42)
+    }
+
+    // 6. Mid-stream error
+    let midStream = client.invokeRemote(midStreamFailMethod, request: "go")
+    var received: [String] = []
+    do {
+      for try await v in midStream {
+        received.append(v)
+      }
+      XCTFail("Expected mid-stream RpcError")
+    } catch let err as RpcError {
+      XCTAssertEqual(received, ["first", "second"])
+      XCTAssertEqual(err.code, .aborted)
+      XCTAssertEqual(err.getDetail(Serializers.string), "mid-detail")
+    }
+
+    // 7. Unauthenticated error
+    let unauthClient = try StreamingRpcClient(target: addr.url)
+    defer { Task { await unauthClient.close() } }
+    do {
+      _ = try await unauthClient.invokeRemote(echoMethod, request: "hi")
+      XCTFail("Expected unauthenticated error")
+    } catch let err as RpcError {
+      XCTAssertEqual(err.code, .unauthenticated)
+    }
+
+    // 8. SimpleRpcClient (HTTP/1.1) against the SAME RpcServer port!
+    let simple = try SimpleRpcClient(
+      serviceUrl: addr.url,
+      defaultHeaders: ["authorization": "Bearer bob"]
+    )
+    defer { simple.close() }
+    let simpleRes = try await simple.invokeRemote(echoMethod, request: "http1")
+    XCTAssertEqual(simpleRes, "echo(bob):http1")
+
+    do {
+      _ = try await simple.invokeRemote(failMethod, request: "s1")
+      XCTFail("Expected RpcError from SimpleRpcClient")
+    } catch let err as RpcError {
+      XCTAssertEqual(err.code, .resourceExhausted)
+      XCTAssertEqual(err.getDetail(Serializers.string), "detail:s1")
+    }
+
+    // 9. ?list, ?studio, GET /healthz, OPTIONS CORS
+    let (listData, listResp) = try await URLSession.shared.data(
+      from: URL(string: "\(addr.url)?list")!)
+    XCTAssertEqual((listResp as? HTTPURLResponse)?.statusCode, 200)
+    let listStr = String(data: listData, encoding: .utf8) ?? ""
+    XCTAssertTrue(listStr.contains("\"Echo\""))
+    XCTAssertTrue(listStr.contains("\"requestStream\""))
+    XCTAssertFalse(listStr.contains("skir.health.Check"))
+
+    let (studioData, studioResp) = try await URLSession.shared.data(
+      from: URL(string: "\(addr.url)?studio")!)
+    XCTAssertEqual((studioResp as? HTTPURLResponse)?.statusCode, 200)
+    XCTAssertTrue((String(data: studioData, encoding: .utf8) ?? "").contains("skir-studio-app"))
+
+    let (healthzData, healthzResp) = try await URLSession.shared.data(
+      from: URL(string: "\(addr.url)/healthz")!)
+    XCTAssertEqual((healthzResp as? HTTPURLResponse)?.statusCode, 200)
+    XCTAssertEqual(String(data: healthzData, encoding: .utf8), "SERVING")
+
+    var optReq = URLRequest(url: URL(string: addr.url)!)
+    optReq.httpMethod = "OPTIONS"
+    let (_, optResp) = try await URLSession.shared.data(for: optReq)
+    XCTAssertEqual((optResp as? HTTPURLResponse)?.statusCode, 204)
+    XCTAssertEqual(
+      (optResp as? HTTPURLResponse)?.value(forHTTPHeaderField: "access-control-allow-origin"), "*")
+  }
+
+  // MARK: - 2. Deadlines, Cancellation & ParentContext Cascading
+
+  func testDeadlinesCancellationAndParentContextCascading() async throws {
+    let slowMethod = SkirClient.Method(
+      name: "Slow", number: 10,
+      requestSerializer: Serializers.int32, responseSerializer: Serializers.string
+    )
+    let infiniteStreamMethod = ResponseStreamingMethod(
+      name: "Infinite", number: 11,
+      requestSerializer: Serializers.string, responseSerializer: Serializers.int32
+    )
+    let proxyMethod = SkirClient.Method(
+      name: "ProxySlow", number: 12,
+      requestSerializer: Serializers.int32, responseSerializer: Serializers.string
+    )
+
+    let serverCancelled = Box<Bool>(false)
+
+    let downstream = RpcServer<Void>(errorLogger: { _ in })
+    downstream
+      .addMethod(slowMethod) { delayMs, ctx in
+        let steps = max(1, Int(delayMs) / 20)
+        for _ in 0..<steps {
+          if ctx.isCancelled {
+            serverCancelled.set(true)
+            throw RpcError(.cancelled, "cancelled")
+          }
+          try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return "done"
+      }
+      .addMethod(
+        infiniteStreamMethod,
+        handler: usingStreamWriter { _, writer, ctx in
+          ctx.flushResponseHeaders()
+          defer {
+            if ctx.isCancelled || Task.isCancelled {
+              serverCancelled.set(true)
+            }
+          }
+          var i: Int32 = 0
+          while !ctx.isCancelled {
+            writer.write(i)
+            i += 1
+            try await Task.sleep(nanoseconds: 20_000_000)
+          }
+        }
+      )
+
+    let downstreamAddr = try await downstream.listen()
+    defer { Task { await downstream.shutdown(gracePeriod: 1.0) } }
+
+    let downstreamClient = try StreamingRpcClient(target: downstreamAddr.url)
+    defer { Task { await downstreamClient.close() } }
+
+    let gateway = RpcServer<Void>(errorLogger: { _ in })
+    gateway.addMethod(proxyMethod) { delayMs, ctx in
+      // Cascade deadline & cancellation via parentContext!
+      try await downstreamClient.invokeRemote(
+        slowMethod,
+        request: delayMs,
+        options: CallOptions(parentContext: ctx)
+      )
+    }
+    let gatewayAddr = try await gateway.listen()
+    defer { Task { await gateway.shutdown(gracePeriod: 1.0) } }
+
+    let client = try StreamingRpcClient(target: gatewayAddr.url)
+    defer { Task { await client.close() } }
+
+    // Cascading deadline through gateway -> downstream
+    do {
+      _ = try await client.invokeRemote(
+        proxyMethod,
+        request: 2000,
+        options: CallOptions(timeout: 0.15)
+      )
+      XCTFail("Expected deadlineExceeded")
+    } catch let err as RpcError {
+      XCTAssertEqual(err.code, .deadlineExceeded)
+    }
+
+    // Early stream exit sends RST_STREAM(CANCEL) to server
+    serverCancelled.set(false)
+    let inf = downstreamClient.invokeRemote(infiniteStreamMethod, request: "go")
+    var got: [Int32] = []
+    for try await v in inf {
+      got.append(v)
+      if got.count == 2 {
+        break
+      }
+    }
+    XCTAssertEqual(got, [0, 1])
+    try await Task.sleep(nanoseconds: 120_000_000)
+    XCTAssertTrue(serverCancelled.get())
+  }
+
+  // MARK: - 3. Interceptors, Retries, DNS Load Balancing & waitForReady
+
+  func testInterceptorsRetriesDnsLbAndWaitForReady() async throws {
+    let attempts = Box<Int>(0)
+    let flakyMethod = SkirClient.Method(
+      name: "Flaky", number: 20,
+      requestSerializer: Serializers.string, responseSerializer: Serializers.string
+    )
+
+    let server1 = RpcServer<Void>(errorLogger: { _ in })
+    server1.addInterceptor { call, next in
+      call.context.responseHeaders.set("x-server-intercepted", "true")
+      try await next()
+    }
+    server1.addMethod(flakyMethod) { req, ctx in
+      let n = attempts.modify {
+        $0 += 1
+        return $0
+      }
+      if n < 3 {
+        throw RpcError(.unavailable, "transient failure \(n)")
+      }
+      let trace = ctx.requestHeaders.getFirst("x-trace") ?? "none"
+      return "ok:\(req):\(trace)"
+    }
+    let addr1 = try await server1.listen()
+    defer { Task { await server1.shutdown(gracePeriod: 1.0) } }
+
+    let client = try StreamingRpcClient(
+      target: "dns:///my-service.local:\(addr1.port)",
+      dnsResolver: { _ in ["127.0.0.1"] },
+      retryPolicy: RetryPolicy(maxAttempts: 4, initialBackoff: 0.02, maxBackoff: 0.1, jitter: 0.0),
+      interceptors: [
+        { call, next in
+          try await next(call.withHeader("x-trace", "trace-99"))
+        }
+      ]
+    )
+    defer { Task { await client.close() } }
+
+    let hdrs = Box<Headers>(.empty)
+    let res = try await client.invokeRemote(
+      flakyMethod,
+      request: "retry-me",
+      options: CallOptions(onHeaders: { hdrs.set($0) })
+    )
+    XCTAssertEqual(res, "ok:retry-me:trace-99")
+    XCTAssertEqual(attempts.get(), 3)
+    XCTAssertEqual(hdrs.get().getFirst("x-server-intercepted"), "true")
+
+    // Static multi-endpoint round-robin LB
+    let serverA = RpcServer<Void>(errorLogger: { _ in })
+    serverA.addMethod(echoMethod) { _, _ in "A" }
+    let addrA = try await serverA.listen()
+    defer { Task { await serverA.shutdown(gracePeriod: 1.0) } }
+
+    let serverB = RpcServer<Void>(errorLogger: { _ in })
+    serverB.addMethod(echoMethod) { _, _ in "B" }
+    let addrB = try await serverB.listen()
+    defer { Task { await serverB.shutdown(gracePeriod: 1.0) } }
+
+    let lbClient = try StreamingRpcClient(
+      targets: [addrA.url, addrB.url],
+      loadBalancingPolicy: .roundRobin
+    )
+    defer { Task { await lbClient.close() } }
+
+    let r1 = try await lbClient.invokeRemote(echoMethod, request: "1")
+    let r2 = try await lbClient.invokeRemote(echoMethod, request: "2")
+    let r3 = try await lbClient.invokeRemote(echoMethod, request: "3")
+    XCTAssertEqual([r1, r2, r3], ["A", "B", "A"])
+  }
+
+  // MARK: - 4. Built-in Health Check & Health Watch
+
+  func testHealthCheckAndWatch() async throws {
+    let server = RpcServer<Void>(errorLogger: { _ in })
+    server.setHealthStatus(.serving, for: "orders")
+    let addr = try await server.listen()
+    defer { Task { await server.shutdown(gracePeriod: 1.0) } }
+
+    let client = try StreamingRpcClient(target: addr.url)
+    defer { Task { await client.close() } }
+
+    let overall = try await client.checkHealth()
+    XCTAssertEqual(overall, .serving)
+    let orders = try await client.checkHealth(service: "orders")
+    XCTAssertEqual(orders, .serving)
+
+    do {
+      _ = try await client.checkHealth(service: "missing")
+      XCTFail("Expected notFound for unregistered service")
+    } catch let err as RpcError {
+      XCTAssertEqual(err.code, .notFound)
+    }
+
+    let watch = client.watchHealth(service: "orders")
+    let watchTask = Task<[ServingStatus], Error> {
+      var seen: [ServingStatus] = []
+      for try await st in watch {
+        seen.append(st)
+        if seen.count == 2 {
+          break
+        }
+      }
+      return seen
+    }
+
+    try await Task.sleep(nanoseconds: 80_000_000)
+    server.setHealthStatus(.notServing, for: "orders")
+    let seen = try await watchTask.value
+    XCTAssertEqual(seen, [.serving, .notServing])
+  }
+
+  // MARK: - 5. TLS & Mutual TLS (mTLS)
+
+  func testTlsAndMutualTls() async throws {
+    let tmpDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("skir-swift-tls-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    func runOpenSSL(_ args: [String]) throws {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+      proc.arguments = ["openssl"] + args
+      proc.currentDirectoryURL = tmpDir
+      let errPipe = Pipe()
+      proc.standardError = errPipe
+      proc.standardOutput = Pipe()
+      try proc.run()
+      proc.waitUntilExit()
+      guard proc.terminationStatus == 0 else {
+        let errStr =
+          String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        throw XCTSkip("openssl failed: \(errStr)")
+      }
+    }
+
+    // Generate CA, Server cert (SAN=DNS:localhost,IP:127.0.0.1), and Client cert
+    try runOpenSSL(["genrsa", "-out", "ca.key", "2048"])
+    try runOpenSSL([
+      "req", "-x509", "-new", "-nodes", "-key", "ca.key", "-sha256", "-days", "1", "-subj",
+      "/CN=SkirTestCA", "-out", "ca.crt",
+    ])
+    try runOpenSSL(["genrsa", "-out", "server.key", "2048"])
+    try runOpenSSL([
+      "req", "-new", "-key", "server.key", "-subj", "/CN=localhost", "-out", "server.csr",
+    ])
+    try "subjectAltName=DNS:localhost,IP:127.0.0.1\n".write(
+      to: tmpDir.appendingPathComponent("server.ext"), atomically: true, encoding: .utf8)
+    try runOpenSSL([
+      "x509", "-req", "-in", "server.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
+      "-out", "server.crt", "-days", "1", "-sha256", "-extfile", "server.ext",
+    ])
+    try runOpenSSL(["genrsa", "-out", "client.key", "2048"])
+    try runOpenSSL([
+      "req", "-new", "-key", "client.key", "-subj", "/CN=SkirTestClient", "-out", "client.csr",
+    ])
+    try runOpenSSL([
+      "x509", "-req", "-in", "client.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
+      "-out", "client.crt", "-days", "1", "-sha256",
+    ])
+
+    let caPem = try String(contentsOf: tmpDir.appendingPathComponent("ca.crt"))
+    let serverCertPem = try String(contentsOf: tmpDir.appendingPathComponent("server.crt"))
+    let serverKeyPem = try String(contentsOf: tmpDir.appendingPathComponent("server.key"))
+    let clientCertPem = try String(contentsOf: tmpDir.appendingPathComponent("client.crt"))
+    let clientKeyPem = try String(contentsOf: tmpDir.appendingPathComponent("client.key"))
+
+    let server = RpcServer<Void>(
+      errorLogger: { _ in },
+      tls: TlsServerOptions(
+        certificateChainPem: serverCertPem,
+        privateKeyPem: serverKeyPem,
+        clientCaPem: caPem,
+        requireClientCert: true
+      )
+    )
+    server.addMethod(echoMethod) { req, _ in "mtls:\(req)" }
+    let addr = try await server.listen(host: "127.0.0.1")
+    defer { Task { await server.shutdown(gracePeriod: 1.0) } }
+    XCTAssertTrue(addr.url.hasPrefix("https://"))
+
+    let mtlsClient = try StreamingRpcClient(
+      target: addr.url,
+      tls: TlsClientOptions(
+        caPem: caPem,
+        clientCertificatePem: clientCertPem,
+        clientPrivateKeyPem: clientKeyPem,
+        serverNameOverride: "localhost"
+      )
+    )
+    defer { Task { await mtlsClient.close() } }
+
+    let res = try await mtlsClient.invokeRemote(echoMethod, request: "secret")
+    XCTAssertEqual(res, "mtls:secret")
+  }
+}
+
+private final class Box<T>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: T
+  init(_ value: T) { self.value = value }
+  func get() -> T { lock.withLock { value } }
+  func set(_ v: T) { lock.withLock { value = v } }
+  @discardableResult
+  func modify<R>(_ fn: (inout T) -> R) -> R { lock.withLock { fn(&value) } }
+}

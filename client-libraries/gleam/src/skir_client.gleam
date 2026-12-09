@@ -2,9 +2,13 @@ import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option}
 import gleam/time/timestamp as gleam_timestamp
+import skir_client/headers
+import skir_client/method
 import skir_client/recursive
+import skir_client/rpc_error
 import skir_client/serializer as serializer_
 import skir_client/serializers as serializers_
+import skir_client/simple_rpc_client
 import skir_client/timestamp
 import skir_client/type_descriptor.{type TypeDescriptor}
 
@@ -202,3 +206,59 @@ pub fn to_gleam_timestamp(t: Timestamp) -> gleam_timestamp.Timestamp {
 pub fn from_gleam_timestamp(t: gleam_timestamp.Timestamp) -> Timestamp {
   timestamp.from_gleam_timestamp(t)
 }
+
+// =============================================================================
+// SkirRPC core re-exports
+// =============================================================================
+
+/// Metadata for a unary SkirRPC method.
+pub type Method(request, response) =
+  method.Method(request, response)
+
+/// Metadata for a response-streaming SkirRPC method.
+pub type ResponseStreamingMethod(request, response) =
+  method.ResponseStreamingMethod(request, response)
+
+/// Metadata for a request-streaming SkirRPC method.
+pub type RequestStreamingMethod(request, response) =
+  method.RequestStreamingMethod(request, response)
+
+/// Metadata for a bidirectional-streaming SkirRPC method.
+pub type BidiStreamingMethod(request, response) =
+  method.BidiStreamingMethod(request, response)
+
+/// Union of all 4 SkirRPC method descriptor types.
+pub type AnyMethod(request, response) =
+  method.AnyMethod(request, response)
+
+/// Type-erased metadata for any SkirRPC method.
+pub type MethodMetadata =
+  method.MethodMetadata
+
+/// Immutable case-insensitive multi-value HTTP/SkirRPC headers.
+pub type Headers =
+  headers.Headers
+
+/// Canonical SkirRPC error.
+pub type RpcError =
+  rpc_error.RpcError
+
+/// Canonical SkirRPC error code (`1..16`).
+pub type RpcErrorCode =
+  rpc_error.RpcErrorCode
+
+/// Serialized typed Skir error detail.
+pub type PackedErrorDetail =
+  rpc_error.PackedErrorDetail
+
+/// Zero-dependency HTTP/1.1 unary SkirRPC client.
+pub type SimpleRpcClient =
+  simple_rpc_client.SimpleRpcClient
+
+/// Options for `SimpleRpcClient`.
+pub type SimpleRpcClientOptions =
+  simple_rpc_client.SimpleRpcClientOptions
+
+/// Per-call options for `SimpleRpcClient`.
+pub type SimpleCallOptions =
+  simple_rpc_client.SimpleCallOptions

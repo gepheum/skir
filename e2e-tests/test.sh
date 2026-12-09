@@ -65,7 +65,8 @@ fi
 
 # Python E2E tests
 if should_run "python"; then
-  echo "=== Running Python E2E tests ==="
+  echo "=== Running Python client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/python-rpc" && if [ -x ".venv/bin/python" ]; then PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -p "test_*.py"; else PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py"; fi)
   node "$SKIR_CLI" format --ci -r python
   node "$SKIR_CLI" gen -r python
   cd python
@@ -82,7 +83,8 @@ fi
 
 # Ruby E2E tests
 if should_run "ruby"; then
-  echo "=== Running Ruby E2E tests ==="
+  echo "=== Running Ruby client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/ruby-rpc" && ./pre_commit.sh)
   if [ -d "/opt/homebrew/opt/ruby@3.4/bin" ]; then
     export PATH="/opt/homebrew/opt/ruby@3.4/bin:/opt/homebrew/lib/ruby/gems/3.4.0/bin:$PATH"
   fi
@@ -97,7 +99,8 @@ fi
 
 # Rust E2E tests
 if should_run "rust"; then
-  echo "=== Running Rust E2E tests ==="
+  echo "=== Running Rust client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/rust-rpc" && cargo test)
   node "$SKIR_CLI" format --ci -r rust
   node "$SKIR_CLI" gen -r rust
   cd rust
@@ -107,7 +110,8 @@ fi
 
 # Go E2E tests
 if should_run "go"; then
-  echo "=== Running Go E2E tests ==="
+  echo "=== Running Go client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/go-rpc" && go test ./...)
   node "$SKIR_CLI" format --ci -r go
   node "$SKIR_CLI" gen -r go
   cd go
@@ -120,6 +124,7 @@ fi
 if should_run "kotlin"; then
   echo "=== Running Kotlin client & E2E tests ==="
   (cd "$ROOT_DIR/client-libraries/kotlin" && ./gradlew test ktlintCheck spotlessCheck)
+  (cd "$ROOT_DIR/client-libraries/kotlin-rpc" && ./gradlew test ktlintCheck)
   node "$SKIR_CLI" format --ci -r kotlin
   node "$SKIR_CLI" gen -r kotlin
   cd kotlin
@@ -149,7 +154,8 @@ fi
 
 # C# E2E tests
 if should_run "csharp"; then
-  echo "=== Running C# E2E tests ==="
+  echo "=== Running C# client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/csharp-rpc" && dotnet build SkirRpc.csproj -warnaserror && dotnet test SkirRpcTest/SkirRpcTest.csproj)
   node "$SKIR_CLI" format --ci -r csharp
   node "$SKIR_CLI" gen -r csharp
   cd csharp
@@ -170,7 +176,8 @@ fi
 
 # Dart E2E tests
 if should_run "dart"; then
-  echo "=== Running Dart E2E tests ==="
+  echo "=== Running Dart client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/dart-rpc" && dart pub get && dart analyze --fatal-infos && dart test)
   node "$SKIR_CLI" format --ci -r dart
   node "$SKIR_CLI" gen -r dart
   cd dart
@@ -182,7 +189,8 @@ fi
 
 # Gleam E2E tests
 if should_run "gleam"; then
-  echo "=== Running Gleam E2E tests ==="
+  echo "=== Running Gleam client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/gleam-rpc" && ./pre_commit.sh)
   node "$SKIR_CLI" format --ci -r gleam
   node "$SKIR_CLI" gen -r gleam
   cd gleam
@@ -193,7 +201,8 @@ fi
 
 # Swift E2E tests
 if should_run "swift"; then
-  echo "=== Running Swift E2E tests ==="
+  echo "=== Running Swift client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/swift-rpc" && swift test)
   node "$SKIR_CLI" format --ci -r swift
   node "$SKIR_CLI" gen -r swift
   cd swift
@@ -203,7 +212,8 @@ fi
 
 # Zig E2E tests
 if should_run "zig"; then
-  echo "=== Running Zig E2E tests ==="
+  echo "=== Running Zig client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/zig-rpc" && zig build test)
   node "$SKIR_CLI" format --ci -r zig
   node "$SKIR_CLI" gen -r zig
   cd zig
@@ -213,7 +223,8 @@ fi
 
 # MoonBit E2E tests
 if should_run "moonbit"; then
-  echo "=== Running MoonBit E2E tests ==="
+  echo "=== Running MoonBit client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/moonbit-rpc" && moon check --target native . && moon test --target native .)
   node "$SKIR_CLI" format --ci -r moonbit
   cd moonbit
   rm -rf skirout
@@ -227,7 +238,8 @@ fi
 
 # OCaml E2E tests
 if should_run "ocaml"; then
-  echo "=== Running OCaml E2E tests ==="
+  echo "=== Running OCaml client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/ocaml-rpc" && dune runtest)
   node "$SKIR_CLI" format --ci -r ocaml
   rm -rf ocaml/skirout
   node "$SKIR_CLI" gen -r ocaml
@@ -240,6 +252,7 @@ fi
 if should_run "php"; then
   echo "=== Running PHP client & E2E tests ==="
   (cd "$ROOT_DIR/client-libraries/php" && composer install --no-interaction --quiet && vendor/bin/phpstan analyse --memory-limit=1G && vendor/bin/phpunit)
+  (cd "$ROOT_DIR/client-libraries/php-rpc" && composer install --no-interaction --quiet && vendor/bin/phpstan analyse --memory-limit=1G && vendor/bin/phpunit)
   node "$SKIR_CLI" format --ci -r php
   rm -rf php/skirout
   node "$SKIR_CLI" gen -r php
@@ -254,6 +267,7 @@ fi
 if should_run "roc"; then
   echo "=== Running Roc client & E2E tests ==="
   "$ROOT_DIR/client-libraries/roc/pre_commit.sh"
+  "$ROOT_DIR/client-libraries/roc-rpc/pre_commit.sh"
   node "$SKIR_CLI" format --ci -r roc
   rm -rf roc/skirout
   node "$SKIR_CLI" gen -r roc
@@ -265,6 +279,7 @@ fi
 if should_run "elixir"; then
   echo "=== Running Elixir client & E2E tests ==="
   (cd "$ROOT_DIR/client-libraries/elixir" && ./pre_commit.sh)
+  (cd "$ROOT_DIR/client-libraries/elixir-rpc" && mix deps.get && mix format --check-formatted && mix compile --warnings-as-errors && mix test --warnings-as-errors)
   node "$SKIR_CLI" format --ci -r elixir
   rm -rf elixir/lib/skirout
   node "$SKIR_CLI" gen -r elixir
@@ -278,7 +293,8 @@ fi
 
 # C++ E2E tests
 if should_run "cc"; then
-  echo "=== Running C++ E2E tests ==="
+  echo "=== Running C++ client & E2E tests ==="
+  (cd "$ROOT_DIR/client-libraries/cc-rpc" && cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build && ctest --test-dir build --output-on-failure)
   node "$SKIR_CLI" format --ci -r cc
   node "$SKIR_CLI" gen -r cc
   cd cc

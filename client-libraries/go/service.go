@@ -23,10 +23,16 @@ type RawResponse struct {
 	StatusCode int
 	// ContentType is the value for the Content-Type header.
 	ContentType string
+	// Headers contains optional additional HTTP response headers (e.g.,
+	// structured SkirRPC error headers when a handler returns *RpcError).
+	Headers Headers
 }
 
 // ServeHttp writes the raw response to an http.ResponseWriter.
 func (r RawResponse) ServeHttp(w http.ResponseWriter) {
+	for _, entry := range r.Headers.Entries() {
+		w.Header().Add(entry.Key, entry.Value)
+	}
 	w.Header().Set("Content-Type", r.ContentType)
 	w.WriteHeader(r.StatusCode)
 	fmt.Fprint(w, r.Data)
@@ -90,6 +96,8 @@ const (
 // implementations may return a *ServiceError to control the HTTP response sent
 // back to the client. Any other error type is treated as an internal server
 // error (HTTP 500).
+//
+// Deprecated: Return [*RpcError] (created via [NewRpcError]) instead.
 type ServiceError struct {
 	// StatusCode is the HTTP error status code.
 	StatusCode HttpErrorCode
@@ -168,6 +176,12 @@ type ServiceBuilder[RequestMeta any] struct {
 	// KeepUnrecognizedValues instructs the service to preserve fields from a
 	// newer schema version that are not recognized by this server. Defaults to
 	// false.
+	//
+	// **WARNING:** Only enable this for data from trusted sources. Malicious
+	// actors could inject fields with IDs not yet defined in your schema. If
+	// you preserve this data and later define those IDs in a future schema
+	// version, the injected data could be deserialized as valid fields, leading
+	// to security vulnerabilities or data corruption.
 	KeepUnrecognizedValues bool
 
 	// CanSendUnknownErrorMessage is called when a non-ServiceError is returned
@@ -208,12 +222,41 @@ func NewServiceBuilder[RequestMeta any]() *ServiceBuilder[RequestMeta] {
 
 const defaultStudioAppJsUrl = "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
 
-// Service dispatches Skir RPC requests to registered method implementations.
-// Create one by calling Build on a ServiceBuilder.
+// Service is a framework-agnostic SkirRPC dispatcher for embedding unary JSON
+// RPCs into an existing HTTP/1.1 server, router, or serverless handler.
+// For a standalone HTTP/2 + streaming server, see RpcServer in
+// github.com/gepheum/skir-go-rpc.
 //
-// RequestMeta is the type of per-request metadata supplied by the HTTP handler
-// (e.g. authenticated user identity, request-scoped logger). Use struct{} if
-// your service does not need metadata.
+// Create one by calling [ServiceBuilder.Build].
+//
+// # Handling Request Metadata
+//
+// The RequestMeta type parameter specifies what metadata (authentication,
+// headers, etc.) your method implementations receive. There are two approaches:
+//
+//   - Approach 1: Use the framework's request type directly (e.g. *http.Request).
+//   - Approach 2: Use a simplified custom metadata struct decoupled from your
+//     HTTP framework so method implementations are easy to unit test and can
+//     return [*RpcError] directly.
+//
+// # Embedded Service (skir-go-client) vs Standalone RpcServer (skir-go-rpc)
+//
+// Both Service and RpcServer (from github.com/gepheum/skir-go-rpc) register the
+// same generated [Method] descriptors, route by stable method numbers, and
+// expose built-in ?list reflection and the interactive ?studio Skir Studio web
+// UI. RpcServer is an unconditional wire superset of Service: existing
+// [SimpleRpcClient] / [ServiceClient] callers continue to work unchanged against
+// an RpcServer.
+//
+//   - Use Service when you want a framework-agnostic dispatcher that embeds
+//     into an existing HTTP/1.1 server, router, or serverless handler and you
+//     only need unary JSON RPCs.
+//   - Use RpcServer when you want a standalone HTTP/2 + HTTP/1.1 server with
+//     all 4 RPC modes (unary, response-streaming, request-streaming,
+//     bidirectional-streaming), length-prefixed framing, message compression,
+//     deadlines & cooperative cancellation, interceptors, trailing headers,
+//     typed RpcError details, TLS/mTLS, built-in health checking, and graceful
+//     GOAWAY draining.
 type Service[RequestMeta any] struct {
 	keepUnrecognizedValues     bool
 	canSendUnknownErrorMessage func(MethodErrorInfo[RequestMeta]) bool
@@ -537,6 +580,39 @@ func (s *Service[RequestMeta]) invokeEntry(
 		RequestMeta: meta,
 	}
 	s.errorLogger(info)
+
+	if rpcErr, ok := errors.AsType[*RpcError](err); ok {
+		code := rpcErr.Code
+		statusCode := rpcErr.StatusCode
+		if code == "" {
+			if statusCode != 0 {
+				code = RpcErrorCodeFromHttpStatus(statusCode)
+			} else {
+				code = RpcErrorCodeInternal
+			}
+		}
+		if statusCode == 0 {
+			statusCode = code.HttpStatus()
+		}
+		msg := rpcErr.Message
+		if msg == "" {
+			msg = http.StatusText(statusCode)
+		}
+		headers := rpcErr.Headers.Clone()
+		headers.Set("skir-status", strconv.Itoa(code.WireNumber()))
+		if msg != "" {
+			headers.Set("skir-message", url.PathEscape(msg))
+		}
+		if rawDetails := rpcErr.RawDetails(); len(rawDetails) > 0 {
+			headers.Set("skir-error-details-bin", EncodeErrorDetailsBase64(rawDetails))
+		}
+		return RawResponse{
+			Data:        msg,
+			StatusCode:  statusCode,
+			ContentType: "text/plain; charset=utf-8",
+			Headers:     headers,
+		}
+	}
 
 	if svcErr, ok := errors.AsType[*ServiceError](err); ok {
 		msg := svcErr.Message

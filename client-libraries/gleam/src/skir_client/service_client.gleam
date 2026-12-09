@@ -34,20 +34,8 @@ pub type RpcError {
 
 /// Sends RPCs to a SkirRPC service.
 ///
-/// The send_fn parameter accepts an HTTP request and returns a response.
-/// Its signature matches httpc.send from the gleam_httpc package, so you can
-/// pass httpc.send directly (or any compatible function).
-///
-/// This client is usually used by generated helper functions, but it is also
-/// safe to use directly.
-///
-/// Example:
-///   import gleam/httpc
-///   import skir_client/service_client
-///   let assert Ok(client) =
-///     service_client.new("http://localhost:8787/myapi", httpc.send)
-///
-/// A common pattern is to create the client once at startup and reuse it.
+/// Deprecated: Use `SimpleRpcClient` in `skir_client/simple_rpc_client`
+/// instead (or `StreamingRpcClient` in `skir_rpc` for HTTP/2 streaming).
 pub opaque type ServiceClient(send_err) {
   ServiceClient(
     service_url: String,
@@ -59,14 +47,8 @@ pub opaque type ServiceClient(send_err) {
 
 /// Creates a ServiceClient pointing at service_url.
 ///
-/// send_fn is the HTTP send function. Pass httpc.send from gleam_httpc or
-/// any function with the same signature.
-///
-/// Returns an error string if service_url contains a query string or is not
-/// a valid URL.
-///
-/// Tip: pass the base endpoint URL (for example
-/// `"http://localhost:8787/myapi"`) without query parameters.
+/// Deprecated: Use `simple_rpc_client.new` instead.
+@deprecated("Use simple_rpc_client.new instead")
 pub fn new(
   service_url: String,
   send_fn: fn(request.Request(String)) -> Result(Response(String), send_err),

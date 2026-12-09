@@ -57,10 +57,13 @@ pub(all) enum HttpErrorCode {
 }
 pub fn HttpErrorCode::as_int(Self) -> Int32
 
+type InvocationOutcome
+
 pub struct MethodEntry[Meta] {
   // private fields
 }
 pub fn[Req, Resp, Meta] MethodEntry::new(@skir-client.Method[Req, Resp], async (Req, Meta) -> Result[Resp, ServiceError]) -> Self[Meta]
+pub fn[Req, Resp, Meta] MethodEntry::rpc(@skir-client.Method[Req, Resp], async (Req, Meta) -> Resp) -> Self[Meta]
 
 pub(all) struct MethodErrorInfo[Meta] {
   error_message : String
@@ -74,18 +77,21 @@ pub(all) struct RawResponse {
   status_code : Int32
   status_text : String
   content_type : String
+  headers : @skir-client.Headers
 }
 
 pub struct Service[Meta] {
   // private fields
 }
 pub async fn[Meta] Service::handle_request(Self[Meta], String, Meta) -> RawResponse
-pub fn[Meta] Service::new(Array[MethodEntry[Meta]], unrecognized_values? : @skir-client.UnrecognizedValues, can_send_unknown_error_message? : (MethodErrorInfo[Meta]) -> Bool, error_logger? : (MethodErrorInfo[Meta]) -> Unit, studio_app_js_url? : String) -> Result[Self[Meta], String]
+pub fn[Meta] Service::new(Array[MethodEntry[Meta]], keep_unrecognized_values? : Bool, unrecognized_values? : @skir-client.UnrecognizedValues, can_send_unknown_error_message? : (MethodErrorInfo[Meta]) -> Bool, error_logger? : (MethodErrorInfo[Meta]) -> Unit, studio_app_js_url? : String) -> Result[Self[Meta], String]
 
+#deprecated
 pub(all) struct ServiceError {
   message : String
   status_code : HttpErrorCode?
 }
+#deprecated
 pub fn ServiceError::new(String, status_code? : HttpErrorCode?) -> Self
 
 // Type aliases

@@ -22,6 +22,10 @@ jobs:
         run: |
           npm ci --legacy-peer-deps
           npm run build
+      - name: Build TypeScript SkirRPC library (for cross-language interop tests)
+        run: |
+          (cd client-libraries/typescript && npm ci && npm run build)
+          (cd client-libraries/typescript-rpc && npm ci && npm run build)
       - name: Update MoonBit registry & run E2E tests (generates e2e-tests/moonbit/skirout)
         run: |
           moon update
@@ -33,6 +37,11 @@ jobs:
           moon test .
       - name: Verify MoonBit async client library (check & test)
         working-directory: client-libraries/moonbit-async
+        run: |
+          moon check --target native .
+          moon test --target native .
+      - name: Verify MoonBit SkirRPC library (check & unit/E2E/interop tests)
+        working-directory: client-libraries/moonbit-rpc
         run: |
           moon check --target native .
           moon test --target native .

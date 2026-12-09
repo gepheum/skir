@@ -1,5 +1,10 @@
 defmodule Skir.RPC.ServiceClient do
-  @moduledoc "HTTP client for unary SkirRPC methods."
+  @moduledoc """
+  Deprecated: use `Skir.SimpleRpcClient` (for HTTP/1.1 unary calls) or
+  `SkirRpc.StreamingRpcClient` in `skir_rpc` (for HTTP/2 and streaming calls) instead.
+
+  HTTP client for unary SkirRPC methods.
+  """
 
   alias Skir.RPC.RpcError
 

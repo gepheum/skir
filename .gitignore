@@ -73,12 +73,12 @@ __pycache__/
 /examples/lost_and_found/backend/out/
 
 # C# / F# / .NET
-**/csharp/**/bin/
-**/csharp/**/obj/
-**/csharp/**/TestResults/
+**/csharp*/**/bin/
+**/csharp*/**/obj/
+**/csharp*/**/TestResults/
 **/fsharp/**/bin/
 **/fsharp/**/obj/
-/client-libraries/csharp/artifacts/
+/client-libraries/csharp*/artifacts/
 .vs/
 *.user
 *.suo
@@ -88,20 +88,20 @@ __pycache__/
 .packages
 .pub-cache/
 .pub/
-**/dart/build/
-**/dart/doc/api/
-**/dart/pubspec.lock
+**/dart*/build/
+**/dart*/doc/api/
+**/dart*/pubspec.lock
 /examples/hello_flutter/**/build/
 /examples/hello_flutter/**/pubspec.lock
 
 # Gleam
-**/gleam/build/
+**/gleam*/build/
 
 # Swift
-**/swift/.build/
-**/swift/.swiftpm/
-**/swift/Packages/
-**/swift/*.resolved
+**/swift*/.build/
+**/swift*/.swiftpm/
+**/swift*/Packages/
+**/swift*/*.resolved
 xcuserdata/
 DerivedData/
 
@@ -130,9 +130,9 @@ compile_commands.json
 **/moonbit*/deps/
 
 # OCaml (Dune)
-**/ocaml/_build/
-**/ocaml/*.install
-**/ocaml/.merlin
+**/ocaml*/_build/
+**/ocaml*/*.install
+**/ocaml*/.merlin
 
 # Ruby
 **/ruby*/*.gem
@@ -146,13 +146,13 @@ compile_commands.json
 **/php*/.phpunit.result.cache
 
 # Roc
-**/roc/*.tar.zst
+**/roc*/*.tar.zst
 
 # Elixir (Mix)
-**/elixir/_build/
-**/elixir/deps/
-**/elixir/doc/
-**/elixir/mix.lock
+**/elixir*/_build/
+**/elixir*/deps/
+**/elixir*/doc/
+**/elixir*/mix.lock
 
 # Skir generated output & external dependencies cache
 skirout/

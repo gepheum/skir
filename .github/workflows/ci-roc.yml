@@ -26,8 +26,9 @@ jobs:
         run: |
           npm ci --legacy-peer-deps
           npm run build
-      - name: Verify Roc client library & E2E test suite
+      - name: Verify Roc client library, SkirRPC library & E2E test suite
         run: |
           (cd client-libraries/roc && ./pre_commit.sh)
+          (cd client-libraries/roc-rpc && ./pre_commit.sh)
           (cd e2e-tests/roc && roc fmt --check main.roc GoldensTest.roc)
           ./e2e-tests/test.sh --lang=roc

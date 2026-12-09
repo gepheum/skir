@@ -1,0 +1,79 @@
+name: "Publish Client: Roc RPC (Mirror & Bundle skir-roc-rpc)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Release tag to push to gepheum/skir-roc-rpc (or 'patch' to auto-increment the latest tag)"
+        required: true
+        default: "patch"
+        type: string
+
+jobs:
+  sync-and-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Roc 0.1.0
+        run: |
+          mkdir -p "$HOME/.local/roc" "$HOME/.local/bin"
+          curl -fsSL https://github.com/roc-lang/roc/releases/download/0.1.0/roc-linux_x86_64-0.1.0.tar.gz | tar -xz -C "$HOME/.local/roc" --strip-components=1
+          ln -sf "$HOME/.local/roc/roc" "$HOME/.local/bin/roc"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/roc" version
+      - name: Sync client-libraries/roc-rpc and publish .tar.zst bundle to gepheum/skir-roc-rpc
+        env:
+          MIRROR_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          (cd client-libraries/roc-rpc && ./pre_commit.sh)
+          rm -rf /tmp/roc-bundle && mkdir -p /tmp/roc-bundle
+          roc bundle --output-dir /tmp/roc-bundle client-libraries/roc-rpc/main.roc
+          BUNDLE_FILE="$(ls /tmp/roc-bundle/*.tar.zst)"
+          BUNDLE_NAME="$(basename "${BUNDLE_FILE}")"
+
+          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-roc-rpc.git" /tmp/mirror
+          rsync -a --delete --exclude='.git' --exclude='*.tar.zst' --exclude='.DS_Store' client-libraries/roc-rpc/ /tmp/mirror/
+          cd /tmp/mirror
+          if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
+            LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              RELEASE_VERSION="v0.1.0"
+            else
+              BASE="${LATEST_TAG%.*}"
+              PATCH="${LATEST_TAG##*.}"
+              RELEASE_VERSION="${BASE}.$((PATCH + 1))"
+            fi
+          elif [[ "${RELEASE_VERSION}" != v* ]]; then
+            RELEASE_VERSION="v${RELEASE_VERSION}"
+          fi
+          echo "Publishing tag ${RELEASE_VERSION} (${BUNDLE_NAME})"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Sync Roc RPC client ${RELEASE_VERSION} from gepheum/skir monorepo"
+          fi
+          git tag -f "${RELEASE_VERSION}"
+          git push origin HEAD:main --tags -f
+
+          PACKAGE_URL="https://github.com/gepheum/skir-roc-rpc/releases/download/${RELEASE_VERSION}/${BUNDLE_NAME}"
+          NOTES="Roc 0.1.0 package URL:\n\n\`\`\`roc\nskir_rpc: \"${PACKAGE_URL}\",\n\`\`\`"
+          if gh release view "${RELEASE_VERSION}" --repo gepheum/skir-roc-rpc >/dev/null 2>&1; then
+            gh release upload "${RELEASE_VERSION}" "${BUNDLE_FILE}" --clobber --repo gepheum/skir-roc-rpc
+          else
+            printf "%b\n" "${NOTES}" | gh release create "${RELEASE_VERSION}" "${BUNDLE_FILE}" \
+              --repo gepheum/skir-roc-rpc \
+              --title "${RELEASE_VERSION}" \
+              --notes-file -
+          fi
+          echo "Published Roc RPC package bundle: ${PACKAGE_URL}"
+          {
+            echo "### Published Roc RPC Package Bundle"
+            echo ""
+            echo "\`\`\`roc"
+            echo "skir_rpc: \"${PACKAGE_URL}\","
+            echo "\`\`\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
