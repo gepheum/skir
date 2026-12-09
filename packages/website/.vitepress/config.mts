@@ -87,6 +87,7 @@ function highlightSkirCode(code: string): string {
     'struct',
     'enum',
     'method',
+    'stream',
     'const',
     'import',
     'from',

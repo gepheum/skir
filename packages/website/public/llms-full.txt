@@ -622,6 +622,27 @@ method GetUserProfile(
 } = 12345;
 ```
 
+### Streaming
+
+By default, a method is unary: the client sends a single request and receives a single response. You can add the `stream` keyword before the request type, the response type, or both to declare streaming methods:
+
+```skir
+// Server streaming: one request, stream of responses
+method WatchNotifications(WatchNotificationsRequest): stream Notification = 12346;
+
+// Client streaming: stream of requests, one response
+method UploadLogs(stream LogEntry): UploadLogsResponse = 12347;
+
+// Bidirectional streaming: independent streams in both directions
+method Chat(stream ChatMessage): stream ChatMessage = 12348;
+```
+
+- Server streaming (`stream` on the response): the client sends a single request, and the server responds with a sequence of zero or more messages over time.
+- Client streaming (`stream` on the request): the client sends a sequence of zero or more messages, and the server returns a single response once the client finishes sending.
+- Bidirectional streaming (`stream` on both): the client and server each send an independent stream of messages over the same call.
+
+The `stream` keyword can also be combined with inline request/response records (for example, `stream struct { ... }`).
+
 ## Imports
 
 The `import` statement allows you to import types from another module. You can either specify the names to import, or import the whole module with an alias using the `as` keyword.
