@@ -39,6 +39,7 @@ fn make_ev(value: a, ser: skir_client_.Serializer(a)) -> EvaluatedValue {
           ser,
           json,
           keep_unrecognized_values: True,
+          max_nesting_depth: -1,
         )
       {
         Ok(v) -> Ok(make_ev(v, ser))
@@ -173,6 +174,7 @@ fn evaluate_typed_value(
         goldens.point_serializer(),
         json,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.point_serializer()) })
       |> result.map_error(fn(e) { "PointFromJsonKeepUnrecognized: " <> e })
@@ -189,6 +191,7 @@ fn evaluate_typed_value(
         goldens.point_serializer(),
         bytes,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.point_serializer()) })
       |> result.map_error(fn(e) { "PointFromBytesKeepUnrecognized: " <> e })
@@ -205,6 +208,7 @@ fn evaluate_typed_value(
         goldens.color_serializer(),
         json,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.color_serializer()) })
       |> result.map_error(fn(e) { "ColorFromJsonKeepUnrecognized: " <> e })
@@ -221,6 +225,7 @@ fn evaluate_typed_value(
         goldens.color_serializer(),
         bytes,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.color_serializer()) })
       |> result.map_error(fn(e) { "ColorFromBytesKeepUnrecognized: " <> e })
@@ -237,6 +242,7 @@ fn evaluate_typed_value(
         goldens.my_enum_serializer(),
         json,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.my_enum_serializer()) })
       |> result.map_error(fn(e) { "MyEnumFromJsonKeepUnrecognized: " <> e })
@@ -253,6 +259,7 @@ fn evaluate_typed_value(
         goldens.my_enum_serializer(),
         bytes,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.my_enum_serializer()) })
       |> result.map_error(fn(e) { "MyEnumFromBytesKeepUnrecognized: " <> e })
@@ -269,6 +276,7 @@ fn evaluate_typed_value(
         goldens.enum_a_serializer(),
         json,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.enum_a_serializer()) })
       |> result.map_error(fn(e) { "EnumAFromJsonKeepUnrecognized: " <> e })
@@ -285,6 +293,7 @@ fn evaluate_typed_value(
         goldens.enum_a_serializer(),
         bytes,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.enum_a_serializer()) })
       |> result.map_error(fn(e) { "EnumAFromBytesKeepUnrecognized: " <> e })
@@ -301,6 +310,7 @@ fn evaluate_typed_value(
         goldens.enum_b_serializer(),
         json,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.enum_b_serializer()) })
       |> result.map_error(fn(e) { "EnumBFromJsonKeepUnrecognized: " <> e })
@@ -317,6 +327,7 @@ fn evaluate_typed_value(
         goldens.enum_b_serializer(),
         bytes,
         keep_unrecognized_values: True,
+        max_nesting_depth: -1,
       )
       |> result.map(fn(v) { make_ev(v, goldens.enum_b_serializer()) })
       |> result.map_error(fn(e) { "EnumBFromBytesKeepUnrecognized: " <> e })
@@ -466,6 +477,7 @@ fn verify_reserialize_value(
               goldens.point_serializer(),
               buf,
               keep_unrecognized_values: False,
+              max_nesting_depth: -1,
             )
           {
             Error(e) ->
@@ -914,6 +926,7 @@ fn verify_enum_a_from_json_is_constant(
       goldens.enum_a_serializer(),
       actual,
       keep_unrecognized_values: a.keep_unrecognized,
+      max_nesting_depth: -1,
     )
   {
     Error(e) -> Error("enum_a_from_json_is_constant parse error: " <> e)
@@ -939,6 +952,7 @@ fn verify_enum_a_from_bytes_is_constant(
       goldens.enum_a_serializer(),
       actual,
       keep_unrecognized_values: a.keep_unrecognized,
+      max_nesting_depth: -1,
     )
   {
     Error(e) -> Error("enum_a_from_bytes_is_constant parse error: " <> e)
@@ -964,6 +978,7 @@ fn verify_enum_b_from_json_is_wrapper_b(
       goldens.enum_b_serializer(),
       actual,
       keep_unrecognized_values: a.keep_unrecognized,
+      max_nesting_depth: -1,
     )
   {
     Error(e) -> Error("enum_b_from_json_is_wrapper_b parse error: " <> e)
@@ -991,6 +1006,7 @@ fn verify_enum_b_from_bytes_is_wrapper_b(
       goldens.enum_b_serializer(),
       actual,
       keep_unrecognized_values: a.keep_unrecognized,
+      max_nesting_depth: -1,
     )
   {
     Error(e) -> Error("enum_b_from_bytes_is_wrapper_b parse error: " <> e)

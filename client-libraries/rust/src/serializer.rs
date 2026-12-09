@@ -1,3 +1,4 @@
+use super::depth;
 use super::reflection::TypeDescriptor;
 
 // =============================================================================
@@ -72,6 +73,51 @@ pub enum UnrecognizedValues {
 }
 
 // =============================================================================
+// DeserializeOptions
+// =============================================================================
+
+/// Options for [`Serializer::from_json_with_options`] and
+/// [`Serializer::from_bytes_with_options`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeserializeOptions {
+    /// What to do with unrecognized fields and enum variants.
+    /// Defaults to [`UnrecognizedValues::Drop`].
+    pub unrecognized_values: UnrecognizedValues,
+    /// Maximum container nesting depth. Negative values disable the check
+    /// (defaults to `-1`).
+    pub max_nesting_depth: i32,
+}
+
+impl Default for DeserializeOptions {
+    fn default() -> Self {
+        Self {
+            unrecognized_values: UnrecognizedValues::Drop,
+            max_nesting_depth: -1,
+        }
+    }
+}
+
+impl DeserializeOptions {
+    /// Creates default deserialization options (`UnrecognizedValues::Drop`,
+    /// `max_nesting_depth = -1`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the unrecognized values policy.
+    pub fn with_unrecognized_values(mut self, policy: UnrecognizedValues) -> Self {
+        self.unrecognized_values = policy;
+        self
+    }
+
+    /// Sets the maximum container nesting depth. Negative values disable the check.
+    pub fn with_max_nesting_depth(mut self, max_nesting_depth: i32) -> Self {
+        self.max_nesting_depth = max_nesting_depth;
+        self
+    }
+}
+
+// =============================================================================
 // Serializer
 // =============================================================================
 
@@ -108,11 +154,28 @@ impl<T: 'static> Serializer<T> {
 
     /// Deserialises a JSON string into a value of type `T`.
     pub fn from_json(&self, code: &str, policy: UnrecognizedValues) -> Result<T, DeserializeError> {
+        self.from_json_with_options(
+            code,
+            DeserializeOptions::new().with_unrecognized_values(policy),
+        )
+    }
+
+    /// Deserialises a JSON string into a value of type `T` using the given
+    /// [`DeserializeOptions`].
+    pub fn from_json_with_options(
+        &self,
+        code: &str,
+        options: DeserializeOptions,
+    ) -> Result<T, DeserializeError> {
+        if options.max_nesting_depth >= 0 {
+            depth::expect_json_depth_within_limit(code, options.max_nesting_depth)
+                .map_err(DeserializeError::Schema)?;
+        }
         let fv: serde_json::Value =
             serde_json::from_str(code).map_err(DeserializeError::InvalidJson)?;
         self.adapter
             .get()
-            .from_json(&fv, policy == UnrecognizedValues::Keep)
+            .from_json(&fv, options.unrecognized_values == UnrecognizedValues::Keep)
             .map_err(DeserializeError::Schema)
     }
 
@@ -134,9 +197,29 @@ impl<T: 'static> Serializer<T> {
         bytes: &[u8],
         policy: UnrecognizedValues,
     ) -> Result<T, DeserializeError> {
-        let keep = policy == UnrecognizedValues::Keep;
+        self.from_bytes_with_options(
+            bytes,
+            DeserializeOptions::new().with_unrecognized_values(policy),
+        )
+    }
+
+    /// Deserialises a value from the Skir binary wire format using the given
+    /// [`DeserializeOptions`].
+    ///
+    /// If `bytes` lacks the `"skir"` prefix the payload is treated as a UTF-8
+    /// JSON string and parsed via [`Self::from_json_with_options`].
+    pub fn from_bytes_with_options(
+        &self,
+        bytes: &[u8],
+        options: DeserializeOptions,
+    ) -> Result<T, DeserializeError> {
+        let keep = options.unrecognized_values == UnrecognizedValues::Keep;
         if bytes.starts_with(b"skir") {
             let mut rest = &bytes[4..];
+            if options.max_nesting_depth >= 0 {
+                depth::expect_binary_depth_within_limit(rest, options.max_nesting_depth)
+                    .map_err(DeserializeError::Schema)?;
+            }
             let val = self
                 .adapter
                 .get()
@@ -152,7 +235,7 @@ impl<T: 'static> Serializer<T> {
         } else {
             let s =
                 std::str::from_utf8(bytes).map_err(|e| DeserializeError::Schema(e.to_string()))?;
-            self.from_json(s, policy)
+            self.from_json_with_options(s, options)
         }
     }
 

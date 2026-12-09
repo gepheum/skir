@@ -528,6 +528,7 @@ fn invoke_unary_once(
             m.response_serializer,
             first_bytes,
             keep_unrecognized_values: client.options.keep_unrecognized_values,
+            max_nesting_depth: -1,
           )
         {
           Ok(val) -> {
@@ -739,6 +740,7 @@ pub fn open_client_stream_with_options(
             m.response_serializer,
             first_bytes,
             keep_unrecognized_values: client.options.keep_unrecognized_values,
+            max_nesting_depth: -1,
           )
           |> result.map_error(fn(e) {
             rpc_error.new(
@@ -986,6 +988,7 @@ fn make_server_streaming_call(
           response_serializer,
           bytes,
           keep_unrecognized_values: client.options.keep_unrecognized_values,
+          max_nesting_depth: -1,
         )
         |> result.map(Some)
         |> result.map_error(fn(e) {

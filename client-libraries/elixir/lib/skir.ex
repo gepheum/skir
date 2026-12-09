@@ -13,7 +13,7 @@ defmodule Skir do
   same wire format and silently dropped when serializing to another format or to
   readable JSON. No atom is created from untrusted input. SkirRPC lives under `Skir.RPC`.
   """
-  alias Skir.{Binary, Codec, Error, JsonWriter, Limits, Utf8}
+  alias Skir.{Binary, Codec, DepthUtils, Error, JsonWriter, Limits, Utf8}
 
   @type primitive ::
           :bool | :int32 | :int64 | :hash64 | :float32 | :float64 | :timestamp | :string | :bytes
@@ -68,7 +68,10 @@ defmodule Skir do
   @doc "Decodes a UTF-8 JSON string, accepting dense and readable JSON and enforcing resource limits."
   @spec decode_json(type(), binary(), keyword()) :: result(term())
   def decode_json(type, code, opts \\ []) do
-    capture(fn -> json_decode(type, code, Limits.context(opts, :dense)) end)
+    capture(fn ->
+      {max_nesting_depth, rest_opts} = pop_max_nesting_depth(opts)
+      json_decode(type, code, Limits.context(rest_opts, :dense), max_nesting_depth)
+    end)
   end
 
   @doc "Encodes a value as Skir binary with the `skir` prefix. This is not Erlang external-term format."
@@ -88,12 +91,20 @@ defmodule Skir do
   @spec decode(type(), binary(), keyword()) :: result(term())
   def decode(type, bytes, opts \\ []) do
     capture(fn ->
-      ctx = Limits.context(opts, :binary)
+      {max_nesting_depth, rest_opts} = pop_max_nesting_depth(opts)
+      ctx = Limits.context(rest_opts, :binary)
       Limits.bytes(bytes, ctx)
 
       case bytes do
-        <<"skir", body::binary>> -> Codec.decode(type, Binary.decode_value(body, ctx), ctx)
-        _ -> json_decode(type, bytes, %{ctx | format: :dense})
+        <<"skir", body::binary>> ->
+          if max_nesting_depth >= 0 do
+            DepthUtils.expect_binary_depth_within_limit!(body, max_nesting_depth, ctx)
+          end
+
+          Codec.decode(type, Binary.decode_value(body, ctx), ctx)
+
+        _ ->
+          json_decode(type, bytes, %{ctx | format: :dense}, max_nesting_depth)
       end
     end)
   end
@@ -200,7 +211,26 @@ defmodule Skir do
   defp attrs_to_pairs!(other),
     do: raise(ArgumentError, "expected keyword list or map, got: #{inspect(other)}")
 
-  defp json_decode(type, code, ctx) do
+  defp pop_max_nesting_depth(opts) when is_list(opts) do
+    if Keyword.keyword?(opts) do
+      case Keyword.pop(opts, :max_nesting_depth, -1) do
+        {depth, rest} when is_integer(depth) -> {depth, rest}
+        _ -> Error.fail(%{}, :invalid_options, "max_nesting_depth must be an integer")
+      end
+    else
+      {-1, opts}
+    end
+  end
+
+  defp pop_max_nesting_depth(opts), do: {-1, opts}
+
+  defp json_decode(type, code, ctx, max_nesting_depth) do
+    Limits.bytes(code, ctx)
+
+    if max_nesting_depth >= 0 do
+      DepthUtils.expect_json_depth_within_limit!(code, max_nesting_depth, ctx)
+    end
+
     Limits.json_code(code, ctx)
     sanitized = Utf8.sanitize_json_surrogates(code)
     Limits.bytes(sanitized, ctx)

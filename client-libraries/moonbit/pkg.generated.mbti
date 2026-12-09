@@ -287,9 +287,9 @@ pub impl Show for RpcErrorCode
 pub struct Serializer[T] {
   // private fields
 }
-pub fn[T] Serializer::from_bytes(Self[T], Bytes, unrecognized_values? : UnrecognizedValues) -> Result[T, String]
+pub fn[T] Serializer::from_bytes(Self[T], Bytes, unrecognized_values? : UnrecognizedValues, max_nesting_depth? : Int32) -> Result[T, String]
 pub fn[T] Serializer::from_json(Self[T], @json.Json, unrecognized_values? : UnrecognizedValues) -> Result[T, String]
-pub fn[T] Serializer::from_json_code(Self[T], String, unrecognized_values? : UnrecognizedValues) -> Result[T, String]
+pub fn[T] Serializer::from_json_code(Self[T], String, unrecognized_values? : UnrecognizedValues, max_nesting_depth? : Int32) -> Result[T, String]
 pub fn[T] Serializer::to_bytes(Self[T], T) -> Bytes
 pub fn[T] Serializer::to_dense_json_code(Self[T], T) -> String
 pub fn[T] Serializer::to_readable_json(Self[T], T) -> @json.Json

@@ -51,20 +51,24 @@ pub fn from_json_code(
   serializer_.from_json_code(serializer, json_code)
 }
 
-/// Deserializes a value from a JSON string.
+/// Deserializes a value from a JSON string with configurable unrecognized-value
+/// handling and maximum container nesting depth.
 /// When `keep_unrecognized_values` is `True`, field data that this client
 /// does not recognise is preserved in `unrecognized_fields_` so that
 /// re-serializing the value does not silently discard forward-compatible
 /// fields.
+/// A negative `max_nesting_depth` disables the depth check.
 pub fn from_json_code_with_options(
   serializer: Serializer(a),
   json_code: String,
   keep_unrecognized_values keep_unrecognized_values: Bool,
+  max_nesting_depth max_nesting_depth: Int,
 ) -> Result(a, String) {
   serializer_.from_json_code_with_options(
     serializer,
     json_code,
     keep_unrecognized_values: keep_unrecognized_values,
+    max_nesting_depth: max_nesting_depth,
   )
 }
 
@@ -97,18 +101,22 @@ pub fn from_bytes(
   serializer_.from_bytes(serializer, bytes)
 }
 
-/// Deserializes a value from binary format.
+/// Deserializes a value from binary or UTF-8 JSON format with configurable
+/// unrecognized-value handling and maximum nesting depth.
 /// When `keep_unrecognized_values` is `True`, field data that this client
 /// does not recognise is preserved in `unrecognized_fields_`.
+/// A negative `max_nesting_depth` disables the depth check.
 pub fn from_bytes_with_options(
   serializer: Serializer(a),
   bytes: BitArray,
   keep_unrecognized_values keep_unrecognized_values: Bool,
+  max_nesting_depth max_nesting_depth: Int,
 ) -> Result(a, String) {
   serializer_.from_bytes_with_options(
     serializer,
     bytes,
     keep_unrecognized_values: keep_unrecognized_values,
+    max_nesting_depth: max_nesting_depth,
   )
 }
 

@@ -627,6 +627,49 @@ InternalJson :: [].{
 		}
 		Ok($out)
 	}
+
+	expect_depth_within_limit : Str, I64 -> Try({}, Str)
+	expect_depth_within_limit = |json_code, max_nesting_depth| {
+		if max_nesting_depth < 0 {
+			return Err("max_nesting_depth must be non-negative")
+		}
+		bytes = Str.to_utf8(json_code)
+		len = List.len(bytes)
+		var $i = 0
+		var $depth = 0
+		var $in_string = False
+		var $escaped = False
+		while $i < len {
+			b = List.get(bytes, $i).ok_or(0)
+			if $in_string {
+				if $escaped {
+					$escaped = False
+				} else if b == 0x5C {
+					$escaped = True
+				} else if b == 0x22 {
+					$in_string = False
+				}
+			} else if b == 0x22 {
+				$in_string = True
+			} else if b == 0x5B or b == 0x7B {
+				$depth = $depth + 1
+				if $depth > max_nesting_depth {
+					return Err("Maximum JSON nesting depth ${I64.to_str(max_nesting_depth)} exceeded")
+				}
+			} else if b == 0x5D or b == 0x7D {
+				$depth = $depth - 1
+				if $depth < 0 {
+					return Err("Unmatched JSON closing delimiter")
+				}
+			}
+			$i = $i + 1
+		}
+		if $in_string or $depth != 0 {
+			Err("Unterminated JSON string or container")
+		} else {
+			Ok({})
+		}
+	}
 }
 
 expect {
@@ -651,4 +694,66 @@ expect {
 	b64 = InternalJson.encode_base64(bytes)
 	hex = InternalJson.encode_hex(bytes)
 	InternalJson.decode_base64(b64) == Ok(bytes) and InternalJson.decode_hex(hex) == Ok(bytes) and hex == "000102feff"
+}
+
+expect {
+	# JSON depth counts containers rather than scalars
+	scalars_ok =
+		Try.is_ok(InternalJson.expect_depth_within_limit("0", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("true", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("null", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("\"text\"", 0))
+	depth1_ok =
+		Try.is_ok(InternalJson.expect_depth_within_limit("[]", 1))
+			and Try.is_err(InternalJson.expect_depth_within_limit("[]", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("{}", 1))
+			and Try.is_err(InternalJson.expect_depth_within_limit("{}", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("[0]", 1))
+			and Try.is_err(InternalJson.expect_depth_within_limit("[0]", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("{\"key\":0}", 1))
+			and Try.is_err(InternalJson.expect_depth_within_limit("{\"key\":0}", 0))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("[0,1,2]", 1))
+			and Try.is_err(InternalJson.expect_depth_within_limit("[0,1,2]", 0))
+	depth2_ok =
+		Try.is_ok(InternalJson.expect_depth_within_limit("[[0]]", 2))
+			and Try.is_err(InternalJson.expect_depth_within_limit("[[0]]", 1))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("{\"key\":[]}", 2))
+			and Try.is_err(InternalJson.expect_depth_within_limit("{\"key\":[]}", 1))
+			and Try.is_ok(InternalJson.expect_depth_within_limit("[{},[]]", 2))
+			and Try.is_err(InternalJson.expect_depth_within_limit("[{},[]]", 1))
+	scalars_ok and depth1_ok and depth2_ok
+}
+
+expect {
+	# JSON strings ignore delimiters and handle escaped quotes/backslashes
+	tricky = "[{]}\"\\\"\\\\"
+	encoded = InternalJson.format_compact(JString(tricky))
+	Try.is_ok(InternalJson.expect_depth_within_limit(encoded, 0))
+		and Try.is_ok(InternalJson.expect_depth_within_limit("[${encoded}]", 1))
+		and Try.is_ok(InternalJson.expect_depth_within_limit("{\"[\\\"{\":0}", 1))
+		and Try.is_err(InternalJson.expect_depth_within_limit("[${encoded},[]]", 1))
+		and Try.is_err(InternalJson.expect_depth_within_limit("]", 1))
+		and Try.is_err(InternalJson.expect_depth_within_limit("[0", 1))
+		and Try.is_err(InternalJson.expect_depth_within_limit("\"unterminated", 1))
+		and Try.is_err(InternalJson.expect_depth_within_limit("0", -1))
+}
+
+expect {
+	# Iterative JSON depth check handles depth 10,000 without stack overflow
+	depth = 10_000
+	var $buf = List.with_capacity(20_001)
+	var $i = 0
+	while $i < depth {
+		$buf = List.append($buf, 0x5B)
+		$i = $i + 1
+	}
+	$buf = List.append($buf, 0x30)
+	var $j = 0
+	while $j < depth {
+		$buf = List.append($buf, 0x5D)
+		$j = $j + 1
+	}
+	deep_json = Str.from_utf8_lossy($buf)
+	Try.is_ok(InternalJson.expect_depth_within_limit(deep_json, 10_000))
+		and Try.is_err(InternalJson.expect_depth_within_limit(deep_json, 9_999))
 }

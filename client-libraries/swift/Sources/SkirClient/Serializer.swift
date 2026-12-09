@@ -27,11 +27,22 @@ public final class Serializer<T>: @unchecked Sendable {
 
   /// Deserializes a JSON string into a value of type `T`.
   ///
-  /// - Parameter keepUnrecognized: When `true`, unrecognized fields found
-  ///   when deserializing are saved. If the value is later re-serialized, the
-  ///   unrecognized fields will be present in the serialized form. Set to
-  ///   `false` (the default) if the input might come from a malicious user.
-  public func fromJson(_ code: String, keepUnrecognized: Bool = false) throws -> T {
+  /// - Parameters:
+  ///   - code: The JSON string to deserialize.
+  ///   - keepUnrecognized: When `true`, unrecognized fields found
+  ///     when deserializing are saved. If the value is later re-serialized, the
+  ///     unrecognized fields will be present in the serialized form. Set to
+  ///     `false` (the default) if the input might come from a malicious user.
+  ///   - maxNestingDepth: Maximum container nesting depth; negative values
+  ///     disable the check (default `-1`).
+  public func fromJson(
+    _ code: String,
+    keepUnrecognized: Bool = false,
+    maxNestingDepth: Int = -1
+  ) throws -> T {
+    if maxNestingDepth >= 0 {
+      try expectDepthWithinLimit(code, maxNestingDepth: maxNestingDepth)
+    }
     guard let data = code.data(using: .utf8) else {
       throw SkirError("invalid JSON: invalid UTF-8 input")
     }
@@ -56,17 +67,28 @@ public final class Serializer<T>: @unchecked Sendable {
   /// Deserializes a value from the Skir binary wire format.
   ///
   /// If `bytes` lacks the `"skir"` prefix the payload is treated as a UTF-8
-  /// JSON string and parsed via `fromJson(_:keepUnrecognized:)`.
+  /// JSON string and parsed via `fromJson(_:keepUnrecognized:maxNestingDepth:)`.
   ///
-  /// - Parameter keepUnrecognized: When `true`, unrecognized fields found
-  ///   when deserializing are saved. If the value is later re-serialized, the
-  ///   unrecognized fields will be present in the serialized form. Set to
-  ///   `false` (the default) if the input might come from a malicious user.
-  public func fromBytes(_ bytes: [UInt8], keepUnrecognized: Bool = false) throws -> T {
+  /// - Parameters:
+  ///   - bytes: The serialized binary or UTF-8 JSON bytes.
+  ///   - keepUnrecognized: When `true`, unrecognized fields found
+  ///     when deserializing are saved. If the value is later re-serialized, the
+  ///     unrecognized fields will be present in the serialized form. Set to
+  ///     `false` (the default) if the input might come from a malicious user.
+  ///   - maxNestingDepth: Maximum nesting depth; negative values disable the
+  ///     check (default `-1`).
+  public func fromBytes(
+    _ bytes: [UInt8],
+    keepUnrecognized: Bool = false,
+    maxNestingDepth: Int = -1
+  ) throws -> T {
     if bytes.count >= 4 && bytes[0] == 115 && bytes[1] == 107 && bytes[2] == 105 && bytes[3] == 114
     {
       // bytes start with "skir"
       var rest = Array(bytes.dropFirst(4))
+      if maxNestingDepth >= 0 {
+        try expectDepthWithinLimit(rest, maxNestingDepth: maxNestingDepth)
+      }
       let value = try adapter.decode(&rest, keepUnrecognizedValues: keepUnrecognized)
       guard rest.isEmpty else {
         throw SkirError("trailing bytes after end of value: \(rest.count) unconsumed byte(s)")
@@ -76,7 +98,8 @@ public final class Serializer<T>: @unchecked Sendable {
       guard let s = String(bytes: bytes, encoding: .utf8) else {
         throw SkirError("invalid UTF-8 in binary payload")
       }
-      return try fromJson(s, keepUnrecognized: keepUnrecognized)
+      return try fromJson(
+        s, keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth)
     }
   }
 

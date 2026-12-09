@@ -677,6 +677,66 @@ InternalBinary :: [].{
 			Err("unknown wire tag in skip_value: ${U8.to_str(wire)}")
 		}
 	}
+
+	expect_depth_within_limit : List(U8), U64, I64 -> Try({}, Str)
+	expect_depth_within_limit = |bytes, start_pos, max_nesting_depth| {
+		if max_nesting_depth < 0 {
+			return Err("max_nesting_depth must be non-negative")
+		}
+		max_depth_u64 = I64.to_u64_wrap(max_nesting_depth)
+		var $pos = start_pos
+		var $remaining = [1]
+		while !List.is_empty($remaining) {
+			stack_len = List.len($remaining)
+			top_idx = stack_len - 1
+			top = List.get($remaining, top_idx).ok_or(0)
+			if top == 0 {
+				$remaining = List.sublist($remaining, { start: 0, len: top_idx })
+			} else {
+				$remaining = List.set($remaining, top_idx, top - 1).ok_or($remaining)
+				(wire, next_pos) = read_u8(bytes, $pos)?
+				var $children = 0
+				if wire == 232 or wire == 236 {
+					$pos = advance_checked(bytes, next_pos, 2)?
+				} else if wire == 233 or wire == 237 or wire == 240 {
+					$pos = advance_checked(bytes, next_pos, 4)?
+				} else if wire == 234 or wire == 238 or wire == 239 or wire == 241 {
+					$pos = advance_checked(bytes, next_pos, 8)?
+				} else if wire == 235 {
+					$pos = advance_checked(bytes, next_pos, 1)?
+				} else if wire == 243 or wire == 245 {
+					(byte_len, p2) = decode_non_neg_count(bytes, next_pos)?
+					$pos = p2 + byte_len
+				} else if wire == 247 or (wire >= 251 and wire <= 254) {
+					$pos = next_pos
+					$children = 1
+				} else if wire == 248 {
+					$pos = next_pos
+					$children = 2
+				} else if wire == 249 {
+					$pos = next_pos
+					$children = 3
+				} else if wire == 250 {
+					(count, p2) = decode_non_neg_count(bytes, next_pos)?
+					$pos = p2
+					$children = count
+				} else {
+					$pos = next_pos
+				}
+				if wire >= 246 and wire <= 254 and stack_len > max_depth_u64 {
+					return Err("Maximum binary nesting depth ${I64.to_str(max_nesting_depth)} exceeded")
+				}
+				if $children > 0 {
+					$remaining = List.append($remaining, $children)
+				}
+			}
+		}
+		if $pos != List.len(bytes) {
+			Err("Extra bytes after binary value")
+		} else {
+			Ok({})
+		}
+	}
 }
 
 expect InternalBinary.millis_to_iso8601(0) == "1970-01-01T00:00:00.000Z"
@@ -685,3 +745,48 @@ expect InternalBinary.millis_to_iso8601(-1000) == "1969-12-31T23:59:59.000Z"
 expect InternalBinary.millis_to_iso8601(-1) == "1969-12-31T23:59:59.999Z"
 expect InternalBinary.encode_int32([], -1) == [235, 255]
 expect InternalBinary.decode_int32([235, 255], 0) == Ok((-1, 2))
+
+expect {
+	# Binary depth counts arrays (including empty) and enum wrappers
+	scalar_ok = Try.is_ok(InternalBinary.expect_depth_within_limit([42], 0, 0))
+	empty_arr_ok =
+		Try.is_ok(InternalBinary.expect_depth_within_limit([246], 0, 1))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([246], 0, 0))
+	arr1_ok =
+		Try.is_ok(InternalBinary.expect_depth_within_limit([247, 0], 0, 1))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([247, 0], 0, 0))
+	arr4_ok =
+		Try.is_ok(InternalBinary.expect_depth_within_limit([250, 4, 0, 1, 2, 3], 0, 1))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([250, 4, 0, 1, 2, 3], 0, 0))
+	nested_ok =
+		Try.is_ok(InternalBinary.expect_depth_within_limit([247, 246], 0, 2))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([247, 246], 0, 1))
+			and Try.is_ok(InternalBinary.expect_depth_within_limit([247, 247, 0], 0, 2))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([247, 247, 0], 0, 1))
+	enum_ok =
+		Try.is_ok(InternalBinary.expect_depth_within_limit([251, 247, 0], 0, 2))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([251, 247, 0], 0, 1))
+			and Try.is_ok(InternalBinary.expect_depth_within_limit([252, 247, 0], 0, 2))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([252, 247, 0], 0, 1))
+			and Try.is_ok(InternalBinary.expect_depth_within_limit([253, 247, 0], 0, 2))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([253, 247, 0], 0, 1))
+			and Try.is_ok(InternalBinary.expect_depth_within_limit([254, 247, 0], 0, 2))
+			and Try.is_err(InternalBinary.expect_depth_within_limit([254, 247, 0], 0, 1))
+	trailing_rejected = Try.is_err(InternalBinary.expect_depth_within_limit([0, 0], 0, 0))
+	neg_rejected = Try.is_err(InternalBinary.expect_depth_within_limit([0], 0, -1))
+	scalar_ok and empty_arr_ok and arr1_ok and arr4_ok and nested_ok and enum_ok and trailing_rejected and neg_rejected
+}
+
+expect {
+	# Iterative binary depth check handles depth 10,000 without stack overflow
+	depth = 10_000
+	var $buf = List.with_capacity(10_001)
+	var $i = 0
+	while $i < depth {
+		$buf = List.append($buf, 247)
+		$i = $i + 1
+	}
+	$buf = List.append($buf, 0)
+	Try.is_ok(InternalBinary.expect_depth_within_limit($buf, 0, 10_000))
+		and Try.is_err(InternalBinary.expect_depth_within_limit($buf, 0, 9_999))
+}

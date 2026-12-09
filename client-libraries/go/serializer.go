@@ -10,9 +10,45 @@ import (
 // Readable is a tag type passed to ToJson to request human-readable (indented) output.
 type Readable struct{}
 
+// DeserializeOption configures deserialization in FromJson and FromBytes.
+type DeserializeOption interface {
+	applyDeserializeOption(*deserializeOptions)
+}
+
+type deserializeOptions struct {
+	keepUnrecognizedValues bool
+	maxNestingDepth        int
+}
+
+func resolveDeserializeOptions(opts []DeserializeOption) deserializeOptions {
+	resolved := deserializeOptions{maxNestingDepth: -1}
+	for _, opt := range opts {
+		if opt != nil {
+			opt.applyDeserializeOption(&resolved)
+		}
+	}
+	return resolved
+}
+
 // KeepUnrecognizedValues instructs FromJson and FromBytes to preserve fields and
 // variants from a newer schema version that are not recognised by this decoder.
 type KeepUnrecognizedValues struct{}
+
+func (KeepUnrecognizedValues) applyDeserializeOption(o *deserializeOptions) {
+	o.keepUnrecognizedValues = true
+}
+
+type maxNestingDepthOption int
+
+func (d maxNestingDepthOption) applyDeserializeOption(o *deserializeOptions) {
+	o.maxNestingDepth = int(d)
+}
+
+// WithMaxNestingDepth limits the maximum container nesting depth accepted by
+// FromJson and FromBytes. Negative values disable the check (the default).
+func WithMaxNestingDepth(depth int) DeserializeOption {
+	return maxNestingDepthOption(depth)
+}
 
 // Serializer serialises and deserialises values of type T in both JSON and
 // binary formats.
@@ -39,14 +75,22 @@ func (s Serializer[T]) ToJson(v T, flavor ...Readable) string {
 }
 
 // FromJson deserialises a JSON string into a value of type T. Pass KeepUnrecognizedValues{}
-// to preserve fields from a newer schema version.
-func (s Serializer[T]) FromJson(code string, opts ...KeepUnrecognizedValues) (T, error) {
+// to preserve fields from a newer schema version, or WithMaxNestingDepth(depth) to limit
+// container nesting depth.
+func (s Serializer[T]) FromJson(code string, opts ...DeserializeOption) (T, error) {
+	resolved := resolveDeserializeOptions(opts)
+	if resolved.maxNestingDepth >= 0 {
+		if err := expectJsonDepthWithinLimit(code, resolved.maxNestingDepth); err != nil {
+			var zero T
+			return zero, err
+		}
+	}
 	fv, err := fastjson.Parse(code)
 	if err != nil {
 		var zero T
 		return zero, err
 	}
-	return s.adapter.fromJson(*fv, len(opts) > 0)
+	return s.adapter.fromJson(*fv, resolved.keepUnrecognizedValues)
 }
 
 // ToBytes serialises v to the skir binary wire format.
@@ -59,11 +103,18 @@ func (s Serializer[T]) ToBytes(v T) []byte {
 
 // FromBytes deserialises a value from the skir binary wire format, falling back to JSON
 // if the payload lacks the "skir" prefix. Pass KeepUnrecognizedValues{} to preserve
-// fields from a newer schema version.
-func (s Serializer[T]) FromBytes(b []byte, opts ...KeepUnrecognizedValues) (T, error) {
+// fields from a newer schema version, or WithMaxNestingDepth(depth) to limit nesting depth.
+func (s Serializer[T]) FromBytes(b []byte, opts ...DeserializeOption) (T, error) {
 	if len(b) >= 4 && string(b[:4]) == "skir" {
-		in := newBinaryInput(b[4:], len(opts) > 0)
-		v, err := s.adapter.decode(&in, len(opts) > 0)
+		resolved := resolveDeserializeOptions(opts)
+		if resolved.maxNestingDepth >= 0 {
+			if err := expectBinaryDepthWithinLimit(b[4:], resolved.maxNestingDepth); err != nil {
+				var zero T
+				return zero, err
+			}
+		}
+		in := newBinaryInput(b[4:], resolved.keepUnrecognizedValues)
+		v, err := s.adapter.decode(&in, resolved.keepUnrecognizedValues)
 		if err != nil {
 			var zero T
 			return zero, err

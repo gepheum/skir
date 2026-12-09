@@ -401,6 +401,7 @@ pub fn add_method(
             m.request_serializer,
             req_bytes,
             keep_unrecognized_values: keep_unrecognized,
+            max_nesting_depth: -1,
           )
           |> result.map_error(fn(e) {
             rpc_error.new(rpc_error.InvalidArgument, "Invalid request: " <> e)
@@ -428,6 +429,7 @@ pub fn add_method(
         m.request_serializer,
         req_json,
         keep_unrecognized_values: keep_unrecognized,
+        max_nesting_depth: -1,
       )
       |> result.map_error(fn(e) {
         rpc_error.new(rpc_error.InvalidArgument, "bad request: " <> e)
@@ -489,6 +491,7 @@ pub fn add_response_streaming_method(
             m.request_serializer,
             req_bytes,
             keep_unrecognized_values: keep_unrecognized,
+            max_nesting_depth: -1,
           )
           |> result.map_error(fn(e) {
             rpc_error.new(rpc_error.InvalidArgument, "Invalid request: " <> e)
@@ -1687,6 +1690,7 @@ fn make_typed_reader(
             ser,
             bytes,
             keep_unrecognized_values: keep_unrecognized,
+            max_nesting_depth: -1,
           )
           |> result.map(Some)
           |> result.map_error(fn(e) {

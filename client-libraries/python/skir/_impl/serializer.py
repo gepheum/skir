@@ -6,6 +6,10 @@ from typing import Any, Generic, TypeVar, cast, final
 from weakref import WeakValueDictionary
 
 from skir import reflection
+from skir._impl.depth_utils import (
+    expect_binary_depth_within_limit,
+    expect_json_depth_within_limit,
+)
 from skir._impl.function_maker import Expr, LineSpan, make_function
 from skir._impl.never import Never
 from skir._impl.type_adapter import ByteStream, TypeAdapter
@@ -65,8 +69,13 @@ class Serializer(Generic[T]):
         return self._from_json_fn(json, keep_unrecognized_values)
 
     def from_json_code(
-        self, json_code: str, keep_unrecognized_values: bool = False
+        self,
+        json_code: str,
+        keep_unrecognized_values: bool = False,
+        max_nesting_depth: int = -1,
     ) -> T:
+        if max_nesting_depth >= 0:
+            expect_json_depth_within_limit(json_code, max_nesting_depth)
         return self._from_json_fn(jsonlib.loads(json_code), keep_unrecognized_values)
 
     def to_bytes(self, input: T) -> bytes:
@@ -74,8 +83,15 @@ class Serializer(Generic[T]):
         self._encode_fn(input, buffer)
         return bytes(buffer)
 
-    def from_bytes(self, bytes: bytes, keep_unrecognized_values: bool = False) -> T:
+    def from_bytes(
+        self,
+        bytes: bytes,
+        keep_unrecognized_values: bool = False,
+        max_nesting_depth: int = -1,
+    ) -> T:
         if bytes.startswith(b"skir"):
+            if max_nesting_depth >= 0:
+                expect_binary_depth_within_limit(bytes, 4, max_nesting_depth)
             stream = ByteStream(
                 bytes, position=4, keep_unrecognized_values=keep_unrecognized_values
             )
@@ -86,6 +102,7 @@ class Serializer(Generic[T]):
         return self.from_json_code(
             bytes.decode("utf-8"),
             keep_unrecognized_values=keep_unrecognized_values,
+            max_nesting_depth=max_nesting_depth,
         )
 
     @cached_property

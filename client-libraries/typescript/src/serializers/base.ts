@@ -1,6 +1,10 @@
 import type { BinaryForm } from "../binary-io.js";
 import { InputStream, OutputStream } from "../binary-io.js";
 import type { _FrozenBase } from "../codegen-runtime/base.js";
+import {
+  expectBinaryDepthWithinLimit,
+  expectJsonDepthWithinLimit,
+} from "../depth-utils.js";
 import type {
   RecordDefinition,
   TypeDefinition,
@@ -91,8 +95,15 @@ export interface Serializer<T> {
    * Pass in "keep-unrecognized-values" if and only if the input JSON comes
    * from a trusted program which might have been built from more recent
    * source files.
+   *
+   * @param maxNestingDepth Maximum container nesting depth; negative values or
+   *   `undefined` disable the check (default).
    */
-  fromJsonCode(code: string, keep?: "keep-unrecognized-values"): T;
+  fromJsonCode(
+    code: string,
+    keep?: "keep-unrecognized-values",
+    maxNestingDepth?: number,
+  ): T;
   /**
    * Converts back the given JSON to `T`.
    * Works with both [flavors]{@link JsonFlavor} of JSON.
@@ -107,8 +118,15 @@ export interface Serializer<T> {
    *
    * Pass in "keep-unrecognized-values" if and only if the input comes from a
    * trusted program which might have been built from more recent source files.
+   *
+   * @param maxNestingDepth Maximum nesting depth; negative values or
+   *   `undefined` disable the check (default).
    */
-  fromBytes(bytes: ArrayBuffer, keep?: "keep-unrecognized-values"): T;
+  fromBytes(
+    bytes: ArrayBuffer,
+    keep?: "keep-unrecognized-values",
+    maxNestingDepth?: number,
+  ): T;
   /**
    * Converts the given `T` to JSON and returns the stringified JSON. Same as
    * calling `JSON.stringify()` on the result of `toJson()`.
@@ -154,14 +172,28 @@ export interface InternalSerializer<T = unknown> extends Serializer<T> {
 }
 
 export abstract class AbstractSerializer<T> implements InternalSerializer<T> {
-  fromJsonCode(code: string, keep?: "keep-unrecognized-values"): T {
+  fromJsonCode(
+    code: string,
+    keep?: "keep-unrecognized-values",
+    maxNestingDepth?: number,
+  ): T {
+    if (maxNestingDepth !== undefined && maxNestingDepth >= 0) {
+      expectJsonDepthWithinLimit(code, maxNestingDepth);
+    }
     return this.fromJson(JSON.parse(code), keep);
   }
 
-  fromBytes(bytes: ArrayBuffer, keep?: "keep-unrecognized-values"): T {
+  fromBytes(
+    bytes: ArrayBuffer,
+    keep?: "keep-unrecognized-values",
+    maxNestingDepth?: number,
+  ): T {
     if (bytes.byteLength >= 4) {
       const inputStream = new InputStream(bytes, keep);
       if (inputStream.dataView.getUint32(0) === 0x736b6972) {
+        if (maxNestingDepth !== undefined && maxNestingDepth >= 0) {
+          expectBinaryDepthWithinLimit(bytes, 4, maxNestingDepth);
+        }
         inputStream.offset = 4; // Skip the "skir" header.
         const value = this.decode(inputStream);
         if (inputStream.offset !== bytes.byteLength) {
@@ -170,7 +202,7 @@ export abstract class AbstractSerializer<T> implements InternalSerializer<T> {
         return value;
       }
     }
-    return this.fromJsonCode(UTF8_DECODER.decode(bytes), keep);
+    return this.fromJsonCode(UTF8_DECODER.decode(bytes), keep, maxNestingDepth);
   }
 
   toJsonCode(input: T, flavor?: JsonFlavor): string {

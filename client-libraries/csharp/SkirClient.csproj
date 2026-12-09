@@ -32,6 +32,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="SkirClientTest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="SkirClientTest/**/*.cs" />
   </ItemGroup>
 

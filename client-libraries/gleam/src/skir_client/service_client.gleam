@@ -152,6 +152,7 @@ pub fn invoke_remote(
             method.response_serializer,
             resp.body,
             keep_unrecognized_values: True,
+            max_nesting_depth: -1,
           )
           |> result.map_error(fn(e) {
             RpcError(

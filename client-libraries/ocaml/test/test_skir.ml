@@ -555,6 +555,168 @@ let test_simple_rpc_client_and_service_errors () =
   | Error err -> assert (err.code = Skir.Cancelled)
   | Ok _ -> failwith "Expected Cancelled after close"
 
+let test_max_nesting_depth () =
+  let assert_ok = function
+    | Ok _ -> ()
+    | Error e -> failwith ("expected Ok, got Error: " ^ e)
+  in
+  let assert_err = function
+    | Ok _ -> failwith "expected Error, got Ok"
+    | Error _ -> ()
+  in
+  (* JSON depth counts containers rather than scalar values *)
+  List.iter
+    (fun json ->
+      assert_ok (Skir.Depth_utils.expect_json_depth_within_limit json 0))
+    [ "0"; "true"; "null"; "\"text\"" ];
+  List.iter
+    (fun json ->
+      assert_ok (Skir.Depth_utils.expect_json_depth_within_limit json 1);
+      assert_err (Skir.Depth_utils.expect_json_depth_within_limit json 0))
+    [ "[]"; "{}"; "[0]"; "{\"key\":0}"; "[0,1,2]" ];
+  List.iter
+    (fun json ->
+      assert_ok (Skir.Depth_utils.expect_json_depth_within_limit json 2);
+      assert_err (Skir.Depth_utils.expect_json_depth_within_limit json 1))
+    [ "[[0]]"; "{\"key\":[]}"; "[{},[]]" ];
+
+  (* JSON strings ignore delimiters and handle escaped quotes and backslashes *)
+  let tricky = "[{]}\"\\\"\\\\" in
+  let encoded_str = Skir.to_dense_json_code Skir.string_serializer tricky in
+  assert_ok (Skir.Depth_utils.expect_json_depth_within_limit encoded_str 0);
+  let list_str_ser = Skir.list_serializer Skir.string_serializer in
+  assert_ok
+    (Skir.Depth_utils.expect_json_depth_within_limit
+       (Skir.to_dense_json_code list_str_ser [ tricky ])
+       1);
+  assert_ok (Skir.Depth_utils.expect_json_depth_within_limit "{\"[\\\"{\":0}" 1);
+  assert_err
+    (Skir.Depth_utils.expect_json_depth_within_limit
+       ("[" ^ encoded_str ^ ",[]]")
+       1);
+  assert_err (Skir.Depth_utils.expect_json_depth_within_limit "]" 1);
+  assert_err (Skir.Depth_utils.expect_json_depth_within_limit "[0" 1);
+  assert_err (Skir.Depth_utils.expect_json_depth_within_limit "\"abc" 1);
+
+  (* Binary depth counts arrays including empty arrays *)
+  let strip_prefix s = String.sub s 4 (String.length s - 4) in
+  let scalar_bytes = strip_prefix (Skir.to_bytes Skir.int32_serializer 42l) in
+  assert_ok (Skir.Depth_utils.expect_binary_depth_within_limit scalar_bytes 0);
+
+  let list_i32 = Skir.list_serializer Skir.int32_serializer in
+  List.iter
+    (fun values ->
+      let payload = strip_prefix (Skir.to_bytes list_i32 values) in
+      assert_ok (Skir.Depth_utils.expect_binary_depth_within_limit payload 1);
+      assert_err (Skir.Depth_utils.expect_binary_depth_within_limit payload 0))
+    [ []; [ 0l ]; [ 0l; 1l ]; [ 0l; 1l; 2l ]; [ 0l; 1l; 2l; 3l ] ];
+
+  let nested_i32 = Skir.list_serializer list_i32 in
+  List.iter
+    (fun values ->
+      let payload = strip_prefix (Skir.to_bytes nested_i32 values) in
+      assert_ok (Skir.Depth_utils.expect_binary_depth_within_limit payload 2);
+      assert_err (Skir.Depth_utils.expect_binary_depth_within_limit payload 1))
+    [ [ [] ]; [ [ 0l ] ] ];
+
+  (* Binary skips scalar payloads rather than interpreting them as nesting *)
+  let scalar_payloads =
+    [
+      Skir.to_bytes Skir.int32_serializer (-1l);
+      Skir.to_bytes Skir.int32_serializer (-1000l);
+      Skir.to_bytes Skir.int32_serializer Int32.min_int;
+      Skir.to_bytes Skir.int32_serializer 1000l;
+      Skir.to_bytes Skir.int32_serializer Int32.max_int;
+      Skir.to_bytes Skir.int64_serializer Int64.min_int;
+      Skir.to_bytes Skir.hash64_serializer (-1L);
+      Skir.to_bytes Skir.float32_serializer 1.5;
+      Skir.to_bytes Skir.float64_serializer 1.5;
+      Skir.to_bytes Skir.string_serializer "[[[{";
+      Skir.to_bytes Skir.bytes_serializer "\247\250";
+    ]
+  in
+  List.iter
+    (fun payload ->
+      assert_ok
+        (Skir.Depth_utils.expect_binary_depth_within_limit
+           (strip_prefix payload) 0))
+    scalar_payloads;
+
+  (* Binary enum wrappers add nesting levels *)
+  List.iter
+    (fun wire ->
+      let payload = Printf.sprintf "%c\247\000" (Char.chr wire) in
+      assert_ok (Skir.Depth_utils.expect_binary_depth_within_limit payload 2);
+      assert_err (Skir.Depth_utils.expect_binary_depth_within_limit payload 1))
+    [ 251; 252; 253; 254 ];
+
+  (* Trailing binary bytes rejected *)
+  assert_err (Skir.Depth_utils.expect_binary_depth_within_limit "\000\000" 0);
+
+  (* Deep nesting (depth 10,000) handled iteratively without stack overflow *)
+  let depth = 10_000 in
+  let deep_json = String.make depth '[' ^ "0" ^ String.make depth ']' in
+  assert_ok (Skir.Depth_utils.expect_json_depth_within_limit deep_json depth);
+  assert_err
+    (Skir.Depth_utils.expect_json_depth_within_limit deep_json (depth - 1));
+  let deep_binary = String.make depth (Char.chr 247) ^ "\000" in
+  assert_ok
+    (Skir.Depth_utils.expect_binary_depth_within_limit deep_binary depth);
+  assert_err
+    (Skir.Depth_utils.expect_binary_depth_within_limit deep_binary (depth - 1));
+
+  (* Negative depth limits rejected by Depth_utils *)
+  assert_err (Skir.Depth_utils.expect_json_depth_within_limit "0" (-1));
+  assert_err (Skir.Depth_utils.expect_binary_depth_within_limit "\000" (-1));
+
+  (* Public serializer APIs *)
+  let value = [ [ 42l ] ] in
+  let json = Skir.to_dense_json_code nested_i32 value in
+  let binary = Skir.to_bytes nested_i32 value in
+  List.iter
+    (fun policy ->
+      assert (
+        Skir.from_json_code ~unrecognized_values:policy ~max_nesting_depth:2
+          nested_i32 json
+        = Ok value);
+      assert_err
+        (Skir.from_json_code ~unrecognized_values:policy ~max_nesting_depth:1
+           nested_i32 json);
+      List.iter
+        (fun bytes ->
+          assert (
+            Skir.from_bytes ~unrecognized_values:policy ~max_nesting_depth:2
+              nested_i32 bytes
+            = Ok value);
+          assert_err
+            (Skir.from_bytes ~unrecognized_values:policy ~max_nesting_depth:1
+               nested_i32 bytes))
+        [ binary; json ])
+    [ Skir.Drop; Skir.Keep ];
+
+  (* Negative depth limits disable checks in public APIs *)
+  let v1 = [ 42l ] in
+  let j1 = Skir.to_dense_json_code list_i32 v1 in
+  let b1 = Skir.to_bytes list_i32 v1 in
+  List.iter
+    (fun max_d ->
+      assert (Skir.from_json_code ~max_nesting_depth:max_d list_i32 j1 = Ok v1);
+      assert (Skir.from_bytes ~max_nesting_depth:max_d list_i32 b1 = Ok v1);
+      assert (Skir.from_bytes ~max_nesting_depth:max_d list_i32 j1 = Ok v1))
+    [ -1; -2 ];
+
+  (* Zero depth allows scalars and rejects containers *)
+  assert (Skir.from_json_code ~max_nesting_depth:0 Skir.int32_serializer "42" = Ok 42l);
+  assert (
+    Skir.from_bytes ~max_nesting_depth:0 Skir.int32_serializer
+      (Skir.to_bytes Skir.int32_serializer 42l)
+    = Ok 42l);
+  assert (Skir.from_bytes ~max_nesting_depth:0 Skir.int32_serializer "42" = Ok 42l);
+  assert_err (Skir.from_json_code ~max_nesting_depth:0 list_i32 "[]");
+  assert_err
+    (Skir.from_bytes ~max_nesting_depth:0 list_i32 (Skir.to_bytes list_i32 []));
+  assert_err (Skir.from_bytes ~max_nesting_depth:0 list_i32 "[]")
+
 let () =
   test_timestamps ();
   test_primitive_serializers ();
@@ -565,4 +727,5 @@ let () =
   test_headers ();
   test_rpc_error ();
   test_simple_rpc_client_and_service_errors ();
+  test_max_nesting_depth ();
   print_endline "All OCaml skir_client unit tests passed!"

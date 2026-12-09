@@ -163,8 +163,11 @@ final class SerializerImpl implements Serializer
         return ($this->fromJsonFn)($json, $keepUnrecognizedValues);
     }
 
-    public function fromJsonCode(string $jsonCode, bool $keepUnrecognizedValues = false): mixed
+    public function fromJsonCode(string $jsonCode, bool $keepUnrecognizedValues = false, int $maxNestingDepth = -1): mixed
     {
+        if ($maxNestingDepth >= 0) {
+            DepthUtils::expectJsonDepthWithinLimit($jsonCode, $maxNestingDepth);
+        }
         try {
             $parsed = \json_decode($jsonCode, false, 512, \JSON_BIGINT_AS_STRING | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
@@ -196,10 +199,13 @@ final class SerializerImpl implements Serializer
         return ByteString::fromBytes($buf);
     }
 
-    public function fromBytes(ByteString|string $bytes, bool $keepUnrecognizedValues = false): mixed
+    public function fromBytes(ByteString|string $bytes, bool $keepUnrecognizedValues = false, int $maxNestingDepth = -1): mixed
     {
         $raw = $bytes instanceof ByteString ? $bytes->toBytes() : $bytes;
         if (\str_starts_with($raw, 'skir')) {
+            if ($maxNestingDepth >= 0) {
+                DepthUtils::expectBinaryDepthWithinLimit($raw, $maxNestingDepth, 4);
+            }
             $reader = new BinaryReader($raw, 4);
             $val = $this->decode($reader, $keepUnrecognizedValues);
             if ($reader->remaining() !== 0) {
@@ -207,7 +213,7 @@ final class SerializerImpl implements Serializer
             }
             return $val;
         }
-        return $this->fromJsonCode($raw, $keepUnrecognizedValues);
+        return $this->fromJsonCode($raw, $keepUnrecognizedValues, $maxNestingDepth);
     }
 
     public function typeSignature(): TypeSignature

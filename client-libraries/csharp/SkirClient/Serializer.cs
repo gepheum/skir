@@ -55,9 +55,17 @@ public sealed class Serializer<T>
     /// When <paramref name="keepUnrecognizedValues"/> is <c>true</c>, unknown
     /// data is preserved so a read/modify/write flow does not discard fields
     /// added by newer schema versions.
+    /// When <paramref name="maxNestingDepth"/> is non-negative, rejects JSON
+    /// whose container nesting exceeds that depth; negative values disable the check.
     /// </summary>
-    public T FromJson(string json, MustNameArguments _ = default, bool keepUnrecognizedValues = false)
+    public T FromJson(
+        string json,
+        MustNameArguments _ = default,
+        bool keepUnrecognizedValues = false,
+        int maxNestingDepth = -1)
     {
+        if (maxNestingDepth >= 0)
+            DepthUtils.ExpectDepthWithinLimit(json, maxNestingDepth);
         using var doc = JsonDocument.Parse(json);
         return _adapter.FromJson(doc.RootElement, keepUnrecognizedValues);
     }
@@ -80,13 +88,21 @@ public sealed class Serializer<T>
     /// Deserializes a value from binary format.
     /// When <paramref name="keepUnrecognizedValues"/> is <c>true</c>, unknown
     /// data is preserved for forward-compatible round trips.
+    /// When <paramref name="maxNestingDepth"/> is non-negative, rejects inputs
+    /// whose nesting exceeds that depth; negative values disable the check.
     /// </summary>
-    public T FromBytes(byte[] bytes, MustNameArguments _ = default, bool keepUnrecognizedValues = false)
+    public T FromBytes(
+        byte[] bytes,
+        MustNameArguments _ = default,
+        bool keepUnrecognizedValues = false,
+        int maxNestingDepth = -1)
     {
         if (bytes.Length >= 4 &&
             bytes[0] == 's' && bytes[1] == 'k' &&
             bytes[2] == 'i' && bytes[3] == 'r')
         {
+            if (maxNestingDepth >= 0)
+                DepthUtils.ExpectDepthWithinLimit(bytes, 4, maxNestingDepth);
             int offset = 4;
             T result = _adapter.Decode(bytes, ref offset, keepUnrecognizedValues);
             if (offset != bytes.Length)
@@ -96,7 +112,8 @@ public sealed class Serializer<T>
         // No magic prefix - treat payload as UTF-8 JSON.
         return FromJson(
             System.Text.Encoding.UTF8.GetString(bytes),
-            keepUnrecognizedValues: keepUnrecognizedValues);
+            keepUnrecognizedValues: keepUnrecognizedValues,
+            maxNestingDepth: maxNestingDepth);
     }
 
     /// <summary>Reflection descriptor for this type's schema.</summary>

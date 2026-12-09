@@ -64,7 +64,17 @@ class Serializer<T> {
   /// saved in the returned value. If the value is later re-serialized in JSON
   /// format (dense flavor), the unrecognized fields will be present in the
   /// serialized form.
-  T fromJsonCode(String jsonCode, {bool keepUnrecognizedValues = false}) {
+  ///
+  /// If [maxNestingDepth] is non-negative, rejects JSON whose container nesting
+  /// exceeds that depth; negative values disable the check (default).
+  T fromJsonCode(
+    String jsonCode, {
+    bool keepUnrecognizedValues = false,
+    int maxNestingDepth = -1,
+  }) {
+    if (maxNestingDepth >= 0) {
+      internal__expectJsonDepthWithinLimit(jsonCode, maxNestingDepth);
+    }
     final jsonElement = jsonDecode(jsonCode);
     return _impl.fromJson(jsonElement, keepUnrecognizedValues);
   }
@@ -82,12 +92,22 @@ class Serializer<T> {
   /// If [keepUnrecognizedValues] is true, unrecognized fields and variants are
   /// saved in the returned value. If the value is later re-serialized in binary
   /// format, the unrecognized fields will be present in the serialized form.
-  T fromBytes(Uint8List bytes, {bool keepUnrecognizedValues = false}) {
+  ///
+  /// If [maxNestingDepth] is non-negative, rejects inputs whose nesting
+  /// exceeds that depth; negative values disable the check (default).
+  T fromBytes(
+    Uint8List bytes, {
+    bool keepUnrecognizedValues = false,
+    int maxNestingDepth = -1,
+  }) {
     if (bytes.length >= 4 &&
         bytes[0] == 's'.codeUnitAt(0) &&
         bytes[1] == 'k'.codeUnitAt(0) &&
         bytes[2] == 'i'.codeUnitAt(0) &&
         bytes[3] == 'r'.codeUnitAt(0)) {
+      if (maxNestingDepth >= 0) {
+        internal__expectBinaryDepthWithinLimit(bytes, 4, maxNestingDepth);
+      }
       final stream = _ByteStream(bytes, 4);
       final result = _impl.decode(stream, keepUnrecognizedValues);
       final extraBytes = bytes.length - stream.position;
@@ -104,6 +124,7 @@ class Serializer<T> {
       return fromJsonCode(
         jsonCode,
         keepUnrecognizedValues: keepUnrecognizedValues,
+        maxNestingDepth: maxNestingDepth,
       );
     }
   }

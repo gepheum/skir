@@ -1540,6 +1540,7 @@ pub fn unrecognized_json_object_preserved_in_struct_and_enum_test() {
       pt_ser,
       "[1,2,{\"nested\":42}]",
       keep_unrecognized_values: True,
+      max_nesting_depth: -1,
     )
     |> should.be_ok
   skir_client.to_dense_json_code(pt_ser, decoded_pt)
@@ -1551,6 +1552,7 @@ pub fn unrecognized_json_object_preserved_in_struct_and_enum_test() {
       enum_ser,
       "[99,{\"nested\":42}]",
       keep_unrecognized_values: True,
+      max_nesting_depth: -1,
     )
     |> should.be_ok
   skir_client.to_dense_json_code(enum_ser, decoded_enum)

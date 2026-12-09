@@ -6,6 +6,7 @@ import gleam/json
 import gleam/result
 import gleam/set
 import gleam/string_tree
+import skir_client/internal/depth_utils
 import skir_client/internal/json_utils
 import skir_client/internal/type_adapter
 import skir_client/type_descriptor.{type TypeDescriptor}
@@ -61,19 +62,28 @@ pub fn from_json_code(
     serializer,
     json_code,
     keep_unrecognized_values: False,
+    max_nesting_depth: -1,
   )
 }
 
-/// Deserializes a value from a JSON string.
+/// Deserializes a value from a JSON string with configurable unrecognized-value
+/// handling and maximum container nesting depth.
 /// When `keep_unrecognized_values` is `True`, field data that this client
 /// does not recognise is preserved in `unrecognized_fields_` so that
 /// re-serializing the value does not silently discard forward-compatible
 /// fields.
+/// A negative `max_nesting_depth` disables the depth check.
 pub fn from_json_code_with_options(
   serializer: Serializer(a),
   json_code: String,
   keep_unrecognized_values keep_unrecognized_values: Bool,
+  max_nesting_depth max_nesting_depth: Int,
 ) -> Result(a, String) {
+  use _ <- result.try(case max_nesting_depth >= 0 {
+    True ->
+      depth_utils.expect_json_depth_within_limit(json_code, max_nesting_depth)
+    False -> Ok(Nil)
+  })
   let keep = bool_to_keep_unrecognized_values(keep_unrecognized_values)
   use d <- result.try(parse_json_code_to_dynamic(json_code))
   decode.run(d, serializer.internal_adapter.decode_json(keep))
@@ -106,24 +116,38 @@ pub fn from_bytes(
   serializer: Serializer(a),
   bytes: BitArray,
 ) -> Result(a, String) {
-  from_bytes_with_options(serializer, bytes, keep_unrecognized_values: False)
+  from_bytes_with_options(
+    serializer,
+    bytes,
+    keep_unrecognized_values: False,
+    max_nesting_depth: -1,
+  )
 }
 
-/// Deserializes a value from binary format.
+/// Deserializes a value from binary or UTF-8 JSON format with configurable
+/// unrecognized-value handling and maximum nesting depth.
 /// When `keep_unrecognized_values` is `True`, field data that this client
 /// does not recognise is preserved in `unrecognized_fields_`.
+/// A negative `max_nesting_depth` disables the depth check.
 pub fn from_bytes_with_options(
   serializer: Serializer(a),
   bytes: BitArray,
   keep_unrecognized_values keep_unrecognized_values: Bool,
+  max_nesting_depth max_nesting_depth: Int,
 ) -> Result(a, String) {
   let keep = bool_to_keep_unrecognized_values(keep_unrecognized_values)
   case bytes {
-    <<115, 107, 105, 114, rest:bits>> ->
+    <<115, 107, 105, 114, rest:bits>> -> {
+      use _ <- result.try(case max_nesting_depth >= 0 {
+        True ->
+          depth_utils.expect_binary_depth_within_limit(rest, max_nesting_depth)
+        False -> Ok(Nil)
+      })
       case serializer.internal_adapter.decode(rest, keep) {
         Ok(#(value, _)) -> Ok(value)
         Error(e) -> Error(e)
       }
+    }
     _ ->
       case bit_array.to_string(bytes) {
         Ok(s) ->
@@ -131,6 +155,7 @@ pub fn from_bytes_with_options(
             serializer,
             s,
             keep_unrecognized_values: keep_unrecognized_values,
+            max_nesting_depth: max_nesting_depth,
           )
         Error(_) -> Error("invalid bytes: not skir binary and not valid UTF-8")
       }

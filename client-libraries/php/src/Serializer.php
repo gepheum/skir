@@ -31,7 +31,7 @@ interface Serializer
     /**
      * @return T
      */
-    public function fromJsonCode(string $jsonCode, bool $keepUnrecognizedValues = false): mixed;
+    public function fromJsonCode(string $jsonCode, bool $keepUnrecognizedValues = false, int $maxNestingDepth = -1): mixed;
 
     /**
      * @param T $value
@@ -41,7 +41,7 @@ interface Serializer
     /**
      * @return T
      */
-    public function fromBytes(ByteString|string $bytes, bool $keepUnrecognizedValues = false): mixed;
+    public function fromBytes(ByteString|string $bytes, bool $keepUnrecognizedValues = false, int $maxNestingDepth = -1): mixed;
 
     public function typeDescriptor(): TypeDescriptor;
 }

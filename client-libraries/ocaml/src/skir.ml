@@ -1423,6 +1423,105 @@ module Binary = struct
     | _ -> ()
 end
 
+module Depth_utils = struct
+  let expect_json_depth_within_limit json_code max_nesting_depth =
+    if max_nesting_depth < 0 then
+      Error "max_nesting_depth must be non-negative"
+    else
+      let len = String.length json_code in
+      let rec loop i depth in_string escaped =
+        if i >= len then
+          if in_string || depth <> 0 then
+            Error "Unterminated JSON string or container"
+          else Ok ()
+        else
+          let c = String.unsafe_get json_code i in
+          if in_string then
+            if escaped then loop (i + 1) depth true false
+            else if c = '\\' then loop (i + 1) depth true true
+            else if c = '"' then loop (i + 1) depth false false
+            else loop (i + 1) depth true false
+          else
+            match c with
+            | '"' -> loop (i + 1) depth true false
+            | '[' | '{' ->
+              let next_depth = depth + 1 in
+              if next_depth > max_nesting_depth then
+                Error
+                  (Printf.sprintf "Maximum JSON nesting depth %d exceeded"
+                     max_nesting_depth)
+              else loop (i + 1) next_depth false false
+            | ']' | '}' ->
+              let next_depth = depth - 1 in
+              if next_depth < 0 then Error "Unmatched JSON closing delimiter"
+              else loop (i + 1) next_depth false false
+            | _ -> loop (i + 1) depth false false
+      in
+      loop 0 0 false false
+
+  let expect_binary_depth_within_limit ?(offset = 0) bytes max_nesting_depth =
+    if max_nesting_depth < 0 then
+      Error "max_nesting_depth must be non-negative"
+    else
+      let st = Binary.make_stream bytes offset in
+      let skip_n n =
+        if n < 0 || n > st.len - st.pos then
+          raise (Binary.Decode_error "unexpected EOF");
+        st.pos <- st.pos + n
+      in
+      let rec loop remaining stack_depth =
+        match remaining with
+        | [] ->
+          if st.pos <> st.len then Error "Extra bytes after binary value"
+          else Ok ()
+        | 0L :: tail -> loop tail (stack_depth - 1)
+        | top :: tail ->
+          let next_remaining = Int64.sub top 1L :: tail in
+          let wire = Binary.read_byte st in
+          let children =
+            match wire with
+            | 232 | 236 ->
+              skip_n 2;
+              0L
+            | 233 | 237 | 240 ->
+              skip_n 4;
+              0L
+            | 234 | 238 | 239 | 241 ->
+              skip_n 8;
+              0L
+            | 235 ->
+              skip_n 1;
+              0L
+            | 243 | 245 ->
+              let length = Binary.decode_number st in
+              if Int64.compare length 0L < 0 then
+                raise (Binary.Decode_error "Negative binary byte length");
+              if Int64.compare length (Int64.of_int (st.len - st.pos)) > 0 then
+                raise (Binary.Decode_error "unexpected EOF");
+              st.pos <- st.pos + Int64.to_int length;
+              0L
+            | 247 | 251 | 252 | 253 | 254 -> 1L
+            | 248 -> 2L
+            | 249 -> 3L
+            | 250 ->
+              let count = Binary.decode_number st in
+              if Int64.compare count 0L < 0 then
+                raise (Binary.Decode_error "Negative binary element count");
+              count
+            | _ -> 0L
+          in
+          if wire >= 246 && wire <= 254 && stack_depth > max_nesting_depth then
+            Error
+              (Printf.sprintf "Maximum binary nesting depth %d exceeded"
+                 max_nesting_depth)
+          else if Int64.compare children 0L > 0 then
+            loop (children :: next_remaining) (stack_depth + 1)
+          else loop next_remaining stack_depth
+      in
+      try loop [ 1L ] 1
+      with Binary.Decode_error msg -> Error ("binary decode error: " ^ msg)
+end
+
 (* =============================================================================
    Serializer & Primitive / Composite Serializers
    ============================================================================= *)
@@ -1458,10 +1557,19 @@ let to_json_code ?(readable = false) ser v =
 let from_json ?(unrecognized_values = Drop) ser json =
   ser.adapter.from_json json unrecognized_values
 
-let from_json_code ?(unrecognized_values = Drop) ser code =
-  match Json.parse code with
+let from_json_code ?(unrecognized_values = Drop) ?(max_nesting_depth = -1) ser
+    code =
+  let depth_check =
+    if max_nesting_depth >= 0 then
+      Depth_utils.expect_json_depth_within_limit code max_nesting_depth
+    else Ok ()
+  in
+  match depth_check with
   | Error e -> Error e
-  | Ok json -> ser.adapter.from_json json unrecognized_values
+  | Ok () -> (
+    match Json.parse code with
+    | Error e -> Error e
+    | Ok json -> ser.adapter.from_json json unrecognized_values)
 
 let to_bytes ser v =
   let buf = Buffer.create 64 in
@@ -1469,17 +1577,27 @@ let to_bytes ser v =
   ser.adapter.encode v buf;
   Buffer.contents buf
 
-let from_bytes ?(unrecognized_values = Drop) ser bytes =
+let from_bytes ?(unrecognized_values = Drop) ?(max_nesting_depth = -1) ser bytes
+    =
   if String.length bytes < 4 || String.sub bytes 0 4 <> "skir" then
-    from_json_code ~unrecognized_values ser bytes
+    from_json_code ~unrecognized_values ~max_nesting_depth ser bytes
   else
-    let st = Binary.make_stream bytes 4 in
-    try
-      let v = ser.adapter.decode st unrecognized_values in
-      if st.pos <> String.length st.data then
-        Error "binary decode error: unexpected trailing bytes"
-      else Ok v
-    with Binary.Decode_error msg -> Error ("binary decode error: " ^ msg)
+    let depth_check =
+      if max_nesting_depth >= 0 then
+        Depth_utils.expect_binary_depth_within_limit ~offset:4 bytes
+          max_nesting_depth
+      else Ok ()
+    in
+    match depth_check with
+    | Error e -> Error e
+    | Ok () -> (
+      let st = Binary.make_stream bytes 4 in
+      try
+        let v = ser.adapter.decode st unrecognized_values in
+        if st.pos <> String.length st.data then
+          Error "binary decode error: unexpected trailing bytes"
+        else Ok v
+      with Binary.Decode_error msg -> Error ("binary decode error: " ^ msg))
 
 let type_descriptor ser = ser.adapter.type_descriptor ()
 

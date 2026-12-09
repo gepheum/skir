@@ -376,7 +376,14 @@ InternalSerializer :: [].{
 		from_json_keep_unrecognized = |ser, code| from_json_with_options(ser, code, True)
 
 		from_json_with_options : Serializer(a), Str, Bool -> Try(a, Str)
-		from_json_with_options = |ser, code, keep| {
+		from_json_with_options = |ser, code, keep|
+			from_json_with_max_nesting_depth(ser, code, keep, -1)
+
+		from_json_with_max_nesting_depth : Serializer(a), Str, Bool, I64 -> Try(a, Str)
+		from_json_with_max_nesting_depth = |ser, code, keep, max_nesting_depth| {
+			if max_nesting_depth >= 0 {
+				InternalJson.expect_depth_within_limit(code, max_nesting_depth)?
+			}
 			jv = InternalJson.parse(code)?
 			(ser.from_json_fn)(jv, keep)
 		}
@@ -391,7 +398,11 @@ InternalSerializer :: [].{
 		from_bytes_keep_unrecognized = |ser, bytes| from_bytes_with_options(ser, bytes, True)
 
 		from_bytes_with_options : Serializer(a), List(U8), Bool -> Try(a, Str)
-		from_bytes_with_options = |ser, bytes, keep| {
+		from_bytes_with_options = |ser, bytes, keep|
+			from_bytes_with_max_nesting_depth(ser, bytes, keep, -1)
+
+		from_bytes_with_max_nesting_depth : Serializer(a), List(U8), Bool, I64 -> Try(a, Str)
+		from_bytes_with_max_nesting_depth = |ser, bytes, keep, max_nesting_depth| {
 			has_header =
 				List.len(bytes) >= 4
 					and List.get(bytes, 0).ok_or(0) == 0x73
@@ -402,6 +413,9 @@ InternalSerializer :: [].{
 				if List.len(bytes) < 5 {
 					return Err("truncated skir binary header")
 				}
+				if max_nesting_depth >= 0 {
+					InternalBinary.expect_depth_within_limit(bytes, 4, max_nesting_depth)?
+				}
 				(val, end_pos) = (ser.decode_fn)(bytes, 4, keep)?
 				if end_pos != List.len(bytes) {
 					Err("trailing bytes after skir binary payload")
@@ -410,7 +424,7 @@ InternalSerializer :: [].{
 				}
 			} else {
 				json_str = Str.from_utf8(bytes) ? |_| "invalid skir bytes: missing header and not valid UTF-8"
-				from_json_with_options(ser, json_str, keep)
+				from_json_with_max_nesting_depth(ser, json_str, keep, max_nesting_depth)
 			}
 		}
 

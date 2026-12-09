@@ -749,4 +749,192 @@ TEST(SimpleRpcClientTest, PostHeadersChunkedErrorsAndTimeouts) {
   EXPECT_EQ(cancel_res.error().code(), RpcErrorCode::kCancelled);
 }
 
+TEST(DepthLimitTest, JsonDepthCountsContainersNotScalars) {
+  for (absl::string_view json : {"0", "true", "null", "\"text\""}) {
+    EXPECT_TRUE(skir_internal::ExpectJsonDepthWithinLimit(json, 0).ok())
+        << json;
+  }
+  for (absl::string_view json : {"[]", "{}", "[0]", "{\"key\":0}", "[0,1,2]"}) {
+    EXPECT_TRUE(skir_internal::ExpectJsonDepthWithinLimit(json, 1).ok())
+        << json;
+    EXPECT_FALSE(skir_internal::ExpectJsonDepthWithinLimit(json, 0).ok())
+        << json;
+  }
+  for (absl::string_view json : {"[[0]]", "{\"key\":[]}", "[{},[]]"}) {
+    EXPECT_TRUE(skir_internal::ExpectJsonDepthWithinLimit(json, 2).ok())
+        << json;
+    EXPECT_FALSE(skir_internal::ExpectJsonDepthWithinLimit(json, 1).ok())
+        << json;
+  }
+}
+
+TEST(DepthLimitTest, JsonDepthRejectsMalformedInputs) {
+  for (absl::string_view json :
+       {"]", "}", "[0]]", "\"unterminated", "[0", "{\"k\":0"}) {
+    EXPECT_FALSE(skir_internal::ExpectJsonDepthWithinLimit(json, 10).ok())
+        << json;
+  }
+}
+
+TEST(DepthLimitTest, JsonStringsIgnoreDelimitersAndEscapes) {
+  const std::string value = "[{]}\"\\\"\\\\";
+  EXPECT_TRUE(
+      skir_internal::ExpectJsonDepthWithinLimit(skir::ToDenseJson(value), 0)
+          .ok());
+  EXPECT_TRUE(skir_internal::ExpectJsonDepthWithinLimit(
+                  skir::ToDenseJson(std::vector<std::string>{value}), 1)
+                  .ok());
+  EXPECT_TRUE(
+      skir_internal::ExpectJsonDepthWithinLimit("{\"[\\\"{\":0}", 1).ok());
+  EXPECT_FALSE(skir_internal::ExpectJsonDepthWithinLimit(
+                   absl::StrCat("[", skir::ToDenseJson(value), ",[]]"), 1)
+                   .ok());
+}
+
+TEST(DepthLimitTest, BinaryDepthCountsArraysIncludingEmpty) {
+  const skir::ByteString scalar = skir::ToBytes(int32_t{42});
+  EXPECT_TRUE(skir_internal::ExpectBinaryDepthWithinLimit(
+                  scalar.as_string().substr(4), 0)
+                  .ok());
+
+  const std::vector<std::vector<int32_t>> lists = {
+      {}, {0}, {0, 1}, {0, 1, 2}, {0, 1, 2, 3}};
+  for (const auto &values : lists) {
+    const skir::ByteString bytes = skir::ToBytes(values);
+    const absl::string_view body = bytes.as_string().substr(4);
+    EXPECT_TRUE(skir_internal::ExpectBinaryDepthWithinLimit(body, 1).ok());
+    EXPECT_FALSE(skir_internal::ExpectBinaryDepthWithinLimit(body, 0).ok());
+  }
+
+  const std::vector<std::vector<std::vector<int32_t>>> nested_lists = {{{}},
+                                                                       {{0}}};
+  for (const auto &values : nested_lists) {
+    const skir::ByteString bytes = skir::ToBytes(values);
+    const absl::string_view body = bytes.as_string().substr(4);
+    EXPECT_TRUE(skir_internal::ExpectBinaryDepthWithinLimit(body, 2).ok());
+    EXPECT_FALSE(skir_internal::ExpectBinaryDepthWithinLimit(body, 1).ok());
+  }
+}
+
+TEST(DepthLimitTest, BinarySkipsScalarPayloads) {
+  const std::vector<skir::ByteString> payloads = {
+      skir::ToBytes(int32_t{-1}),
+      skir::ToBytes(int32_t{-1000}),
+      skir::ToBytes(std::numeric_limits<int32_t>::min()),
+      skir::ToBytes(int32_t{1000}),
+      skir::ToBytes(std::numeric_limits<int32_t>::max()),
+      skir::ToBytes(std::numeric_limits<int64_t>::min()),
+      skir::ToBytes(std::numeric_limits<uint64_t>::max()),
+      skir::ToBytes(1.5f),
+      skir::ToBytes(1.5),
+      skir::ToBytes(std::string("[[[{")),
+      skir::ToBytes(skir::ByteString(std::string("\xF7\xFA", 2))),
+  };
+  for (const auto &payload : payloads) {
+    EXPECT_TRUE(skir_internal::ExpectBinaryDepthWithinLimit(
+                    payload.as_string().substr(4), 0)
+                    .ok());
+  }
+}
+
+TEST(DepthLimitTest, BinaryEnumWrappersAddNestingLevels) {
+  for (int wire = 251; wire <= 254; ++wire) {
+    std::string body;
+    body.push_back(static_cast<char>(wire));
+    body.push_back(static_cast<char>(247));
+    body.push_back(static_cast<char>(0));
+    EXPECT_TRUE(skir_internal::ExpectBinaryDepthWithinLimit(body, 2).ok());
+    EXPECT_FALSE(skir_internal::ExpectBinaryDepthWithinLimit(body, 1).ok());
+  }
+}
+
+TEST(DepthLimitTest, DepthChecksAreIterativeForDeepNesting) {
+  constexpr int kDepth = 10000;
+  const std::string json =
+      std::string(kDepth, '[') + "0" + std::string(kDepth, ']');
+  EXPECT_TRUE(skir_internal::ExpectJsonDepthWithinLimit(json, kDepth).ok());
+  EXPECT_FALSE(
+      skir_internal::ExpectJsonDepthWithinLimit(json, kDepth - 1).ok());
+
+  std::string binary(kDepth, static_cast<char>(247));
+  binary.push_back(static_cast<char>(0));
+  EXPECT_TRUE(skir_internal::ExpectBinaryDepthWithinLimit(binary, kDepth).ok());
+  EXPECT_FALSE(
+      skir_internal::ExpectBinaryDepthWithinLimit(binary, kDepth - 1).ok());
+}
+
+TEST(DepthLimitTest, NegativeDepthLimitsRejectedInternally) {
+  EXPECT_FALSE(skir_internal::ExpectJsonDepthWithinLimit("0", -1).ok());
+  EXPECT_FALSE(
+      skir_internal::ExpectBinaryDepthWithinLimit(std::string("\x00", 1), -1)
+          .ok());
+}
+
+TEST(DepthLimitTest, BinaryTrailingAndTruncatedRejected) {
+  EXPECT_FALSE(
+      skir_internal::ExpectBinaryDepthWithinLimit(std::string("\x00\x00", 2), 0)
+          .ok());
+  EXPECT_FALSE(skir_internal::ExpectBinaryDepthWithinLimit("", 0).ok());
+  EXPECT_FALSE(
+      skir_internal::ExpectBinaryDepthWithinLimit(std::string("\xF7", 1), 1)
+          .ok());
+}
+
+TEST(DepthLimitTest, ParseEnforcesDepthLimits) {
+  const std::vector<std::vector<int32_t>> value = {{42}};
+  const std::string json = skir::ToDenseJson(value);
+  const std::string binary = skir::ToBytes(value).as_string();
+
+  for (skir::UnrecognizedValuesPolicy policy :
+       {skir::UnrecognizedValuesPolicy::kDrop,
+        skir::UnrecognizedValuesPolicy::kKeep}) {
+    for (absl::string_view input :
+         {absl::string_view(json), absl::string_view(binary)}) {
+      auto ok_res =
+          skir::Parse<std::vector<std::vector<int32_t>>>(input, policy, 2);
+      ASSERT_TRUE(ok_res.ok());
+      EXPECT_EQ(*ok_res, value);
+      auto fail_res =
+          skir::Parse<std::vector<std::vector<int32_t>>>(input, policy, 1);
+      EXPECT_FALSE(fail_res.ok());
+    }
+  }
+}
+
+TEST(DepthLimitTest, ParseNegativeDepthDisablesCheck) {
+  const std::vector<int32_t> value = {42};
+  const std::string json = skir::ToDenseJson(value);
+  const std::string binary = skir::ToBytes(value).as_string();
+
+  for (int limit : {-1, -2}) {
+    for (absl::string_view input :
+         {absl::string_view(json), absl::string_view(binary)}) {
+      auto res = skir::Parse<std::vector<int32_t>>(
+          input, skir::UnrecognizedValuesPolicy::kDrop, limit);
+      ASSERT_TRUE(res.ok());
+      EXPECT_EQ(*res, value);
+    }
+  }
+}
+
+TEST(DepthLimitTest, ParseZeroDepthAllowsScalarsRejectsContainers) {
+  const std::string int_bin = skir::ToBytes(int32_t{42}).as_string();
+  for (absl::string_view input :
+       {absl::string_view("42"), absl::string_view(int_bin)}) {
+    auto res =
+        skir::Parse<int32_t>(input, skir::UnrecognizedValuesPolicy::kDrop, 0);
+    ASSERT_TRUE(res.ok());
+    EXPECT_EQ(*res, 42);
+  }
+
+  const std::string empty_bin =
+      skir::ToBytes(std::vector<int32_t>{}).as_string();
+  for (absl::string_view input :
+       {absl::string_view("[]"), absl::string_view(empty_bin)}) {
+    auto res = skir::Parse<std::vector<int32_t>>(
+        input, skir::UnrecognizedValuesPolicy::kDrop, 0);
+    EXPECT_FALSE(res.ok());
+  }
+}
+
 } // namespace

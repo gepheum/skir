@@ -1,4 +1,5 @@
 const std = @import("std");
+const depth = @import("depth.zig");
 const type_descriptor = @import("type_descriptor.zig");
 const method = @import("method.zig");
 
@@ -147,15 +148,25 @@ pub fn Serializer(comptime T: type) type {
         ///
         /// `keepUnrecognizedValues` is intended for forward compatibility. Keep
         /// it disabled by default for untrusted inputs.
+        ///
+        /// `maxNestingDepth` limits container nesting depth; negative values
+        /// disable the check (the default).
         pub fn deserialize(self: Self, allocator: std.mem.Allocator, input: []const u8, opts: struct {
             keepUnrecognizedValues: bool = false,
+            maxNestingDepth: i32 = -1,
         }) !T {
             if (input.len >= 4 and std.mem.eql(u8, input[0..4], "skir")) {
                 var rest: []const u8 = input[4..];
+                if (opts.maxNestingDepth >= 0) {
+                    try depth.expectBinaryDepthWithinLimit(allocator, rest, opts.maxNestingDepth);
+                }
                 const v = try self._vtable.decodeFn(allocator, &rest, opts.keepUnrecognizedValues);
                 if (rest.len != 0) return error.UnexpectedTrailingBytes;
                 return v;
             } else {
+                if (opts.maxNestingDepth >= 0) {
+                    try depth.expectJsonDepthWithinLimit(input, opts.maxNestingDepth);
+                }
                 const parsed = try std.json.parseFromSlice(std.json.Value, allocator, input, .{});
                 defer parsed.deinit();
                 return self._vtable.fromJsonFn(allocator, parsed.value, opts.keepUnrecognizedValues);

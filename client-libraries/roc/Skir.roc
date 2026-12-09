@@ -1289,3 +1289,71 @@ expect {
 		and Str.from_utf8_lossy(get_resp.body()) == "\"hello, Bob\""
 		and Try.is_err(bad_frag)
 }
+
+expect {
+	# Serializer max_nesting_depth enforcement in JSON and binary formats
+	int_ser = Skir.int32_serializer()
+	list_ser = Skir.array_serializer(int_ser)
+	nested_ser = Skir.array_serializer(list_ser)
+
+	val = [[42]]
+	json = nested_ser.to_dense_json(val)
+	binary = nested_ser.to_bytes(val)
+	json_bytes = Str.to_utf8(json)
+
+	depth_checks_ok =
+		nested_ser.from_json_with_max_nesting_depth(json, False, 2) == Ok(val)
+			and Try.is_err(nested_ser.from_json_with_max_nesting_depth(json, False, 1))
+			and nested_ser.from_json_with_max_nesting_depth(json, True, 2) == Ok(val)
+			and Try.is_err(nested_ser.from_json_with_max_nesting_depth(json, True, 1))
+			and nested_ser.from_bytes_with_max_nesting_depth(binary, False, 2) == Ok(val)
+			and Try.is_err(nested_ser.from_bytes_with_max_nesting_depth(binary, False, 1))
+			and nested_ser.from_bytes_with_max_nesting_depth(binary, True, 2) == Ok(val)
+			and Try.is_err(nested_ser.from_bytes_with_max_nesting_depth(binary, True, 1))
+			and nested_ser.from_bytes_with_max_nesting_depth(json_bytes, False, 2) == Ok(val)
+			and Try.is_err(nested_ser.from_bytes_with_max_nesting_depth(json_bytes, False, 1))
+			and nested_ser.from_bytes_with_max_nesting_depth(json_bytes, True, 2) == Ok(val)
+			and Try.is_err(nested_ser.from_bytes_with_max_nesting_depth(json_bytes, True, 1))
+
+	# Negative depth limits disable checks
+	v1 = [42]
+	j1 = list_ser.to_dense_json(v1)
+	b1 = list_ser.to_bytes(v1)
+	jb1 = Str.to_utf8(j1)
+	neg_disables_ok =
+		list_ser.from_json_with_max_nesting_depth(j1, False, -1) == Ok(v1)
+			and list_ser.from_json_with_max_nesting_depth(j1, False, -2) == Ok(v1)
+			and list_ser.from_bytes_with_max_nesting_depth(b1, False, -1) == Ok(v1)
+			and list_ser.from_bytes_with_max_nesting_depth(b1, False, -2) == Ok(v1)
+			and list_ser.from_bytes_with_max_nesting_depth(jb1, False, -1) == Ok(v1)
+			and list_ser.from_bytes_with_max_nesting_depth(jb1, False, -2) == Ok(v1)
+
+	# Zero depth allows scalars and rejects containers
+	zero_ok =
+		int_ser.from_json_with_max_nesting_depth("42", False, 0) == Ok(42)
+			and int_ser.from_bytes_with_max_nesting_depth(int_ser.to_bytes(42), False, 0) == Ok(42)
+			and int_ser.from_bytes_with_max_nesting_depth(Str.to_utf8("42"), False, 0) == Ok(42)
+			and Try.is_err(list_ser.from_json_with_max_nesting_depth("[]", False, 0))
+			and Try.is_err(list_ser.from_bytes_with_max_nesting_depth(list_ser.to_bytes([]), False, 0))
+			and Try.is_err(list_ser.from_bytes_with_max_nesting_depth(Str.to_utf8("[]"), False, 0))
+
+	# Binary scalar payloads with container-like bytes/chars are not misread as nesting
+	str_ser = Skir.string_serializer()
+	bytes_ser = Skir.bytes_serializer()
+	i64_ser = Skir.int64_serializer()
+	h64_ser = Skir.hash64_serializer()
+	f32_ser = Skir.float32_serializer()
+	f64_ser = Skir.float64_serializer()
+	scalars_ok =
+		int_ser.from_bytes_with_max_nesting_depth(int_ser.to_bytes(-1), False, 0) == Ok(-1)
+			and int_ser.from_bytes_with_max_nesting_depth(int_ser.to_bytes(-1000), False, 0) == Ok(-1000)
+			and int_ser.from_bytes_with_max_nesting_depth(int_ser.to_bytes(1000), False, 0) == Ok(1000)
+			and i64_ser.from_bytes_with_max_nesting_depth(i64_ser.to_bytes(-9_223_372_036_854_775_808), False, 0) == Ok(-9_223_372_036_854_775_808)
+			and h64_ser.from_bytes_with_max_nesting_depth(h64_ser.to_bytes(18_446_744_073_709_551_615), False, 0) == Ok(18_446_744_073_709_551_615)
+			and Try.is_ok(f32_ser.from_bytes_with_max_nesting_depth(f32_ser.to_bytes(1.5), False, 0))
+			and f64_ser.from_bytes_with_max_nesting_depth(f64_ser.to_bytes(1.5), False, 0) == Ok(1.5)
+			and str_ser.from_bytes_with_max_nesting_depth(str_ser.to_bytes("[[[{"), False, 0) == Ok("[[[{")
+			and bytes_ser.from_bytes_with_max_nesting_depth(bytes_ser.to_bytes([247, 250]), False, 0) == Ok([247, 250])
+
+	depth_checks_ok and neg_disables_ok and zero_ok and scalars_ok
+}

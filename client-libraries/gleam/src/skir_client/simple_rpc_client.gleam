@@ -186,6 +186,7 @@ pub fn invoke_remote_with_options(
                 method.response_serializer,
                 body_bytes,
                 keep_unrecognized_values: client.options.keep_unrecognized_values,
+                max_nesting_depth: -1,
               )
               |> result.map_error(fn(e) {
                 rpc_error.new(

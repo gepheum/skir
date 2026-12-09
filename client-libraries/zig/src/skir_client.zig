@@ -107,6 +107,7 @@ pub const _structSerializerFromStatic = struct_adapter._structSerializerFromStat
 
 // Include tests from all modules so `zig build test` discovers them.
 test {
+    _ = @import("depth.zig");
     _ = @import("headers.zig");
     _ = @import("keyed_array.zig");
     _ = @import("method.zig");

@@ -127,6 +127,7 @@ pub fn get_details(err: RpcError, ser: Serializer(a)) -> List(a) {
           ser,
           d.payload,
           keep_unrecognized_values: True,
+          max_nesting_depth: -1,
         )
         |> result.replace_error(Nil)
     }

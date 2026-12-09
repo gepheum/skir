@@ -1704,6 +1704,12 @@ private:
 
 void SkipValue(ByteSource &source);
 
+absl::Status ExpectJsonDepthWithinLimit(absl::string_view json_code,
+                                        int max_nesting_depth);
+
+absl::Status ExpectBinaryDepthWithinLimit(absl::string_view binary_body,
+                                          int max_nesting_depth);
+
 void AppendArrayPrefix(size_t length, ByteSink &out);
 
 void ParseArrayPrefix(ByteSource &source, uint32_t &length);
@@ -2803,15 +2809,26 @@ namespace skir {
 // The input string can either be:
 //   - the JSON returned by skir::ToDenseJson or skir::ToReadableJson
 //   - the bytes returned by skir::ToBytes
+// `max_nesting_depth` limits container nesting depth; negative values disable
+// the check (the default).
 template <typename T>
 absl::StatusOr<T> Parse(absl::string_view bytes_or_json,
                         UnrecognizedValuesPolicy unrecognized_values =
-                            UnrecognizedValuesPolicy::kDrop) {
+                            UnrecognizedValuesPolicy::kDrop,
+                        int max_nesting_depth = -1) {
   T result{};
   if (bytes_or_json.length() >= 4 && bytes_or_json[0] == 's' &&
       bytes_or_json[1] == 'k' && bytes_or_json[2] == 'i' &&
       bytes_or_json[3] == 'r') {
     bytes_or_json = bytes_or_json.substr(4);
+    if (max_nesting_depth >= 0) {
+      const absl::Status depth_status =
+          skir_internal::ExpectBinaryDepthWithinLimit(bytes_or_json,
+                                                      max_nesting_depth);
+      if (!depth_status.ok()) {
+        return depth_status;
+      }
+    }
     skir_internal::ByteSource byte_source(bytes_or_json.data(),
                                           bytes_or_json.length());
     byte_source.keep_unrecognized_values =
@@ -2821,6 +2838,14 @@ absl::StatusOr<T> Parse(absl::string_view bytes_or_json,
       return absl::UnknownError("error while decoding skir value from bytes");
     }
   } else {
+    if (max_nesting_depth >= 0) {
+      const absl::Status depth_status =
+          skir_internal::ExpectJsonDepthWithinLimit(bytes_or_json,
+                                                    max_nesting_depth);
+      if (!depth_status.ok()) {
+        return depth_status;
+      }
+    }
     skir_internal::JsonTokenizer tokenizer(
         bytes_or_json.begin(), bytes_or_json.end(), unrecognized_values);
     tokenizer.Next();

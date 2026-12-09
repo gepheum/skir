@@ -60,7 +60,14 @@ pub fn[T] Serializer::from_json_code(
   self : Serializer[T],
   code : String,
   unrecognized_values~ : UnrecognizedValues = UnrecognizedValues::Drop,
+  max_nesting_depth~ : Int32 = -1,
 ) -> Result[T, String] {
+  if max_nesting_depth >= 0 {
+    match expect_json_depth_within_limit(code, max_nesting_depth) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
+    }
+  }
   let root = @json.parse(code) catch {
     e => return Err("invalid JSON: " + e.to_string())
   }
@@ -91,17 +98,21 @@ pub fn[T] Serializer::from_bytes(
   self : Serializer[T],
   bytes : Bytes,
   unrecognized_values~ : UnrecognizedValues = UnrecognizedValues::Drop,
+  max_nesting_depth~ : Int32 = -1,
 ) -> Result[T, String] {
   if bytes.length() >= 4 &&
     bytes[0] == b's' &&
     bytes[1] == b'k' &&
     bytes[2] == b'i' &&
     bytes[3] == b'r' {
-    match
-      (self.adapter.decode)(
-        InputStream::from_bytes(bytes, start_offset=4),
-        unrecognized_values,
-      ) {
+    let input = InputStream::from_bytes(bytes, start_offset=4)
+    if max_nesting_depth >= 0 {
+      match expect_binary_depth_within_limit(input, max_nesting_depth) {
+        Err(e) => return Err(e)
+        Ok(_) => ()
+      }
+    }
+    match (self.adapter.decode)(input, unrecognized_values) {
       Ok((value, _tail)) => Ok(value)
       Err(e) => Err(e)
     }
@@ -109,7 +120,7 @@ pub fn[T] Serializer::from_bytes(
     let code = @utf8.decode(bytes[:]) catch {
       _ => return Err("invalid binary payload")
     }
-    self.from_json_code(code, unrecognized_values~)
+    self.from_json_code(code, unrecognized_values~, max_nesting_depth~)
   }
 }
 

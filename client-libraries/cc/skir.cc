@@ -1383,6 +1383,165 @@ void SkipValue(ByteSource &source) {
   }
 }
 
+absl::Status ExpectJsonDepthWithinLimit(absl::string_view json_code,
+                                        int max_nesting_depth) {
+  if (max_nesting_depth < 0) {
+    return absl::InvalidArgumentError("max_nesting_depth must be non-negative");
+  }
+  const size_t limit = static_cast<size_t>(max_nesting_depth);
+  size_t depth = 0;
+  bool in_string = false;
+  bool escaped = false;
+  for (const char ch : json_code) {
+    if (in_string) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == '\\') {
+        escaped = true;
+      } else if (ch == '"') {
+        in_string = false;
+      }
+    } else {
+      switch (ch) {
+      case '"':
+        in_string = true;
+        break;
+      case '[':
+      case '{':
+        ++depth;
+        if (depth > limit) {
+          return absl::InvalidArgumentError(absl::StrCat(
+              "maximum JSON nesting depth ", max_nesting_depth, " exceeded"));
+        }
+        break;
+      case ']':
+      case '}':
+        if (depth == 0) {
+          return absl::InvalidArgumentError("unmatched JSON closing delimiter");
+        }
+        --depth;
+        break;
+      default:
+        break;
+      }
+    }
+  }
+  if (in_string || depth != 0) {
+    return absl::InvalidArgumentError("unterminated JSON string or container");
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ExpectBinaryDepthWithinLimit(absl::string_view binary_body,
+                                          int max_nesting_depth) {
+  if (max_nesting_depth < 0) {
+    return absl::InvalidArgumentError("max_nesting_depth must be non-negative");
+  }
+  if (binary_body.empty()) {
+    return absl::InvalidArgumentError("unexpected end of binary input");
+  }
+  const size_t limit = static_cast<size_t>(max_nesting_depth);
+  ByteSource source(binary_body.data(), binary_body.length());
+  std::vector<int64_t> remaining;
+  remaining.push_back(1);
+  while (!remaining.empty()) {
+    if (remaining.back() == 0) {
+      remaining.pop_back();
+      continue;
+    }
+    --remaining.back();
+    const uint8_t wire = source.ReadWire();
+    if (source.error) {
+      return absl::InvalidArgumentError("unexpected end of binary input");
+    }
+    int64_t children = 0;
+    switch (wire) {
+    case 232:
+    case 236:
+      if (!source.TryAdvance(2)) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      break;
+    case 233:
+    case 237:
+    case 240:
+      if (!source.TryAdvance(4)) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      break;
+    case 234:
+    case 238:
+    case 239:
+    case 241:
+      if (!source.TryAdvance(8)) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      break;
+    case 235:
+      if (!source.TryAdvance(1)) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      break;
+    case 243:
+    case 245: {
+      int64_t length = 0;
+      ParseNumber(source, length);
+      if (source.error) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      if (length < 0) {
+        return absl::InvalidArgumentError("negative binary byte length");
+      }
+      if (static_cast<uint64_t>(length) > source.num_bytes_left() ||
+          !source.TryAdvance(static_cast<size_t>(length))) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      break;
+    }
+    case 247:
+    case 251:
+    case 252:
+    case 253:
+    case 254:
+      children = 1;
+      break;
+    case 248:
+      children = 2;
+      break;
+    case 249:
+      children = 3;
+      break;
+    case 250: {
+      int64_t count = 0;
+      ParseNumber(source, count);
+      if (source.error) {
+        return absl::InvalidArgumentError("unexpected end of binary input");
+      }
+      if (count < 0) {
+        return absl::InvalidArgumentError("negative binary element count");
+      }
+      children = count;
+      break;
+    }
+    default:
+      break;
+    }
+    if (wire >= 246 && wire <= 254) {
+      if (remaining.size() > limit) {
+        return absl::InvalidArgumentError(absl::StrCat(
+            "maximum binary nesting depth ", max_nesting_depth, " exceeded"));
+      }
+    }
+    if (children > 0) {
+      remaining.push_back(children);
+    }
+  }
+  if (source.pos != source.end) {
+    return absl::InvalidArgumentError("extra bytes after binary value");
+  }
+  return absl::OkStatus();
+}
+
 void AppendArrayPrefix(size_t length, ByteSink &out) {
   if (length < 4) {
     out.Push(246 + length);

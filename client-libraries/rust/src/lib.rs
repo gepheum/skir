@@ -7,6 +7,7 @@
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::type_complexity)]
 
+mod depth;
 pub mod enum_adapter;
 pub mod headers;
 pub mod keyed_vec;
@@ -33,6 +34,7 @@ pub use keyed_vec::KeyedVecSpec;
 
 // serializer
 pub use serializer::DeserializeError;
+pub use serializer::DeserializeOptions;
 pub use serializer::JsonFlavor;
 pub use serializer::Serializer;
 pub use serializer::UnrecognizedValues;
