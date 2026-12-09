@@ -29,16 +29,75 @@ public class CrossLanguageInteropTests
     private static readonly ResponseStreamingMethod<int, int> MidStreamFailMethod =
         new("MidStreamFail", 1006, "", Serializers.Int32, Serializers.Int32);
 
-    private static string FindRepoRoot()
+    private static readonly object TsBuildLock = new();
+
+    private static string FindRepoRoot([CallerFilePath] string callerFilePath = "")
     {
-        string? dir = AppContext.BaseDirectory;
-        while (dir is not null)
+        string?[] startDirs =
+        [
+            Path.GetDirectoryName(callerFilePath),
+            Directory.GetCurrentDirectory(),
+            AppContext.BaseDirectory,
+        ];
+
+        string? repoRoot = null;
+        foreach (string? startDir in startDirs)
         {
-            if (File.Exists(Path.Combine(dir, "client-libraries", "typescript-rpc", "dist", "cjs", "index.js")))
-                return dir;
-            dir = Directory.GetParent(dir)?.FullName;
+            string? dir = startDir;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (File.Exists(Path.Combine(dir, "client-libraries", "typescript-rpc", "package.json")))
+                {
+                    repoRoot = dir;
+                    break;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+            if (repoRoot is not null)
+                break;
         }
-        throw new InvalidOperationException("Could not locate monorepo root containing built client-libraries/typescript-rpc.");
+
+        if (repoRoot is null)
+        {
+            throw new InvalidOperationException(
+                $"Could not locate monorepo root containing client-libraries/typescript-rpc/package.json. Searched from: {string.Join(", ", startDirs.Where(static d => !string.IsNullOrEmpty(d)))}");
+        }
+
+        string tsRpcDist = Path.Combine(repoRoot, "client-libraries", "typescript-rpc", "dist", "cjs", "index.js");
+        string tsClientDist = Path.Combine(repoRoot, "client-libraries", "typescript", "dist", "cjs", "skir-client.js");
+
+        if (!File.Exists(tsRpcDist) || !File.Exists(tsClientDist))
+        {
+            lock (TsBuildLock)
+            {
+                if (!File.Exists(tsRpcDist) || !File.Exists(tsClientDist))
+                {
+                    using var buildProc = new Process
+                    {
+                        StartInfo = new ProcessStartInfo
+                        {
+                            FileName = "npm",
+                            Arguments = "run build --workspace=skir-client --workspace=skir-rpc",
+                            WorkingDirectory = repoRoot,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            UseShellExecute = false,
+                        },
+                    };
+                    buildProc.Start();
+                    string stdout = buildProc.StandardOutput.ReadToEnd();
+                    string stderr = buildProc.StandardError.ReadToEnd();
+                    buildProc.WaitForExit();
+                    if (buildProc.ExitCode != 0 || !File.Exists(tsRpcDist) || !File.Exists(tsClientDist))
+                    {
+                        throw new InvalidOperationException(
+                            $"Failed to build client-libraries/typescript and client-libraries/typescript-rpc in {repoRoot} (exit {buildProc.ExitCode}):\n{stdout}\n{stderr}");
+                    }
+                }
+            }
+        }
+
+        return repoRoot;
     }
 
     [Fact]
