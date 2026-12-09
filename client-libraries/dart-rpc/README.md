@@ -29,7 +29,7 @@ dependencies:
 
 Requires **Dart >= 3.7.0**.
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir_client`) | `StreamingRpcClient` (`skir_rpc`) |
 |---|---|---|
@@ -41,7 +41,7 @@ Requires **Dart >= 3.7.0**.
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -126,7 +126,7 @@ Future<void> main() async {
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```dart
 import 'package:skir_rpc/skir_rpc.dart';
@@ -197,7 +197,7 @@ Future<void> main() async {
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` enum values, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -231,7 +231,7 @@ try {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use immutable case-insensitive multi-value `Headers` (`Headers.of`, `Headers.fromMap`, `Headers.fromMultiMap`, `Headers.builder()`) for incoming/outgoing headers and mutable `HeadersBuilder` for `ctx.responseHeaders` and `ctx.responseTrailers`:
 
@@ -251,7 +251,7 @@ await client.invokeRemote(
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeout` or `deadline` on any `CallOptions`. When calling downstream services from inside a server handler, pass `CallOptions(parentContext: ctx)` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.cancellationToken`):
 
@@ -275,7 +275,7 @@ server.addMethod(getOrderDashboardMethod, (req, ctx) async {
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```dart
@@ -297,7 +297,7 @@ server.addMethod(getOrderDashboardMethod, (req, ctx) async {
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```dart
 import 'dart:io';
@@ -352,7 +352,7 @@ client.use((call, requests, next) {
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (configurable via `enableHealthService`):
 
@@ -378,13 +378,13 @@ await for (final nextStatus in client.watchHealth('orders')) {
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip` and `deflate` are built in. To register custom codecs (e.g. Zstandard), implement `CompressionCodec` (`name`, `compress`, `decompress`) and pass `compressionCodecs: [zstdCodec]` to `RpcServer` and `StreamingRpcClient`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

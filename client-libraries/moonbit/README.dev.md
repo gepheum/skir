@@ -1,4 +1,4 @@
-# Development and Release Guide (MoonBit)
+# Development and release guide (MoonBit)
 
 This package is published to MoonBit's package registry (Mooncakes).
 

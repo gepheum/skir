@@ -28,7 +28,7 @@ composer require gepheum/skir-rpc gepheum/skir-client
 
 Requires **PHP >= 8.4** with standard `ext-json`, `ext-zlib`, and `ext-openssl`.
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`gepheum/skir-client`) | `StreamingRpcClient` (`gepheum/skir-rpc`) |
 |---|---|---|
@@ -40,7 +40,7 @@ Requires **PHP >= 8.4** with standard `ext-json`, `ext-zlib`, and `ext-openssl`.
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -119,7 +119,7 @@ $server->serve();
 
 ---
 
-### 2. Call Methods (`StreamingRpcClient`)
+### 2. Call methods (`StreamingRpcClient`)
 
 ```php
 <?php
@@ -191,7 +191,7 @@ $client->close();
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` enum cases (or string literals), optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -225,7 +225,7 @@ try {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 `SimpleRpcClient`, `StreamingRpcClient`, and `RpcServer` all share immutable `SkirClient\Headers` and mutable `SkirClient\HeadersBuilder`:
 
@@ -249,7 +249,7 @@ $client->invokeRemote($getUserMethod, $req, new CallOptions(headers: $headers));
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeoutSecs` or `deadline` (`DateTimeInterface`, Skir `Timestamp`, or Unix epoch seconds) on any call. When calling downstream services from inside a server handler, pass `new CallOptions(parentContext: $ctx)` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`$ctx->isCancelled()`):
 
@@ -264,7 +264,7 @@ $server->addMethod($getOrderDashboardMethod, function (DashboardRequest $req, Se
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```php
@@ -286,7 +286,7 @@ $server->addMethod($getOrderDashboardMethod, function (DashboardRequest $req, Se
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 Both file paths and inline PEM strings are accepted by `TlsServerOptions` and `TlsClientOptions`:
 
@@ -345,7 +345,7 @@ $client->use(function (ClientInterceptCall $call, iterable $requests, \Closure $
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (configurable via `$enableHealthService`):
 
@@ -373,13 +373,13 @@ foreach ($client->watchHealth('orders') as $nextStatus) {
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip` and `deflate` are built in. To register custom codecs (e.g. Zstandard or Brotli), implement `SkirRpc\CompressionCodec` (`name()`, `compress()`, `decompress()`) and pass `compressionCodecs: [$zstdCodec]` to `RpcServer` and `StreamingRpcClient`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

@@ -1,4 +1,4 @@
-# Skir Dart Client
+# Skir Dart client
 
 Dart client library for skir serialization and RPC communication.
 

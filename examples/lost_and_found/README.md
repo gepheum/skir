@@ -17,7 +17,7 @@ A simple lost and found application demonstrating end-to-end type-safe communica
 - **Communication**: Skir RPC over HTTP
 - **Data Schema**: Defined in `.skir` files
 
-## Project Structure
+## Project structure
 
 ```
 intergalactic_lost_and_found/
@@ -43,9 +43,9 @@ intergalactic_lost_and_found/
 - Java 17 or higher (for Kotlin/Gradle)
 - Gradle (or use the included wrapper)
 
-## Getting Started
+## Getting started
 
-### 1. Generate Skir Code
+### 1. Generate Skir code
 
 First, generate the type-safe code from the Skir schema:
 
@@ -57,7 +57,7 @@ This will generate:
 - Kotlin code in `backend/src/main/kotlin/com/intergalactic/lostfound/skirout/`
 - TypeScript code in `frontend/skirout/`
 
-### 2. Start the Backend
+### 2. Start the backend
 
 ```bash
 cd backend
@@ -66,7 +66,7 @@ cd backend
 
 The backend server will start on `http://localhost:8080`
 
-### 3. Start the Frontend
+### 3. Start the frontend
 
 In a new terminal:
 
@@ -78,7 +78,7 @@ npm run dev
 
 The frontend will start on `http://localhost:3000`
 
-### 4. Use the Application
+### 4. Use the application
 
 1. Open your browser to `http://localhost:3000`
 2. Fill out the form to report a lost or found item
@@ -86,15 +86,15 @@ The frontend will start on `http://localhost:3000`
 4. Filter by status using the filter buttons
 5. Mark items as reunited when they're back with their owners
 
-## API Endpoints
+## API endpoints
 
-### Skir RPC Endpoint
+### Skir RPC endpoint
 
 - **URL**: `http://localhost:8080/api`
 - **Methods**: GET (query params) and POST (JSON body)
 - **Interactive Studio**: `http://localhost:8080/api?studio`
 
-### Available RPC Methods
+### Available RPC methods
 
 1. **AddItem** - Add a new lost or found item
 2. **ListItems** - List all items (optionally filtered by status)
@@ -102,7 +102,7 @@ The frontend will start on `http://localhost:3000`
 
 ## Development
 
-### Watch Mode for Skir
+### Watch mode for Skir
 
 To automatically regenerate code when `.skir` files change:
 
@@ -110,28 +110,28 @@ To automatically regenerate code when `.skir` files change:
 npx skir gen --watch
 ```
 
-### Backend Development
+### Backend development
 
 The backend uses:
 - **Ktor** for HTTP server
 - **Skir Service** for RPC handling
 - In-memory storage (no database required for demo)
 
-### Frontend Development
+### Frontend development
 
 The frontend uses:
 - **Vite** for fast development and building
 - **Skir ServiceClient** for type-safe RPC calls
 - Vanilla TypeScript (no framework)
 
-## How Skir Works
+## How Skir works
 
 1. **Define Schema**: Create `.skir` files with your data types and RPC methods
 2. **Generate Code**: Run `npx skir gen` to generate type-safe code
 3. **Implement Backend**: Use generated types and service registration
 4. **Call from Frontend**: Use generated client to make type-safe RPC calls
 
-### Example: Adding an Item
+### Example: adding an item
 
 **Skir Definition** (`lost_and_found.skir`):
 ```skir
@@ -160,7 +160,7 @@ Visit `http://localhost:8080/api?studio` to use the interactive API explorer:
 - Test endpoints with sample data
 - View request/response schemas
 
-## Learn More
+## Learn more
 
 - [Skir Documentation](https://skir.build/docs)
 - [Skir GitHub](https://github.com/gepheum/skir)

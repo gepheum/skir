@@ -1,4 +1,4 @@
-# Skir Gleam Example
+# Skir Gleam example
 
 Example showing how to use Skir's Gleam code generator in a project.
 

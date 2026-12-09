@@ -32,7 +32,7 @@ end
 
 Requires **Elixir >= 1.18** and **Erlang/OTP >= 27**.
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `Skir.SimpleRpcClient` (`skir_elixir`) | `SkirRpc.StreamingRpcClient` (`skir_rpc`) |
 |---|---|---|
@@ -44,7 +44,7 @@ Requires **Elixir >= 1.18** and **Erlang/OTP >= 27**.
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -106,7 +106,7 @@ IO.puts("Listening on #{address.url}")
 > )
 > ```
 
-### 2. Call With `StreamingRpcClient`
+### 2. Call with `StreamingRpcClient`
 
 ```elixir
 alias SkirRpc.{BidiDuplexCall, ClientWritableCall, StreamingRpcClient}
@@ -145,7 +145,7 @@ first_three = Enum.take(stream, 3)
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Both `Skir.Service` and `SkirRpc.RpcServer` share `Skir.RpcError` and the 16 canonical `Skir.RpcErrorCode` atoms (`:cancelled`, `:unknown`, `:invalid_argument`, `:deadline_exceeded`, `:not_found`, `:already_exists`, `:permission_denied`, `:resource_exhausted`, `:failed_precondition`, `:aborted`, `:out_of_range`, `:unimplemented`, `:internal`, `:unavailable`, `:data_loss`, `:unauthenticated`).
 
@@ -175,7 +175,7 @@ end
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 `Skir.Headers` is an immutable, case-insensitive, multi-value headers struct:
 
@@ -190,7 +190,7 @@ end
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Pass `:timeout_ms` or `:deadline_ms` on any call. Inside an upstream `RpcServer` handler, pass `parent_context: ctx` to downstream `StreamingRpcClient` calls to automatically propagate the tighter remaining deadline **and** cancel downstream RPCs via HTTP/2 `RST_STREAM(CANCEL)` if the upstream client disconnects or times out:
 
@@ -203,7 +203,7 @@ StreamingRpcClient.invoke_remote(downstream_client, downstream_method, req,
 
 ---
 
-## Load Balancing, Dynamic DNS, Retries & Keepalives
+## Load balancing, dynamic DNS, retries & keepalives
 
 ```elixir
 client =
@@ -229,7 +229,7 @@ client =
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```elixir
 # Server with ALPN ["h2", "http/1.1"] and mTLS client cert verification
@@ -276,7 +276,7 @@ end
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 When `enable_health_service: true` (the default), `RpcServer` exposes:
 - `GET {base_path}/healthz?service=<name>` (HTTP `200 "SERVING"`, `503 "NOT_SERVING"`, or `404`)
@@ -288,7 +288,7 @@ When `enable_health_service: true` (the default), `RpcServer` exposes:
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 ```elixir
 custom_codec = %SkirRpc.CompressionCodec{

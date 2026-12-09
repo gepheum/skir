@@ -30,7 +30,7 @@ pip install "skir-rpc[brotli]"
 
 Requires **Python >= 3.10**.
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir-client`) | `StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|
@@ -42,7 +42,7 @@ Requires **Python >= 3.10**.
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -142,7 +142,7 @@ if __name__ == "__main__":
 
 ---
 
-### 2. Call Methods (`StreamingRpcClient`)
+### 2. Call methods (`StreamingRpcClient`)
 
 ```python
 import asyncio
@@ -209,7 +209,7 @@ if __name__ == "__main__":
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Raise `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` string literals, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -241,7 +241,7 @@ except RpcError as err:
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use the immutable case-insensitive multi-value `Headers` container (`HeadersInit` on input, `Headers` on `on_headers`, `on_trailers`, and `ctx.request_headers`, plus `Headers.Builder` on `ctx.response_headers` and `ctx.response_trailers`):
 
@@ -260,7 +260,7 @@ await client.invoke_remote(GetUser, req, headers=headers)
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeout_secs` or `deadline` (`datetime`, Skir `Timestamp`, or epoch seconds `float`) on any call. When calling downstream services from inside a server handler, pass `parent_context=ctx` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.cancelled`):
 
@@ -283,7 +283,7 @@ async def get_order_dashboard(req, ctx):
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```python
@@ -305,7 +305,7 @@ async def get_order_dashboard(req, ctx):
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```python
 from skir_rpc import RpcServer, StreamingRpcClient, TlsClientOptions, TlsServerOptions
@@ -366,7 +366,7 @@ client.use(client_correlation_interceptor)
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (health checking configurable via `enable_health_service`):
 
@@ -391,13 +391,13 @@ async for next_status in client.watch_health("orders"):
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip` and `deflate` are built in (plus `br` when `brotli` is installed). To register custom codecs (e.g. Zstandard), implement the `CompressionCodec` protocol (`name`, `compress`, `decompress`) and pass `compression_codecs=[zstd_codec]` to `RpcServer` and `StreamingRpcClient`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

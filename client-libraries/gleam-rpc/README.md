@@ -27,7 +27,7 @@ skir_client = ">= 1.0.0 and < 2.0.0"
 skir_rpc = ">= 0.1.0 and < 1.0.0"
 ```
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir_client`) | `StreamingRpcClient` (`skir_rpc`) |
 |---|---|---|
@@ -39,7 +39,7 @@ skir_rpc = ">= 0.1.0 and < 1.0.0"
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -113,7 +113,7 @@ pub fn start_server() {
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```gleam
 import gleam/option.{Some}
@@ -171,7 +171,7 @@ pub fn call_examples() {
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Both `Service` (`skir_client`) and `RpcServer` (`skir_rpc`) use the canonical `RpcError` and 16-variant `RpcErrorCode` (`Cancelled`, `Unknown`, `InvalidArgument`, `DeadlineExceeded`, `NotFound`, `AlreadyExists`, `PermissionDenied`, `ResourceExhausted`, `FailedPrecondition`, `Aborted`, `OutOfRange`, `Unimplemented`, `Internal`, `Unavailable`, `DataLoss`, `Unauthenticated`).
 
@@ -197,7 +197,7 @@ case client.invoke_remote(c, my_method(), req) {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 - `Headers` (`skir_client/headers`) is an immutable, case-insensitive, multi-value container (`empty`, `of`, `from_list`, `set`, `append`, `delete`, `get`, `get_first`, `get_all`, `has`, `is_empty`, `entries`, `to_multi_map`, `overridden_with`, `merged_with`).
 - Clients configure static defaults via `default_headers` and override per call via `CallOptions.headers` (or dynamically via a `ClientInterceptor`).
@@ -205,7 +205,7 @@ case client.invoke_remote(c, my_method(), req) {
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 - Configure a default timeout via `StreamingRpcClientOptions.default_timeout_ms` or per call via `CallOptions.timeout_ms` / `CallOptions.deadline_ms`.
 - On the server, `server.deadline_epoch_ms(ctx)` exposes the deadline parsed from `skir-timeout`, and `server.is_cancelled(ctx)` / `server.on_cancel(ctx, cb)` observe both deadline expiry and client `RST_STREAM(CANCEL)` immediately.
@@ -213,7 +213,7 @@ case client.invoke_remote(c, my_method(), req) {
 
 ---
 
-## Load Balancing & Dynamic DNS
+## Load balancing & dynamic DNS
 
 - Pass a static list of URLs to `client.new_multi(urls, opts)`, or pass a dynamic DNS target (`"dns:///my-service.internal:8787/myapi"` for cleartext `h2c`, `"dns+https:///..."` or `"dnss:///..."` for TLS `h2`).
 - Choose `client.RoundRobin` (default) or `client.PickFirst` via `load_balancing_policy`.
@@ -221,7 +221,7 @@ case client.invoke_remote(c, my_method(), req) {
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 - Configure `TlsServerOptions(cert_pem, key_pem, ca_pem, require_client_cert)` on `RpcServerOptions.tls` to serve ALPN `["h2", "http/1.1"]` over TLS/mTLS on a single port. Verified peer certificate DER bytes are exposed via `server.peer_cert_der(ctx)`.
 - Configure `TlsClientOptions(ca_pem, cert_pem, key_pem, server_name, reject_unauthorized)` on `StreamingRpcClientOptions.tls`.
@@ -235,7 +235,7 @@ case client.invoke_remote(c, my_method(), req) {
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 When `enable_health_service: True` (the default):
 - `skir.health.Check` (`number = -1`) & `skir.health.Watch` (`number = -2`) are automatically registered; call them with `client.check_health(c, service)` and `client.watch_health(c, service)` returning `ServingStatus` (`Serving`, `NotServing`, `Unknown`, `ServiceUnknown`).
@@ -245,6 +245,6 @@ When `enable_health_service: True` (the default):
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 Pass custom `CompressionCodec(name, compress, decompress)` implementations via `codecs` on both `RpcServerOptions` and `StreamingRpcClientOptions`. `decompress` receives `max_receive_message_bytes` so custom codecs can enforce decompression-bomb limits.

@@ -1,7 +1,7 @@
 [![Maven Central](https://img.shields.io/maven-central/v/build.skir/skir-client)](https://central.sonatype.com/artifact/build.skir/skir-client)
 [![build](https://github.com/gepheum/skir/actions/workflows/ci-kotlin.yml/badge.svg)](https://github.com/gepheum/skir/actions)
 
-# Skir Kotlin Client
+# Skir Kotlin client
 
 Library imported from Kotlin and Java code generated from skir files.
 
@@ -33,11 +33,11 @@ dependencies {
 </dependency>
 ```
 
-## Java Compatibility
+## Java compatibility
 
 This library can be used in Java projects as well as Kotlin projects. The generated code and client library are fully compatible with Java.
 
-## See Also
+## See also
 
 *   [skir](https://github.com/gepheum/skir): home of the skir compiler
 *   [Documentation](https://skir.build/docs/kotlin): Skir Kotlin documentation

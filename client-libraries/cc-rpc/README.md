@@ -18,7 +18,7 @@ Batteries-included C++17 HTTP/2 server and multiplexed streaming client for [Ski
 
 ---
 
-## Choosing Between `skir-client` and `skir-rpc`
+## Choosing between `skir-client` and `skir-rpc`
 
 | Capability | `Service` + `SimpleRpcClient` (`skir-client`) | `RpcServer` + `StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|
@@ -31,7 +31,7 @@ Batteries-included C++17 HTTP/2 server and multiplexed streaming client for [Ski
 
 ---
 
-## CMake Setup
+## CMake setup
 
 ### Prerequisites
 
@@ -63,7 +63,7 @@ target_link_libraries(my_server PRIVATE skir_rpc)
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -168,7 +168,7 @@ int main() {
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```cpp
 #include "skir_rpc.h"
@@ -241,7 +241,7 @@ void RunClient() {
 
 ---
 
-## Errors & Typed Binary Error Details
+## Errors & typed binary error details
 
 Return `RpcError` from any handler or interceptor with any of the 16 canonical `RpcErrorCode` enum values, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -264,7 +264,7 @@ if (!res.ok() && res.error().code() == RpcErrorCode::kResourceExhausted) {
 
 ---
 
-## Deadlines, Cooperative Cancellation & Cascading `parent_context`
+## Deadlines, cooperative cancellation & cascading `parent_context`
 
 Set `timeout` (`absl::Duration`), `deadline` (`absl::Time`), or `cancel_token` (`CancellationToken`) on any call. When calling downstream services from inside an `RpcServer` handler, set `call_opts.parent_context = ctx;` to automatically propagate **both** the remaining deadline budget and cooperative cancellation:
 
@@ -312,7 +312,7 @@ client.Use([](ClientInterceptCall& call, const auto& next) {
 
 ---
 
-## Compression & Custom Codecs
+## Compression & custom codecs
 
 `gzip` and `deflate` (`zlib`) are built in with incremental streaming decompression bounded by `max_receive_message_bytes` to prevent zip-bomb OOMs (`RpcErrorCode::kResourceExhausted`). Register custom codecs (such as Zstandard or LZ4) via `MakeCompressionCodec`:
 
@@ -331,7 +331,7 @@ client_opts.request_compression = "zstd";
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```cpp
 RpcServerOptions<> server_opts;
@@ -354,7 +354,7 @@ StreamingRpcClient client("https://rpc.example.com:8443", std::move(client_opts)
 
 ---
 
-## Load Balancing, Dynamic DNS (`dns:///`) & Session Scaling
+## Load balancing, dynamic DNS (`dns:///`) & session scaling
 
 - **Static multi-endpoint pool:**
   ```cpp
@@ -378,7 +378,7 @@ StreamingRpcClient client("https://rpc.example.com:8443", std::move(client_opts)
 
 ---
 
-## Built-in Health Checking, Skir Studio & HTTP/1.1 Compatibility
+## Built-in health checking, Skir Studio & HTTP/1.1 compatibility
 
 ```cpp
 // Update overall ("") or per-service health on the server:
@@ -403,7 +403,7 @@ auto h1_res = h1_client.InvokeRemote(skirout_service::GetUser{}, {.user_id = "42
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

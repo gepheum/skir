@@ -6,7 +6,7 @@ It implements the wire-compatible SkirRPC `application/skir` 5-byte length-prefi
 
 [skir.build/](https://skir.build/)
 
-## Roc 0.1.0 Platform Architecture
+## Roc 0.1.0 platform architecture
 
 In Roc 0.1.0, packages are pure (or effectful only through host-platform-supplied callbacks) and do not open raw TCP, TLS, or HTTP/2 sockets directly — the **host platform** owns network I/O and exposes `http.Request` / `http.Response` (from `roc-lang/http`).
 
@@ -37,7 +37,7 @@ app [main!] {
 }
 ```
 
-## Choosing an RPC Client / Server
+## Choosing an RPC client / server
 
 | Use Case | Package | Type |
 | :--- | :--- | :--- |
@@ -46,7 +46,7 @@ app [main!] {
 | All 4 RPC modes, `application/skir` framing, trailers, interceptors, `/healthz` | `skir_rpc` (`skir-roc-rpc`) | `SkirRpc.RpcServer` |
 | Framed `application/skir` client (all 4 modes, interceptors, trailers, health) | `skir_rpc` (`skir-roc-rpc`) | `SkirRpc.StreamingRpcClient` |
 
-## Quick Start
+## Quick start
 
 ### Server (`RpcServer`)
 
@@ -100,7 +100,7 @@ upload_res = client.invoke_request_streaming!(send!, my_client_stream_method, re
 bidi_res = client.invoke_bidi_streaming!(send!, my_bidi_method, req_list, {})?
 ```
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 ```roc
 err =
@@ -114,7 +114,7 @@ match err.get_detail(QuotaFailure.serializer()) {
 }
 ```
 
-## Built-in Health Checking
+## Built-in health checking
 
 `RpcServer` enables health checking by default (`enable_health_service = True`), registering `""` as `Serving`:
 

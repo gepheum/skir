@@ -1,8 +1,8 @@
-# Multilingual Skir Example
+# Multilingual Skir example
 
 This is a simple web application demonstrating how to use Skir with a Python backend and a TypeScript frontend.
 
-## Project Structure
+## Project structure
 
 - `skir.yml`: Skir configuration file.
 - `skir-src/`: Skir definition files (`.skir`).

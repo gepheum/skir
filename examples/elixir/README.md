@@ -1,4 +1,4 @@
-# Skir Elixir Example
+# Skir Elixir example
 
 Minimal example project demonstrating how to use Skir-generated Elixir code (`skir-elixir-gen` and [`skir_elixir`](https://hex.pm/packages/skir_elixir)), including structs, enums, JSON/binary serialization, constants, keyed arrays, reflection, and a supervised Plug + Bandit SkirRPC HTTP service.
 

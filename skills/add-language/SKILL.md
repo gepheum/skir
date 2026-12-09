@@ -3,13 +3,13 @@ name: add-language
 description: Complete architectural guide, wire-format specification, SkirRPC two-library split & HTTP/2 streaming protocol specification, design decision matrix, bug prevention checklist, and monorepo integration runbook for adding or upgrading a programming language target (code generator + skir-client + skir-rpc + E2E/golden/interop tests + example + docs) in Skir. Activate this skill whenever creating, auditing, or extending a Skir language code generator, runtime client library, or SkirRPC library.
 ---
 
-# Adding a New Programming Language to Skir
+# Adding a new programming language to Skir
 
 This guide contains everything an AI agent needs to design, implement, test, document, and wire up a new programming language target in the Skir monorepo—with zero prior context required.
 
 ---
 
-## 1. High-Level Architecture of a Language Target
+## 1. High-level architecture of a language target
 
 Adding a language `<lang>` to Skir (and upgrading it to full HTTP/2 streaming SkirRPC) involves the following deliverables in the monorepo:
 
@@ -42,7 +42,7 @@ Adding a language `<lang>` to Skir (and upgrading it to full HTTP/2 streaming Sk
 
 ---
 
-## 2. Compiler IR & Invariants (What the Code Generator Can Assume)
+## 2. Compiler IR & invariants (what the code generator can assume)
 
 Your generator in `packages/compiler/src/generators/<lang>/index.ts` implements `CodeGenerator<Config>` from `skir-internal` ([packages/compiler-internal/src/types.ts](file:///Users/clementroux/Documents/Gepheum/skir/packages/compiler-internal/src/types.ts)):
 
@@ -59,7 +59,7 @@ export interface CodeGenerator<Config = unknown> {
 - `recordMap: ReadonlyMap<RecordKey, RecordLocation>` — Lookup table from `RecordKey` to `RecordLocation` (`record`, `recordAncestors`, `modulePath`).
 - `config: Config` — Parsed and Zod-validated generator configuration from `skir.yml`.
 
-### Crucial Compiler Guarantees (Do Not Re-Validate or Write Dead Code for These!)
+### Crucial compiler guarantees (do not re-validate or write dead code for these!)
 
 The Skir compiler frontend ([packages/compiler/src/module_set.ts](file:///Users/clementroux/Documents/Gepheum/skir/packages/compiler/src/module_set.ts)) enforces the following invariants **before** `generateCode` is ever called:
 
@@ -93,7 +93,7 @@ The Skir compiler frontend ([packages/compiler/src/module_set.ts](file:///Users/
 
 ---
 
-## 3. Core Design Questions & How Existing Languages Answer Them
+## 3. Core design questions & how existing languages answer them
 
 Before writing a new generator, answer these 9 design questions for the target language:
 
@@ -120,7 +120,7 @@ Before writing a new generator, answer these 9 design questions for the target l
   - **Collision Warning for Flattened Names:** If `struct Foo_Bar` exists at top-level and `struct Foo { struct Bar }` is nested, or if an enum `Status` has a nested struct `Trial` (`StatusTrial`) AND a variant constructor `StatusTrial(StatusTrial)`, you **must** deterministically disambiguate collisions!
     - Example (C#/F#/PHP): Escape literal underscores or colliding names (such as a struct `Kind` nested inside an `enum` when `<EnumName>_Kind` is generated) when joining with `_`, or track used type names in breadth-first depth order (shallowest first) and suffix collisions (e.g., Gleam appends `"X"` to colliding variant constructors: `SubscriptionStatusTrial` for the struct, `SubscriptionStatusTrialX(SubscriptionStatusTrial)` for the variant constructor).
 
-### Q4: How should `struct`s be represented (Immutability, Mandatory All-Fields Construction, Partial Initialization, and Copying)?
+### Q4: How should `struct`s be represented (immutability, mandatory all-fields construction, partial initialization, and copying)?
 Every generated Skir struct must support:
 1. **Deep immutability** (or value semantics where `let`/`const` bindings cannot be mutated).
 2. **Mandatory all-fields construction by default (CRITICAL SKIR PRINCIPLE):**
@@ -146,7 +146,7 @@ How existing languages achieve this idiomatically:
     - `User.Mutable` has mutable properties and `mutable<Field>` copy-on-write getters for nested structs/arrays, and `.toFrozen()` returns an immutable `User`.
   - **Java:** Uses a compile-time step builder (`User.builder().setFieldA(...).setFieldB(...).build()`) that enforces setting all fields in alphabetical order at compile time, plus `User.partialBuilder()` where all fields are optional and pre-populated with defaults, and `user.toBuilder()` for modifying an existing instance.
 
-### Q5: How should `enum`s be represented (Compile-Time Exhaustive Switching, Pattern Matching, `Kind`, and Type Safety)?
+### Q5: How should `enum`s be represented (compile-time exhaustive switching, pattern matching, `Kind`, and type safety)?
 Every Skir enum has:
 - The built-in **`unknown`** variant (field number `0`, default value of the enum).
 - Zero or more **constant variants** (`free;`, `premium;`).
@@ -173,7 +173,7 @@ Every Skir enum has:
    - **Convenience `create_<variant>` constructors for struct payloads:**
      - When a wrapper variant wraps a `struct` (e.g., `trial: struct { start_time: timestamp; }`), generate both `wrap_trial(trial_struct)` AND `create_trial(start_time: ...)` (requiring all fields of the wrapped struct, just like the struct's primary constructor). Users love `create_trial(...)` because they don't have to import or construct the nested struct type manually.
 
-### Q6: How should Value Equality (`==`) and Hashing (`hashCode`) work?
+### Q6: How should value equality (`==`) and hashing (`hashCode`) work?
 Every Skir struct and enum represents a **value**, not an object identity.
 1. **Arrays/Lists inside structs AND inside enum wrapper variants:**
    - Many languages have list/array types that use **reference equality** by default:
@@ -185,7 +185,7 @@ Every Skir struct and enum represents a **value**, not an object identity.
    - **Enums:** Two `Unknown` enum instances **must always compare equal (`a == b` is `true`) and have the same hash code**, regardless of whether one was constructed via `MyEnum.UNKNOWN` and the other was decoded from an unrecognized variant number with `keepUnrecognizedValues = true`!
    - **Structs:** `_unrecognized` must **never** be included in `equals` or `hashCode`, and must **never** be a required parameter in the public struct constructor.
 
-### Q7: How should `"hard"` Recursive Structs (`struct RecA { a: RecA; b: RecB; }`) be handled?
+### Q7: How should `"hard"` recursive structs (`struct RecA { a: RecA; b: RecB; }`) be handled?
 When `field.isRecursive === "hard"`, `RecA.DEFAULT.a` is `RecA.DEFAULT`. If `RecA.DEFAULT` eagerly allocates `RecA.DEFAULT` in its constructor, or if `RecA` is an unboxed value type (`struct`), initialization or type layout will infinite-loop!
 
 There are two proven solutions—pick the one that fits the target language:
@@ -212,20 +212,20 @@ There are two proven solutions—pick the one that fits the target language:
 
 ---
 
-## 4. Complete Wire Format & Serialization Specification
+## 4. Complete wire format & serialization specification
 
 Every language's runtime client library must implement these exact rules to pass `@gepheum/skir-golden-tests`.
 
-### 4.1 Forward/Backward Compatibility Contract
+### 4.1 Forward/backward compatibility contract
 - **Dense JSON** and **Binary** guarantee forward and backward compatibility across all safe schema evolutions.
 - **Readable JSON** is for human debugging only and does **not** guarantee schema evolution compatibility (do notpersist readable JSON).
 - However, every `fromJson` implementation **must** accept both Dense JSON and Readable JSON inputs automatically.
 
-### 4.2 Binary Header (`"skir"`)
+### 4.2 Binary header (`"skir"`)
 - `Serializer.toBytes(value)` **must** start with the 4 ASCII bytes `"skir"` (`0x73, 0x6B, 0x69, 0x72`), followed immediately by `adapter.encode(value)`.
 - `Serializer.fromBytes(bytes)` **must** verify that `bytes` has length $\ge 5$ and starts with `"skir"`, then decode starting at byte offset `4`.
 
-### 4.3 Primitive Wire Formats
+### 4.3 Primitive wire formats
 
 | Primitive | Default | Dense JSON | Readable JSON | Binary Encoding | Binary & JSON Decoding Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -239,7 +239,7 @@ Every language's runtime client library must implement these exact rules to pass
 | **`string`** | `""` | JSON string `"..."` | JSON string `"..."` | `""` $\rightarrow$ `242` (`0xF2`)<br>non-empty $\rightarrow$ `243` (`0xF3`) + `encodeUint32(utf8_len)` + UTF-8 bytes (invalid UTF-8 & lone surrogates replaced with `U+FFFD`) | **JSON:** string, or `0` $\rightarrow$ `""`.<br>**Binary:** wire `0` or `242` $\rightarrow$ `""`; wire `243` $\rightarrow$ decode length + UTF-8 bytes (replace invalid UTF-8 with `U+FFFD`). Reject other wire tags! |
 | **`bytes`** | empty `b""` | Base64 string `"..."` | `"hex:<lowercase-hex>"` | empty $\rightarrow$ `244` (`0xF4`)<br>non-empty $\rightarrow$ `245` (`0xF5`) + `encodeUint32(len)` + raw bytes | **JSON:** string starting with `"hex:"` (hex) or Base64 string, or `0` $\rightarrow$ empty.<br>**Binary:** wire `0` or `244` $\rightarrow$ empty; wire `245` $\rightarrow$ decode length + bytes. Reject other wire tags! |
 
-### 4.4 Composite Wire Formats
+### 4.4 Composite wire formats
 
 #### 1. `optional` (`T?`)
 - **Default:** `null` / `None`.
@@ -319,7 +319,7 @@ Every language's runtime client library must implement these exact rules to pass
      - If `num` matches a **constant variant** (schema evolved from wrapper to constant!) $\rightarrow$ in Binary, **skip the payload value** (`skipValue(stream)`), and return the constant variant!
      - If `num` is unrecognized: in Binary, slice the raw bytes of the wire tag + number + skipped payload value; if `keepUnrecognizedValues` is `true`, wrap in `E.UNKNOWN`, else return `E.UNKNOWN`.
 
-### 4.5 Skipping Unused Binary Values (`skipValue` / `decodeUnused`)
+### 4.5 Skipping unused binary values (`skipValue` / `decodeUnused`)
 When skipping an unrecognized struct field or a removed/unrecognized enum wrapper payload in binary:
 - `0..231`, `242` (empty string), `244` (empty bytes), `246` (empty array/struct), `255` (`null`): 0 additional bytes (1 byte total).
 - `235`: skip 1 byte.
@@ -334,7 +334,7 @@ When skipping an unrecognized struct field or a removed/unrecognized enum wrappe
 
 ---
 
-## 5. TypeDescriptor & Reflection JSON Format
+## 5. TypeDescriptor & reflection JSON format
 
 Every `Serializer<T>` exposes `.typeDescriptor` returning a `TypeDescriptor` that can be serialized to pretty-printed JSON (2-space indentation) via `asJsonCode()` / `asJson()` and parsed via `TypeDescriptor.parseFromJsonCode(json)`:
 
@@ -366,7 +366,7 @@ Every `Serializer<T>` exposes `.typeDescriptor` returning a `TypeDescriptor` tha
 }
 ```
 
-### TypeDescriptor Rules & Bug Prevention:
+### TypeDescriptor rules & bug prevention:
 1. **Omit empty optional properties in record descriptors:**
    - `"doc"` on a struct, enum, field, or variant is **only** included in the JSON object when `doc` is non-empty (`doc.length > 0`)!
    - `"removed_numbers"` on a struct or enum is **only** included when `removedNumbers.length > 0`!
@@ -380,13 +380,13 @@ Every `Serializer<T>` exposes `.typeDescriptor` returning a `TypeDescriptor` tha
 
 ---
 
-## 6. Complete SkirRPC Architecture, Design Choices & Wire Specification
+## 6. Complete SkirRPC architecture, design choices & wire specification
 
 SkirRPC provides **two complementary tiers** across every fully supported language (see reference implementations in `client-libraries/typescript` + `client-libraries/typescript-rpc`, `client-libraries/python` + `client-libraries/python-rpc`, and `client-libraries/kotlin` + `client-libraries/kotlin-rpc`). Follow every architectural choice and wire rule below identically when adding or upgrading a language.
 
 ---
 
-### 6.1 Why SkirRPC Is Split Into Two Libraries (`client-libraries/<lang>` vs `client-libraries/<lang>-rpc`)
+### 6.1 Why SkirRPC is split into two libraries (`client-libraries/<lang>` vs `client-libraries/<lang>-rpc`)
 
 We intentionally split the runtime into **two separate packages**:
 
@@ -411,7 +411,7 @@ We intentionally split the runtime into **two separate packages**:
      - `WebStreamingRpcClient` *(TypeScript `skir-rpc/web`)* — zero-Node-dependency browser & Edge streaming client (`fetch()` + `ReadableStream` + `CompressionStream`) for unary and response-streaming RPCs directly against `RpcServer` with no Envoy / `grpc-web` proxy.
      - `ServerCallContext`, `CallOptions`, `RetryPolicy`, `ServerStreamingCall`, `ClientWritableCall`, `BidiDuplexCall`, `ServerInterceptor`, `ClientInterceptor`, `CompressionCodec` (`gzip`, `deflate`, `br`), `TlsServerOptions`, `TlsClientOptions`, and built-in health descriptors (`HealthCheckMethod`, `HealthWatchMethod`, `ServingStatus`).
 
-#### Staged Release Order When Upgrading an Existing Language
+#### Staged release order when upgrading an existing language
 Because `packages/compiler` generates `.skir` output referencing `ResponseStreamingMethod`, `RequestStreamingMethod`, and `BidiStreamingMethod` from `skir-client`, always roll out in this order:
 1. Implement & publish `skir-client` (with the 4 method descriptors, `Headers`, `RpcError`, `SimpleRpcClient`, updated `Service`) and `skir-rpc` (`RpcServer`, `StreamingRpcClient`).
 2. Update `packages/compiler/src/generators/<lang>/` to emit all 4 method descriptor types from `method.requestStream` / `method.responseStream`, then bump & publish the `skir` compiler.
@@ -419,7 +419,7 @@ Because `packages/compiler` generates `.skir` output referencing `ResponseStream
 
 ---
 
-### 6.2 Core API Design Choices & Idiomatic Conventions
+### 6.2 Core API design choices & idiomatic conventions
 
 1. **Four Compile-Time Method Descriptor Types (Not Just Runtime Booleans):**
    - In the compiler IR (`MutableMethod` in `packages/compiler-internal/src/types.ts`), each method has `name.text`, `number` (explicit `= N`), `requestType`, `responseType`, `requestStream: boolean`, `responseStream: boolean`, and `doc.text`.
@@ -496,7 +496,7 @@ Because `packages/compiler` generates `.skir` output referencing `ResponseStream
 
 ---
 
-### 6.3 HTTP/1.1 Simple Unary Wire Protocol (`Service` & `SimpleRpcClient`)
+### 6.3 HTTP/1.1 simple unary wire protocol (`Service` & `SimpleRpcClient`)
 
 Supported by `Service` (in `skir-client`) **and** unconditionally on the same port by `RpcServer` (in `skir-rpc`):
 
@@ -523,7 +523,7 @@ Supported by `Service` (in `skir-client`) **and** unconditionally on the same po
 
 ---
 
-### 6.4 SkirRPC Framed Streaming Wire Protocol (`RpcServer`, `StreamingRpcClient`, `WebStreamingRpcClient`)
+### 6.4 SkirRPC framed streaming wire protocol (`RpcServer`, `StreamingRpcClient`, `WebStreamingRpcClient`)
 
 1. **Single-Port HTTP/2 + HTTP/1.1 Demultiplexing (`RpcServer`):**
    - **With TLS (`tls` configured):** Configure ALPN protocols `["h2", "http/1.1"]`. Route `"h2"` connections to the HTTP/2 session handler and `"http/1.1"` connections to the HTTP/1.1 handler. Support mutual TLS (`requireClientCert = true`) and expose verified client cert(s) on `ServerCallContext`.
@@ -583,7 +583,7 @@ Supported by `Service` (in `skir-client`) **and** unconditionally on the same po
 
 ---
 
-### 6.5 Documentation Parity, Examples & Cross-Language Interop Testing Requirements
+### 6.5 Documentation parity, examples & cross-language interop testing requirements
 
 1. **Mandatory Docstring & `README.md` Parity With TypeScript (Never Skimp on Docs!):**
    - Every public class, method, option, and `README.md` in `client-libraries/<lang>` and `client-libraries/<lang>-rpc` **must** include all clarifying architectural explanations and accurate **HTTP/1.1 vs HTTP/2** terminology from [rpc-service.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript/src/rpc-service.ts), [rpc-client.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript/src/rpc-client.ts), [server.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript-rpc/src/server.ts), [client.ts](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript-rpc/src/client.ts), and [typescript-rpc/README.md](file:///Users/clementroux/Documents/Gepheum/skir/client-libraries/typescript-rpc/README.md):
@@ -603,7 +603,7 @@ Supported by `Service` (in `skir-client`) **and** unconditionally on the same po
 
 ---
 
-## 7. Hall of Fame of Subtle Bugs to Avoid
+## 7. Hall of fame of subtle bugs to avoid
 
 Before declaring a new language generator or client library complete, verify every item in this list:
 
@@ -652,7 +652,7 @@ Before declaring a new language generator or client library complete, verify eve
 
 ---
 
-## 8. Complete Monorepo Integration Checklist
+## 8. Complete monorepo integration checklist
 
 When adding a new language `<lang>` (including `skir-client` and `skir-rpc`), create and update all of the following locations:
 

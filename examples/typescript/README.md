@@ -1,10 +1,10 @@
-# Skir TypeScript Example
+# Skir TypeScript example
 
 Example project demonstrating [Skir's TypeScript code generator](https://skir.build/docs/languages/typescript), immutable data classes, JSON/binary serialization, unit testing, and **SkirRPC** across embedded HTTP/1.1 services (`Service` on Express), standalone HTTP/2 servers (`RpcServer`), and the three RPC clients (`SimpleRpcClient`, `WebStreamingRpcClient`, and `StreamingRpcClient`).
 
 ---
 
-## Project Layout
+## Project layout
 
 | File | Description |
 |---|---|
@@ -21,7 +21,7 @@ Example project demonstrating [Skir's TypeScript code generator](https://skir.bu
 
 ---
 
-## Defining Unary & Streaming Methods in `.skir`
+## Defining unary & streaming methods in `.skir`
 
 In [`skir-src/service.skir`](./skir-src/service.skir), `stream` before the request type, response type, or both generates strongly-typed streaming method descriptors (`RequestStreamingMethod`, `ResponseStreamingMethod`, `BidiStreamingMethod`) alongside unary `Method` descriptors:
 
@@ -35,7 +35,7 @@ method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 
 ---
 
-## Choosing an RPC Client
+## Choosing an RPC client
 
 All three clients share `.invokeRemote(...)` and Web `Headers` options while statically enforcing which RPC modes they accept:
 
@@ -47,7 +47,7 @@ All three clients share `.invokeRemote(...)` and Web `Headers` options while sta
 
 ---
 
-## Install, Build, and Test
+## Install, build, and test
 
 ```shell
 npm install
@@ -58,7 +58,7 @@ npm run snippets
 
 ---
 
-## Running the Standalone HTTP/2 `RpcServer` Examples (`skir-rpc`)
+## Running the standalone HTTP/2 `RpcServer` examples (`skir-rpc`)
 
 Start the standalone HTTP/2 `RpcServer` in Terminal 1:
 
@@ -87,7 +87,7 @@ To test `WebStreamingRpcClient` directly in a browser, open [`static/web-streami
 
 ---
 
-## Running the Embedded Express `Service` Example (`skir-client`)
+## Running the embedded Express `Service` example (`skir-client`)
 
 Start the Express server in Terminal 1:
 

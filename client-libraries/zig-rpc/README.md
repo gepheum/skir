@@ -17,7 +17,7 @@ Full-featured HTTP/2 server and multiplexed streaming client for [Skir](https://
 
 ---
 
-## When to Use `skir_client` vs `skir_rpc`
+## When to use `skir_client` vs `skir_rpc`
 
 | Capability | `Service` & `SimpleRpcClient` (`skir_client`) | `RpcServer` & `StreamingRpcClient` (`skir_rpc`) |
 |---|---|---|
@@ -61,7 +61,7 @@ exe.root_module.addImport("skir_rpc", skir_rpc_dep.module("skir_rpc"));
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -133,7 +133,7 @@ fn extractAuth(
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 Pass an `ArenaAllocator` (`rpc_arena.allocator()`) per RPC call (or per batch) to release all response messages and error payloads in a single `rpc_arena.deinit()`:
 
@@ -224,7 +224,7 @@ pub fn runClient(allocator: std.mem.Allocator) !void {
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Return `.{ .rpc_error = err }` from any handler using any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -253,7 +253,7 @@ switch (result) {
 
 ---
 
-## Deadlines & Cascading Cancellation (`ParentContext`)
+## Deadlines & cascading cancellation (`ParentContext`)
 
 Set `timeout_ms` or `deadline_ms` on any call. When calling downstream services from inside an `RpcServer` handler, pass `.parent_context = skir_rpc.ParentContext.fromServerContext(ctx)` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.cancel_token`):
 
@@ -268,7 +268,7 @@ const downstream_res = try user_client.invokeRemote(
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling
+## Load balancing, dynamic DNS & session scaling
 
 - **Static multi-endpoint pool:**
   ```zig
@@ -296,7 +296,7 @@ const downstream_res = try user_client.invokeRemote(
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```zig
 var server = try skir_rpc.RpcServer(void).init(allocator, .{
@@ -320,7 +320,7 @@ var client = try skir_rpc.StreamingRpcClient.init(allocator, "https://rpc.exampl
 
 ---
 
-## Interceptors, Health Checking & Custom Compression
+## Interceptors, health checking & custom compression
 
 - **Interceptors:** Register `ServerInterceptor`s via `try server.use(...)` and `ClientInterceptor`s via `try client.use(...)` to inject headers, enforce policies, or record latency across all 4 RPC modes.
 - **Built-in Health Service:** Update per-service status via `_ = try server.setHealthStatus("orders", .SERVING);` and query via `client.checkHealth(alloc, "orders", .{})`, streaming `client.watchHealth(alloc, "orders", .{})` (returning `*ServerStreamingCall(ServingStatus)`), or HTTP `GET /healthz?service=orders`.

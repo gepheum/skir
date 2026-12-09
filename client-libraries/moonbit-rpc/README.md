@@ -31,7 +31,7 @@ import {
 
 Targets MoonBit's **native** backend (`moon check --target native`, `moon test --target native`).
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`gepheum/skir-client-async`) | `StreamingRpcClient` (`gepheum/skir-rpc`) |
 |---|---|---|
@@ -43,7 +43,7 @@ Targets MoonBit's **native** backend (`moon check --target native`, `moon test -
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -113,7 +113,7 @@ server.add_bidi_streaming_method(chat_method, (reader, writer, _ctx) => {
 
 ---
 
-### 2. Call Methods (`StreamingRpcClient`)
+### 2. Call methods (`StreamingRpcClient`)
 
 ```moonbit
 let client = @skir_rpc.StreamingRpcClient::new(
@@ -179,7 +179,7 @@ let client = @skir_rpc.StreamingRpcClient::new(
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Raise `@client.RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -208,7 +208,7 @@ let _ = client.invoke_remote(group, get_user_method, req) catch {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use the case-insensitive multi-value `@client.Headers` container (`set`, `append`, `delete`, `get`, `get_first`, `get_all`, `has`, `entries`, `overridden_with`, `merged_with`):
 
@@ -220,7 +220,7 @@ headers.append("x-tag", "green")
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Pass `timeout_ms` or `deadline_ms` in `CallOptions`, or cascade deadlines and cancellation from an inbound `ServerCallContext` to downstream `StreamingRpcClient` calls via `parent_context`:
 
@@ -239,7 +239,7 @@ server.add_method(frontend_method, (req, ctx) => {
 
 ---
 
-## Load Balancing & Dynamic DNS
+## Load balancing & dynamic DNS
 
 `StreamingRpcClient` supports static multi-endpoint arrays (`StreamingRpcClient::from_targets`) and dynamic DNS targets (`dns:///host:port/path` for cleartext `h2c`, `dns+https:///host:port/path` for TLS `h2`) with `RoundRobin` (default) or `PickFirst` policies and an optional custom `dns_resolver`:
 
@@ -296,7 +296,7 @@ let client_tagger : @skir_rpc.ClientInterceptor = {
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 When `enable_health_service = true` (default):
 
@@ -309,7 +309,7 @@ When `enable_health_service = true` (default):
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 Register custom codecs on both `RpcServer` and `StreamingRpcClient` via `codecs=[...]`:
 

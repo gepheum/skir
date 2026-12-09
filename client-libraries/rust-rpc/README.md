@@ -26,7 +26,7 @@ Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](htt
 cargo add skir-rpc skir-client
 ```
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir-client`) | `StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|
@@ -40,7 +40,7 @@ cargo add skir-rpc skir-client
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -147,7 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ---
 
-### 2. Call Methods (`StreamingRpcClient`)
+### 2. Call methods (`StreamingRpcClient`)
 
 ```rust
 use std::time::Duration;
@@ -232,7 +232,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Return `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -269,7 +269,7 @@ match client.invoke_remote(get_user_method(), &req).await {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All SkirRPC clients and `RpcServer` use the case-insensitive multi-value `Headers` container from `skir-client`:
 
@@ -291,7 +291,7 @@ client
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `with_timeout` or `with_deadline` (`SystemTime`) on `CallOptions`. When calling downstream services from inside a server handler, pass `CallOptions::new().with_parent_context(&ctx)` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.cancelled()`):
 
@@ -319,7 +319,7 @@ server.add_method(get_order_dashboard_method(), move |req, ctx| {
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```rust
@@ -343,7 +343,7 @@ server.add_method(get_order_dashboard_method(), move |req, ctx| {
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```rust
 use skir_rpc::{
@@ -406,7 +406,7 @@ client.add_interceptor(
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (health checking configurable via `with_enable_health_service`):
 
@@ -435,13 +435,13 @@ while let Some(next_status) = watch.next().await {
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip`, `deflate`, and `br` (Brotli) are built in. To register custom codecs (e.g. Zstandard), implement `CompressionCodec` (`name`, `compress`, `decompress` enforcing `max_output_bytes`) and pass `Arc::new(MyZstdCodec)` via `.with_compression_codec(...)` on `RpcServerOptions` and `StreamingRpcClientOptions`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

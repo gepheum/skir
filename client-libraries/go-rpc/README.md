@@ -25,7 +25,7 @@ go get github.com/gepheum/skir-go-rpc github.com/gepheum/skir-go-client
 
 Requires **Go >= 1.24** (uses Go's native `net/http` `Protocols` and `HTTP2Config` for single-port `h2`, `h2c`, and `http/1.1`).
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir-go-client`) | `StreamingRpcClient` (`skir-go-rpc`) |
 |---|---|---|
@@ -37,7 +37,7 @@ Requires **Go >= 1.24** (uses Go's native `net/http` `Protocols` and `HTTP2Confi
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -142,7 +142,7 @@ func main() {
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```go
 client, err := skirrpc.NewStreamingRpcClient("http://127.0.0.1:8787/myapi", skirrpc.StreamingRpcClientOptions{
@@ -192,7 +192,7 @@ _ = duplex.End()
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Return `*skir.RpcError` inside handlers or interceptors with any of the 16 canonical `skir.RpcErrorCode` values, optional trailing `skir.Headers`, and zero or more typed Skir detail payloads:
 
@@ -214,7 +214,7 @@ if errors.As(err, &rpcErr) && rpcErr.Code == skir.RpcErrorCodeResourceExhausted 
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use case-insensitive, multi-value `skir.Headers`:
 
@@ -229,7 +229,7 @@ res, err := skirrpc.InvokeRemote(ctx, client, GetUserMethod, req, skirrpc.CallOp
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `Timeout`, `Deadline`, or pass a `context.Context` with a deadline. When calling downstream services from inside an `RpcServer` handler, pass `ParentContext: ctx` in `CallOptions` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation**:
 
@@ -247,7 +247,7 @@ _ = skirrpc.AddMethod(server, GetDashboardMethod, func(req DashboardReq, ctx *sk
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 ```go
 // Static multi-endpoint pool:
@@ -272,7 +272,7 @@ dnsClient, err := skirrpc.NewStreamingRpcClient(
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```go
 server := skirrpc.NewRpcServer(skirrpc.RpcServerOptions[struct{}]{
@@ -319,7 +319,7 @@ client.Use(func(call *skirrpc.ClientInterceptCall, next func(*skirrpc.ClientInte
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 ```go
 // Update overall ("") or per-service health on the server:
@@ -344,13 +344,13 @@ for st, err := range watch.All() {
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip` and `deflate` are built in. Implement `CompressionCodec` (`Name`, `Compress`, `Decompress`) and pass `CompressionCodecs: []skirrpc.CompressionCodec{myCodec}` to `RpcServerOptions` and `StreamingRpcClientOptions`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

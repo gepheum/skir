@@ -37,7 +37,7 @@ gem install skir-client skir-rpc
 
 Requires **Ruby >= 3.1**.
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `Skir::SimpleRpcClient` (`skir-client`) | `SkirRpc::StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|
@@ -49,7 +49,7 @@ Requires **Ruby >= 3.1**.
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -129,7 +129,7 @@ end
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```ruby
 require "skir_rpc"
@@ -190,7 +190,7 @@ client.close
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Raise `Skir::RpcError` inside handlers or interceptors with any of the 16 canonical `Skir::RpcErrorCode` strings (or Ruby symbols such as `:resource_exhausted`), optional trailing `Skir::Headers`, and zero or more typed Skir detail payloads:
 
@@ -224,7 +224,7 @@ end
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use immutable, case-insensitive, multi-value `Skir::Headers` (`HeadersInit` on input; `Skir::Headers` on `on_headers`, `on_trailers`, `call.headers`, `call.trailers`, and `ctx.request_headers`, plus `Skir::Headers::Builder` on `ctx.response_headers` and `ctx.response_trailers`):
 
@@ -239,7 +239,7 @@ client.invoke_remote(Skirout::ServiceSkir::GetUser, req, headers: headers)
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeout_secs` or `deadline` (`Time` or Unix epoch seconds `Numeric`) on any call. When calling downstream services from inside a server handler, pass `parent_context: ctx` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.cancel_token`):
 
@@ -265,7 +265,7 @@ end
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```ruby
@@ -287,7 +287,7 @@ end
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```ruby
 require "skir_rpc"
@@ -341,7 +341,7 @@ end
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (health checking configurable via `enable_health_service:`):
 
@@ -367,7 +367,7 @@ end
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip` and `deflate` are built in. To register custom codecs (e.g. Zstandard), either include `SkirRpc::CompressionCodec` or wrap procs with `SkirRpc::CustomCompressionCodec` and pass `compression_codecs: [zstd_codec]` to `RpcServer` and `StreamingRpcClient`:
 
@@ -381,7 +381,7 @@ zstd_codec = SkirRpc::CustomCompressionCodec.new(
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

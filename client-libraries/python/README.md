@@ -1,4 +1,4 @@
-# Skir Python Client
+# Skir Python client
 
 Library imported from Python code generated from skir files.
 

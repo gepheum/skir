@@ -1,10 +1,10 @@
-# Skir Python Example
+# Skir Python example
 
 Example project demonstrating [Skir's Python code generator](https://skir.build/docs/python), immutable data classes, JSON/binary serialization, static type checking (`pyright`), unit testing, and **SkirRPC** across embedded HTTP/1.1 services (`Service` / `ServiceAsync` on Flask, FastAPI, and Litestar), standalone HTTP/2 servers (`RpcServer`), and the two RPC clients (`SimpleRpcClient` and `StreamingRpcClient`).
 
 ---
 
-## Project Layout
+## Project layout
 
 | File | Description |
 |---|---|
@@ -21,7 +21,7 @@ Example project demonstrating [Skir's Python code generator](https://skir.build/
 
 ---
 
-## Defining Unary & Streaming Methods in `.skir`
+## Defining unary & streaming methods in `.skir`
 
 In [`skir-src/service.skir`](./skir-src/service.skir), `stream` before the request type, response type, or both generates strongly-typed streaming method descriptors (`RequestStreamingMethod`, `ResponseStreamingMethod`, `BidiStreamingMethod`) alongside unary `Method` descriptors:
 
@@ -35,7 +35,7 @@ method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 
 ---
 
-## Choosing an RPC Client
+## Choosing an RPC client
 
 Both clients share `Headers` options and statically enforce which RPC modes they accept:
 
@@ -46,7 +46,7 @@ Both clients share `Headers` options and statically enforce which RPC modes they
 
 ---
 
-## Install, Generate, and Test
+## Install, generate, and test
 
 ```shell
 # Download this repository
@@ -66,7 +66,7 @@ python -m unittest discover -s . -p "test_*.py"
 
 ---
 
-## Running the Standalone HTTP/2 `RpcServer` Examples (`skir-rpc`)
+## Running the standalone HTTP/2 `RpcServer` examples (`skir-rpc`)
 
 Start the standalone HTTP/2 `RpcServer` in Terminal 1:
 
@@ -90,7 +90,7 @@ python simple_client.py
 
 ---
 
-## Running the Embedded `Service` / `ServiceAsync` Examples (`skir-client`)
+## Running the embedded `Service` / `ServiceAsync` examples (`skir-client`)
 
 Choose any of the three web framework integrations in Terminal 1:
 

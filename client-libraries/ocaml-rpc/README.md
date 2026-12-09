@@ -27,7 +27,7 @@ Add `skir_rpc` (and `skir_client`) to your `dune` library dependencies:
 
 Requires **OCaml >= 4.14**, **Dune >= 3.0**, OpenSSL (`libssl` / `libcrypto`), and `zlib` (`libz`).
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `Skir.Simple_rpc_client` (`skir_client`) | `Skir_rpc.Streaming_rpc_client` (`skir_rpc`) |
 |---|---|---|
@@ -39,7 +39,7 @@ Requires **OCaml >= 4.14**, **Dune >= 3.0**, OpenSSL (`libssl` / `libcrypto`), a
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `Rpc_server`
 
@@ -94,7 +94,7 @@ let () =
 
 > **Push-writer alternative:** Prefer imperative `writer.write msg` over building a `Seq.t`? Wrap your handler with `Rpc_server.using_stream_writer (fun input writer ctx -> ...)`.
 
-### 2. Call Methods with `Streaming_rpc_client`
+### 2. Call methods with `Streaming_rpc_client`
 
 ```ocaml
 open Skir_rpc
@@ -140,7 +140,7 @@ let () =
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Handlers raise `Rpc_error.Rpc_exn` (or `Rpc_error.raise_error`) with any of the 16 canonical `Skir.rpc_error_code` variants and optional typed Skir error details:
 
@@ -163,7 +163,7 @@ match Streaming_rpc_client.invoke_remote client my_method req with
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 `Skir.Headers` is an immutable, case-insensitive, multi-value container (`empty`, `of_list`, `from_multi_map`, `set`, `append`, `delete`, `get`, `get_first`, `get_all`, `has`, `entries`, `to_multi_map`, `overridden_with`, `merged_with`).
 
@@ -173,14 +173,14 @@ match Streaming_rpc_client.invoke_remote client my_method req with
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 - Set per-call deadlines via `call_options.timeout_ms` or `call_options.deadline_epoch_ms` (transmitted via `skir-timeout`).
 - Pass `parent_context = Some (Streaming_rpc_client.parent_context_of ctx)` in a server handler's downstream `call_options` to automatically propagate the earlier deadline and link upstream cancellation (`RST_STREAM(CANCEL)`) to downstream calls.
 
 ---
 
-## Load Balancing & Dynamic DNS
+## Load balancing & dynamic DNS
 
 - Pass multiple static URLs or a `dns:///host:port/path` (cleartext `h2c`) / `dns+https:///host:port/path` (`h2` TLS) target to `Streaming_rpc_client.create`.
 - Configure `~load_balancing_policy:Round_robin` (default) or `Pick_first`, optional `~dns_resolver`, `~dns_refresh_interval_ms` (default `30_000`), `~keepalive_interval_ms` / `~keepalive_timeout_ms` (default `5000`), `wait_for_ready = true`, and opt-in unary `~retry_policy:Streaming_rpc_client.default_retry_policy`.
@@ -200,7 +200,7 @@ Pass `~tls:{ cert_pem; key_pem; ca_pem; require_client_cert }` to `Rpc_server.cr
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 - `Rpc_server` automatically enables `skir.health.Check` (`-1`), `skir.health.Watch` (`-2`), and HTTP `GET /healthz?service=...`. Update status at runtime with `Rpc_server.set_health_status server ~service:"" Health.Not_serving`.
 - Clients can call `Streaming_rpc_client.check_health` and `Streaming_rpc_client.watch_health`.
@@ -208,6 +208,6 @@ Pass `~tls:{ cert_pem; key_pem; ca_pem; require_client_cert }` to `Rpc_server.cr
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 Provide custom `Compression.codec` records via `~custom_codecs` on both `Rpc_server.create` and `Streaming_rpc_client.create`, then select them via `~response_compression` / `~request_compression`.

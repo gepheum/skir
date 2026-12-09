@@ -43,7 +43,7 @@ dependencies {
 </dependency>
 ```
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`build.skir:skir-client`) | `StreamingRpcClient` (`build.skir:skir-rpc`) |
 |---|---|---|
@@ -55,7 +55,7 @@ dependencies {
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -140,7 +140,7 @@ suspend fun main() {
 
 ---
 
-### 2. Call Methods (`StreamingRpcClient`)
+### 2. Call methods (`StreamingRpcClient`)
 
 ```kotlin
 import build.skir.rpc.CallOptions
@@ -217,7 +217,7 @@ suspend fun runClient() {
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Throw `RpcException` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` enum values, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -253,7 +253,7 @@ try {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use the immutable case-insensitive multi-value `Headers` data class (`Headers.of(...)`, `Headers.builder()`, `onHeaders`, `onTrailers`, and `ctx.requestHeaders`, plus `Headers.Builder` on `ctx.responseHeaders` and `ctx.responseTrailers`):
 
@@ -269,7 +269,7 @@ client.invokeRemote(GetUser, req, CallOptions(headers = headers))
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeout` (`Duration`) or `deadline` (`Instant`) on `CallOptions`. When calling downstream services from inside a server handler, pass `CallOptions(parentContext = ctx)` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation**:
 
@@ -300,7 +300,7 @@ server.addMethod(GetOrderDashboard) { req, ctx ->
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```kotlin
@@ -322,7 +322,7 @@ server.addMethod(GetOrderDashboard) { req, ctx ->
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```kotlin
 import build.skir.rpc.RpcServer
@@ -377,7 +377,7 @@ client.use { call, requests, next ->
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (health checking configurable via `enableHealthService`):
 
@@ -405,13 +405,13 @@ client.watchHealth("orders").collect { nextStatus ->
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip` and `deflate` are built in. To register custom codecs (e.g. Brotli or Zstandard), implement `CompressionCodec` (`name`, `compress`, `decompress`) and pass `compressionCodecs = listOf(zstdCodec)` to `RpcServer` and `StreamingRpcClient`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

@@ -29,7 +29,7 @@ npm install skir-rpc skir-client
 
 Requires **Node.js >= 20** on the server / `StreamingRpcClient`, or any modern browser / Edge runtime (`fetch` + `ReadableStream`) for `WebStreamingRpcClient`.
 
-### Package Entrypoints
+### Package entrypoints
 
 | Import path | Environment | Contents |
 |---|---|---|
@@ -38,7 +38,7 @@ Requires **Node.js >= 20** on the server / `StreamingRpcClient`, or any modern b
 | `"skir-rpc/client"` | Node.js | `StreamingRpcClient` and HTTP/2 client types |
 | `"skir-rpc/web"` | Browser, Cloudflare Workers, Deno, Bun, Edge | Zero-Node-dependency `WebStreamingRpcClient`, `SimpleRpcClient`, `RpcError`, `RpcErrorCode`, Web codecs |
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir-client`) | `WebStreamingRpcClient` (`skir-rpc/web`) | `StreamingRpcClient` (`skir-rpc`) |
 |---|---|---|---|
@@ -50,7 +50,7 @@ Requires **Node.js >= 20** on the server / `StreamingRpcClient`, or any modern b
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -120,7 +120,7 @@ process.on("SIGTERM", () => {
 
 ---
 
-### 2. Call Methods from Node.js (`StreamingRpcClient`)
+### 2. Call methods from Node.js (`StreamingRpcClient`)
 
 ```typescript
 import { StreamingRpcClient } from "skir-rpc";
@@ -182,7 +182,7 @@ await client.close();
 
 ---
 
-### 3. Call Methods from the Browser or Edge (`WebStreamingRpcClient`)
+### 3. Call methods from the browser or edge (`WebStreamingRpcClient`)
 
 ```typescript
 import { WebStreamingRpcClient } from "skir-rpc/web";
@@ -209,7 +209,7 @@ for await (const event of stream) {
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` string literals, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -241,7 +241,7 @@ try {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use the standard Web `Headers` API (`HeadersInit` on input, `Headers` on `onHeaders`, `onTrailers`, `ctx.requestHeaders`, `ctx.responseHeaders`, and `ctx.responseTrailers`):
 
@@ -255,7 +255,7 @@ await client.invokeRemote(GetUser, req, { headers });
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeoutMs` or `deadline` (`Date`, Skir `Timestamp`, or epoch ms) on any call. When calling downstream services from inside a server handler, pass `{ parentContext: ctx }` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.signal`):
 
@@ -279,7 +279,7 @@ server.addMethod(GetOrderDashboard, async (req, ctx) => {
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling (`StreamingRpcClient`)
+## Load balancing, dynamic DNS & session scaling (`StreamingRpcClient`)
 
 - **Static multi-endpoint pool:**
   ```typescript
@@ -305,7 +305,7 @@ server.addMethod(GetOrderDashboard, async (req, ctx) => {
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```typescript
 import * as fs from "node:fs";
@@ -356,7 +356,7 @@ client.use((call, requests, next) => {
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 Built in on every `RpcServer` (health checking configurable via `enableHealthService`):
 
@@ -382,13 +382,13 @@ for await (const nextStatus of client.watchHealth("orders")) {
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip`, `deflate`, and `br` (Node) are built in. To register custom codecs (e.g. Zstandard), implement `CompressionCodec` (`{ name, compress, decompress }`) and pass `compressionCodecs: [zstdCodec]` to `RpcServer`, `StreamingRpcClient`, and `WebStreamingRpcClient`.
 
 ---
 
-## See Also
+## See also
 
 - [Skir Documentation](https://skir.build)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)

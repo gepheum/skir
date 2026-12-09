@@ -26,7 +26,7 @@ dotnet add package skir_client
 
 Requires **.NET 10+** (uses the built-in `Microsoft.AspNetCore.App` shared framework for `RpcServer`).
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`skir_client`) | `StreamingRpcClient` (`skir_rpc`) |
 |---|---|---|
@@ -38,7 +38,7 @@ Requires **.NET 10+** (uses the built-in `Microsoft.AspNetCore.App` shared frame
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -110,7 +110,7 @@ Console.WriteLine($"Listening on {address.Url}");
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```csharp
 using SkirClient;
@@ -179,7 +179,7 @@ await foreach (var reply in duplex)
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Throw `RpcException` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` values, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -205,7 +205,7 @@ catch (RpcException ex) when (ex.Code == RpcErrorCode.ResourceExhausted)
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and servers use immutable `Headers` (from `SkirClient`) for request headers, default headers, `OnHeaders`, `OnTrailers`, `RpcException.Headers`, and `ClientInterceptCall.Headers`, and mutable `Headers.Builder` for `ctx.ResponseHeaders` and `ctx.ResponseTrailers`:
 
@@ -221,7 +221,7 @@ await client.InvokeRemoteAsync(Methods.GetUser, req, new CallOptions { Headers =
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `Timeout` or `Deadline` on `CallOptions`. When calling downstream services from inside a server handler, pass `ParentContext = ctx` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.CancellationToken`):
 
@@ -238,7 +238,7 @@ server.AddMethod(Methods.GetOrderDashboard, async (req, ctx) =>
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling
+## Load balancing, dynamic DNS & session scaling
 
 - **Static multi-endpoint pool:**
   ```csharp
@@ -260,7 +260,7 @@ server.AddMethod(Methods.GetOrderDashboard, async (req, ctx) =>
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```csharp
 var server = new RpcServer(new RpcServerOptions<object?>
@@ -308,7 +308,7 @@ client.Use((call, requests, next) =>
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 ```csharp
 // Update overall ("") or per-service health on the server:
@@ -333,6 +333,6 @@ await foreach (var nextStatus in client.WatchHealthAsync("orders"))
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 `gzip`, `deflate`, and `br` are built in. Implement `ICompressionCodec` (`Name`, `Compress`, `Decompress`) and pass it via `CompressionCodecs` on `RpcServerOptions<TAuthMeta>` and `StreamingRpcClientOptions`.

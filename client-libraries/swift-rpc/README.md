@@ -35,7 +35,7 @@ targets: [
 ]
 ```
 
-### Choosing an RPC Client
+### Choosing an RPC client
 
 | Capability | `SimpleRpcClient` (`SkirClient`) | `StreamingRpcClient` (`SkirRpc`) |
 |---|---|---|
@@ -47,7 +47,7 @@ targets: [
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Start an `RpcServer`
 
@@ -120,7 +120,7 @@ await server.shutdown(gracePeriod: 10.0)
 
 ---
 
-### 2. Call Methods with `StreamingRpcClient`
+### 2. Call methods with `StreamingRpcClient`
 
 ```swift
 import SkirRpc
@@ -180,7 +180,7 @@ await client.close()
 
 ---
 
-## Errors & Typed Error Details
+## Errors & typed error details
 
 Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` cases, optional trailing `Headers`, and zero or more typed Skir detail payloads:
 
@@ -201,7 +201,7 @@ do {
 
 ---
 
-## Request Headers & Trailing Headers
+## Request headers & trailing headers
 
 All clients and `RpcServer` use the value-type case-insensitive multi-value `Headers` struct (`set`, `append`, `delete`, `get`, `getFirst`, `getAll`, `overridden(with:)`, `merged(with:)`):
 
@@ -215,7 +215,7 @@ _ = try await client.invokeRemote(GetUser, request: req, options: CallOptions(he
 
 ---
 
-## Deadlines & Cascading Cancellation
+## Deadlines & cascading cancellation
 
 Set `timeout` or `deadline` on `CallOptions`. When calling downstream services from inside a server handler, pass `CallOptions(parentContext: ctx)` to automatically propagate both the **remaining deadline budget** and **cooperative cancellation** (`ctx.cancellationToken` + Swift `Task` cancellation):
 
@@ -237,7 +237,7 @@ server.addMethod(GetOrderDashboard) { req, ctx in
 
 ---
 
-## Load Balancing, Dynamic DNS & Session Scaling
+## Load balancing, dynamic DNS & session scaling
 
 - **Static multi-endpoint pool:**
   ```swift
@@ -258,7 +258,7 @@ server.addMethod(GetOrderDashboard) { req, ctx in
 
 ---
 
-## TLS & Mutual TLS (mTLS)
+## TLS & mutual TLS (mTLS)
 
 ```swift
 // Server
@@ -308,7 +308,7 @@ let client = try StreamingRpcClient(
 
 ---
 
-## Built-in Health Checking & Server Reflection
+## Built-in health checking & server reflection
 
 - **Unary check:** `try await client.checkHealth()` / `try await client.checkHealth(service: "orders")`
 - **Streaming watch:** `for try await status in client.watchHealth(service: "orders") { ... }`
@@ -317,7 +317,7 @@ let client = try StreamingRpcClient(
 
 ---
 
-## Custom Compression Codecs
+## Custom compression codecs
 
 Implement `CompressionCodec` and register it via `compressionCodecs:` on both `RpcServer` and `StreamingRpcClient`:
 
