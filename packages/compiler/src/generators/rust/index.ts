@@ -529,14 +529,22 @@ class RustSourceFileGenerator {
     );
     const nameStr = toRustStringLiteral(method.name.text);
     const docStr = toRustStringLiteral(docToCommentText(method.doc));
+    const methodStruct =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(commentify(docToCommentText(method.doc)));
     this.push(
-      `pub fn ${rustName}() -> &'static crate::skir_client::Method<${requestRustType}, ${responseRustType}> {\n`,
+      `pub fn ${rustName}() -> &'static crate::skir_client::${methodStruct}<${requestRustType}, ${responseRustType}> {\n`,
     );
     this.push(
-      `static METHOD: std::sync::LazyLock<crate::skir_client::Method<${requestRustType}, ${responseRustType}>> = std::sync::LazyLock::new(|| {\n`,
+      `static METHOD: std::sync::LazyLock<crate::skir_client::${methodStruct}<${requestRustType}, ${responseRustType}>> = std::sync::LazyLock::new(|| {\n`,
     );
-    this.push(`crate::skir_client::Method {\n`);
+    this.push(`crate::skir_client::${methodStruct} {\n`);
     this.push(`name: ${nameStr}.to_string(),\n`);
     this.push(`number: ${method.number}_i64,\n`);
     this.push(`request_serializer: ${requestSerializerExpr},\n`);

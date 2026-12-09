@@ -595,8 +595,16 @@ class OcamlSourceFileGenerator {
     const respSer = this.typeSpeller.getSerializerExpression(
       method.responseType,
     );
+    const methodModule =
+      method.requestStream && method.responseStream
+        ? "Bidi_streaming_method"
+        : method.requestStream
+          ? "Request_streaming_method"
+          : method.responseStream
+            ? "Response_streaming_method"
+            : "Method";
     out.push(
-      `let ${methodName} : (${reqType}, ${respType}) Skir_.Method.t = {\n`,
+      `let ${methodName} : (${reqType}, ${respType}) Skir_.${methodModule}.t = {\n`,
     );
     out.push(`  name = ${JSON.stringify(method.name.text)};\n`);
     out.push(`  number = ${method.number}L;\n`);

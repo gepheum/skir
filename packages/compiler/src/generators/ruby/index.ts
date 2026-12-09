@@ -521,7 +521,15 @@ class RubyModuleCodeGenerator {
       method.responseType!,
       "frozen",
     );
-    const methodType = `Skir::Method[${requestType}, ${responseType}]`;
+    const methodClass =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
+    const methodType = `Skir::${methodClass}[${requestType}, ${responseType}]`;
     this.pushLine();
     this.pushComment(method.doc);
     this.pushLine(
@@ -632,6 +640,12 @@ class RubyModuleCodeGenerator {
       this.pushLine(`number: ${method.number},`);
       this.pushLine(`request_type: ${this.typeToSpec(method.requestType!)},`);
       this.pushLine(`response_type: ${this.typeToSpec(method.responseType!)},`);
+      if (method.requestStream) {
+        this.pushLine("request_stream: true,");
+      }
+      if (method.responseStream) {
+        this.pushLine("response_stream: true,");
+      }
       if (doc.text) {
         this.pushLine(`doc: ${JSON.stringify(doc.text)},`);
       }

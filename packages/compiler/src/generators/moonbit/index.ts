@@ -807,9 +807,17 @@ class MoonbitSourceFileGenerator {
       method.responseType,
     );
 
+    const methodType =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     out.push(commentify(docToCommentText(method.doc)));
     out.push(
-      `pub let ${methodName} : @client.Method[${requestType}, ${responseType}] = {\n`,
+      `pub let ${methodName} : @client.${methodType}[${requestType}, ${responseType}] = {\n`,
     );
     out.push(`  name: ${toMoonbitStringLiteral(method.name.text)},\n`);
     out.push(`  number: ${method.number},\n`);

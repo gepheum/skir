@@ -626,6 +626,32 @@ void main() {
           equals(structs.Point.serializer));
       expect(methods.myProcedureMethod.responseSerializer,
           equals(enums.JsonValue.serializer));
+      expect(methods.myProcedureMethod.requestStream, isFalse);
+      expect(methods.myProcedureMethod.responseStream, isFalse);
+
+      expect(
+        methods.watchPointsMethod,
+        isA<skir.ResponseStreamingMethod<String, structs.Point>>(),
+      );
+      expect(methods.watchPointsMethod.number, equals(78902));
+      expect(methods.watchPointsMethod.requestStream, isFalse);
+      expect(methods.watchPointsMethod.responseStream, isTrue);
+
+      expect(
+        methods.uploadPointsMethod,
+        isA<skir.RequestStreamingMethod<structs.Point, enums.JsonValue>>(),
+      );
+      expect(methods.uploadPointsMethod.number, equals(78903));
+      expect(methods.uploadPointsMethod.requestStream, isTrue);
+      expect(methods.uploadPointsMethod.responseStream, isFalse);
+
+      expect(
+        methods.transformPointsMethod,
+        isA<skir.BidiStreamingMethod<structs.Point, enums.JsonValue?>>(),
+      );
+      expect(methods.transformPointsMethod.number, equals(78904));
+      expect(methods.transformPointsMethod.requestStream, isTrue);
+      expect(methods.transformPointsMethod.responseStream, isTrue);
     });
   });
 

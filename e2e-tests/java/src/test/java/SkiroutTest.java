@@ -24,6 +24,25 @@ public class SkiroutTest {
     Assertions.assertEquals(674706602, method.number());
     Assertions.assertEquals(Point.SERIALIZER, method.requestSerializer());
     Assertions.assertEquals(JsonValue.SERIALIZER, method.responseSerializer());
+    Assertions.assertFalse(method.requestStream());
+    Assertions.assertFalse(method.responseStream());
+
+    final build.skir.service.ResponseStreamingMethod<String, Point> watch = Methods.WATCH_POINTS;
+    Assertions.assertEquals(78902L, watch.number());
+    Assertions.assertFalse(watch.requestStream());
+    Assertions.assertTrue(watch.responseStream());
+
+    final build.skir.service.RequestStreamingMethod<Point, JsonValue> upload =
+        Methods.UPLOAD_POINTS;
+    Assertions.assertEquals(78903L, upload.number());
+    Assertions.assertTrue(upload.requestStream());
+    Assertions.assertFalse(upload.responseStream());
+
+    final build.skir.service.BidiStreamingMethod<Point, java.util.Optional<JsonValue>> transform =
+        Methods.TRANSFORM_POINTS;
+    Assertions.assertEquals(78904L, transform.number());
+    Assertions.assertTrue(transform.requestStream());
+    Assertions.assertTrue(transform.responseStream());
   }
 
   @Test

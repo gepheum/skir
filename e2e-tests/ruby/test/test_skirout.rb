@@ -128,6 +128,19 @@ class SkiroutTest < Minitest::Test
   def test_method
     assert_equal "MyProcedure", Skirout::MethodsSkir::MyProcedure.name
     assert_equal "My procedure", Skirout::MethodsSkir::MyProcedure.doc
+    assert_instance_of Skir::Method, Skirout::MethodsSkir::MyProcedure
+    assert_instance_of Skir::ResponseStreamingMethod, Skirout::MethodsSkir::WatchPoints
+    assert_equal 78902, Skirout::MethodsSkir::WatchPoints.number
+    assert_equal false, Skirout::MethodsSkir::WatchPoints.request_stream
+    assert_equal true, Skirout::MethodsSkir::WatchPoints.response_stream
+    assert_instance_of Skir::RequestStreamingMethod, Skirout::MethodsSkir::UploadPoints
+    assert_equal 78903, Skirout::MethodsSkir::UploadPoints.number
+    assert_equal true, Skirout::MethodsSkir::UploadPoints.request_stream
+    assert_equal false, Skirout::MethodsSkir::UploadPoints.response_stream
+    assert_instance_of Skir::BidiStreamingMethod, Skirout::MethodsSkir::TransformPoints
+    assert_equal 78904, Skirout::MethodsSkir::TransformPoints.number
+    assert_equal true, Skirout::MethodsSkir::TransformPoints.request_stream
+    assert_equal true, Skirout::MethodsSkir::TransformPoints.response_stream
   end
 
   sig { params(val: EnumWithStructField).returns(String) }

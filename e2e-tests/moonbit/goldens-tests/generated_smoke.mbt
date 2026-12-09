@@ -42,6 +42,22 @@ test "generated_method_constants_are_stable" {
     "hello",
   )
   assert_eq(dense, "\"hello\"")
+
+  let unary : @client.Method[@structs.Point, @enums.JsonValue] = @methods.my_procedure_method
+  let watch : @client.ResponseStreamingMethod[String, @structs.Point] = @methods.watch_points_method
+  let upload : @client.RequestStreamingMethod[@structs.Point, @enums.JsonValue] = @methods.upload_points_method
+  let transform : @client.BidiStreamingMethod[@structs.Point, @enums.JsonValue?] = @methods.transform_points_method
+  assert_eq(unary.metadata().request_stream, false)
+  assert_eq(unary.metadata().response_stream, false)
+  assert_eq(watch.number, 78902)
+  assert_eq(watch.metadata().request_stream, false)
+  assert_eq(watch.metadata().response_stream, true)
+  assert_eq(upload.number, 78903)
+  assert_eq(upload.metadata().request_stream, true)
+  assert_eq(upload.metadata().response_stream, false)
+  assert_eq(transform.number, 78904)
+  assert_eq(transform.metadata().request_stream, true)
+  assert_eq(transform.metadata().response_stream, true)
 }
 
 ///|

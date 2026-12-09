@@ -687,10 +687,18 @@ class DartSourceFileGenerator {
     const responseSerializerExpr = typeSpeller.getSerializerExpression(
       method.responseType!,
     );
+    const methodClass =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(
       ...commentify(docToCommentText(method.doc)),
-      `final _skir.Method<\n${requestType},\n${responseType}\n> ${skirName} = \n`,
-      "_skir.Method(\n",
+      `final _skir.${methodClass}<\n${requestType},\n${responseType}\n> ${skirName} = \n`,
+      `_skir.${methodClass}(\n`,
       `"${methodName}",\n`,
       `${method.number},\n`,
       requestSerializerExpr + ",\n",

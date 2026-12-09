@@ -695,15 +695,23 @@ class PhpModuleGenerator {
       if (docText.trim().length > 0) {
         docLines.push(docText);
       }
+      const methodClass =
+        method.requestStream && method.responseStream
+          ? "BidiStreamingMethod"
+          : method.requestStream
+            ? "RequestStreamingMethod"
+            : method.responseStream
+              ? "ResponseStreamingMethod"
+              : "Method";
       docLines.push(
-        `@return \\SkirClient\\Method<${reqDocType}, ${respDocType}>`,
+        `@return \\SkirClient\\${methodClass}<${reqDocType}, ${respDocType}>`,
       );
       this.push(
         formatPhpDoc(docLines),
-        `public static function ${fnName}(): \\SkirClient\\Method\n{\n`,
-        `/** @var ?\\SkirClient\\Method<${reqDocType}, ${respDocType}> $inst */\n`,
+        `public static function ${fnName}(): \\SkirClient\\${methodClass}\n{\n`,
+        `/** @var ?\\SkirClient\\${methodClass}<${reqDocType}, ${respDocType}> $inst */\n`,
         "static $inst = null;\n",
-        "return $inst ??= new \\SkirClient\\Method(\n",
+        `return $inst ??= new \\SkirClient\\${methodClass}(\n`,
         `${toPhpStringLiteral(method.name.text)},\n`,
         `${method.number},\n`,
         `${reqSerExpr},\n`,

@@ -1999,6 +1999,14 @@ class CcLibFilesGenerator {
     mainMiddle.push(
       `  static constexpr absl::string_view kDoc = ${toCStringLiteral(doc)};`,
     );
+    if (method.requestStream || method.responseStream) {
+      mainMiddle.push(
+        `  static constexpr bool kRequestStream = ${method.requestStream ? "true" : "false"};`,
+      );
+      mainMiddle.push(
+        `  static constexpr bool kResponseStream = ${method.responseStream ? "true" : "false"};`,
+      );
+    }
     mainMiddle.push("};");
     mainMiddle.push("");
   }

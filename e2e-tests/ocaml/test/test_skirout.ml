@@ -76,7 +76,32 @@ let test_constants_and_methods () =
   assert (Constants.one_constant_const = expected);
 
   assert (Methods.my_procedure_method.name = "MyProcedure");
-  assert (Methods.my_procedure_method.doc = "My procedure")
+  assert (Methods.my_procedure_method.doc = "My procedure");
+  let unary : (Structs.Point.t, Enums.JsonValue.t) Skir.Method.t =
+    Methods.my_procedure_method
+  in
+  let watch : (string, Structs.Point.t) Skir.Response_streaming_method.t =
+    Methods.watch_points_method
+  in
+  let upload :
+      (Structs.Point.t, Enums.JsonValue.t) Skir.Request_streaming_method.t =
+    Methods.upload_points_method
+  in
+  let transform :
+      (Structs.Point.t, Enums.JsonValue.t option) Skir.Bidi_streaming_method.t =
+    Methods.transform_points_method
+  in
+  assert (not (Skir.Method.request_stream unary));
+  assert (not (Skir.Method.response_stream unary));
+  assert (watch.number = 78902L);
+  assert (not (Skir.Response_streaming_method.request_stream watch));
+  assert (Skir.Response_streaming_method.response_stream watch);
+  assert (upload.number = 78903L);
+  assert (Skir.Request_streaming_method.request_stream upload);
+  assert (not (Skir.Request_streaming_method.response_stream upload));
+  assert (transform.number = 78904L);
+  assert (Skir.Bidi_streaming_method.request_stream transform);
+  assert (Skir.Bidi_streaming_method.response_stream transform)
 
 let test_external () =
   let _ = Quest.QuestCollection.default in

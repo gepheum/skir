@@ -24,3 +24,12 @@ struct User {
 struct ListUsersResponse {
   users: [User|id];
 }
+
+/// Streams points
+method WatchPoints(string): stream Point = 78902;
+
+/// Summarizes a stream of points
+method UploadPoints(stream Point): JsonValue = 78903;
+
+/// Bidirectional stream
+method TransformPoints(stream Point): stream JsonValue? = 78904;

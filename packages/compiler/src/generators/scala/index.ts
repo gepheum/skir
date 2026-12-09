@@ -777,10 +777,18 @@ class ScalaSourceFileGenerator {
       method.responseType!,
       null,
     );
+    const methodClass =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(
       commentify(docToCommentText(method.doc)),
-      `lazy val ${methodName}: _root_.build.skir.service.Method[\n${requestType},\n${responseType},\n] =\n`,
-      "new _root_.build.skir.service.Method(\n",
+      `lazy val ${methodName}: _root_.build.skir.service.${methodClass}[\n${requestType},\n${responseType},\n] =\n`,
+      `new _root_.build.skir.service.${methodClass}(\n`,
       `"${rawMethodName}",\n`,
       `${method.number}L,\n`,
       requestSerializerExpr + ",\n",

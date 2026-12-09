@@ -868,13 +868,18 @@ class JavaSourceFileGenerator {
 
   private writeMethod(method: Method): void {
     const { typeSpeller } = this;
-    const requestType = typeSpeller.getJavaType(method.requestType!, "frozen");
+    const requestType = typeSpeller.getJavaType(
+      method.requestType!,
+      "frozen",
+      "must-be-object",
+    );
     const requestSerializer = typeSpeller.getSerializerExpression(
       method.requestType!,
     );
     const responseType = typeSpeller.getJavaType(
       method.responseType!,
       "frozen",
+      "must-be-object",
     );
     const responseSerializer = typeSpeller.getSerializerExpression(
       method.responseType!,
@@ -883,11 +888,19 @@ class JavaSourceFileGenerator {
     const skirName = method.name.text;
     const javaName = convertCase(skirName, "UPPER_UNDERSCORE");
 
-    const methodType = `build.skir.service.Method<${requestType}, ${responseType}>`;
+    const methodClass =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
+    const methodType = `build.skir.service.${methodClass}<${requestType}, ${responseType}>`;
     this.push(
       commentify(docToCommentText(method.doc)),
       `public static final ${methodType} ${javaName} = (
-        new build.skir.service.Method<>(
+        new build.skir.service.${methodClass}<>(
           "${skirName}",
           ${method.number}L,
           ${requestSerializer},

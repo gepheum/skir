@@ -79,3 +79,12 @@ struct AddUserResponse {}
 /// Adds a new user to the registry. The server assigns a unique user_id;
 /// any user_id provided in the request is ignored.
 method AddUser(AddUserRequest): AddUserResponse = 23456;
+
+/// Streams matching users
+method WatchUsers(string): stream User = 23457;
+
+/// Uploads a stream of users
+method UploadUsers(stream User): AddUserResponse = 23458;
+
+/// Bidirectional user transform
+method TransformUsers(stream User): stream User? = 23459;

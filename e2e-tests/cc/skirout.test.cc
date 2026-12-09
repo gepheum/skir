@@ -555,10 +555,40 @@ TEST(skiroutTest, Methods) {
                                skirout_structs::Point>);
   static_assert(std::is_same_v<typename MyProcedure::response_type,
                                skirout_enums::JsonValue>);
+  static_assert(!::skir::service::MethodTraits<MyProcedure>::kRequestStream);
+  static_assert(!::skir::service::MethodTraits<MyProcedure>::kResponseStream);
   constexpr int kNumber = MyProcedure::kNumber;
   EXPECT_EQ(kNumber, 674706602);
   constexpr absl::string_view kMethodName = MyProcedure::kMethodName;
   EXPECT_EQ(kMethodName, "MyProcedure");
+
+  using ::skirout_methods::TransformPoints;
+  using ::skirout_methods::UploadPoints;
+  using ::skirout_methods::WatchPoints;
+  static_assert(!::skir::service::MethodTraits<WatchPoints>::kRequestStream);
+  static_assert(::skir::service::MethodTraits<WatchPoints>::kResponseStream);
+  static_assert(::skir::service::MethodTraits<UploadPoints>::kRequestStream);
+  static_assert(!::skir::service::MethodTraits<UploadPoints>::kResponseStream);
+  static_assert(::skir::service::MethodTraits<TransformPoints>::kRequestStream);
+  static_assert(
+      ::skir::service::MethodTraits<TransformPoints>::kResponseStream);
+  auto watch_desc = ::skir::service::MakeMethod<WatchPoints>();
+  static_assert(std::is_same_v<decltype(watch_desc),
+                               ::skir::service::ResponseStreamingMethod<
+                                   std::string, skirout_structs::Point>>);
+  auto upload_desc = ::skir::service::MakeMethod<UploadPoints>();
+  static_assert(
+      std::is_same_v<decltype(upload_desc),
+                     ::skir::service::RequestStreamingMethod<
+                         skirout_structs::Point, skirout_enums::JsonValue>>);
+  auto transform_desc = ::skir::service::MakeMethod<TransformPoints>();
+  static_assert(std::is_same_v<decltype(transform_desc),
+                               ::skir::service::BidiStreamingMethod<
+                                   skirout_structs::Point,
+                                   absl::optional<skirout_enums::JsonValue>>>);
+  EXPECT_EQ(watch_desc.number, 78902);
+  EXPECT_EQ(upload_desc.number, 78903);
+  EXPECT_EQ(transform_desc.number, 78904);
 }
 
 TEST(skiroutTest, NestedRecordAlias) {

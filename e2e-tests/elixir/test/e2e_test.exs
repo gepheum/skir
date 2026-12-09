@@ -156,7 +156,11 @@ defmodule Skir.E2ETest do
         {:ok, String.upcase(s)}
       end)
 
-    assert length(MethodsSkir.methods()) == 3
+    assert length(MethodsSkir.methods()) == 6
+    assert %Skir.Method{} = MethodsSkir.my_procedure_method()
+    assert %Skir.ResponseStreamingMethod{number: 78_902} = MethodsSkir.watch_points_method()
+    assert %Skir.RequestStreamingMethod{number: 78_903} = MethodsSkir.upload_points_method()
+    assert %Skir.BidiStreamingMethod{number: 78_904} = MethodsSkir.transform_points_method()
 
     transport = fn method, url, _headers, body, _opts ->
       payload =

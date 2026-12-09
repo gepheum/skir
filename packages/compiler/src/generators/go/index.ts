@@ -987,11 +987,19 @@ class GoSourceFileGenerator {
     const responseSerializerExpr = typeSpeller.getSerializerExpression(
       method.responseType!,
     );
+    const methodType =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(commentify(docToCommentText(method.doc)));
     this.push(
-      `func ${convertCase(name, "UpperCamel")}() skir_client.Method[${requestGoType}, ${responseGoType}]{\n`,
+      `func ${convertCase(name, "UpperCamel")}() skir_client.${methodType}[${requestGoType}, ${responseGoType}]{\n`,
     );
-    this.push("return skir_client.NewMethod(\n");
+    this.push(`return skir_client.New${methodType}(\n`);
     this.push(`${toGoStringLiteral(name)},\n`);
     this.push(`${method.number},\n`);
     this.push(`${requestSerializerExpr},\n`);

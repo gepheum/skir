@@ -497,7 +497,15 @@ class FsharpModuleGenerator {
       const responseSerExpr = this.typeSpeller.getSerializerExpr(
         method.responseType!,
       );
-      const methodType = `global.SkirClient.Method<${requestType}, ${responseType}>`;
+      const methodClass =
+        method.requestStream && method.responseStream
+          ? "BidiStreamingMethod"
+          : method.requestStream
+            ? "RequestStreamingMethod"
+            : method.responseStream
+              ? "ResponseStreamingMethod"
+              : "Method";
+      const methodType = `global.SkirClient.${methodClass}<${requestType}, ${responseType}>`;
       this.lines.push(`        type ${propName}_Holder_ private () =`);
       this.lines.push(
         `            static let _lazy : global.System.Lazy<${methodType}> =`,
@@ -506,7 +514,7 @@ class FsharpModuleGenerator {
         `                global.System.Lazy<${methodType}>(fun () ->`,
       );
       this.lines.push(
-        `                    global.SkirClient.Method<${requestType}, ${responseType}>(`,
+        `                    global.SkirClient.${methodClass}<${requestType}, ${responseType}>(`,
       );
       this.lines.push(
         `                        ${JSON.stringify(method.name.text)},`,

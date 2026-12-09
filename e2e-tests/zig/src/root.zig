@@ -105,6 +105,21 @@ test "methods access values" {
     const true_method = skirout_methods.true_method();
     try std.testing.expectEqualStrings("True", true_method.name);
     try std.testing.expectEqual(@as(i64, 78901), true_method.number);
+
+    const watch: skir_client.ResponseStreamingMethod([]const u8, skirout_structs.Point) = skirout_methods.watch_points_method();
+    try std.testing.expectEqual(@as(i64, 78902), watch.number);
+    try std.testing.expect(!@TypeOf(watch).request_stream);
+    try std.testing.expect(@TypeOf(watch).response_stream);
+
+    const upload: skir_client.RequestStreamingMethod(skirout_structs.Point, skirout_enums.JsonValue) = skirout_methods.upload_points_method();
+    try std.testing.expectEqual(@as(i64, 78903), upload.number);
+    try std.testing.expect(@TypeOf(upload).request_stream);
+    try std.testing.expect(!@TypeOf(upload).response_stream);
+
+    const transform: skir_client.BidiStreamingMethod(skirout_structs.Point, ?skirout_enums.JsonValue) = skirout_methods.transform_points_method();
+    try std.testing.expectEqual(@as(i64, 78904), transform.number);
+    try std.testing.expect(@TypeOf(transform).request_stream);
+    try std.testing.expect(@TypeOf(transform).response_stream);
 }
 
 test "bug 1: integer and container decoders do not panic on out-of-range inputs" {

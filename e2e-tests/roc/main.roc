@@ -223,3 +223,20 @@ expect {
 		and err_raw.status_code == 400
 		and err_raw.data == "invalid input"
 }
+
+# 9. Generated streaming method descriptor variations
+expect {
+	unary : Skir.Method(StructsSkir.Point, EnumsSkir.JsonValue)
+	unary = MethodsSkir.my_procedure
+	watch : Skir.ResponseStreamingMethod(Str, StructsSkir.Point)
+	watch = MethodsSkir.watch_points
+	upload : Skir.RequestStreamingMethod(StructsSkir.Point, EnumsSkir.JsonValue)
+	upload = MethodsSkir.upload_points
+	transform : Skir.BidiStreamingMethod(StructsSkir.Point, Skir.Option(EnumsSkir.JsonValue))
+	transform = MethodsSkir.transform_points
+
+	unary.number == 23456
+		and watch.number == 78902
+		and upload.number == 78903
+		and transform.number == 78904
+}

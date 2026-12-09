@@ -723,9 +723,17 @@ class ZigSourceFileGenerator {
     const requestSerializer = this.getSerializerExpr(method.requestType);
     const responseSerializer = this.getSerializerExpr(method.responseType);
     const doc = docToCommentText(method.doc);
+    const methodType =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(commentify(doc));
     this.push(
-      `pub fn ${fnName}() _skir_client.Method(${requestType}, ${responseType}) {\n`,
+      `pub fn ${fnName}() _skir_client.${methodType}(${requestType}, ${responseType}) {\n`,
     );
     this.push(`return .{\n`);
     this.push(`.name = ${toZigStringLiteral(method.name.text)},\n`);

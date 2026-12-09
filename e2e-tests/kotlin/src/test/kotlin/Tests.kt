@@ -1191,6 +1191,25 @@ class Tests {
         ).isEqualTo(
             3,
         )
+        val unary: build.skir.service.Method<skirout.structs.Point, skirout.enums.JsonValue> =
+            skirout.methods.MyProcedure
+        val serverStream: build.skir.service.ResponseStreamingMethod<String, skirout.structs.Point> =
+            skirout.methods.WatchPoints
+        val clientStream: build.skir.service.RequestStreamingMethod<skirout.structs.Point, skirout.enums.JsonValue> =
+            skirout.methods.UploadPoints
+        val bidiStream: build.skir.service.BidiStreamingMethod<skirout.structs.Point, skirout.enums.JsonValue?> =
+            skirout.methods.TransformPoints
+        assertThat(unary.requestStream).isFalse()
+        assertThat(unary.responseStream).isFalse()
+        assertThat(serverStream.requestStream).isFalse()
+        assertThat(serverStream.responseStream).isTrue()
+        assertThat(serverStream.number).isEqualTo(78902)
+        assertThat(clientStream.requestStream).isTrue()
+        assertThat(clientStream.responseStream).isFalse()
+        assertThat(clientStream.number).isEqualTo(78903)
+        assertThat(bidiStream.requestStream).isTrue()
+        assertThat(bidiStream.responseStream).isTrue()
+        assertThat(bidiStream.number).isEqualTo(78904)
     }
 }
 

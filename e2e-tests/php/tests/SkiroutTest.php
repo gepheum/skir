@@ -184,6 +184,24 @@ final class SkiroutTest extends TestCase
         $raw = $service->handleRequest('MyProcedure::: [3,4]', []);
         $this->assertSame(200, $raw->statusCode);
         $this->assertSame('[3,"x=3,y=4"]', $raw->data);
+
+        $watch = Methods::watchPoints();
+        $this->assertInstanceOf(\SkirClient\ResponseStreamingMethod::class, $watch);
+        $this->assertSame(78902, $watch->number);
+        $this->assertFalse($watch->requestStream);
+        $this->assertTrue($watch->responseStream);
+
+        $upload = Methods::uploadPoints();
+        $this->assertInstanceOf(\SkirClient\RequestStreamingMethod::class, $upload);
+        $this->assertSame(78903, $upload->number);
+        $this->assertTrue($upload->requestStream);
+        $this->assertFalse($upload->responseStream);
+
+        $transform = Methods::transformPoints();
+        $this->assertInstanceOf(\SkirClient\BidiStreamingMethod::class, $transform);
+        $this->assertSame(78904, $transform->number);
+        $this->assertTrue($transform->requestStream);
+        $this->assertTrue($transform->responseStream);
     }
 
     private function describeEnumWithStructField(EnumWithStructField $val): string

@@ -634,8 +634,18 @@ class RocModuleGenerator {
     const respSer = this.typeSpeller.getSerializerExpr(method.responseType!);
     const lines: string[] = [];
 
+    const methodType =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     lines.push(...formatDocLines(method.doc));
-    lines.push(`${methodVarName} : Skir.Method(${reqType}, ${respType})`);
+    lines.push(
+      `${methodVarName} : Skir.${methodType}(${reqType}, ${respType})`,
+    );
     lines.push(`${methodVarName} = {`);
     lines.push(`\tname: ${toRocStringLiteral(method.name.text)},`);
     lines.push(`\tnumber: ${method.number},`);

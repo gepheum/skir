@@ -591,10 +591,18 @@ class GleamSourceFileGenerator {
     this.pushSeparator(`method ${method.name.text}`);
     const doc = commentify(docToCommentText(method.doc));
     if (doc) this.push(doc);
+    const methodType =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(
-      `pub fn ${gleamName}() -> method_.Method(${requestType}, ${responseType}) {\n`,
+      `pub fn ${gleamName}() -> method_.${methodType}(${requestType}, ${responseType}) {\n`,
     );
-    this.push(`method_.Method(\n`);
+    this.push(`method_.${methodType}(\n`);
     this.push(`name: ${JSON.stringify(method.name.text)},\n`);
     this.push(`number: ${method.number},\n`);
     this.push(`doc: ${JSON.stringify(docToCommentText(method.doc))},\n`);

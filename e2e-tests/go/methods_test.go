@@ -3,7 +3,11 @@ package e2e_test
 import (
 	"testing"
 
+	"github.com/gepheum/skir-go-client"
+
+	enums "e2e-test/skirout/enums"
 	methods "e2e-test/skirout/methods"
+	structs "e2e-test/skirout/structs"
 )
 
 func TestMyProcedure(t *testing.T) {
@@ -52,5 +56,24 @@ func TestMethod_SerializersAreNonNil(t *testing.T) {
 	}
 	if m.ResponseSerializer().TypeDescriptor() == nil {
 		t.Error("ResponseSerializer().TypeDescriptor() is nil")
+	}
+}
+
+func TestStreamingMethodVariations(t *testing.T) {
+	var unary skir_client.Method[structs.Point, enums.JsonValue] = methods.MyProcedure()
+	if unary.RequestStream() || unary.ResponseStream() {
+		t.Error("MyProcedure should be unary")
+	}
+	var watch skir_client.ResponseStreamingMethod[string, structs.Point] = methods.WatchPoints()
+	if watch.RequestStream() || !watch.ResponseStream() || watch.Number() != 78902 {
+		t.Errorf("WatchPoints mismatch: number=%d req=%v res=%v", watch.Number(), watch.RequestStream(), watch.ResponseStream())
+	}
+	var upload skir_client.RequestStreamingMethod[structs.Point, enums.JsonValue] = methods.UploadPoints()
+	if !upload.RequestStream() || upload.ResponseStream() || upload.Number() != 78903 {
+		t.Errorf("UploadPoints mismatch: number=%d req=%v res=%v", upload.Number(), upload.RequestStream(), upload.ResponseStream())
+	}
+	var transform skir_client.BidiStreamingMethod[structs.Point, skir_client.Optional[enums.JsonValue]] = methods.TransformPoints()
+	if !transform.RequestStream() || !transform.ResponseStream() || transform.Number() != 78904 {
+		t.Errorf("TransformPoints mismatch: number=%d req=%v res=%v", transform.Number(), transform.RequestStream(), transform.ResponseStream())
 	}
 }

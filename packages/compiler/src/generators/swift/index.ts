@@ -635,9 +635,17 @@ class SwiftModuleCodeGenerator {
       responseType,
       this.currentModuleContext,
     );
+    const methodType =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(commentify(docToCommentText(method.doc)));
     this.push(
-      `${this.pub}static let ${methodName} = SkirClient.Method<${requestSwiftType}, ${responseSwiftType}>(
+      `${this.pub}static let ${methodName} = SkirClient.${methodType}<${requestSwiftType}, ${responseSwiftType}>(
 `,
       `name: ${JSON.stringify(method.name.text)},\n`,
       `number: ${method.number},\n`,

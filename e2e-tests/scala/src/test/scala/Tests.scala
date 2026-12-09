@@ -697,5 +697,24 @@ class Tests {
   @Test
   def testGeneratedMethods(): Unit = {
     assertThat(skirout.methods.WithExplicitNumber.number()).isEqualTo(3L)
+    val unary: build.skir.service.Method[skirout.structs.Point, skirout.enums.JsonValue] =
+      skirout.methods.MyProcedure
+    val serverStream: build.skir.service.ResponseStreamingMethod[String, skirout.structs.Point] =
+      skirout.methods.WatchPoints
+    val clientStream: build.skir.service.RequestStreamingMethod[skirout.structs.Point, skirout.enums.JsonValue] =
+      skirout.methods.UploadPoints
+    val bidiStream: build.skir.service.BidiStreamingMethod[skirout.structs.Point, Option[skirout.enums.JsonValue]] =
+      skirout.methods.TransformPoints
+    assertThat(unary.requestStream()).isEqualTo(false)
+    assertThat(unary.responseStream()).isEqualTo(false)
+    assertThat(serverStream.requestStream()).isEqualTo(false)
+    assertThat(serverStream.responseStream()).isEqualTo(true)
+    assertThat(serverStream.number()).isEqualTo(78902L)
+    assertThat(clientStream.requestStream()).isEqualTo(true)
+    assertThat(clientStream.responseStream()).isEqualTo(false)
+    assertThat(clientStream.number()).isEqualTo(78903L)
+    assertThat(bidiStream.requestStream()).isEqualTo(true)
+    assertThat(bidiStream.responseStream()).isEqualTo(true)
+    assertThat(bidiStream.number()).isEqualTo(78904L)
   }
 }

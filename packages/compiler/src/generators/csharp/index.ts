@@ -225,7 +225,15 @@ class CsharpSourceFileGenerator {
         method.responseType!,
       );
 
-      const methodType = `global::SkirClient.Method<${requestType}, ${responseType}>`;
+      const methodClass =
+        method.requestStream && method.responseStream
+          ? "BidiStreamingMethod"
+          : method.requestStream
+            ? "RequestStreamingMethod"
+            : method.responseStream
+              ? "ResponseStreamingMethod"
+              : "Method";
+      const methodType = `global::SkirClient.${methodClass}<${requestType}, ${responseType}>`;
       const lazyField = `_${propName.charAt(0).toLowerCase()}${propName.slice(1)}_Lazy`;
 
       // Add XML documentation for the method

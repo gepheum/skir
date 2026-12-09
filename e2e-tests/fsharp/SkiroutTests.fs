@@ -98,6 +98,14 @@ let testConstantsAndMethods () =
     assertTrue (Skirout_Constants.Consts.OneConstant = expected) "OneConstant structural equality"
     assertTrue (Skirout_Methods.Methods.MyProcedure.Name = "MyProcedure") "MyProcedure Name"
     assertTrue (Skirout_Methods.Methods.MyProcedure.Doc = "My procedure") "MyProcedure Doc"
+    let unary : global.SkirClient.Method<Skirout_Structs.Point, Skirout_Enums.JsonValue> = Skirout_Methods.Methods.MyProcedure
+    let serverStream : global.SkirClient.ResponseStreamingMethod<string, Skirout_Structs.Point> = Skirout_Methods.Methods.WatchPoints
+    let clientStream : global.SkirClient.RequestStreamingMethod<Skirout_Structs.Point, Skirout_Enums.JsonValue> = Skirout_Methods.Methods.UploadPoints
+    let bidiStream : global.SkirClient.BidiStreamingMethod<Skirout_Structs.Point, Skirout_Enums.JsonValue option> = Skirout_Methods.Methods.TransformPoints
+    assertTrue (not unary.RequestStream && not unary.ResponseStream) "MyProcedure unary flags"
+    assertTrue (not serverStream.RequestStream && serverStream.ResponseStream && serverStream.Number = 78902) "WatchPoints flags"
+    assertTrue (clientStream.RequestStream && not clientStream.ResponseStream && clientStream.Number = 78903) "UploadPoints flags"
+    assertTrue (bidiStream.RequestStream && bidiStream.ResponseStream && bidiStream.Number = 78904) "TransformPoints flags"
 
 let testExternal () =
     let qc = Skirout_QuestCollection.QuestCollection.Default

@@ -545,14 +545,6 @@ export function generateElixirCode(
       const base = identifier(m.name.text);
       const n = `${base}_method`;
       claim(functions, n, "function name");
-      const add = `add_${base}`;
-      claim(functions, add, "function name");
-      const handlerType = `${base}_handler`;
-      let invokeName = functionIdentifier(m.name.text);
-      if (invokeName === "methods") {
-        invokeName = "methods_";
-      }
-      claim(functions, invokeName, "function name");
       if (
         !Number.isSafeInteger(m.number) ||
         m.number < 0 ||
@@ -560,28 +552,48 @@ export function generateElixirCode(
       ) {
         throw new Error(`Invalid method number: ${m.number}`);
       }
+      const methodModule =
+        m.requestStream && m.responseStream
+          ? "Skir.BidiStreamingMethod"
+          : m.requestStream
+            ? "Skir.RequestStreamingMethod"
+            : m.responseStream
+              ? "Skir.ResponseStreamingMethod"
+              : "Skir.Method";
       methodFns.push(n);
       lines.push(
         `  @doc ${string(m.doc?.text || m.name.text)}`,
-        `  @spec ${n}() :: Skir.Method.t()`,
-        `  def ${n}(), do: %Skir.Method{name: ${string(m.name.text)}, number: ${m.number}, doc: ${string(m.doc?.text || "")}, request: ${spellType(m.requestType)}, response: ${spellType(m.responseType)}}`,
-        `  @doc "Register a handler for ${m.name.text} on a Skir.RPC.Service."`,
-        `  @type ${handlerType} :: (${spellSpec(m.requestType)}, term() -> {:ok, ${spellSpec(m.responseType)}} | {:error, Skir.RPC.ServiceError.t() | Skir.RPC.UnknownError.t()})`,
-        `  @spec ${add}(Skir.RPC.Service.t(), ${handlerType}()) :: Skir.RPC.Service.t()`,
-        `  def ${add}(service, handler), do: Skir.RPC.Service.add_method(service, ${n}(), handler)`,
-        `  @doc "Invoke ${m.name.text} through a Skir.RPC.ServiceClient."`,
-        `  @spec ${invokeName}(Skir.RPC.ServiceClient.t(), ${spellSpec(m.requestType)}, keyword()) :: {:ok, ${spellSpec(m.responseType)}} | {:error, Skir.RPC.RpcError.t()}`,
-        `  def ${invokeName}(client, request, opts \\\\ []), do: Skir.RPC.ServiceClient.invoke(client, ${n}(), request, opts)`,
-        `  @doc "Invoke ${m.name.text}; raise Skir.RPC.RpcError on failure."`,
-        `  @spec ${invokeName}!(Skir.RPC.ServiceClient.t(), ${spellSpec(m.requestType)}, keyword()) :: ${spellSpec(m.responseType)}`,
-        `  def ${invokeName}!(client, request, opts \\\\ []), do: Skir.RPC.ServiceClient.invoke!(client, ${n}(), request, opts)`,
+        `  @spec ${n}() :: ${methodModule}.t()`,
+        `  def ${n}(), do: %${methodModule}{name: ${string(m.name.text)}, number: ${m.number}, doc: ${string(m.doc?.text || "")}, request: ${spellType(m.requestType)}, response: ${spellType(m.responseType)}}`,
       );
+      if (!m.requestStream && !m.responseStream) {
+        const add = `add_${base}`;
+        claim(functions, add, "function name");
+        const handlerType = `${base}_handler`;
+        let invokeName = functionIdentifier(m.name.text);
+        if (invokeName === "methods") {
+          invokeName = "methods_";
+        }
+        claim(functions, invokeName, "function name");
+        lines.push(
+          `  @doc "Register a handler for ${m.name.text} on a Skir.RPC.Service."`,
+          `  @type ${handlerType} :: (${spellSpec(m.requestType)}, term() -> {:ok, ${spellSpec(m.responseType)}} | {:error, Skir.RPC.ServiceError.t() | Skir.RPC.UnknownError.t()})`,
+          `  @spec ${add}(Skir.RPC.Service.t(), ${handlerType}()) :: Skir.RPC.Service.t()`,
+          `  def ${add}(service, handler), do: Skir.RPC.Service.add_method(service, ${n}(), handler)`,
+          `  @doc "Invoke ${m.name.text} through a Skir.RPC.ServiceClient."`,
+          `  @spec ${invokeName}(Skir.RPC.ServiceClient.t(), ${spellSpec(m.requestType)}, keyword()) :: {:ok, ${spellSpec(m.responseType)}} | {:error, Skir.RPC.RpcError.t()}`,
+          `  def ${invokeName}(client, request, opts \\\\ []), do: Skir.RPC.ServiceClient.invoke(client, ${n}(), request, opts)`,
+          `  @doc "Invoke ${m.name.text}; raise Skir.RPC.RpcError on failure."`,
+          `  @spec ${invokeName}!(Skir.RPC.ServiceClient.t(), ${spellSpec(m.requestType)}, keyword()) :: ${spellSpec(m.responseType)}`,
+          `  def ${invokeName}!(client, request, opts \\\\ []), do: Skir.RPC.ServiceClient.invoke!(client, ${n}(), request, opts)`,
+        );
+      }
     }
 
     if (methodFns.length) {
       lines.push(
         '  @doc "All SkirRPC methods declared in this source file."',
-        "  @spec methods() :: [Skir.Method.t()]",
+        "  @spec methods() :: [Skir.AnyMethod.t()]",
         `  def methods(), do: [${methodFns.map((n) => `${n}()`).join(", ")}]`,
       );
     }

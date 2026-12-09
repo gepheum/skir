@@ -726,10 +726,18 @@ class KotlinSourceFileGenerator {
       method.responseType!,
       null,
     );
+    const methodClass =
+      method.requestStream && method.responseStream
+        ? "BidiStreamingMethod"
+        : method.requestStream
+          ? "RequestStreamingMethod"
+          : method.responseStream
+            ? "ResponseStreamingMethod"
+            : "Method";
     this.push(
       commentify(docToCommentText(method.doc)),
-      `val ${methodName}: build.skir.service.Method<\n${requestType},\n${responseType},\n> by kotlin.lazy {\n`,
-      "build.skir.service.Method(\n",
+      `val ${methodName}: build.skir.service.${methodClass}<\n${requestType},\n${responseType},\n> by kotlin.lazy {\n`,
+      `build.skir.service.${methodClass}(\n`,
       `"${methodName}",\n`,
       `${method.number},\n`,
       requestSerializerExpr + ",\n",
