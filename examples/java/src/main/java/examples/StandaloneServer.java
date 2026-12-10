@@ -113,7 +113,8 @@ public final class StandaloneServer {
             256,
             true,
             true,
-            "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js");
+            "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+            true);
 
     // Unified interceptor wrapping both unary and streaming RPCs.
     if (!quiet) {

@@ -39,10 +39,7 @@ Future<void> runSimpleClientDemo([
       ),
     );
 
-    await client.invokeRemote(
-      addUserMethod,
-      AddUserRequest(user: tarzan),
-    );
+    await client.invokeRemote(addUserMethod, AddUserRequest(user: tarzan));
 
     print('Done');
 

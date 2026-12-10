@@ -104,6 +104,7 @@ object StandaloneServer:
       true,
       true,
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+      true,
     )
 
     // Unified interceptor wrapping both unary and streaming RPCs.

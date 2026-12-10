@@ -53,7 +53,9 @@ import 'package:skir_client/skir_client.dart' as skir;
 ///   ```
 ///
 T allStringsToUpperCase<T>(
-    T input, skir.ReflectiveTypeDescriptor<T> descriptor) {
+  T input,
+  skir.ReflectiveTypeDescriptor<T> descriptor,
+) {
   final visitor = _ToUpperCaseVisitor<T>(input);
   descriptor.accept(visitor);
   return visitor.result;
@@ -75,46 +77,38 @@ class _ToUpperCaseVisitor<T> extends skir.NoopReflectiveTypeVisitor<T> {
   _ToUpperCaseVisitor(this.input) : result = input;
   @override
   void visitOptional<NotNull>(
-      skir.ReflectiveOptionalDescriptor<NotNull> descriptor,
-      skir.TypeEquivalence<T, NotNull?> equivalence) {
+    skir.ReflectiveOptionalDescriptor<NotNull> descriptor,
+    skir.TypeEquivalence<T, NotNull?> equivalence,
+  ) {
     result = equivalence.toT(
-      descriptor.map(
-        equivalence.fromT(input),
-        const _ToUpperCaseTransformer(),
-      ),
+      descriptor.map(equivalence.fromT(input), const _ToUpperCaseTransformer()),
     );
   }
 
   @override
   void visitArray<E, Collection extends Iterable<E>>(
-      skir.ReflectiveArrayDescriptor<E, Collection> descriptor,
-      skir.TypeEquivalence<T, Collection> equivalence) {
+    skir.ReflectiveArrayDescriptor<E, Collection> descriptor,
+    skir.TypeEquivalence<T, Collection> equivalence,
+  ) {
     result = equivalence.toT(
-      descriptor.map(
-        equivalence.fromT(input),
-        const _ToUpperCaseTransformer(),
-      ),
+      descriptor.map(equivalence.fromT(input), const _ToUpperCaseTransformer()),
     );
   }
 
   @override
   void visitStruct<Mutable>(
-      skir.ReflectiveStructDescriptor<T, Mutable> descriptor) {
+    skir.ReflectiveStructDescriptor<T, Mutable> descriptor,
+  ) {
     result = descriptor.mapFields(input, const _ToUpperCaseTransformer());
   }
 
   @override
   void visitEnum(skir.ReflectiveEnumDescriptor<T> descriptor) {
-    result = descriptor.mapValue(
-      input,
-      const _ToUpperCaseTransformer(),
-    );
+    result = descriptor.mapValue(input, const _ToUpperCaseTransformer());
   }
 
   @override
   void visitString(skir.TypeEquivalence<T, String> equivalence) {
-    result = equivalence.toT(
-      equivalence.fromT(input).toUpperCase(),
-    );
+    result = equivalence.toT(equivalence.fromT(input).toUpperCase());
   }
 }

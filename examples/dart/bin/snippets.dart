@@ -26,13 +26,7 @@ void main() {
     userId: 42,
     name: "John Doe",
     quote: "Coffee is just a socially acceptable form of rage.",
-    pets: [
-      User_Pet(
-        name: "Dumbo",
-        heightInMeters: 1.0,
-        picture: "🐘",
-      ),
-    ],
+    pets: [User_Pet(name: "Dumbo", heightInMeters: 1.0, picture: "🐘")],
     subscriptionStatus: SubscriptionStatus.free,
     // foo: "bar",
     // ^ Does not compile: 'foo' is not a field of User
@@ -45,18 +39,19 @@ void main() {
 
   // You can also construct a frozen User using the builder pattern with a
   // mutable instance as the builder.
-  final User jane = (User.mutable()
-        ..userId = 43
-        ..name = "Jane Doe"
-        ..pets = [
-          User_Pet(name: "Fluffy", heightInMeters: 0.2, picture: "🐱"),
-          User_Pet.mutable()
-            ..name = "Fido"
-            ..heightInMeters = 0.25
-            ..picture = "🐶"
-            ..toFrozen(),
-        ])
-      .toFrozen();
+  final User jane =
+      (User.mutable()
+            ..userId = 43
+            ..name = "Jane Doe"
+            ..pets = [
+              User_Pet(name: "Fluffy", heightInMeters: 0.2, picture: "🐱"),
+              User_Pet.mutable()
+                ..name = "Fido"
+                ..heightInMeters = 0.25
+                ..picture = "🐶"
+                ..toFrozen(),
+            ])
+          .toFrozen();
 
   // Fields not explicitly set are initialized to their default values.
   assert(jane.quote == "");
@@ -97,11 +92,9 @@ void main() {
   // Similarly, 'mutablePets' provides access to a mutable version of 'pets'.
   // It returns the existing list if already mutable, or creates and returns a
   // mutable shallow copy.
-  mutableLyla.mutablePets.add(User_Pet(
-    name: "Simba",
-    heightInMeters: 0.4,
-    picture: "🦁",
-  ));
+  mutableLyla.mutablePets.add(
+    User_Pet(name: "Simba", heightInMeters: 0.4, picture: "🦁"),
+  );
   mutableLyla.mutablePets.add(User_Pet.mutable()..name = "Cupcake");
 
   // ===========================================================================
@@ -110,10 +103,11 @@ void main() {
 
   // toMutable() does a shallow copy of the frozen struct, so it's cheap. All
   // the properties of the copy hold a frozen value.
-  final evilJane = (jane.toMutable()
-        ..name = "Evil Jane"
-        ..quote = "I solemnly swear I am up to no good.")
-      .toFrozen();
+  final evilJane =
+      (jane.toMutable()
+            ..name = "Evil Jane"
+            ..quote = "I solemnly swear I am up to no good.")
+          .toFrozen();
 
   assert(evilJane.name == "Evil Jane");
   assert(evilJane.userId == 43);
@@ -144,7 +138,8 @@ void main() {
 
   final roniStatus = SubscriptionStatus.wrapTrial(
     SubscriptionStatus_Trial(
-        startTime: DateTime.fromMillisecondsSinceEpoch(1234, isUtc: true)),
+      startTime: DateTime.fromMillisecondsSinceEpoch(1234, isUtc: true),
+    ),
   );
 
   // More concisely, with createX():
@@ -236,27 +231,36 @@ void main() {
 
   assert(skir.Serializers.bool.toJson(true) == 1);
   assert(skir.Serializers.int32.toJson(3) == 3);
-  assert(skir.Serializers.int64.toJson(9223372036854775807) ==
-      "9223372036854775807");
-  assert(skir.Serializers.hash64.toJson(BigInt.parse("18446744073709551615")) ==
-      "18446744073709551615");
-  assert(skir.Serializers.timestamp
-          .toJson(DateTime.fromMillisecondsSinceEpoch(1743682787000)) ==
-      1743682787000);
+  assert(
+    skir.Serializers.int64.toJson(9223372036854775807) == "9223372036854775807",
+  );
+  assert(
+    skir.Serializers.hash64.toJson(BigInt.parse("18446744073709551615")) ==
+        "18446744073709551615",
+  );
+  assert(
+    skir.Serializers.timestamp.toJson(
+          DateTime.fromMillisecondsSinceEpoch(1743682787000),
+        ) ==
+        1743682787000,
+  );
   assert(skir.Serializers.float32.toJson(3.14) == 3.14);
   assert(skir.Serializers.float64.toJson(3.14) == 3.14);
   assert(skir.Serializers.string.toJson("Foo") == "Foo");
   assert(
-      skir.Serializers.bytes.toJson(skir.ByteString.copy([1, 2, 3])) == "AQID");
+    skir.Serializers.bytes.toJson(skir.ByteString.copy([1, 2, 3])) == "AQID",
+  );
 
   // ===========================================================================
   // COMPOSITE SERIALIZERS
   // ===========================================================================
 
-  assert(skir.Serializers.optional(skir.Serializers.string).toJson("foo") ==
-      "foo");
   assert(
-      skir.Serializers.optional(skir.Serializers.string).toJson(null) == null);
+    skir.Serializers.optional(skir.Serializers.string).toJson("foo") == "foo",
+  );
+  assert(
+    skir.Serializers.optional(skir.Serializers.string).toJson(null) == null,
+  );
 
   print(skir.Serializers.iterable(skir.Serializers.bool).toJson([true, false]));
   // [1, 0]
@@ -299,9 +303,7 @@ void main() {
   // KEYED LISTS
   // ===========================================================================
 
-  final userRegistry = UserRegistry(
-    users: [john, jane, mutableLyla, evilJane],
-  );
+  final userRegistry = UserRegistry(users: [john, jane, mutableLyla, evilJane]);
 
   // find() returns the user with the given key (specified in the .skir file).
   // In this example, the key is the user id.

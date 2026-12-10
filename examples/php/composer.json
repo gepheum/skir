@@ -5,7 +5,7 @@
   "license": "MIT",
   "require": {
     "php": ">=8.4",
-    "gepheum/skir-client": "^0.1.4",
+    "gepheum/skir-client": "^0.1.5",
     "gepheum/skir-rpc": "^0.1.0"
   },
   "require-dev": {

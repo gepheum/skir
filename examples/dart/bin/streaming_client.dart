@@ -20,12 +20,12 @@ import 'package:skir_dart_example/skirout/service.dart';
 import 'package:skir_dart_example/skirout/user.dart';
 
 User _newUser(int userId, String name) => User(
-      userId: userId,
-      name: name,
-      quote: '',
-      pets: const [],
-      subscriptionStatus: SubscriptionStatus.free,
-    );
+  userId: userId,
+  name: name,
+  quote: '',
+  pets: const [],
+  subscriptionStatus: SubscriptionStatus.free,
+);
 
 Future<void> runStreamingClientDemo([
   String serviceUrl = 'http://127.0.0.1:8787/myapi',
@@ -49,7 +49,9 @@ Future<void> runStreamingClientDemo([
       AddUserRequest(user: tarzan),
       options: CallOptions(
         onHeaders: (headers) {
-          print('2. AddUser handled by: ${headers.getFirst('x-handled-by') ?? '?'}');
+          print(
+            '2. AddUser handled by: ${headers.getFirst('x-handled-by') ?? '?'}',
+          );
         },
         onTrailers: (trailers) {
           totalUsersTrailer = trailers.getFirst('x-total-users') ?? '?';

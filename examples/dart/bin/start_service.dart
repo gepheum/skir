@@ -73,9 +73,10 @@ void main() async {
   /// This function extracts the request body and any necessary metadata (like
   /// headers) and passes them to the Skir service for processing.
   Future<Response> handleRequest(Request request) async {
-    final requestBody = request.method == 'POST'
-        ? await request.readAsString()
-        : Uri.decodeComponent(request.url.query);
+    final requestBody =
+        request.method == 'POST'
+            ? await request.readAsString()
+            : Uri.decodeComponent(request.url.query);
 
     final metadata = RequestMetadata.fromRequest(request);
 
@@ -84,14 +85,13 @@ void main() async {
     return Response(
       rawResponse.statusCode,
       body: rawResponse.data,
-      headers: {
-        'content-type': rawResponse.contentType,
-      },
+      headers: {'content-type': rawResponse.contentType},
     );
   }
 
-  final handler =
-      const Pipeline().addMiddleware(logRequests()).addHandler((request) async {
+  final handler = const Pipeline().addMiddleware(logRequests()).addHandler((
+    request,
+  ) async {
     if (request.url.path == '') {
       return Response.ok('Hello, World!');
     } else if (request.url.path == 'myapi') {

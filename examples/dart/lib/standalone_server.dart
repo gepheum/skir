@@ -22,10 +22,7 @@ RpcServer<AuthContext> createUserRpcServer({bool quiet = false}) {
         'User name must not be empty',
       ).withDetail(
         InvalidUserDetail.serializer,
-        InvalidUserDetail(
-          field: 'name',
-          reason: 'name must not be empty',
-        ),
+        InvalidUserDetail(field: 'name', reason: 'name must not be empty'),
       );
     }
     if (user.userId <= 0) {
@@ -42,10 +39,7 @@ RpcServer<AuthContext> createUserRpcServer({bool quiet = false}) {
     }
 
     users[user.userId] = user;
-    final event = UserAddedEvent(
-      user: user,
-      addedAt: DateTime.now().toUtc(),
-    );
+    final event = UserAddedEvent(user: user, addedAt: DateTime.now().toUtc());
     for (final notify in List.of(watchers)) {
       notify(event);
     }
@@ -105,9 +99,7 @@ RpcServer<AuthContext> createUserRpcServer({bool quiet = false}) {
 
       void onUserAdded(UserAddedEvent event) {
         if (!ctx.isCancelled) {
-          unawaited(
-            writer.write(event).catchError((_) {}),
-          );
+          unawaited(writer.write(event).catchError((_) {}));
         }
       }
 
@@ -116,10 +108,7 @@ RpcServer<AuthContext> createUserRpcServer({bool quiet = false}) {
         if (req.includeExisting) {
           for (final existing in List.of(users.values)) {
             await writer.write(
-              UserAddedEvent(
-                user: existing,
-                addedAt: DateTime.now().toUtc(),
-              ),
+              UserAddedEvent(user: existing, addedAt: DateTime.now().toUtc()),
             );
           }
         }
@@ -140,10 +129,7 @@ RpcServer<AuthContext> createUserRpcServer({bool quiet = false}) {
       addedIds.add(user.userId);
     }
     ctx.responseTrailers.set('x-total-users', '${users.length}');
-    return BatchAddUsersSummary(
-      addedCount: addedIds.length,
-      userIds: addedIds,
-    );
+    return BatchAddUsersSummary(addedCount: addedIds.length, userIds: addedIds);
   });
 
   // 5. Full-duplex bidirectional streaming: SupportChat
