@@ -81,12 +81,14 @@ do_listen(IpAddr, HostBin, Port, TlsOpt, OptsMap, OnRequest) ->
         {error, Reason} ->
             {error, iolist_to_binary(io_lib:format("listen failed: ~p", [Reason]))};
         {ok, Transport, LSock, ActualPort, Scheme} ->
+            HandlerKey = {?MODULE, handler, make_ref()},
+            persistent_term:put(HandlerKey, OnRequest),
             MgrPid = spawn(fun() ->
-                mgr_loop(Transport, LSock, #{}, #{}, undefined)
+                mgr_loop(Transport, LSock, HandlerKey, #{}, #{}, undefined)
             end),
             _ = Transport:controlling_process(LSock, MgrPid),
             AcceptorPid = spawn(fun() ->
-                accept_loop(Transport, LSock, MgrPid, OptsMap, OnRequest)
+                accept_loop(Transport, LSock, MgrPid, OptsMap, HandlerKey)
             end),
             MgrPid ! {set_acceptor, AcceptorPid},
             {ok, {MgrPid, Scheme, HostBin, ActualPort}}
@@ -111,16 +113,16 @@ shutdown_server(MgrPid, GracePeriodMs) ->
 %% Server Manager (tracks H2 connections + in-flight requests for graceful GOAWAY)
 %% ============================================================================
 
-mgr_loop(Transport, LSock, Conns, InFlight, ShutdownWaiter) ->
+mgr_loop(Transport, LSock, HandlerKey, Conns, InFlight, ShutdownWaiter) ->
     receive
         {set_acceptor, _AccPid} ->
-            mgr_loop(Transport, LSock, Conns, InFlight, ShutdownWaiter);
+            mgr_loop(Transport, LSock, HandlerKey, Conns, InFlight, ShutdownWaiter);
         {register_conn, ConnPid} ->
             MRef = monitor(process, ConnPid),
-            mgr_loop(Transport, LSock, maps:put(MRef, ConnPid, Conns), InFlight, ShutdownWaiter);
+            mgr_loop(Transport, LSock, HandlerKey, maps:put(MRef, ConnPid, Conns), InFlight, ShutdownWaiter);
         {register_call, CallPid} ->
             MRef = monitor(process, CallPid),
-            mgr_loop(Transport, LSock, Conns, maps:put(MRef, CallPid, InFlight), ShutdownWaiter);
+            mgr_loop(Transport, LSock, HandlerKey, Conns, maps:put(MRef, CallPid, InFlight), ShutdownWaiter);
         {'DOWN', MRef, process, _Pid, _Reason} ->
             Conns1 = maps:remove(MRef, Conns),
             InFlight1 = maps:remove(MRef, InFlight),
@@ -128,10 +130,11 @@ mgr_loop(Transport, LSock, Conns, InFlight, ShutdownWaiter) ->
                 {{From, Ref, TimerRef}, 0} ->
                     _ = erlang:cancel_timer(TimerRef),
                     maps:foreach(fun(_, CPid) -> skir_rpc_h2_conn:close(CPid) end, Conns1),
+                    try persistent_term:erase(HandlerKey) catch _:_ -> ok end,
                     From ! {Ref, ok},
                     ok;
                 _ ->
-                    mgr_loop(Transport, LSock, Conns1, InFlight1, ShutdownWaiter)
+                    mgr_loop(Transport, LSock, HandlerKey, Conns1, InFlight1, ShutdownWaiter)
             end;
         {shutdown, GraceMs, From, Ref} ->
             try Transport:close(LSock) catch _:_ -> ok end,
@@ -139,14 +142,16 @@ mgr_loop(Transport, LSock, Conns, InFlight, ShutdownWaiter) ->
             case map_size(InFlight) of
                 0 ->
                     maps:foreach(fun(_, CPid) -> skir_rpc_h2_conn:close(CPid) end, Conns),
+                    try persistent_term:erase(HandlerKey) catch _:_ -> ok end,
                     From ! {Ref, ok},
                     ok;
                 _ ->
                     TimerRef = erlang:send_after(max(1, GraceMs), self(), grace_expired),
-                    mgr_loop(Transport, LSock, Conns, InFlight, {From, Ref, TimerRef})
+                    mgr_loop(Transport, LSock, HandlerKey, Conns, InFlight, {From, Ref, TimerRef})
             end;
         grace_expired ->
             maps:foreach(fun(_, CPid) -> skir_rpc_h2_conn:close(CPid) end, Conns),
+            try persistent_term:erase(HandlerKey) catch _:_ -> ok end,
             case ShutdownWaiter of
                 {From, Ref, _} -> From ! {Ref, ok};
                 undefined -> ok
@@ -158,53 +163,53 @@ mgr_loop(Transport, LSock, Conns, InFlight, ShutdownWaiter) ->
 %% Accept Loop + Single-Port HTTP/2 & HTTP/1.1 Demuxing
 %% ============================================================================
 
-accept_loop(gen_tcp, LSock, MgrPid, OptsMap, OnRequest) ->
+accept_loop(gen_tcp, LSock, MgrPid, OptsMap, HandlerKey) ->
     case gen_tcp:accept(LSock) of
         {ok, Sock} ->
             Worker = spawn(fun() ->
                 receive
-                    socket_ready -> handle_tcp_conn(Sock, MgrPid, OptsMap, OnRequest)
+                    socket_ready -> handle_tcp_conn(Sock, MgrPid, OptsMap, HandlerKey)
                 end
             end),
             _ = gen_tcp:controlling_process(Sock, Worker),
             Worker ! socket_ready,
-            accept_loop(gen_tcp, LSock, MgrPid, OptsMap, OnRequest);
+            accept_loop(gen_tcp, LSock, MgrPid, OptsMap, HandlerKey);
         {error, closed} ->
             ok;
         {error, _} ->
-            accept_loop(gen_tcp, LSock, MgrPid, OptsMap, OnRequest)
+            accept_loop(gen_tcp, LSock, MgrPid, OptsMap, HandlerKey)
     end;
-accept_loop(ssl, LSock, MgrPid, OptsMap, OnRequest) ->
+accept_loop(ssl, LSock, MgrPid, OptsMap, HandlerKey) ->
     case ssl:transport_accept(LSock) of
         {ok, TLSSock} ->
             Worker = spawn(fun() ->
                 receive
-                    socket_ready -> handle_ssl_conn(TLSSock, MgrPid, OptsMap, OnRequest)
+                    socket_ready -> handle_ssl_conn(TLSSock, MgrPid, OptsMap, HandlerKey)
                 end
             end),
             _ = ssl:controlling_process(TLSSock, Worker),
             Worker ! socket_ready,
-            accept_loop(ssl, LSock, MgrPid, OptsMap, OnRequest);
+            accept_loop(ssl, LSock, MgrPid, OptsMap, HandlerKey);
         {error, closed} ->
             ok;
         {error, _} ->
-            accept_loop(ssl, LSock, MgrPid, OptsMap, OnRequest)
+            accept_loop(ssl, LSock, MgrPid, OptsMap, HandlerKey)
     end.
 
-handle_tcp_conn(Sock, MgrPid, OptsMap, OnRequest) ->
+handle_tcp_conn(Sock, MgrPid, OptsMap, HandlerKey) ->
     HeaderTimeout = maps:get(header_read_timeout_ms, OptsMap, 30000),
     DeadlineMs = erlang:monotonic_time(millisecond) + HeaderTimeout,
     case gen_tcp:recv(Sock, 4, HeaderTimeout) of
         {ok, <<"PRI ">>} ->
-            start_h2_server_conn(gen_tcp, Sock, <<"PRI ">>, none, MgrPid, OptsMap, OnRequest);
+            start_h2_server_conn(gen_tcp, Sock, <<"PRI ">>, none, MgrPid, OptsMap, HandlerKey);
         {ok, First4} ->
-            handle_h1_conn(gen_tcp, Sock, First4, none, MgrPid, OptsMap, DeadlineMs, OnRequest);
+            handle_h1_conn(gen_tcp, Sock, First4, none, MgrPid, OptsMap, DeadlineMs, HandlerKey);
         {error, _} ->
             _ = gen_tcp:close(Sock),
             ok
     end.
 
-handle_ssl_conn(TLSSock, MgrPid, OptsMap, OnRequest) ->
+handle_ssl_conn(TLSSock, MgrPid, OptsMap, HandlerKey) ->
     HeaderTimeout = maps:get(header_read_timeout_ms, OptsMap, 30000),
     case ssl:handshake(TLSSock, HeaderTimeout) of
         {ok, Sock} ->
@@ -216,20 +221,21 @@ handle_ssl_conn(TLSSock, MgrPid, OptsMap, OnRequest) ->
                 end,
             case ssl:negotiated_protocol(Sock) of
                 {ok, <<"h2">>} ->
-                    start_h2_server_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OptsMap, OnRequest);
+                    start_h2_server_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OptsMap, HandlerKey);
                 _ ->
-                    handle_h1_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OptsMap, DeadlineMs, OnRequest)
+                    handle_h1_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OptsMap, DeadlineMs, HandlerKey)
             end;
         {error, _} ->
             _ = ssl:close(TLSSock),
             ok
     end.
 
-start_h2_server_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, OnRequest) ->
+start_h2_server_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, HandlerKey) ->
     OnStream = fun(ConnPid, StreamId, RawHeaders, Chan, CertOpt) ->
         MgrPid ! {register_call, self()},
         {Method, Path, NormHeaders} = split_h2_headers(RawHeaders),
         Handle = {h2, ConnPid, StreamId, Chan},
+        OnRequest = persistent_term:get(HandlerKey),
         OnRequest(Method, Path, NormHeaders, CertOpt, Handle)
     end,
     OnClose = fun() -> ok end,
@@ -256,7 +262,7 @@ split_h2_headers(Headers) ->
 %% HTTP/1.1 Connection Handler
 %% ============================================================================
 
-handle_h1_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, DeadlineMs, OnRequest) ->
+handle_h1_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, DeadlineMs, HandlerKey) ->
     case read_h1_headers(Transport, Sock, InitBuf, DeadlineMs) of
         {ok, Method, Path, Headers, BodyBuf} ->
             MaxReceive = maps:get(max_receive_bytes, OptsMap, 4194304),
@@ -277,6 +283,7 @@ handle_h1_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, DeadlineMs, 
                     ChunkedCell = skir_rpc_sys_ffi:cell_new(false),
                     Handle = {h1, Transport, Sock, Chan, ChunkedCell},
                     try
+                        OnRequest = persistent_term:get(HandlerKey),
                         OnRequest(Method, Path, Headers, PeerCert, Handle)
                     after
                         try Transport:close(Sock) catch _:_ -> ok end

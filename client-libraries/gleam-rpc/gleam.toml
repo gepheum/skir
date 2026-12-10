@@ -1,5 +1,5 @@
 name = "skir_gleam_rpc"
-version = "1.0.0"
+version = "1.0.1"
 gleam = ">= 1.5.0"
 
 licences = ["MIT"]
