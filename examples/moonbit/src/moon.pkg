@@ -1,7 +1,6 @@
 import {
   "moonbitlang/core/hashmap",
   "moonbitlang/core/encoding/utf8",
-  "moonbitlang/async",
   "moonbitlang/async/http",
   "moonbitlang/async/socket",
   "gepheum/skir-client" @client,
@@ -9,6 +8,11 @@ import {
   "gepheum/skir-moonbit-example/skirout/service" @skirout_service,
   "gepheum/skir-moonbit-example/skirout/user" @skirout_user,
 }
+
+import {
+  "moonbitlang/async",
+  "gepheum/skir-rpc" @skir_rpc,
+} for "wbtest"
 
 supported_targets = "+native"
 

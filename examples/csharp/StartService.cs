@@ -28,8 +28,8 @@ static class StartService
             .AddMethod(Methods.AddUser, (req, _) =>
             {
                 if (req.User.UserId == 0)
-                    throw new ServiceError(
-                        HttpErrorCode._400_BadRequest, "user_id must be non-zero");
+                    throw new RpcException(
+                        RpcErrorCode.InvalidArgument, "user_id must be non-zero");
 
                 Console.WriteLine($"Adding user: {req.User.Name}");
                 idToUser[req.User.UserId] = req.User;

@@ -1,58 +1,64 @@
-// Sends RPCs to a SkirRPC service.
+// Sends unary RPCs over HTTP/1.1 using `SimpleRpcClient` (`skir-cc-client`).
+//
+// `SimpleRpcClient` has zero external networking dependencies and is
+// compatible with BOTH:
+//   - Embedded HTTP/1.1 `Service` (`./build/service_start`)
+//   - Standalone HTTP/2 `RpcServer` (`./build/standalone_server`)
+//
+// For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
+// headers, and typed `RpcError` details, see `streaming_client.cc`.
 //
 // Run with:
 //   ./build/service_client
-//
-// Assumes you are already running in another process:
-//   ./build/service_start
 
 #include <iostream>
-#include <memory>
+#include <vector>
 
-#include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "absl/types/optional.h"
-#include "httplib.h"
 #include "skir.h"
 #include "skirout/service.h"
 #include "skirout/user.h"
 
 int main() {
-  constexpr int kPort = 8787;
+  skir::service::SimpleRpcClientOptions opts;
+  opts.default_headers =
+      skir::service::Headers{{"x-client-name", "cc-simple-client"}};
+  opts.default_timeout = absl::Seconds(5);
 
-  std::unique_ptr<skir::service::Client> client =
-      skir::service::MakeHttplibClient(
-          std::make_unique<httplib::Client>("localhost", kPort), "/myapi");
+  skir::service::SimpleRpcClient client("http://127.0.0.1:8787/myapi", opts);
 
   const std::vector<skirout_user::User> users = {
-      {.name = "Jane", .user_id = 41},
-      {.name = "John", .user_id = 42},
-      {.name = "Dora", .user_id = 43},
+      {.name = "John Doe", .user_id = 42},
+      skirout_user::k_tarzan(),
   };
 
   for (const skirout_user::User& user : users) {
-    // Add user to the server.
-    skirout_service::AddUserRequest add_user_request;
-    add_user_request.user = user;
+    skirout_service::AddUserRequest req;
+    req.user = user;
 
-    std::cout << "About to add user " << user.name << "\n";
-    absl::StatusOr<skirout_service::AddUserResponse> add_user_response =
-        InvokeRemote(*client, skirout_service::AddUser(), add_user_request);
-    std::cout << "  status: " << add_user_response.status() << "\n";
-  }
-
-  skirout_service::GetUserRequest get_user_request;
-  get_user_request.user_id = 43;
-
-  std::cout << "About to get user with id " << get_user_request.user_id << "\n";
-  absl::StatusOr<skirout_service::GetUserResponse> get_user_response =
-      InvokeRemote(*client, skirout_service::GetUser(), get_user_request);
-  std::cout << "  status: " << get_user_response.status() << "\n";
-  if (get_user_response.ok()) {
-    const absl::optional<skirout_user::User>& user = get_user_response->user;
-    if (user.has_value()) {
-      std::cout << "Found user: " << *user << "\n";
-    } else {
-      std::cout << "Not found\n";
+    std::cout << "Adding user " << user.name << " (id=" << user.user_id
+              << ")...\n";
+    auto res = client.InvokeRemote(skirout_service::AddUser{}, req);
+    if (!res.ok()) {
+      std::cerr << "AddUser failed: " << res.error().message() << "\n";
+      return 1;
     }
   }
+
+  skirout_service::GetUserRequest get_req;
+  get_req.user_id = skirout_user::k_tarzan().user_id;
+
+  auto get_res = client.InvokeRemote(skirout_service::GetUser{}, get_req);
+  if (!get_res.ok()) {
+    std::cerr << "GetUser failed: " << get_res.error().message() << "\n";
+    return 1;
+  }
+
+  if (get_res->user.has_value()) {
+    std::cout << "Found user: " << *get_res->user << "\n";
+  } else {
+    std::cout << "User not found\n";
+  }
+  return 0;
 }

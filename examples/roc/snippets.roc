@@ -1,6 +1,6 @@
 app [main!] {
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.0/8Msy4vFNFs37xzgyWhJPTe7eQsx6jcTYAnmA1FQXHmTb.tar.zst",
+	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.3/CRNhKdUcfUxaNXvUewLDSivSiMTYg5a3Sb3fbEBsjWyW.tar.zst",
 }
 
 # Code snippets showing how to use Roc-generated Skir types.

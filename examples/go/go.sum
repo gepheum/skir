@@ -1,4 +1,6 @@
-github.com/gepheum/skir-go-client v1.0.11 h1:t8X/VHllwYFTGkXgeyonpE726/VXaiMEf2T0N/6F/uI=
-github.com/gepheum/skir-go-client v1.0.11/go.mod h1:mMpMzioHhRupGI9YApKPcBVjXcBvcHcszvfBNHECXTM=
+github.com/gepheum/skir-go-client v1.0.15 h1:JKxk/FqlGth3CCK87G6HceT1TLEulykg7NaVBIU7jmY=
+github.com/gepheum/skir-go-client v1.0.15/go.mod h1:mMpMzioHhRupGI9YApKPcBVjXcBvcHcszvfBNHECXTM=
+github.com/gepheum/skir-go-rpc v0.1.0 h1:5Da9jn1AUf/4QH93REcgheScfoYxYolfc/H12xyg5qc=
+github.com/gepheum/skir-go-rpc v0.1.0/go.mod h1:f9SuEuDJ9iwvJrHKDrwMGg35KlBs74Xe4HVrTVfKcKo=
 github.com/valyala/fastjson v1.6.10 h1:/yjJg8jaVQdYR3arGxPE2X5z89xrlhS0eGXdv+ADTh4=
 github.com/valyala/fastjson v1.6.10/go.mod h1:e6FubmQouUNP73jtMLmcbxS6ydWIpOfhz34TSfO3JaE=

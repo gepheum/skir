@@ -41,7 +41,7 @@ let runAsync (args: string[]) : Task =
                     Methods.AddUser,
                     fun req _ ->
                         if req.User.UserId = 0 then
-                            raise (ServiceError(HttpErrorCode._400_BadRequest, "user_id must be non-zero"))
+                            raise (RpcException(RpcErrorCode.InvalidArgument, "user_id must be non-zero"))
                         printfn "Adding user: %s" req.User.Name
                         idToUser.[req.User.UserId] <- req.User
                         Task.FromResult(AddUserResponse.Default)

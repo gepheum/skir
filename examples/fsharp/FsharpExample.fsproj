@@ -7,7 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="skir_client" Version="0.1.7" />
+    <PackageReference Include="skir_client" Version="0.1.10" />
+    <PackageReference Include="skir_rpc" Version="0.1.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -15,6 +16,10 @@
     <Compile Include="Snippets.fs" />
     <Compile Include="StartService.fs" />
     <Compile Include="CallService.fs" />
+    <Compile Include="StandaloneServer.fs" />
+    <Compile Include="StreamingClient.fs" />
+    <Compile Include="SimpleClient.fs" />
+    <Compile Include="RpcTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

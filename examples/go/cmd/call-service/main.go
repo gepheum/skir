@@ -1,16 +1,22 @@
-// Sends RPCs to the SkirRPC service. See cmd/start-service for how to start it.
+// Sends unary RPCs over HTTP/1.1 using `SimpleRpcClient` (`skir-go-client`).
+//
+// `SimpleRpcClient` has zero extra third-party networking dependencies and is
+// compatible with BOTH:
+//   - Embedded HTTP/1.1 `Service` (`cmd/start-service`)
+//   - Standalone HTTP/2 `RpcServer` (`cmd/standalone-server`)
+//
+// For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
+// headers, and typed `RpcError` details, see `cmd/streaming-client`.
 //
 // Run with:
 //
 //	go run ./cmd/call-service
-//
-// Make sure the service is running first (using cmd/start-service).
-
 package main
 
 import (
 	"context"
 	"fmt"
+	"time"
 
 	skir "github.com/gepheum/skir-go-client"
 	svc "github.com/gepheum/skir-go-example/skirout/service"
@@ -19,7 +25,16 @@ import (
 
 func main() {
 	ctx := context.Background()
-	client := skir.NewServiceClient("http://localhost:8787/myapi")
+	client, err := skir.NewSimpleRpcClient(
+		"http://localhost:8787/myapi",
+		skir.WithSimpleDefaultHeaders(skir.HeadersFromMap(map[string]string{
+			"x-client-name": "go-simple-client",
+		})),
+		skir.WithSimpleDefaultTimeout(5*time.Second),
+	)
+	if err != nil {
+		panic(err)
+	}
 	defer client.Close()
 
 	// Add two users.
@@ -33,7 +48,7 @@ func main() {
 			Build(),
 		user.Tarzan_const(),
 	} {
-		_, err := skir.InvokeRemote(
+		_, err := skir.InvokeSimple(
 			ctx,
 			client,
 			svc.AddUser(),
@@ -47,7 +62,7 @@ func main() {
 
 	// Retrieve Tarzan.
 	tarzan := user.Tarzan_const()
-	resp, err := skir.InvokeRemote(
+	resp, err := skir.InvokeSimple(
 		ctx,
 		client,
 		svc.GetUser(),

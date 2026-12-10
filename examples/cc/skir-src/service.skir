@@ -1,5 +1,9 @@
 import { User } from "user.skir";
 
+// =============================================================================
+// Unary RPCs (supported by embedded `Service` and standalone `RpcServer`)
+// =============================================================================
+
 struct GetUserRequest {
   user_id: int64;
 }
@@ -8,6 +12,7 @@ struct GetUserResponse {
   user: User?;
 }
 
+/// Retrieves a user by ID, if present.
 method GetUser(GetUserRequest): GetUserResponse = 12345;
 
 struct AddUserRequest {
@@ -16,4 +21,48 @@ struct AddUserRequest {
 
 struct AddUserResponse {}
 
+/// Inserts or updates a single user.
 method AddUser(AddUserRequest): AddUserResponse = 23456;
+
+// =============================================================================
+// Streaming RPCs & typed error details (`RpcServer` in `skir-cc-rpc`)
+// =============================================================================
+
+/// Request for [WatchUsers] (response-streaming).
+struct WatchUsersRequest {
+  /// When true, emits all currently stored users before streaming live updates.
+  include_existing: bool;
+}
+
+/// Streamed event emitted by [WatchUsers] whenever a user is present or added.
+struct UserAddedEvent {
+  user: User;
+  added_at: timestamp;
+}
+
+/// Streams existing users (optional) followed by real-time user creation events.
+method WatchUsers(WatchUsersRequest): stream UserAddedEvent = 34567;
+
+/// Summary returned by [BatchAddUsers] (request-streaming) once the upload finishes.
+struct BatchAddUsersSummary {
+  added_count: int32;
+  user_ids: [int64];
+}
+
+/// Streams a batch of users from the client and returns an insertion summary.
+method BatchAddUsers(stream User): BatchAddUsersSummary = 45678;
+
+/// Message exchanged over [SupportChat] (full-duplex bidirectional streaming).
+struct ChatMessage {
+  sender: string;
+  text: string;
+}
+
+/// Full-duplex interactive support chat stream.
+method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
+
+/// Structured validation detail attached to `RpcError` via `.WithDetail<T>(...)`.
+struct InvalidUserDetail {
+  field: string;
+  reason: string;
+}

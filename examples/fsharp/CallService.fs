@@ -16,12 +16,12 @@ open Skirout_User
 
 let runAsync () : Task =
     task {
-        use client = new ServiceClient("http://localhost:8787/myapi")
+        use client = new SimpleRpcClient("http://localhost:8787/myapi")
 
         printfn "\nAbout to add 2 users: John Doe and Tarzan"
 
         let! _ =
-            client.InvokeRemote(
+            client.InvokeRemoteAsync(
                 Methods.AddUser,
                 AddUserRequest.Create(
                     user =
@@ -34,19 +34,19 @@ let runAsync () : Task =
                 )
             )
 
-        // Extra HTTP headers can be passed to InvokeRemote.
+        // Extra HTTP headers can be passed to InvokeRemoteAsync.
         let! _ =
-            client.InvokeRemote(
+            client.InvokeRemoteAsync(
                 Methods.AddUser,
                 AddUserRequest.Create(user = Consts.Tarzan),
-                extraHeaders = [ KeyValuePair("X-Foo", "hi") ]
+                SimpleCallOptions(Headers = Headers.Of(struct ("X-Foo", "hi")))
             )
 
         printfn "Done"
 
         // Retrieve one of the users we just added.
         let! response =
-            client.InvokeRemote(
+            client.InvokeRemoteAsync(
                 Methods.GetUser,
                 GetUserRequest.Create(userId = Consts.Tarzan.UserId)
             )

@@ -1,21 +1,19 @@
-// Sends RPCs to the SkirRPC service. See StartService for how to start it.
+// Zero-dependency HTTP/1.1 unary client (`SkirClient.SimpleRpcClient`).
+// Compatible with both the embedded Vapor `Service` (`swift run StartService`)
+// and the standalone HTTP/2 `RpcServer` (`swift run StandaloneServer`).
 //
 // Run with:
-//
-//   swift run CallService
-//
-// Make sure the service is running first (using StartService or StartService).
+//   swift run SimpleClient
 
 import Foundation
 import MyLib
 import SkirClient
 
 @main
-struct CallService {
+struct SimpleClient {
   static func main() async throws {
-    let client = try SkirClient.ServiceClient(serviceUrl: "http://localhost:8787/myapi")
+    let client = try SkirClient.SimpleRpcClient(serviceUrl: "http://127.0.0.1:8787/myapi")
 
-    // Add two users. The server assigns the userId, so we leave it at 0.
     let usersToAdd: [Skir.User] = [
       Skir.User.partial(
         userId: 42,
@@ -31,7 +29,7 @@ struct CallService {
         Skir.AddUser,
         request: Skir.AddUserRequest.partial(user: user)
       )
-      print("Added user \"\(user.name)\"")
+      print("Added user \"\(user.name)\" (id=\(user.userId))")
     }
 
     let resp = try await client.invokeRemote(

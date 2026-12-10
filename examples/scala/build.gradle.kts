@@ -12,10 +12,18 @@ repositories {
 
 dependencies {
     implementation("org.scala-lang:scala3-library_3:3.3.4")
-    implementation("build.skir:skir-client:latest.release")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.7.3")
+    implementation("build.skir:skir-client:1.1.6")
+    implementation("build.skir:skir-rpc:0.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.10.2")
     implementation("com.squareup.okio:okio:3.6.0")
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.0")
+    testImplementation("com.google.truth:truth:1.1.5")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 java {

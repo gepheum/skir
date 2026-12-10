@@ -1,7 +1,7 @@
 app [Context, program] {
 	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst",
-	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.0/8Msy4vFNFs37xzgyWhJPTe7eQsx6jcTYAnmA1FQXHmTb.tar.zst",
+	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.3/CRNhKdUcfUxaNXvUewLDSivSiMTYg5a3Sb3fbEBsjWyW.tar.zst",
 }
 
 # Starts a SkirRPC service on http://localhost:8787/myapi

@@ -1,20 +1,32 @@
-// Sends RPCs to the SkirRPC service. See start-service for how to start it.
+// Sends unary RPCs over HTTP/1.1 using `SimpleRpcClient` (`skir-client`).
+//
+// `SimpleRpcClient` is compatible with BOTH:
+//   - Embedded HTTP/1.1 `Service` (`cargo run --bin start-service`)
+//   - Standalone HTTP/2 `RpcServer` (`cargo run --bin standalone-server`)
+//
+// For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
+// headers, and typed `RpcError` details, see `streaming-client`.
 //
 // Run with:
 //
 //     cargo run --bin call-service
-//
-// Make sure the service is running first (using start-service).
 
-use skir_rust_example::skir_client::{JsonFlavor, ServiceClient};
+use std::time::Duration;
+
+use skir_rust_example::skir_client::{JsonFlavor, SimpleRpcClient, SimpleRpcClientOptions};
 use skir_rust_example::skirout::base::service::{
     add_user_method, get_user_method, AddUserRequest, GetUserRequest,
 };
 use skir_rust_example::skirout::base::user::{tarzan_const, SubscriptionStatus, User};
 
 #[tokio::main]
-async fn main() {
-    let client = ServiceClient::new("http://localhost:8787/myapi").unwrap();
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = SimpleRpcClient::with_options(
+        "http://localhost:8787/myapi",
+        SimpleRpcClientOptions::new()
+            .with_default_header("x-client-name", "rust-simple-client")
+            .with_default_timeout(Duration::from_secs(5)),
+    )?;
 
     // Add two users.
     for user in [
@@ -37,10 +49,8 @@ async fn main() {
                     user,
                     _unrecognized: None,
                 },
-                &[],
             )
-            .await
-            .unwrap();
+            .await?;
         println!("Added user {:?} (id={})", name, id);
     }
 
@@ -53,10 +63,8 @@ async fn main() {
                 user_id: tarzan.user_id,
                 _unrecognized: None,
             },
-            &[],
         )
-        .await
-        .unwrap();
+        .await?;
 
     match resp.user {
         Some(user) => println!(
@@ -65,4 +73,6 @@ async fn main() {
         ),
         None => println!("User not found"),
     }
+
+    Ok(())
 }

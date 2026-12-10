@@ -1,5 +1,5 @@
 plugins {
-    kotlin("jvm") version "1.9.0"
+    kotlin("jvm") version "2.0.0"
     application
     id("org.jlleitschuh.gradle.ktlint") version "12.1.0"
 }
@@ -13,17 +13,26 @@ repositories {
 
 dependencies {
     implementation(kotlin("stdlib"))
-    implementation("build.skir:skir-client:latest.release")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    implementation("build.skir:skir-client:1.1.6")
+    implementation("build.skir:skir-rpc:0.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("com.squareup.okio:okio:3.6.0")
     implementation("io.ktor:ktor-server-core:2.3.7")
     implementation("io.ktor:ktor-server-netty:2.3.7")
     implementation("ch.qos.logback:logback-classic:1.4.14")
+
+    testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.0")
+    testImplementation("com.google.truth:truth:1.1.5")
 }
 
-configurations.all {
-    resolutionStrategy {
-        force("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+tasks.test {
+    useJUnitPlatform()
+}
+
+ktlint {
+    filter {
+        exclude { element -> element.file.path.contains("/skirout/") }
     }
 }
 

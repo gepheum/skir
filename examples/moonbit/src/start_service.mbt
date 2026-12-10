@@ -1,30 +1,31 @@
 ///|
-/// Starts the async RPC service used by the e2e scripts.
+/// Starts the embedded HTTP/1.1 SkirRPC service (`Service` from
+/// `gepheum/skir-client-async`) on http://localhost:8787/myapi.
+///
+/// Run with:
+///   moon run src --target native
 async fn main {
   let users = @hashmap.HashMap([])
 
-  let get_user = @client_async.MethodEntry::new(
+  let get_user = @client_async.MethodEntry::rpc(
     @skirout_service.get_user_method,
     (req, _meta) => {
       let user = users.get(req.user_id)
-      Ok(@skirout_service.GetUserResponse::new(user~))
+      @skirout_service.GetUserResponse::new(user~)
     },
   )
 
-  let add_user = @client_async.MethodEntry::new(
+  let add_user = @client_async.MethodEntry::rpc(
     @skirout_service.add_user_method,
     (req, _meta) => {
       if req.user.user_id == 0 {
-        Err(
-          @client_async.ServiceError::new(
-            "user_id must be non-zero",
-            status_code=Some(@client_async.HttpErrorCode::Code_400_BadRequest),
-          ),
+        raise @client.RpcError::new(
+          @client.RpcErrorCode::InvalidArgument,
+          "user_id must be non-zero",
         )
-      } else {
-        users.set(req.user.user_id, req.user)
-        Ok(@skirout_service.AddUserResponse::new())
       }
+      users.set(req.user.user_id, req.user)
+      @skirout_service.AddUserResponse::new()
     },
   )
 

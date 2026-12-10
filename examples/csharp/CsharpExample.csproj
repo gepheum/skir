@@ -18,7 +18,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="skir_client" Version="0.1.7" />
+    <PackageReference Include="skir_client" Version="0.1.10" />
+    <PackageReference Include="skir_rpc" Version="0.1.0" />
   </ItemGroup>
 
 </Project>

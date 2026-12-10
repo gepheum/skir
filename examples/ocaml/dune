@@ -11,6 +11,21 @@
  (libraries skir_client unix))
 
 (executable
- (name call_service)
- (modules skirout_user skirout_service call_service)
+ (name standalone_server)
+ (modules skirout_user skirout_service user_rpc_server standalone_server)
+ (libraries skir_client skir_rpc unix threads))
+
+(executable
+ (name simple_client)
+ (modules skirout_user skirout_service simple_client)
  (libraries skir_client unix))
+
+(executable
+ (name streaming_client)
+ (modules skirout_user skirout_service streaming_client)
+ (libraries skir_client skir_rpc unix threads))
+
+(test
+ (name test_rpc)
+ (modules skirout_user skirout_service user_rpc_server test_rpc)
+ (libraries skir_client skir_rpc unix threads))

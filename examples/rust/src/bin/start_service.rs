@@ -17,7 +17,7 @@ use axum::routing::get;
 use axum::Router;
 use tokio::sync::RwLock;
 
-use skir_rust_example::skir_client::{HttpErrorCode, Service, ServiceBuilder, ServiceError};
+use skir_rust_example::skir_client::{RpcError, RpcErrorCode, Service, ServiceBuilder};
 use skir_rust_example::skirout::base::service::{
     add_user_method, get_user_method, AddUserResponse, GetUserResponse,
 };
@@ -91,11 +91,10 @@ async fn main() {
                 let store = store_add.clone();
                 async move {
                     if req.user.user_id == 0 {
-                        return Err(anyhow::Error::from(ServiceError {
-                            status_code: HttpErrorCode::_400_BadRequest,
-                            message: "user_id must be non-zero".to_string(),
-                            source: None,
-                        }));
+                        return Err(anyhow::Error::from(RpcError::new(
+                            RpcErrorCode::InvalidArgument,
+                            "user_id must be non-zero",
+                        )));
                     }
                     let mut guard = store.write().await;
                     guard.insert(req.user.user_id, req.user);

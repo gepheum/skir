@@ -10,39 +10,39 @@ import 'package:skir_dart_example/skirout/user.dart';
 
 void main() async {
   // Create a client pointing to the service's base URL.
-  final serviceClient = skir.ServiceClient('http://localhost:8787/myapi');
+  final client = skir.SimpleRpcClient('http://localhost:8787/myapi');
 
   print('');
   print('About to add 2 users: John Doe and Tarzan');
 
   // Call the 'addUserMethod' RPC.
-  await serviceClient.wrap(addUserMethod).invoke(
-        AddUserRequest(
-          user: User(
-            userId: 42,
-            name: 'John Doe',
-            quote: '',
-            pets: [],
-            subscriptionStatus: SubscriptionStatus.unknown,
-          ),
-        ),
-      );
-
-  await serviceClient.wrap(addUserMethod).invoke(
-    AddUserRequest(user: tarzan),
-    headers: {'X-Foo': 'hi'},
+  await client.invokeRemote(
+    addUserMethod,
+    AddUserRequest(
+      user: User(
+        userId: 42,
+        name: 'John Doe',
+        quote: '',
+        pets: [],
+        subscriptionStatus: SubscriptionStatus.unknown,
+      ),
+    ),
   );
 
-  // Note: The Dart ServiceClient API doesn't currently provide access to
-  // response headers. This is a limitation compared to the Python version.
+  await client.invokeRemote(
+    addUserMethod,
+    AddUserRequest(user: tarzan),
+    headers: skir.Headers.of({'X-Foo': 'hi'}),
+  );
 
   print('Done');
 
-  final foundUser = await serviceClient.wrap(getUserMethod).invoke(
-        GetUserRequest(userId: 123),
-      );
+  final foundUser = await client.invokeRemote(
+    getUserMethod,
+    GetUserRequest(userId: 123),
+  );
 
   print('Found user: $foundUser');
 
-  serviceClient.close();
+  client.close();
 }

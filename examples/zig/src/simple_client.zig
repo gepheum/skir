@@ -1,6 +1,10 @@
-// How to run this example:
-// 1) In one terminal: zig build run-start-service
-// 2) In another terminal: zig build run-call-service
+// Zero-dependency HTTP/1.1 unary client (`skir_client.SimpleRpcClient`).
+// Compatible with both the embedded `Service` (`zig build run-start-service`)
+// and the standalone HTTP/2 `RpcServer` (`zig build run-standalone-server`).
+//
+// How to run:
+//   1) Terminal 1: zig build run-start-service  (or zig build run-standalone-server)
+//   2) Terminal 2: zig build run-simple-client
 
 const std = @import("std");
 const skir = @import("skir_client");
@@ -14,8 +18,9 @@ pub fn main() !void {
 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
+    const rpc_alloc = arena.allocator();
 
-    const client = try skir.ServiceClient.init(allocator, "http://localhost:8787/myapi");
+    var client = try skir.SimpleRpcClient.init(allocator, "http://127.0.0.1:8787/myapi", .{});
     defer client.deinit();
 
     std.debug.print("\nAbout to add 2 users: John Doe and Tarzan\n", .{});
@@ -29,19 +34,16 @@ pub fn main() !void {
         ._unrecognized = null,
     };
 
-    try addUser(client, john, arena.allocator());
-    try addUser(client, user_mod.tarzan_const, arena.allocator());
+    try addUser(&client, john, rpc_alloc);
+    try addUser(&client, user_mod.tarzan_const, rpc_alloc);
 
     std.debug.print("Done\n", .{});
 
-    const get_request: service_mod.GetUserRequest = .{
-        .user_id = 123,
-        ._unrecognized = null,
-    };
     const get_result = try client.invokeRemote(
-        arena.allocator(),
+        rpc_alloc,
         service_mod.get_user_method(),
-        get_request,
+        .{ .user_id = 123 },
+        .{},
     );
 
     switch (get_result) {
@@ -60,8 +62,8 @@ pub fn main() !void {
         },
         .err => |rpc_err| {
             std.debug.print(
-                "GetUser failed with status {d}: {s}\n",
-                .{ rpc_err.status_code, rpc_err.message },
+                "GetUser failed ({s}): {s}\n",
+                .{ rpc_err.code.asStr(), rpc_err.message },
             );
             return error.RemoteInvocationFailed;
         },
@@ -69,18 +71,15 @@ pub fn main() !void {
 }
 
 fn addUser(
-    client: *const skir.ServiceClient,
+    client: *skir.SimpleRpcClient,
     user: user_mod.User,
-    arena_allocator: std.mem.Allocator,
+    rpc_alloc: std.mem.Allocator,
 ) !void {
-    const request: service_mod.AddUserRequest = .{
-        .user = user,
-        ._unrecognized = null,
-    };
     const result = try client.invokeRemote(
-        arena_allocator,
+        rpc_alloc,
         service_mod.add_user_method(),
-        request,
+        .{ .user = user },
+        .{},
     );
 
     switch (result) {
@@ -89,8 +88,8 @@ fn addUser(
         },
         .err => |rpc_err| {
             std.debug.print(
-                "AddUser failed with status {d}: {s}\n",
-                .{ rpc_err.status_code, rpc_err.message },
+                "AddUser failed ({s}): {s}\n",
+                .{ rpc_err.code.asStr(), rpc_err.message },
             );
             return error.RemoteInvocationFailed;
         },

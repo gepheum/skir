@@ -4,6 +4,7 @@ version = "0.1.0"
 
 import {
   "moonbitlang/async@0.22.10",
-  "gepheum/skir-client@0.1.4",
-  "gepheum/skir-client-async@0.1.4",
+  "gepheum/skir-client@0.1.7",
+  "gepheum/skir-client-async@0.1.7",
+  "gepheum/skir-rpc@0.1.0",
 }

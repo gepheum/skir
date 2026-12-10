@@ -6,3 +6,7 @@ parameters:
         - snippets.php
         - start_service.php
         - call_service.php
+        - standalone_server.php
+        - streaming_client.php
+        - simple_client.php
+        - tests

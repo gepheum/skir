@@ -14,11 +14,11 @@ static class CallService
 {
     public static async Task RunAsync()
     {
-        using var client = new ServiceClient("http://localhost:8787/myapi");
+        using var client = new SimpleRpcClient("http://localhost:8787/myapi");
 
         Console.WriteLine("\nAbout to add 2 users: John Doe and Tarzan");
 
-        await client.InvokeRemote(Methods.AddUser, new AddUserRequest
+        await client.InvokeRemoteAsync(Methods.AddUser, new AddUserRequest
         {
             User = new User
             {
@@ -30,16 +30,16 @@ static class CallService
             },
         });
 
-        // Extra HTTP headers can be passed to InvokeRemote.
-        await client.InvokeRemote(
+        // Extra HTTP headers can be passed to InvokeRemoteAsync.
+        await client.InvokeRemoteAsync(
             Methods.AddUser,
             new AddUserRequest { User = Consts.Tarzan },
-            extraHeaders: [new("X-Foo", "hi")]);
+            new SimpleCallOptions { Headers = Headers.Of(("X-Foo", "hi")) });
 
         Console.WriteLine("Done");
 
         // Retrieve one of the users we just added.
-        var response = await client.InvokeRemote(
+        var response = await client.InvokeRemoteAsync(
             Methods.GetUser,
             new GetUserRequest { UserId = Consts.Tarzan.UserId });
 

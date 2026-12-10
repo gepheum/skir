@@ -1,113 +1,121 @@
 # Skir C++ example
 
-Example showing how to use skir's [C++ code generator](https://skir.build/docs/cpp) in a project.
+Example project demonstrating [Skir's C++ code generator](https://skir.build/docs/cpp), generated C++17 structs and enums, JSON/binary serialization, keyed arrays, GoogleTest matchers, and **SkirRPC** across embedded HTTP/1.1 services (`skir::service` on `cpp-httplib`), standalone HTTP/2 servers (`skir::rpc::RpcServer`), and the two RPC clients (`SimpleRpcClient` and `StreamingRpcClient`).
 
-## Build and run the example
+---
 
-### Prerequisites
+## Project layout
 
-- **Node.js** - for running the Skir code generator
-- **CMake 3.20+** - for building the C++ code
-- A **C++17 compatible compiler** (GCC, Clang, or MSVC)
+| File | Description |
+|---|---|
+| [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`example.cc`](./example.cc) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
+| [`service_start.cc`](./service_start.cc) | HTTP/1.1 SkirRPC service (`skir-cc-client`) embedded in a `cpp-httplib` server |
+| [`standalone_server.cc`](./standalone_server.cc) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir-cc-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
+| [`service_client.cc`](./service_client.cc) | `SimpleRpcClient` (`skir-cc-client`) — zero-dependency HTTP/1.1 unary client |
+| [`streaming_client.cc`](./streaming_client.cc) | `StreamingRpcClient` (`skir-cc-rpc`) — multiplexed HTTP/2 client covering all 4 streaming modes |
+| [`example.test.cc`](./example.test.cc) | Unit tests demonstrating Skir's generated GoogleTest matchers |
+| [`rpc.test.cc`](./rpc.test.cc) | Automated end-to-end GoogleTest suite for embedded `Service`, `RpcServer`, `SimpleRpcClient`, and `StreamingRpcClient` |
 
-If you use Homebrew on macOS:
+---
 
-```shell
-brew install cmake node
+## Defining unary & streaming methods in `.skir`
+
+In [`skir-src/service.skir`](./skir-src/service.skir), `stream` before the request type, response type, or both generates strongly-typed streaming method descriptors alongside unary method descriptors:
+
+```skir
+method GetUser(GetUserRequest): GetUserResponse = 12345;
+method AddUser(AddUserRequest): AddUserResponse = 23456;
+method WatchUsers(WatchUsersRequest): stream UserAddedEvent = 34567;
+method BatchAddUsers(stream User): BatchAddUsersSummary = 45678;
+method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 ```
 
-### Download this repository
+---
+
+## Choosing an RPC client
+
+Both clients share `Headers` and statically enforce which RPC modes they accept:
+
+| Client class | Library | Supported RPC modes | Compatible services |
+|---|---|---|---|
+| `SimpleRpcClient` | `skir-cc-client` *(Abseil only)* | Unary (`POST`) | HTTP/1.1 (`Service`) & HTTP/2 (`RpcServer`) |
+| `StreamingRpcClient` | `skir-cc-rpc` | Unary, Response, Request, and Full-Duplex Bidi (HTTP/2, `dns:///` LB, `gzip`/`deflate`) | HTTP/2 (`RpcServer`) |
+
+---
+
+## Prerequisites
+
+- **Node.js** — for running the Skir code generator
+- **CMake 3.20+** and a **C++17 compiler** (Clang, GCC, or MSVC)
+- **`libnghttp2`**, **OpenSSL**, and **`zlib`** — required by `skir-cc-rpc`
 
 ```shell
+# macOS (Homebrew)
+brew install cmake node libnghttp2 openssl@3
+
+# Ubuntu / Debian
+sudo apt-get install -y cmake libnghttp2-dev libssl-dev zlib1g-dev pkg-config
+```
+
+---
+
+## Install, generate, build, and test
+
+```shell
+# Download this repository
 git clone https://github.com/gepheum/skir-cc-example.git
 cd skir-cc-example
-```
 
-### Run Skir-to-C++ code generation
-
-Generate the C++ code from Skir definitions:
-
-```shell
+# Run Skir-to-C++ codegen
 npx skir gen
+
+# Configure, build, and run tests
+cmake -B build
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+
+# Run serialization walkthrough
+./build/example
 ```
 
-The Skir compiler looks for a `skir.yml` file in the current directory.
-This file contains the following information:
+---
 
-*    `srcDir`: path to the directory containing all the .skir files
-*    `generators`: code generators to run; each generator targets one programming language
+## Running the standalone HTTP/2 `RpcServer` examples (`skir-cc-rpc`)
 
-The compiler creates a `skirout` directory containing all the generated code.
-
-Alternatively, you can run the compiler with watch mode on: `npx skir gen -w`.
-While the process is running, every modification to a .skir file in the source
-directory will trigger code generation. 
-The process won't stop until you terminate it.
-
-### Build with CMake
-
-CMake automatically fetches and builds all dependencies (Abseil, cpp-httplib, GoogleTest, and skir-client).
-
-#### Configure and build
+Start the standalone HTTP/2 `RpcServer` in Terminal 1:
 
 ```shell
-mkdir build
-cd build
-cmake ..
-cmake --build .
+./build/standalone_server
 ```
 
-Or with parallel jobs for faster builds:
+While `standalone_server` is running:
+- **Interactive Skir Studio UI:** <http://127.0.0.1:8787/myapi?studio>
+- **Health check endpoint:** <http://127.0.0.1:8787/myapi/healthz?service=users>
+
+In Terminal 2, run either client against it:
 
 ```shell
-cmake --build . -j$(nproc)  # Linux/macOS
-cmake --build . -j8          # or specify number of cores
+# 1. HTTP/2 client (unary, error details, request-streaming, response-streaming, bidi chat)
+./build/streaming_client
+
+# 2. Zero-dependency HTTP/1.1 client (compatible with both embedded Service and standalone RpcServer)
+./build/service_client
 ```
 
-#### Run the executables
+---
+
+## Running the embedded `Service` example (`skir-cc-client`)
+
+Start the embedded `cpp-httplib` service in Terminal 1:
 
 ```shell
-# Run the example program
-./example
-
-# Run tests
-ctest --output-on-failure
-
-# Start a SkirRPC service
-./service_start
-
-# Send RPCs to the SkirRPC service (run in a different terminal)
-./service_client
+./build/service_start
 ```
 
-#### Build options
+Then run the HTTP/1.1 client in Terminal 2:
 
-- `BUILD_TESTING` (default: ON) - Build the test suite
-
-To disable tests:
 ```shell
-cmake -DBUILD_TESTING=OFF ..
+./build/service_client
 ```
-
-For release builds with optimizations:
-```shell
-cmake -DCMAKE_BUILD_TYPE=Release ..
-```
-
-## IDE support
-
-### VSCode with CMake
-
-CMake generates a `compile_commands.json` file automatically, which provides excellent IDE integration.
-
-If your C++ compiler is clang (recommended), install the `clangd` extension and disable Microsoft's C/C++ extension.
-
-The `compile_commands.json` file provides:
-
-*   Code completion
-*   Compile errors and warnings
-*   Go-to-definition and cross references
-*   Hover information and inlay hints
-*   Include management
-*   Code formatting
-*   Simple refactorings
