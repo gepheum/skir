@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-go-rpc.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' --exclude='.DS_Store' client-libraries/go-rpc/ /tmp/mirror/
+          rsync -ac --delete --exclude='.git' --exclude='.DS_Store' client-libraries/go-rpc/ /tmp/mirror/
           cd /tmp/mirror
           sed -i '/^replace github\.com\/gepheum\/skir-go-client => \.\.\/go$/d' go.mod
           if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then

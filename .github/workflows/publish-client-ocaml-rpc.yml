@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-ocaml-rpc.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' --exclude='_build' --exclude='vendor' --exclude='.DS_Store' client-libraries/ocaml-rpc/ /tmp/mirror/
+          rsync -ac --delete --exclude='.git' --exclude='_build' --exclude='vendor' --exclude='.DS_Store' client-libraries/ocaml-rpc/ /tmp/mirror/
           cd /tmp/mirror
           rm -f dune
           if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then

@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-swift-rpc.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' --exclude='.build' --exclude='.DS_Store' client-libraries/swift-rpc/ /tmp/mirror/
+          rsync -ac --delete --exclude='.git' --exclude='.build' --exclude='.DS_Store' client-libraries/swift-rpc/ /tmp/mirror/
           cd /tmp/mirror
           SWIFT_CLIENT_TAG="$(git ls-remote --tags --sort='-v:refname' https://github.com/gepheum/skir-swift-client.git 'v*' | head -n 1 | sed 's|.*refs/tags/v||; s|\^{}||')"
           SWIFT_CLIENT_TAG="${SWIFT_CLIENT_TAG:-1.0.0}"

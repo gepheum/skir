@@ -87,7 +87,7 @@ jobs:
             echo "=== Syncing examples/${DIR} -> ${REPO} ==="
             rm -rf /tmp/example-mirror
             git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/${REPO}.git" /tmp/example-mirror
-            rsync -a --delete \
+            rsync -ac --delete \
               --exclude='.git' \
               --exclude='.DS_Store' \
               --exclude='Gemfile.lock' \

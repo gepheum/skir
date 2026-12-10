@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-php-rpc.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' --exclude='vendor' --exclude='composer.lock' --exclude='.phpunit.result.cache' --exclude='.DS_Store' client-libraries/php-rpc/ /tmp/mirror/
+          rsync -ac --delete --exclude='.git' --exclude='vendor' --exclude='composer.lock' --exclude='.phpunit.result.cache' --exclude='.DS_Store' client-libraries/php-rpc/ /tmp/mirror/
           cd /tmp/mirror
           python3 -c 'import json; p="composer.json"; d=json.load(open(p)); d.pop("repositories", None); open(p,"w").write(json.dumps(d, indent=2) + "\n")'
           if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
