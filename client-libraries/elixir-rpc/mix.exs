@@ -18,6 +18,7 @@ defmodule SkirRpc.MixProject do
       name: "skir_elixir_rpc",
       source_url: "https://github.com/gepheum/skir",
       homepage_url: "https://skir.build/docs/elixir",
+      docs: &docs/0,
       package: [
         links: %{
           "GitHub" => "https://github.com/gepheum/skir/tree/main/client-libraries/elixir-rpc",
@@ -35,7 +36,17 @@ defmodule SkirRpc.MixProject do
 
   defp deps do
     [
-      {:skir_elixir, path: "../elixir"}
+      {:skir_elixir, path: "../elixir"},
+      {:ex_doc, "~> 0.40.0", only: :dev, runtime: false}
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      extras: ["README.md"],
+      source_ref: "main",
+      canonical: "https://hexdocs.pm/skir_elixir_rpc"
     ]
   end
 end
