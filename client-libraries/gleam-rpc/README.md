@@ -1,4 +1,4 @@
-# SkirRPC for Gleam (`skir_rpc`)
+# SkirRPC for Gleam (`skir_gleam_rpc`)
 
 Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) on the Erlang/BEAM runtime — a full-featured alternative to gRPC with **zero third-party networking dependencies**.
 
@@ -19,17 +19,17 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 
 ## Installation
 
-Add `skir_rpc` and `skir_client` to your `gleam.toml`:
+Add `skir_gleam_rpc` and `skir_client` to your `gleam.toml`:
 
 ```toml
 [dependencies]
 skir_client = ">= 1.0.0 and < 2.0.0"
-skir_rpc = ">= 0.1.0 and < 1.0.0"
+skir_gleam_rpc = ">= 1.0.0 and < 2.0.0"
 ```
 
 ### Choosing an RPC client
 
-| Capability | `SimpleRpcClient` (`skir_client`) | `StreamingRpcClient` (`skir_rpc`) |
+| Capability | `SimpleRpcClient` (`skir_client`) | `StreamingRpcClient` (`skir_gleam_rpc`) |
 |---|---|---|
 | Underlying transport | Erlang `:httpc` (HTTP/1.1 `POST`) | Multiplexed HTTP/2 (`h2` TLS & cleartext `h2c`) |
 | Supported RPC modes | Unary (`POST`) | Unary, Response-Streaming, Request-Streaming, Full-Duplex Bidi |
@@ -173,7 +173,7 @@ pub fn call_examples() {
 
 ## Errors & typed error details
 
-Both `Service` (`skir_client`) and `RpcServer` (`skir_rpc`) use the canonical `RpcError` and 16-variant `RpcErrorCode` (`Cancelled`, `Unknown`, `InvalidArgument`, `DeadlineExceeded`, `NotFound`, `AlreadyExists`, `PermissionDenied`, `ResourceExhausted`, `FailedPrecondition`, `Aborted`, `OutOfRange`, `Unimplemented`, `Internal`, `Unavailable`, `DataLoss`, `Unauthenticated`).
+Both `Service` (`skir_client`) and `RpcServer` (`skir_gleam_rpc`) use the canonical `RpcError` and 16-variant `RpcErrorCode` (`Cancelled`, `Unknown`, `InvalidArgument`, `DeadlineExceeded`, `NotFound`, `AlreadyExists`, `PermissionDenied`, `ResourceExhausted`, `FailedPrecondition`, `Aborted`, `OutOfRange`, `Unimplemented`, `Internal`, `Unavailable`, `DataLoss`, `Unauthenticated`).
 
 Attach any Skir type as a typed error detail on the server and decode it on the client (even across languages like TypeScript, Python, Rust, Go, or Kotlin):
 

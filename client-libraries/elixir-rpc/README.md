@@ -1,4 +1,4 @@
-# SkirRPC for Elixir (`skir_rpc`)
+# SkirRPC for Elixir (`skir_elixir_rpc`)
 
 Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC with **zero third-party runtime dependencies** (pure-Elixir RFC 7541 HPACK and RFC 9113 HTTP/2 directly over Erlang/OTP `:gen_tcp`, `:ssl`, and `:zlib`).
 
@@ -7,7 +7,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **All 4 RPC modes:** Unary, response-streaming, request-streaming, and full-duplex bidirectional streaming.
 - **Consistent client ladder (`invoke_remote` + immutable `Skir.Headers` everywhere):**
   - `Skir.SimpleRpcClient` (`skir_elixir`) — zero-dependency HTTP/1.1 `POST` unary client built on Erlang/OTP `:httpc`, compatible with both embedded HTTP/1.1 services (`Skir.Service`) and standalone HTTP/2 services (`SkirRpc.RpcServer`).
-  - `SkirRpc.StreamingRpcClient` (`skir_rpc`) — multiplexed HTTP/2 (`h2` TLS/mTLS & cleartext `h2c`) client for `SkirRpc.RpcServer`, supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `wait_for_ready`, `PING` keepalives, unary retries, `gzip`/`deflate` compression, and mTLS.
+  - `SkirRpc.StreamingRpcClient` (`skir_elixir_rpc`) — multiplexed HTTP/2 (`h2` TLS/mTLS & cleartext `h2c`) client for `SkirRpc.RpcServer`, supporting all 4 RPC modes, connection pooling, `dns:///` load balancing, `wait_for_ready`, `PING` keepalives, unary retries, `gzip`/`deflate` compression, and mTLS.
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`SkirRpc.RpcServer`):** Demultiplexes TLS/mTLS ALPN `["h2", "http/1.1"]` or cleartext `h2c` prior knowledge (`"PRI "` peek) + HTTP/1.1 on a single port, with graceful `GOAWAY` draining, HTTP/1.1 chunked `application/skir` for browser `WebStreamingRpcClient`, and full compatibility with HTTP/1.1 clients (`SimpleRpcClient`, `ServiceClient`, `?list`, `?studio`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `Skir.decode/3` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
@@ -19,13 +19,13 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 
 ## Installation
 
-Add `skir_rpc` (and `skir_elixir`) to your `mix.exs`:
+Add `skir_elixir_rpc` (and `skir_elixir`) to your `mix.exs`:
 
 ```elixir
 def deps do
   [
     {:skir_elixir, "~> 1.0"},
-    {:skir_rpc, "~> 0.1"}
+    {:skir_elixir_rpc, "~> 1.0"}
   ]
 end
 ```
@@ -34,7 +34,7 @@ Requires **Elixir >= 1.18** and **Erlang/OTP >= 27**.
 
 ### Choosing an RPC client
 
-| Capability | `Skir.SimpleRpcClient` (`skir_elixir`) | `SkirRpc.StreamingRpcClient` (`skir_rpc`) |
+| Capability | `Skir.SimpleRpcClient` (`skir_elixir`) | `SkirRpc.StreamingRpcClient` (`skir_elixir_rpc`) |
 |---|---|---|
 | Underlying transport | Erlang/OTP `:httpc` (HTTP/1.1 `POST`) | Pure-Elixir HTTP/2 (`h2` TLS & cleartext `h2c`) |
 | Supported RPC modes | Unary (`Skir.Method`) | Unary, Response, Request, Full-Duplex Bidi |

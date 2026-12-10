@@ -1,6 +1,6 @@
 # Skir Gleam example
 
-Example project demonstrating [Skir's Gleam code generator](https://skir.build/docs/gleam), immutable data types, JSON/binary serialization, `gleeunit` testing, and **SkirRPC** across an embedded HTTP/1.1 service (`Service` on `mist`), a standalone HTTP/2 server (`RpcServer` in `skir_rpc`), and both RPC clients (`SimpleRpcClient` and `StreamingRpcClient`).
+Example project demonstrating [Skir's Gleam code generator](https://skir.build/docs/gleam), immutable data types, JSON/binary serialization, `gleeunit` testing, and **SkirRPC** across an embedded HTTP/1.1 service (`Service` on `mist`), a standalone HTTP/2 server (`RpcServer` in `skir_gleam_rpc`), and both RPC clients (`SimpleRpcClient` and `StreamingRpcClient`).
 
 ---
 
@@ -40,7 +40,7 @@ Both clients share immutable case-insensitive `Headers` and statically enforce w
 | Client | Package | Supported RPC modes | Compatible services |
 |---|---|---|---|
 | `SimpleRpcClient` | `skir_client` *(zero networking deps)* | Unary (`POST` via Erlang `:httpc`) | HTTP/1.1 (`Service`) & HTTP/2 (`RpcServer`) |
-| `StreamingRpcClient` | `skir_rpc` | Unary, Response, Request, and Full-Duplex Bidi (HTTP/2, `dns:///` LB, `gzip`/`deflate`) | HTTP/2 (`RpcServer`) |
+| `StreamingRpcClient` | `skir_gleam_rpc` | Unary, Response, Request, and Full-Duplex Bidi (HTTP/2, `dns:///` LB, `gzip`/`deflate`) | HTTP/2 (`RpcServer`) |
 
 ---
 
@@ -62,7 +62,7 @@ gleam test
 
 ---
 
-## Running the standalone HTTP/2 `RpcServer` examples (`skir_rpc`)
+## Running the standalone HTTP/2 `RpcServer` examples (`skir_gleam_rpc`)
 
 Start the standalone HTTP/2 `RpcServer` in Terminal 1:
 

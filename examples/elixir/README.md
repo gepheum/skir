@@ -1,6 +1,6 @@
 # Skir Elixir example
 
-Example project demonstrating [Skir's Elixir code generator](https://skir.build/docs/elixir) (`skir-elixir-gen`), [`skir_elixir`](https://hex.pm/packages/skir_elixir), and [`skir_rpc`](https://hex.pm/packages/skir_rpc), covering structs, enums, JSON/binary serialization, constants, keyed arrays, reflection, embedded Plug + Bandit HTTP/1.1 services (`Skir.RPC.Service`), standalone HTTP/2 + HTTP/1.1 servers (`SkirRpc.RpcServer`), and both RPC clients (`Skir.SimpleRpcClient` and `SkirRpc.StreamingRpcClient`).
+Example project demonstrating [Skir's Elixir code generator](https://skir.build/docs/elixir) (`skir-elixir-gen`), [`skir_elixir`](https://hex.pm/packages/skir_elixir), and [`skir_elixir_rpc`](https://hex.pm/packages/skir_elixir_rpc), covering structs, enums, JSON/binary serialization, constants, keyed arrays, reflection, embedded Plug + Bandit HTTP/1.1 services (`Skir.RPC.Service`), standalone HTTP/2 + HTTP/1.1 servers (`SkirRpc.RpcServer`), and both RPC clients (`Skir.SimpleRpcClient` and `SkirRpc.StreamingRpcClient`).
 
 ---
 
@@ -12,8 +12,8 @@ Example project demonstrating [Skir's Elixir code generator](https://skir.build/
 | [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details (`InvalidUserDetail`) |
 | [`scripts/snippets.exs`](./scripts/snippets.exs) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`lib/skir_example/rpc.ex`](./lib/skir_example/rpc.ex) & [`router.ex`](./lib/skir_example/router.ex) | Embedded HTTP/1.1 SkirRPC `Skir.RPC.Service` (`skir_elixir`) mounted in a supervised Plug + Bandit router |
-| [`lib/skir_example/standalone_server.ex`](./lib/skir_example/standalone_server.ex) & [`scripts/standalone_server.exs`](./scripts/standalone_server.exs) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `SkirRpc.RpcServer` (`skir_rpc`) supporting unary and all 3 streaming modes, typed error details, health checks, and Skir Studio |
-| [`scripts/streaming_client.exs`](./scripts/streaming_client.exs) | `SkirRpc.StreamingRpcClient` (`skir_rpc`) — HTTP/2 client calling all 5 methods, health checks, and typed error details |
+| [`lib/skir_example/standalone_server.ex`](./lib/skir_example/standalone_server.ex) & [`scripts/standalone_server.exs`](./scripts/standalone_server.exs) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `SkirRpc.RpcServer` (`skir_elixir_rpc`) supporting unary and all 3 streaming modes, typed error details, health checks, and Skir Studio |
+| [`scripts/streaming_client.exs`](./scripts/streaming_client.exs) | `SkirRpc.StreamingRpcClient` (`skir_elixir_rpc`) — HTTP/2 client calling all 5 methods, health checks, and typed error details |
 | [`scripts/simple_client.exs`](./scripts/simple_client.exs) | `Skir.SimpleRpcClient` (`skir_elixir`) — zero-dependency HTTP/1.1 unary client compatible with both embedded `Service` and standalone `RpcServer` |
 | [`test/rpc_server_test.exs`](./test/rpc_server_test.exs) & [`test/http_test.exs`](./test/http_test.exs) | Automated end-to-end ExUnit tests for `RpcServer`, `StreamingRpcClient`, `SimpleRpcClient`, and the embedded Plug + Bandit service |
 
@@ -38,7 +38,7 @@ method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 | Client module | Package | Supported RPC modes | Compatible services |
 |---|---|---|---|
 | `Skir.SimpleRpcClient` | `skir_elixir` *(zero dependencies)* | Unary (`HTTP/1.1 POST`) | Embedded `Skir.RPC.Service` & standalone `SkirRpc.RpcServer` |
-| `SkirRpc.StreamingRpcClient` | `skir_rpc` | Unary, response, request, and full-duplex bidi (`HTTP/2`, `dns:///` LB, `gzip`/`deflate`) | Standalone `SkirRpc.RpcServer` |
+| `SkirRpc.StreamingRpcClient` | `skir_elixir_rpc` | Unary, response, request, and full-duplex bidi (`HTTP/2`, `dns:///` LB, `gzip`/`deflate`) | Standalone `SkirRpc.RpcServer` |
 
 ---
 
@@ -61,7 +61,7 @@ mix test --warnings-as-errors
 
 ---
 
-## Running the standalone HTTP/2 `RpcServer` examples (`skir_rpc`)
+## Running the standalone HTTP/2 `RpcServer` examples (`skir_elixir_rpc`)
 
 Start the standalone HTTP/2 `RpcServer` in Terminal 1:
 

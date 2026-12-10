@@ -1,4 +1,4 @@
-// Standalone HTTP/2 SkirRPC server (`RpcServer` from `skir_rpc`).
+// Standalone HTTP/2 SkirRPC server (`RpcServer` from `skir_gleam_rpc`).
 //
 // Serves unary and all 3 streaming RPC modes on http://127.0.0.1:8787/myapi,
 // while remaining backward-compatible with HTTP/1.1 `SimpleRpcClient`,

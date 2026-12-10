@@ -1,21 +1,21 @@
 defmodule SkirRpc.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "1.0.0"
 
   def project do
     if String.to_integer(System.otp_release()) < 27 do
-      raise Mix.Error, message: "skir_rpc requires Erlang/OTP 27 or later"
+      raise Mix.Error, message: "skir_elixir_rpc requires Erlang/OTP 27 or later"
     end
 
     [
-      app: :skir_rpc,
+      app: :skir_elixir_rpc,
       version: @version,
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "Full HTTP/2 and streaming SkirRPC server and client for Elixir",
-      name: "skir_rpc",
+      name: "skir_elixir_rpc",
       source_url: "https://github.com/gepheum/skir",
       homepage_url: "https://skir.build/docs/elixir",
       package: [

@@ -1,4 +1,4 @@
-# Elixir HTTP/2 SkirRPC client (`SkirRpc.StreamingRpcClient` from `skir_rpc`).
+# Elixir HTTP/2 SkirRPC client (`SkirRpc.StreamingRpcClient` from `skir_elixir_rpc`).
 #
 # Prerequisite — start the standalone HTTP/2 SkirRPC server in another terminal:
 #   mix run --no-start scripts/standalone_server.exs

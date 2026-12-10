@@ -1,4 +1,4 @@
-# Standalone HTTP/2 + HTTP/1.1 SkirRPC server (`SkirRpc.RpcServer` from `skir_rpc`).
+# Standalone HTTP/2 + HTTP/1.1 SkirRPC server (`SkirRpc.RpcServer` from `skir_elixir_rpc`).
 #
 # Run with:
 #   mix run --no-start scripts/standalone_server.exs

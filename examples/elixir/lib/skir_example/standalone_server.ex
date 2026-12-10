@@ -1,6 +1,6 @@
 defmodule SkirExample.StandaloneServer do
   @moduledoc """
-  Standalone HTTP/2 + HTTP/1.1 SkirRPC server (`SkirRpc.RpcServer` from `skir_rpc`).
+  Standalone HTTP/2 + HTTP/1.1 SkirRPC server (`SkirRpc.RpcServer` from `skir_elixir_rpc`).
 
   Demonstrates:
     1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
