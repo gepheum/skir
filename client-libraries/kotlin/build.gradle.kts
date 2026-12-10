@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "build.skir"
-version = "1.1.6"
+version = "1.1.7"
 
 kotlin {
     jvmToolchain(17)
