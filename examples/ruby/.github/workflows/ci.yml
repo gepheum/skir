@@ -19,5 +19,6 @@ jobs:
       - run: bundle install
       - run: npx skir format --ci
       - run: npx skir gen
-      - run: bundle exec srb tc "$(bundle info --path skir-client)/lib"
+      - run: bundle exec srb tc "$(bundle info --path skir-client)/lib" "$(bundle info --path skir-rpc)/lib"
       - run: bundle exec ruby snippets.rb
+      - run: bundle exec ruby test_rpc.rb

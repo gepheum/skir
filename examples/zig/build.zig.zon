@@ -4,17 +4,17 @@
     .fingerprint = 0x1d7cddc7d2390cb1,
     .minimum_zig_version = "0.15.0",
     .dependencies = .{
-        .skir_client = .{
-            .url = "git+https://github.com/gepheum/skir-zig-client.git?ref=v0.1.12#dfd00df769789db4d3c8ebdb34f9e6dc17450153",
-            .hash = "skir_client-0.1.12-Bu7WIP5uBgDPU4ErIskunaRpAk9MrEnaetxAC4s2aiQl",
-        },
         .httpz = .{
             .url = "git+https://github.com/karlseguin/http.zig?ref=zig-0.15#1a4d53b95bc4ac6c84cbc081727428de40c8c635",
             .hash = "httpz-0.0.0-PNVzrNVOBwDlxyffzwONpI9j9dYqKWXxopU1ZCLt4C09",
         },
+        .skir_client = .{
+            .url = "git+https://github.com/gepheum/skir-zig-client.git?ref=v0.1.13#ff95cf6cc8f0ff43982c16346d8f1a1bfbf131c3",
+            .hash = "skir_client-0.1.12-Bu7WIDp9BgB9tUzECVrX4ZH4GZCPVYkUnY6JktKeA5Ls",
+        },
         .skir_rpc = .{
-            .url = "git+https://github.com/gepheum/skir-zig-rpc.git?ref=v0.1.0#527314d72a1efecc90780df57c9afe37d60a405b",
-            .hash = "skir_rpc-0.1.0-t3aFa24uCAAI8q-MWLB09-DFjvuLooq2QY1wO5hOdKEt",
+            .url = "git+https://github.com/gepheum/skir-zig-rpc.git?ref=v0.1.2#ee136bd8b581d1063231fe28db65047330db10b3",
+            .hash = "skir_rpc-0.1.2-t3aFa9s-CACnNbXy130EGP5Dli9LMdTLU76q8nfwve7R",
         },
     },
     .paths = .{

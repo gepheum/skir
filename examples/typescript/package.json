@@ -27,8 +27,8 @@
   "dependencies": {
     "@types/express": "^5.0.1",
     "express": "^5.1.0",
-    "skir-client": "^1.0.29",
-    "skir-rpc": "^0.1.4"
+    "skir-client": "^1.0.33",
+    "skir-rpc": "^0.1.6"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",

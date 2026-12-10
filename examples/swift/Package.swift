@@ -7,8 +7,8 @@ let package = Package(
         .macOS(.v13),
     ],
     dependencies: [
-        .package(url: "https://github.com/gepheum/skir-swift-client.git", from: "1.0.11"),
-        .package(url: "https://github.com/gepheum/skir-swift-rpc.git", from: "0.1.0"),
+        .package(url: "https://github.com/gepheum/skir-swift-client.git", from: "1.0.12"),
+        .package(url: "https://github.com/gepheum/skir-swift-rpc.git", from: "0.1.1"),
         .package(url: "https://github.com/vapor/vapor", from: "4.115.0"),
     ],
     targets: [

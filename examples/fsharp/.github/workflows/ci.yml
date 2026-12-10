@@ -34,3 +34,6 @@ jobs:
 
       - name: Run
         run: dotnet run --project FsharpExample.fsproj
+
+      - name: Run RPC E2E tests
+        run: dotnet run --project FsharpExample.fsproj -- test-rpc

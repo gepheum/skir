@@ -37,4 +37,7 @@ jobs:
     - name: Build
       run: go build ./...
 
+    - name: Run tests
+      run: go test -race ./...
+
     - run: go run .

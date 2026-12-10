@@ -23,5 +23,8 @@ jobs:
         with:
           version: 0.15.2
 
+      - name: Install OpenSSL and zlib headers
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev zlib1g-dev pkg-config
+
       - name: Run pre-commit checks
         run: ./pre_commit.sh

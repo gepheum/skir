@@ -42,4 +42,4 @@ jobs:
         run: moon check --target native
 
       - name: Run tests
-        run: moon test src --target native --filter snippets
+        run: moon test src --target native

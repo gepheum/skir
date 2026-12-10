@@ -19,14 +19,14 @@ include(FetchContent)
 FetchContent_Declare(
   skir-client
   GIT_REPOSITORY https://github.com/gepheum/skir-cc-client.git
-  GIT_TAG        v1.0.23
+  GIT_TAG        v1.0.24
 )
 
 # skir-rpc (HTTP/2 server & streaming client)
 FetchContent_Declare(
   skir-rpc
   GIT_REPOSITORY https://github.com/gepheum/skir-cc-rpc.git
-  GIT_TAG        v0.1.0
+  GIT_TAG        v0.1.1
 )
 
 # cpp-httplib (used by the embedded HTTP/1.1 service_start example)

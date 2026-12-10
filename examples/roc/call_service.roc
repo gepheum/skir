@@ -1,6 +1,6 @@
 app [main!] {
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.3/CRNhKdUcfUxaNXvUewLDSivSiMTYg5a3Sb3fbEBsjWyW.tar.zst",
+	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.4/FkSHBRfa7RTGSmmh2MYSk8NZZgoSVxiLMqx7GfWkR9Hx.tar.zst",
 }
 
 # Lightweight HTTP/1.1 unary client (`Skir.SimpleRpcClient`).

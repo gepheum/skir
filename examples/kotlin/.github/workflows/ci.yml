@@ -32,4 +32,4 @@ jobs:
     - name: Run Skir-to-Kotlin codegen
       run: npx skir gen
 
-    - run: ./gradlew run
+    - run: ./gradlew test run

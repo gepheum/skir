@@ -1,7 +1,7 @@
 app [main!] {
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.3/CRNhKdUcfUxaNXvUewLDSivSiMTYg5a3Sb3fbEBsjWyW.tar.zst",
-	skir_rpc: "https://github.com/gepheum/skir-roc-rpc/releases/download/v0.1.0/HLM9z2UdZWAJZUBkiH85ZhbaHjaoTbXqD6Cc57EL1TKz.tar.zst",
+	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.4/FkSHBRfa7RTGSmmh2MYSk8NZZgoSVxiLMqx7GfWkR9Hx.tar.zst",
+	skir_rpc: "https://github.com/gepheum/skir-roc-rpc/releases/download/v0.1.1/xuTYaqfCse5YprVM7Qde22gJu1xxPQzc4cafU2RqWKd.tar.zst",
 }
 
 # Demonstrates `SkirRpc.StreamingRpcClient` against `standalone_server.roc`

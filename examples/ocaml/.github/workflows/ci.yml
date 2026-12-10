@@ -12,14 +12,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install OCaml, Dune, and skir_client
+      - name: Install OCaml, Dune, skir_client, and skir_rpc
         run: |
           sudo apt-get update
-          sudo apt-get install -y ocaml ocaml-dune git
+          sudo apt-get install -y ocaml ocaml-dune git libssl-dev zlib1g-dev pkg-config
           git clone https://github.com/gepheum/skir-ocaml-client.git /tmp/skir-ocaml-client
           (cd /tmp/skir-ocaml-client && dune build)
-          echo "OCAMLPATH=/tmp/skir-ocaml-client/_build/install/default/lib" >> "$GITHUB_ENV"
+          git clone https://github.com/gepheum/skir-ocaml-rpc.git /tmp/skir-ocaml-rpc
+          (cd /tmp/skir-ocaml-rpc && OCAMLPATH=/tmp/skir-ocaml-client/_build/install/default/lib dune build)
+          echo "OCAMLPATH=/tmp/skir-ocaml-client/_build/install/default/lib:/tmp/skir-ocaml-rpc/_build/install/default/lib" >> "$GITHUB_ENV"
       - run: npx skir format --ci
       - run: npx skir gen
       - run: dune build
       - run: dune exec ./snippets.exe
+      - run: dune runtest

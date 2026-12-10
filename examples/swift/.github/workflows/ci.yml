@@ -28,5 +28,8 @@ jobs:
       - name: Build
         run: swift build
 
+      - name: Run tests
+        run: swift test
+
       - name: Run snippets
         run: swift run Snippets

@@ -34,4 +34,5 @@ jobs:
         run: |
           cargo clippy -- -D warnings
           cargo build
+          cargo test
           cargo run --bin snippets
