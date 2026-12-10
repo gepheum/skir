@@ -63,6 +63,12 @@ public final class Service<Meta>: @unchecked Sendable {
   ///     this data and later define those IDs in a future schema version, the injected
   ///     data could be deserialized as valid fields, leading to security vulnerabilities
   ///     or data corruption.
+  ///   - maxNestingDepth: Maximum allowed container nesting depth when deserializing
+  ///     incoming request payloads. Setting a non-negative limit protects the server from
+  ///     denial-of-service attacks (such as stack overflow) caused by maliciously crafted,
+  ///     deeply nested JSON payloads. Requests exceeding this limit are rejected with HTTP
+  ///     400 before recursive parsing occurs. Negative values disable the check.
+  ///     Defaults to `128`.
   ///   - canSendUnknownErrorMessage: Predicate for whether the message of an unknown
   ///     (non-``RpcError`` / non-``ServiceError``) error may be sent to the client.
   ///     Defaults to always returning `false` to avoid leaking internals.
@@ -74,6 +80,7 @@ public final class Service<Meta>: @unchecked Sendable {
   public init(
     methods: [MethodImpl],
     keepUnrecognizedValues: Bool = false,
+    maxNestingDepth: Int = 128,
     canSendUnknownErrorMessage: @escaping (MethodErrorInfo) -> Bool = { _ in false },
     errorLogger: @escaping (MethodErrorInfo) -> Void = { info in
       fputs("skir: error in method \(String(reflecting: info.methodName)): \(info.error)\n", stderr)
@@ -82,6 +89,7 @@ public final class Service<Meta>: @unchecked Sendable {
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
   ) throws {
     self.keepUnrecognizedValues = keepUnrecognizedValues
+    self.maxNestingDepth = maxNestingDepth
     self.canSendUnknownErrorMessage = canSendUnknownErrorMessage
     self.errorLogger = errorLogger
     self.studioAppJsUrl = studioAppJsUrl
@@ -174,10 +182,11 @@ public final class Service<Meta>: @unchecked Sendable {
         doc: method.doc,
         requestTypeDescriptorJson: reqSerializer.typeDescriptor.asJson(),
         responseTypeDescriptorJson: respSerializer.typeDescriptor.asJson(),
-        invoke: { requestJson, keepUnrecognized, readable, meta in
+        invoke: { requestJson, keepUnrecognized, maxNestingDepth, readable, meta in
           let req: Request
           do {
-            req = try reqSerializer.fromJson(requestJson, keepUnrecognized: keepUnrecognized)
+            req = try reqSerializer.fromJson(
+              requestJson, keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth)
           } catch {
             throw RpcError(
               .invalidArgument,
@@ -201,8 +210,8 @@ public final class Service<Meta>: @unchecked Sendable {
     let doc: String
     let requestTypeDescriptorJson: String
     let responseTypeDescriptorJson: String
-    /// (requestJson, keepUnrecognized, readable, meta) -> responseJson
-    let invoke: (String, Bool, Bool, Meta) async throws -> String
+    /// (requestJson, keepUnrecognized, maxNestingDepth, readable, meta) -> responseJson
+    let invoke: (String, Bool, Int, Bool, Meta) async throws -> String
   }
 
   // =========================================================================
@@ -210,6 +219,7 @@ public final class Service<Meta>: @unchecked Sendable {
   // =========================================================================
 
   private let keepUnrecognizedValues: Bool
+  private let maxNestingDepth: Int
   private let canSendUnknownErrorMessage: (MethodErrorInfo) -> Bool
   private let errorLogger: (MethodErrorInfo) -> Void
   private let studioAppJsUrl: String
@@ -273,6 +283,13 @@ public final class Service<Meta>: @unchecked Sendable {
   }
 
   private func handleJsonRequest(_ body: String, meta: Meta) async -> ServiceRawResponse {
+    if maxNestingDepth >= 0 {
+      do {
+        try expectDepthWithinLimit(body, maxNestingDepth: maxNestingDepth + 1)
+      } catch {
+        return ServiceRawResponse.badRequest("bad request: \(error)")
+      }
+    }
     guard let data = body.data(using: .utf8),
       let jsonValue = try? JSONSerialization.jsonObject(with: data)
     else {
@@ -373,7 +390,8 @@ public final class Service<Meta>: @unchecked Sendable {
     meta: Meta
   ) async -> ServiceRawResponse {
     do {
-      let responseJson = try await entry.invoke(requestJson, keepUnrecognized, readable, meta)
+      let responseJson = try await entry.invoke(
+        requestJson, keepUnrecognized, maxNestingDepth, readable, meta)
       return ServiceRawResponse.okJson(responseJson)
     } catch {
       let info = MethodErrorInfo(

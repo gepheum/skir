@@ -1,6 +1,7 @@
 package skirrpc
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -15,6 +16,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
@@ -710,6 +712,168 @@ func TestE2E_TLSAndMutualTLS(t *testing.T) {
 	}
 	if res != "mtls:client-service:secret" || seenCN != "client-service" {
 		t.Errorf("mTLS result = %q, seenCN = %q", res, seenCN)
+	}
+}
+
+func TestFramedBinaryWireFormatAndJsonCompat(t *testing.T) {
+	srv := NewRpcServer()
+	_ = AddMethod(srv, mUnary, func(req string, _ *ServerCallContext[struct{}]) (string, error) {
+		return "echo:" + req, nil
+	})
+	addr, err := srv.Listen()
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Shutdown(context.Background())
+
+	// 1. Send a framed request with UTF-8 JSON payload directly; server must accept it
+	//    and respond with a Skir binary payload (prefixed with "skir").
+	jsonFrame, err := EncodeMessageFrame([]byte(`"from-json"`), FrameEncodeOptions{})
+	if err != nil {
+		t.Fatalf("EncodeMessageFrame: %v", err)
+	}
+	httpReq, err := http.NewRequest(http.MethodPost, addr.URL+"/Echo:101", bytes.NewReader(jsonFrame))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	httpReq.Header.Set("Content-Type", ContentTypeSkir)
+	httpResp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer httpResp.Body.Close()
+
+	fr := NewFrameReader(httpResp.Body, IdentityCodec, DefaultMaxMessageBytes)
+	msgFrame, err := fr.Next()
+	if err != nil {
+		t.Fatalf("fr.Next: %v", err)
+	}
+	if !bytes.HasPrefix(msgFrame.Payload, []byte("skir")) {
+		t.Fatalf("server framed response payload does not start with 'skir' binary prefix: %q", msgFrame.Payload)
+	}
+	decoded, err := skir.StringSerializer().FromBytes(msgFrame.Payload)
+	if err != nil || decoded != "echo:from-json" {
+		t.Fatalf("decoded = %q, err = %v", decoded, err)
+	}
+
+	// 2. Capture raw request bytes sent by StreamingRpcClient to verify it sends Skir binary.
+	var capturedReqPayload []byte
+	rawSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reader := NewFrameReader(r.Body, IdentityCodec, DefaultMaxMessageBytes)
+		f, fErr := reader.Next()
+		if fErr != nil {
+			t.Errorf("rawSrv reader.Next: %v", fErr)
+			return
+		}
+		capturedReqPayload = f.Payload
+		// Reply with JSON payload to verify client accepts JSON frames transparently too.
+		respFrame, _ := EncodeMessageFrame([]byte(`"json-reply"`), FrameEncodeOptions{})
+		eosFrame, _ := EncodeEndStreamFrame(EndStreamEnvelope{Code: 0}, FrameEncodeOptions{})
+		w.Header().Set("Content-Type", ContentTypeSkir)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(respFrame)
+		_, _ = w.Write(eosFrame)
+	}))
+	rawProtocols := new(http.Protocols)
+	rawProtocols.SetHTTP1(true)
+	rawProtocols.SetUnencryptedHTTP2(true)
+	rawSrv.Config.Protocols = rawProtocols
+	rawSrv.Start()
+	defer rawSrv.Close()
+
+	client, err := NewStreamingRpcClient(rawSrv.URL)
+	if err != nil {
+		t.Fatalf("NewStreamingRpcClient: %v", err)
+	}
+	defer client.Close()
+
+	reply, err := InvokeRemote(context.Background(), client, mUnary, "hello-bin")
+	if err != nil {
+		t.Fatalf("InvokeRemote: %v", err)
+	}
+	if reply != "json-reply" {
+		t.Fatalf("reply = %q, want %q", reply, "json-reply")
+	}
+	if !bytes.HasPrefix(capturedReqPayload, []byte("skir")) {
+		t.Fatalf("client framed request payload does not start with 'skir' binary prefix: %q", capturedReqPayload)
+	}
+}
+
+func TestRpcServer_MaxNestingDepth(t *testing.T) {
+	nestedSer := skir.ArraySerializer(skir.ArraySerializer(skir.StringSerializer()))
+	deepSer := skir.ArraySerializer(nestedSer)
+	mNested := skir.NewMethod("Nested", 9101, nestedSer, nestedSer, "")
+	mDeep := skir.NewMethod("Deep", 9102, deepSer, deepSer, "")
+
+	srv := NewRpcServer(RpcServerOptions[struct{}]{
+		MaxNestingDepth: 2,
+		ErrorLogger:     func(ServerErrorInfo[struct{}]) {},
+	})
+	_ = AddMethod(srv, mNested, func(req skir.Array[skir.Array[string]], _ *ServerCallContext[struct{}]) (skir.Array[skir.Array[string]], error) {
+		return req, nil
+	})
+	_ = AddMethod(srv, mDeep, func(req skir.Array[skir.Array[skir.Array[string]]], _ *ServerCallContext[struct{}]) (skir.Array[skir.Array[skir.Array[string]]], error) {
+		return req, nil
+	})
+	addr, err := srv.Listen()
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Shutdown(context.Background())
+
+	client, err := NewStreamingRpcClient(addr.URL)
+	if err != nil {
+		t.Fatalf("NewStreamingRpcClient: %v", err)
+	}
+	defer client.Close()
+
+	// Framed: depth 2 succeeds
+	okVal := skir.ArrayFromSlice([]skir.Array[string]{skir.ArrayFromSlice([]string{"ok"})})
+	got, err := InvokeRemote(context.Background(), client, mNested, okVal)
+	if err != nil {
+		t.Fatalf("framed depth 2 failed: %v", err)
+	}
+	if got.Len() != 1 {
+		t.Fatalf("unexpected len: %d", got.Len())
+	}
+
+	// Framed: depth 3 rejected with InvalidArgument
+	deepVal := skir.ArrayFromSlice([]skir.Array[skir.Array[string]]{okVal})
+	_, err = InvokeRemote(context.Background(), client, mDeep, deepVal)
+	if err == nil {
+		t.Fatalf("expected error for framed depth 3")
+	}
+	rpcErr, ok := errors.AsType[*skir.RpcError](err)
+	if !ok || rpcErr.Code != skir.RpcErrorCodeInvalidArgument {
+		t.Fatalf("expected InvalidArgument, got: %v", err)
+	}
+
+	// HTTP/1.1 unary: depth 2 succeeds, depth 3 rejected with 400
+	resp, err := http.Post(addr.URL, "text/plain", strings.NewReader(`Nested:9101::[["ok"]]`))
+	if err != nil {
+		t.Fatalf("http.Post colon ok: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("simple colon depth 2 status = %d, want 200", resp.StatusCode)
+	}
+
+	resp, err = http.Post(addr.URL, "text/plain", strings.NewReader(`Deep:9102::[[["bad"]]]`))
+	if err != nil {
+		t.Fatalf("http.Post colon bad: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("simple colon depth 3 status = %d, want 400", resp.StatusCode)
+	}
+
+	resp, err = http.Post(addr.URL, "application/json", strings.NewReader(`{"method":"Deep","request":[[["bad"]]]}`))
+	if err != nil {
+		t.Fatalf("http.Post json bad: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("simple json depth 3 status = %d, want 400", resp.StatusCode)
 	}
 }
 

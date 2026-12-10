@@ -556,11 +556,12 @@ Supported by `Service` (in `skir-client`) **and** unconditionally on the same po
        - **Why in-body `0x02` End-Of-Stream frames instead of HTTP/2 trailing `HEADERS`:** HTTP `200` response headers are flushed immediately when streaming begins, and an in-body `0x02` terminal frame works identically across raw HTTP/2 (`StreamingRpcClient`), HTTP/1.1 chunked transfer, and browser `fetch()` `ReadableStream` (`WebStreamingRpcClient`) with **zero proxy translation**, while atomically delivering mid-stream error codes, UTF-8 messages, typed binary error details, and multi-value response trailers!
        - *(Note: If an intermediary or pre-stream rejection returns non-200 HTTP headers or `skir-status` / percent-encoded `skir-message` / `skir-status-details-bin` headers without a `0x02` frame, clients fall back to decoding status from those headers or `httpStatusToRpcErrorCode(httpStatus)`.)*
    - **Message Payload Encoding & Format-Agnostic Decoding:**
-     - Outbound messages are serialized as UTF-8 dense JSON (`serializer.toJsonCode(msg)`).
-     - Inbound messages are deserialized via `serializer.fromBytes(uncompressedBytes, keepUnrecognizedValues)` — which accepts **both** UTF-8 JSON and Skir `"skir"` binary payloads transparently!
-   - **Size Limits & Bomb Protection:**
+     - Outbound framed `application/skir` messages are always serialized in Skir's compact binary format (`serializer.toBytes(msg)`), while simple HTTP/1.1 unary calls (`Service`, `SimpleRpcClient`, and `RpcServer` HTTP/1.1 fallback) use JSON (dense by default, readable when requested).
+     - Inbound framed messages are deserialized via `serializer.fromBytes(uncompressedBytes, keepUnrecognizedValues, maxNestingDepth)` — which accepts **both** Skir `"skir"` binary and UTF-8 JSON payloads transparently!
+   - **Size Limits, Nesting Depth & Bomb Protection:**
      - Check `uncompressedBytes.length <= maxSendMessageBytes` (default 4 MiB) before sending (`RESOURCE_EXHAUSTED`).
      - Check wire `length <= maxReceiveMessageBytes` (default 4 MiB) before allocating, **and** bound streaming decompression (`gzip`, `deflate`, `br`, custom codecs) to `maxReceiveMessageBytes + 1` bytes so zip bombs abort immediately with `RESOURCE_EXHAUSTED`!
+     - Expose an optional `maxNestingDepth` / `max_nesting_depth` option (default `-1` / disabled on `Serializer.fromJsonCode` / `fromBytes`; default `128` on `Service` and `RpcServer` with negative values disabling the check, plus a security/DoS doc comment) to reject maliciously nested payloads iteratively before recursive parsing (`INVALID_ARGUMENT` on framed calls, HTTP `400` on HTTP/1.1 unary calls).
      - Any leftover partial frame bytes at EOF (`1..4` header bytes or `< length` payload bytes) **must** raise `RpcError("data_loss", ...)`!
 
 3. **Deadlines, Cascading `parentContext` & Cooperative Cancellation:**

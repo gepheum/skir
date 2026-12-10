@@ -476,7 +476,7 @@ func InvokeRemote[Req, Res any](
 	defer cancel()
 
 	// Pre-encode request frame once (reusable across retries).
-	reqPayload := []byte(method.RequestSerializer().ToJson(req))
+	reqPayload := method.RequestSerializer().ToBytes(req)
 	reqFrame, err := EncodeMessageFrame(reqPayload, FrameEncodeOptions{
 		Codec:               reqCodec,
 		MinCompressionBytes: client.opts.MinCompressionBytes,
@@ -864,7 +864,7 @@ func InvokeServerStream[Req, Res any](
 		return nil, err
 	}
 
-	reqPayload := []byte(method.RequestSerializer().ToJson(req))
+	reqPayload := method.RequestSerializer().ToBytes(req)
 	reqFrame, err := EncodeMessageFrame(reqPayload, FrameEncodeOptions{
 		Codec:               reqCodec,
 		MinCompressionBytes: client.opts.MinCompressionBytes,
@@ -1085,7 +1085,7 @@ func (b *BidiDuplexCall[Req, Res]) Write(req Req) error {
 	if b.writeEnded {
 		return skir.NewRpcError(skir.RpcErrorCodeFailedPrecondition, "cannot write after End()")
 	}
-	payload := []byte(b.reqSer.ToJson(req))
+	payload := b.reqSer.ToBytes(req)
 	frame, err := EncodeMessageFrame(payload, FrameEncodeOptions{
 		Codec:               b.reqCodec,
 		MinCompressionBytes: b.minComp,

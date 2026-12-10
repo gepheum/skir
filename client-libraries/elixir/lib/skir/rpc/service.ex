@@ -34,6 +34,7 @@ defmodule Skir.RPC.Service do
   @default_max_request_bytes 4_194_304
 
   defstruct keep_unrecognized_values: false,
+            max_nesting_depth: 128,
             can_send_unknown_error_message: nil,
             error_logger: nil,
             studio_app_js_url: @default_studio_url,
@@ -55,6 +56,11 @@ defmodule Skir.RPC.Service do
     fields with IDs not yet defined in your schema. If you preserve this data and later define
     those IDs in a future schema version, the injected data could be deserialized as valid fields,
     leading to security vulnerabilities or data corruption.
+  - `:max_nesting_depth` — Maximum allowed container nesting depth when deserializing incoming
+    request payloads. Setting a non-negative limit protects the server from denial-of-service
+    attacks caused by maliciously crafted, deeply nested JSON payloads. Requests exceeding this
+    limit are rejected with HTTP 400 before recursive parsing occurs. Negative values disable
+    the check. Defaults to `128`.
   - `:can_send_unknown_error_message` — boolean or predicate `(ErrorInfo.t() -> boolean())`. Default: `false`.
   - `:error_logger` — callback receiving `Skir.RPC.ErrorInfo`.
   - `:studio_app_js_url` — JavaScript URL loaded by the RPC Studio page.
@@ -70,6 +76,9 @@ defmodule Skir.RPC.Service do
     Enum.reduce(opts, service, fn
       {:keep_unrecognized_values, value}, acc ->
         set_keep_unrecognized_values(acc, value)
+
+      {:max_nesting_depth, value}, acc ->
+        set_max_nesting_depth(acc, value)
 
       {:can_send_unknown_error_message, value}, acc ->
         set_can_send_unknown_error_message(acc, value)
@@ -113,6 +122,17 @@ defmodule Skir.RPC.Service do
   @spec set_keep_unrecognized_values(t(), boolean()) :: t()
   def set_keep_unrecognized_values(%__MODULE__{} = service, value) when is_boolean(value),
     do: %{service | keep_unrecognized_values: value}
+
+  @doc """
+  Sets the maximum allowed container nesting depth when deserializing incoming request payloads.
+
+  Setting a non-negative limit protects the server from denial-of-service attacks caused by
+  maliciously crafted, deeply nested JSON payloads. Requests exceeding this limit are rejected
+  with HTTP 400 before recursive parsing occurs. Negative values disable the check. Defaults to `128`.
+  """
+  @spec set_max_nesting_depth(t(), integer()) :: t()
+  def set_max_nesting_depth(%__MODULE__{} = service, value) when is_integer(value),
+    do: %{service | max_nesting_depth: value}
 
   @doc "Controls whether internal error messages reach clients, using a boolean or an `ErrorInfo` predicate. Default: hidden."
   @spec set_can_send_unknown_error_message(t(), boolean() | (ErrorInfo.t() -> boolean())) :: t()
@@ -168,24 +188,41 @@ defmodule Skir.RPC.Service do
   defp json_request?(body), do: String.starts_with?(body, "{") or Regex.match?(~r/^\s/u, body)
 
   defp handle_json_request(service, body, metadata) do
-    case decode_json_term(service, body) do
-      {:error, _} ->
-        text(400, "bad request: invalid JSON")
+    case check_json_depth(service, body) do
+      {:error, message} ->
+        text(400, "bad request: " <> message)
 
-      {:ok, value} when not is_map(value) ->
-        text(400, "bad request: expected JSON object")
+      :ok ->
+        case decode_json_term(service, body) do
+          {:error, _} ->
+            text(400, "bad request: invalid JSON")
 
-      {:ok, value} ->
-        with {:ok, method_value} <- fetch_json_field(value, "method"),
-             {:ok, {name, number}} <- parse_json_method(method_value),
-             {:ok, request_value} <- fetch_json_field(value, "request"),
-             {:ok, entry} <- lookup_method(service, name, number) do
-          invoke_entry_from_term(service, entry, request_value, :readable, metadata)
-        else
-          {:error, %RawResponse{} = response} -> response
+          {:ok, value} when not is_map(value) ->
+            text(400, "bad request: expected JSON object")
+
+          {:ok, value} ->
+            with {:ok, method_value} <- fetch_json_field(value, "method"),
+                 {:ok, {name, number}} <- parse_json_method(method_value),
+                 {:ok, request_value} <- fetch_json_field(value, "request"),
+                 {:ok, entry} <- lookup_method(service, name, number) do
+              invoke_entry_from_term(service, entry, request_value, :readable, metadata)
+            else
+              {:error, %RawResponse{} = response} -> response
+            end
         end
     end
   end
+
+  defp check_json_depth(%__MODULE__{max_nesting_depth: max_depth}, body) when max_depth >= 0 do
+    try do
+      Skir.DepthUtils.expect_json_depth_within_limit!(body, max_depth + 1)
+      :ok
+    rescue
+      error in Skir.Error -> {:error, Exception.message(error)}
+    end
+  end
+
+  defp check_json_depth(_service, _body), do: :ok
 
   defp fetch_json_field(value, "method") do
     case Map.fetch(value, "method") do
@@ -274,7 +311,8 @@ defmodule Skir.RPC.Service do
     case Skir.decode_json(method.request, request_json,
            format: response_mode(format),
            unknown_fields: unknown_fields,
-           max_bytes: service.max_request_bytes
+           max_bytes: service.max_request_bytes,
+           max_nesting_depth: service.max_nesting_depth
          ) do
       {:ok, request} ->
         {:ok, request}

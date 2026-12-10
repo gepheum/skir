@@ -26,6 +26,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
@@ -531,6 +532,67 @@ class RpcEndToEndTest {
                         capturedClient!!.invokeRemote(echoMethod, "after-use")
                     }
                 assertThat(err.code).isEqualTo(RpcErrorCode.FAILED_PRECONDITION)
+            } finally {
+                server.shutdown(Duration.ofMillis(100))
+            }
+        }
+
+    @Test
+    fun `framed binary wire format, JSON frame acceptance, and maxNestingDepth`() =
+        runBlocking {
+            val nestedSer = Serializers.list(Serializers.list(Serializers.int32))
+            val deepSer = Serializers.list(nestedSer)
+            val nestedMethod = Method("Nested", 71001L, nestedSer, Serializers.string, "")
+            val deepMethod = Method("Deep", 71002L, deepSer, Serializers.string, "")
+
+            val server =
+                RpcServer(maxNestingDepth = 2)
+                    .addMethod(nestedMethod) { req, _ -> "n=${req.size}" }
+                    .addMethod(deepMethod) { req, _ -> "d=${req.size}" }
+            val addr = server.listen(port = 0, host = "127.0.0.1")
+            try {
+                StreamingRpcClient(addr.url).use { client ->
+                    assertThat(client.invokeRemote(nestedMethod, listOf(listOf(1, 2)))).isEqualTo("n=1")
+                    val err =
+                        assertThrows<RpcException> {
+                            client.invokeRemote(deepMethod, listOf(listOf(listOf(1))))
+                        }
+                    assertThat(err.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
+                }
+
+                // Raw HTTP/1.1 framed POST with JSON payload: accepted transparently, response is Skir binary
+                val httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+                val jsonFrame = encodeEnvelopeFrame("[[1,2]]".toByteArray(StandardCharsets.UTF_8))
+                val framedReq =
+                    HttpRequest.newBuilder(URI.create("${addr.url}/Nested:71001"))
+                        .header("content-type", "application/skir")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(jsonFrame))
+                        .build()
+                val framedResp = httpClient.send(framedReq, HttpResponse.BodyHandlers.ofByteArray())
+                assertThat(framedResp.statusCode()).isEqualTo(200)
+                val dec = FrameDecoder()
+                val frames = dec.push(framedResp.body())
+                dec.finish()
+                val msgFrames = frames.filterIsInstance<DecodedFrame.Message>()
+                assertThat(msgFrames).hasSize(1)
+                assertThat(String(msgFrames[0].payload.copyOfRange(0, 4), StandardCharsets.US_ASCII))
+                    .isEqualTo("skir")
+                assertThat(Serializers.string.fromBytes(msgFrames[0].payload)).isEqualTo("n=1")
+
+                // HTTP/1.1 unary fallback enforces maxNestingDepth
+                fun postSimple(body: String): Int {
+                    val req =
+                        HttpRequest.newBuilder(URI.create(addr.url))
+                            .header("content-type", "text/plain; charset=utf-8")
+                            .POST(HttpRequest.BodyPublishers.ofString(body))
+                            .build()
+                    return httpClient.send(req, HttpResponse.BodyHandlers.ofString()).statusCode()
+                }
+
+                assertThat(postSimple("Nested:71001:dense:[[1,2]]")).isEqualTo(200)
+                assertThat(postSimple("""{"method":"Nested","request":[[1,2]]}""")).isEqualTo(200)
+                assertThat(postSimple("Deep:71002:dense:[[[1]]]")).isEqualTo(400)
+                assertThat(postSimple("""{"method":"Deep","request":[[[1]]]}""")).isEqualTo(400)
             } finally {
                 server.shutdown(Duration.ofMillis(100))
             }

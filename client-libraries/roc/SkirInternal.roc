@@ -15,6 +15,9 @@ SkirInternal :: [].{
 	json_parse : Str -> Try(JsonValue, Str)
 	json_parse = InternalJson.parse
 
+	json_expect_depth_within_limit : Str, I64 -> Try({}, Str)
+	json_expect_depth_within_limit = InternalJson.expect_depth_within_limit
+
 	json_format_compact : JsonValue -> Str
 	json_format_compact = InternalJson.format_compact
 

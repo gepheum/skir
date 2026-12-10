@@ -197,6 +197,14 @@ module SkirRpc
     #   the injected data could be deserialized as valid fields, leading to
     #   security vulnerabilities or data corruption.
     #   Defaults to `false`.
+    # @param max_nesting_depth [Integer] Maximum allowed container nesting depth
+    #   when deserializing incoming request payloads (both Skir binary and JSON).
+    #   Setting a non-negative limit protects the server from denial-of-service
+    #   attacks (such as `SystemStackError` or `JSON::NestingError`) caused by
+    #   maliciously crafted, deeply nested payloads. Requests exceeding this
+    #   limit are rejected with `invalid_argument` (framed) or HTTP 400
+    #   (HTTP/1.1 unary) before recursive parsing occurs. Negative values
+    #   disable the check. Defaults to `128`.
     # @param can_send_unknown_error_message [Boolean, Proc] Whether unexpected
     #   (non-`RpcError`, non-`ServiceError`) error messages may be exposed to
     #   clients. Defaults to `false` (masks as `"internal server error"`).
@@ -231,6 +239,7 @@ module SkirRpc
         ),
         interceptors: T.nilable(T::Array[ServerInterceptor]),
         keep_unrecognized_values: T::Boolean,
+        max_nesting_depth: Integer,
         can_send_unknown_error_message: T.any(
           T::Boolean,
           T.proc.params(arg0: ServerErrorInfo[AuthMeta]).returns(T::Boolean)
@@ -253,6 +262,7 @@ module SkirRpc
       auth_extractor: nil,
       interceptors: nil,
       keep_unrecognized_values: false,
+      max_nesting_depth: 128,
       can_send_unknown_error_message: false,
       error_logger: nil,
       max_receive_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
@@ -279,6 +289,7 @@ module SkirRpc
       )
       @interceptors = T.let(interceptors ? interceptors.dup : [], T::Array[ServerInterceptor])
       @keep_unrecognized_values = T.let(keep_unrecognized_values, T::Boolean)
+      @max_nesting_depth = T.let(max_nesting_depth, Integer)
       @can_send_unknown_error_message = T.let(
         can_send_unknown_error_message,
         T.any(T::Boolean, T.proc.params(arg0: ServerErrorInfo[AuthMeta]).returns(T::Boolean))
@@ -1660,7 +1671,8 @@ module SkirRpc
                   decoded_msg = Framing.deserialize_message(
                     registered.method.request_serializer,
                     frame.payload,
-                    @keep_unrecognized_values
+                    @keep_unrecognized_values,
+                    max_nesting_depth: @max_nesting_depth
                   )
                   request_queue.push(decoded_msg, cancel_token: call_cancel)
                 end
@@ -1820,6 +1832,13 @@ module SkirRpc
 
       first_char = req_body[0] || ""
       if first_char.match?(/\A\s\z/) || first_char == "{"
+        if @max_nesting_depth >= 0
+          begin
+            Skir::Internal::DepthUtils.expect_json_depth_within_limit(req_body, @max_nesting_depth + 1)
+          rescue StandardError => e
+            return [400, "text/plain; charset=utf-8", "bad request: #{e.message}", []]
+          end
+        end
         parsed_json =
           begin
             JSON.parse(req_body)
@@ -1895,7 +1914,8 @@ module SkirRpc
           else
             registered.method.request_serializer.from_json_code(
               raw_payload,
-              keep_unrecognized_values: @keep_unrecognized_values
+              keep_unrecognized_values: @keep_unrecognized_values,
+              max_nesting_depth: @max_nesting_depth
             )
           end
         rescue StandardError => e

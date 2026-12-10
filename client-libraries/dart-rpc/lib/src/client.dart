@@ -894,21 +894,21 @@ class StreamingRpcClient {
           try {
             await for (final dynamic reqMsg in requests) {
               if (cancelSource.isCancelled) break;
-              final jsonBytes = Uint8List.fromList(
-                utf8.encode(call.method.requestSerializer.toJsonCode(reqMsg)),
+              final payloadBytes = call.method.requestSerializer.toBytes(
+                reqMsg,
               );
-              if (jsonBytes.length > _maxSendMessageBytes) {
+              if (payloadBytes.length > _maxSendMessageBytes) {
                 throw RpcError(
                   RpcErrorCode.resourceExhausted,
-                  'Request message of ${jsonBytes.length} bytes exceeds '
+                  'Request message of ${payloadBytes.length} bytes exceeds '
                   'maxSendMessageBytes ($_maxSendMessageBytes)',
                 );
               }
               var flags = 0;
-              var wireBytes = jsonBytes;
+              var wireBytes = payloadBytes;
               if (reqCodec.name != 'identity' &&
-                  jsonBytes.length >= minCompBytes) {
-                wireBytes = reqCodec.compress(jsonBytes);
+                  payloadBytes.length >= minCompBytes) {
+                wireBytes = reqCodec.compress(payloadBytes);
                 flags |= frameFlagCompressed;
               }
               h2Stream!.sendData(

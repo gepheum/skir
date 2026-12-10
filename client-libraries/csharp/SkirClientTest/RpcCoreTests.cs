@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net;
 using System.Text;
 using SkirClient;
@@ -235,6 +236,39 @@ public class RpcCoreTests
 
         Assert.Throws<ArgumentException>(() => new SimpleRpcClient("http://localhost:8080/api?foo=bar"));
         Assert.Throws<ArgumentException>(() => new SimpleRpcClient("ftp://localhost:8080/api"));
+    }
+
+    [Fact]
+    public async Task ServiceEnforcesMaxNestingDepth()
+    {
+        var nestedSer = Serializers.Array(Serializers.Array(Serializers.Int32));
+        var deepSer = Serializers.Array(nestedSer);
+        var nestedMethod = new Method<ImmutableArray<ImmutableArray<int>>, int>(
+            "Nested", 70001, "", nestedSer, Serializers.Int32);
+        var deepMethod = new Method<ImmutableArray<ImmutableArray<ImmutableArray<int>>>, int>(
+            "Deep", 70002, "", deepSer, Serializers.Int32);
+
+        var service = Service<object?>.Builder()
+            .SetMaxNestingDepth(2)
+            .AddMethod(nestedMethod, (req, _) => Task.FromResult(req.Length))
+            .AddMethod(deepMethod, (req, _) => Task.FromResult(req.Length))
+            .Build();
+
+        // At limit (depth 2)
+        var okColon = await service.HandleRequest("Nested:70001:dense:[[1,2]]", null);
+        Assert.Equal(200, okColon.StatusCode);
+        Assert.Equal("1", okColon.Data);
+
+        var okJson = await service.HandleRequest("{\"method\":\"Nested\",\"request\":[[1,2]]}", null);
+        Assert.Equal(200, okJson.StatusCode);
+        Assert.Equal("1", okJson.Data);
+
+        // Above limit (depth 3)
+        var badColon = await service.HandleRequest("Deep:70002:dense:[[[1]]]", null);
+        Assert.Equal(400, badColon.StatusCode);
+
+        var badJson = await service.HandleRequest("{\"method\":\"Deep\",\"request\":[[[1]]]}", null);
+        Assert.Equal(400, badJson.StatusCode);
     }
 
     private sealed class StubHttpMessageHandler(

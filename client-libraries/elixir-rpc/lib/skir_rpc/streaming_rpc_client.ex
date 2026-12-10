@@ -538,9 +538,9 @@ defmodule SkirRpc.StreamingRpcClient do
   end
 
   defp encode_request_frame(method, request, req_codec, config) do
-    case Skir.encode_json(method.request, request) do
-      {:ok, json} ->
-        Framing.encode_message_frame(json, req_codec,
+    case Skir.encode(method.request, request) do
+      {:ok, bytes} ->
+        Framing.encode_message_frame(bytes, req_codec,
           max_send_message_bytes: config.max_send_message_bytes,
           min_compression_bytes: config.min_compression_bytes
         )

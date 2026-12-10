@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
+use super::depth;
 use super::method::Method;
 use super::rpc_error::RpcError;
-use super::serializer::{JsonFlavor, UnrecognizedValues};
+use super::serializer::{DeserializeOptions, JsonFlavor, UnrecognizedValues};
 
 // =============================================================================
 // RawResponse
@@ -278,6 +279,7 @@ pub struct MethodErrorInfo<'a, Meta> {
 ///   graceful `GOAWAY` connection draining.
 pub struct Service<Meta> {
     keep_unrecognized_values: bool,
+    max_nesting_depth: i32,
     can_send_unknown_error_message:
         Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) -> bool + Send + Sync>,
     error_logger: Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync>,
@@ -357,6 +359,14 @@ where
     }
 
     async fn handle_json_request(&self, body: &str, meta: Meta) -> RawResponse {
+        if self.max_nesting_depth >= 0 {
+            if let Err(err) = depth::expect_json_depth_within_limit(
+                body,
+                self.max_nesting_depth.saturating_add(1),
+            ) {
+                return RawResponse::bad_request(format!("bad request: {err}"));
+            }
+        }
         let v: serde_json::Value = match serde_json::from_str(body) {
             Ok(v) => v,
             Err(_) => return RawResponse::bad_request("bad request: invalid JSON"),
@@ -470,7 +480,15 @@ where
         meta: Meta,
     ) -> RawResponse {
         let raw_request = request_json.clone();
-        match (entry.invoke)(request_json, keep_unrecognized, readable, meta.clone()).await {
+        match (entry.invoke)(
+            request_json,
+            keep_unrecognized,
+            self.max_nesting_depth,
+            readable,
+            meta.clone(),
+        )
+        .await
+        {
             Ok(Ok(response_json)) => RawResponse::ok_json(response_json),
             Ok(Err(bad_req_msg)) => RawResponse::bad_request(bad_req_msg),
             Err(e) => {
@@ -514,6 +532,7 @@ where
 /// configure options with the `set_*` methods, then call [`build`][Self::build].
 pub struct ServiceBuilder<Meta> {
     keep_unrecognized_values: bool,
+    max_nesting_depth: i32,
     can_send_unknown_error_message:
         Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) -> bool + Send + Sync>,
     error_logger: Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync>,
@@ -539,6 +558,7 @@ where
     pub fn new() -> Self {
         Self {
             keep_unrecognized_values: false,
+            max_nesting_depth: 128,
             can_send_unknown_error_message: Box::new(|_| false),
             error_logger: Box::new(|info| {
                 eprintln!(
@@ -587,13 +607,20 @@ where
             request_type_descriptor_json: method.request_serializer.type_descriptor().as_json(),
             response_type_descriptor_json: method.response_serializer.type_descriptor().as_json(),
             invoke: Box::new(
-                move |request_json: String, keep_unrecognized: bool, readable: bool, meta: Meta| {
+                move |request_json: String,
+                      keep_unrecognized: bool,
+                      max_nesting_depth: i32,
+                      readable: bool,
+                      meta: Meta| {
                     let policy = if keep_unrecognized {
                         UnrecognizedValues::Keep
                     } else {
                         UnrecognizedValues::Drop
                     };
-                    let req = match req_serializer.from_json(&request_json, policy) {
+                    let opts = DeserializeOptions::new()
+                        .with_unrecognized_values(policy)
+                        .with_max_nesting_depth(max_nesting_depth);
+                    let req = match req_serializer.from_json_with_options(&request_json, opts) {
                         Ok(r) => r,
                         Err(e) => {
                             let msg = format!("bad request: can't parse JSON: {e}");
@@ -642,6 +669,20 @@ where
     /// Defaults to `false`.
     pub fn set_keep_unrecognized_values(mut self, keep: bool) -> Self {
         self.keep_unrecognized_values = keep;
+        self
+    }
+
+    /// Maximum allowed container nesting depth when deserializing incoming
+    /// request payloads.
+    ///
+    /// Setting a non-negative limit protects the server from denial-of-service
+    /// attacks (such as stack overflow) caused by maliciously crafted, deeply
+    /// nested JSON payloads. Requests exceeding this limit are rejected with
+    /// HTTP 400 before recursive parsing occurs.
+    ///
+    /// Negative values disable the check. Defaults to `128`.
+    pub fn set_max_nesting_depth(mut self, max_nesting_depth: i32) -> Self {
+        self.max_nesting_depth = max_nesting_depth;
         self
     }
 
@@ -702,6 +743,7 @@ where
     pub fn build(self) -> Service<Meta> {
         Service {
             keep_unrecognized_values: self.keep_unrecognized_values,
+            max_nesting_depth: self.max_nesting_depth,
             can_send_unknown_error_message: self.can_send_unknown_error_message,
             error_logger: self.error_logger,
             studio_app_js_url: self.studio_app_js_url,
@@ -725,6 +767,7 @@ struct MethodEntry<Meta> {
         dyn Fn(
                 String,
                 bool,
+                i32,
                 bool,
                 Meta,
             )
@@ -940,5 +983,32 @@ mod tests {
         let ok2 = block_on(service.handle_request("Dup:2::10", ()));
         assert_eq!(ok2.status_code, 200);
         assert_eq!(ok2.data, "12");
+    }
+
+    #[test]
+    fn max_nesting_depth_enforced_for_colon_and_json_requests() {
+        let nested_ser = Serializer::array(Serializer::array(Serializer::string()));
+        let nested_method = Method::new("Nested", 9001, nested_ser.clone(), nested_ser, "");
+        let service = ServiceBuilder::<()>::new()
+            .set_max_nesting_depth(2)
+            .add_method(&nested_method, |req, _| async move { Ok(req) })
+            .unwrap()
+            .build();
+
+        // At limit (depth 2: [["a"]])
+        let ok_colon = block_on(service.handle_request(r#"Nested:9001::[["a"]]"#, ()));
+        assert_eq!(ok_colon.status_code, 200);
+
+        let ok_json =
+            block_on(service.handle_request(r#"{"method":"Nested","request":[["a"]]}"#, ()));
+        assert_eq!(ok_json.status_code, 200);
+
+        // Above limit (depth 3: [[["a"]]])
+        let bad_colon = block_on(service.handle_request(r#"Nested:9001::[[["a"]]]"#, ()));
+        assert_eq!(bad_colon.status_code, 400);
+
+        let bad_json =
+            block_on(service.handle_request(r#"{"method":"Nested","request":[[["a"]]]}"#, ()));
+        assert_eq!(bad_json.status_code, 400);
     }
 }

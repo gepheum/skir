@@ -174,6 +174,7 @@ let http1_raw_request ~host ~port ~raw_req : int * string =
         | _ -> 0
       in
       let content_len = ref None in
+      let is_chunked = ref false in
       let rec read_h () =
         match Tls_transport.read_line tr with
         | None | Some "" -> ()
@@ -188,12 +189,40 @@ let http1_raw_request ~host ~port ~raw_req : int * string =
                 (String.sub line (idx + 1) (String.length line - idx - 1))
             in
             if k = "content-length" then content_len := int_of_string_opt v
+            else if
+              k = "transfer-encoding"
+              && String.lowercase_ascii v = "chunked"
+            then is_chunked := true
           | None -> ());
           read_h ()
       in
       read_h ();
       let body =
-        match !content_len with
+        if !is_chunked then (
+          let buf = Buffer.create 256 in
+          let rec read_chunks () =
+            match Tls_transport.read_line tr with
+            | None -> ()
+            | Some sz_line -> (
+              let sz_str =
+                match String.index_opt sz_line ';' with
+                | Some i -> String.sub sz_line 0 i
+                | None -> sz_line
+              in
+              match int_of_string_opt ("0x" ^ String.trim sz_str) with
+              | Some 0 | None -> ()
+              | Some n -> (
+                match Tls_transport.read_exact tr n with
+                | None -> ()
+                | Some data ->
+                  Buffer.add_string buf data;
+                  ignore (Tls_transport.read_line tr);
+                  read_chunks ()))
+          in
+          read_chunks ();
+          Buffer.contents buf)
+        else
+          match !content_len with
         | Some n -> Option.value ~default:"" (Tls_transport.read_exact tr n)
         | None ->
           let buf = Buffer.create 256 in
@@ -732,6 +761,112 @@ let test_tls_and_mtls () =
             && String.sub res 0 10 = "mtls|cert="
             && String.contains res 'T')))
 
+let test_framed_binary_and_max_nesting_depth () =
+  let nested_i32 =
+    Skir.list_serializer (Skir.list_serializer Skir.int32_serializer)
+  in
+  let deep_i32 = Skir.list_serializer nested_i32 in
+  let nested_method : (int32 list list, int32 list list) Skir.Method.t =
+    {
+      name = "Nested";
+      number = 111L;
+      request_serializer = nested_i32;
+      response_serializer = nested_i32;
+      doc = "";
+    }
+  in
+  let srv = Rpc_server.create ~max_nesting_depth:2 () in
+  Rpc_server.add_method srv echo_method (fun req _ctx -> "echo:" ^ req);
+  Rpc_server.add_method srv nested_method (fun req _ctx -> req);
+  let addr = Rpc_server.listen srv in
+  let client = Streaming_rpc_client.create [ addr.url ] in
+  Fun.protect
+    ~finally:(fun () ->
+      Streaming_rpc_client.close client;
+      Rpc_server.shutdown srv)
+    (fun () ->
+      (* 1. Incoming JSON frame accepted transparently; server replies in Skir binary *)
+      let json_frame =
+        assert_ok
+          (Framing.encode_message_frame ~codec:Compression.identity
+             ~min_compression_bytes:256 ~max_send_message_bytes:4194304
+             "\"from-json\"")
+      in
+      let req1 =
+        Printf.sprintf
+          "POST /Echo:1001 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/skir\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+          (String.length json_frame) json_frame
+      in
+      let status1, body1 =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req1
+      in
+      assert (status1 = 200);
+      let dec1 = Framing.Decoder.create () in
+      let frames1 = assert_ok (Framing.Decoder.push dec1 body1) in
+      (match frames1 with
+      | [ msg_f; eos_f ] ->
+        assert (msg_f.flags = 0);
+        assert (
+          String.length msg_f.payload >= 4
+          && String.sub msg_f.payload 0 4 = "skir");
+        assert (
+          Skir.from_bytes Skir.string_serializer msg_f.payload
+          = Ok "echo:from-json");
+        assert (eos_f.flags land Framing.flag_end_stream <> 0)
+      | _ -> failwith "expected 1 message frame and 1 eos frame");
+
+      (* 2. Framed max_nesting_depth: depth 2 accepted via Streaming_rpc_client *)
+      assert (
+        assert_ok
+          (Streaming_rpc_client.invoke_remote client nested_method [ [ 1l; 2l ] ])
+        = [ [ 1l; 2l ] ]);
+
+      (* 3. Framed max_nesting_depth: depth 3 Skir binary rejected with Invalid_argument (3) *)
+      let deep_bin = Skir.to_bytes deep_i32 [ [ [ 1l ] ] ] in
+      let deep_frame =
+        assert_ok
+          (Framing.encode_message_frame ~codec:Compression.identity
+             ~min_compression_bytes:256 ~max_send_message_bytes:4194304 deep_bin)
+      in
+      let req_bin =
+        Printf.sprintf
+          "POST /Nested:111 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/skir\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+          (String.length deep_frame) deep_frame
+      in
+      let status_bin, body_bin =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_bin
+      in
+      assert (status_bin = 200);
+      let dec_bin = Framing.Decoder.create () in
+      let frames_bin = assert_ok (Framing.Decoder.push dec_bin body_bin) in
+      (match frames_bin with
+      | [ eos_f ] ->
+        let env = assert_ok (Framing.decode_end_stream_json eos_f.payload) in
+        assert (env.code = 3)
+      | _ -> failwith "expected eos error frame for deep binary");
+
+      (* 4. HTTP/1.1 unary fallback: colon & JSON object depth limits *)
+      let post_plain body =
+        let raw =
+          Printf.sprintf
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+            (String.length body) body
+        in
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:raw
+      in
+      let s_ok_c, _ = post_plain "Nested:111::[[1,2]]" in
+      assert (s_ok_c = 200);
+      let s_err_c, _ = post_plain "Nested:111::[[[1]]]" in
+      assert (s_err_c = 400);
+      let s_ok_j, _ =
+        post_plain "{\"method\":\"Nested\",\"request\":[[1,2]]}"
+      in
+      assert (s_ok_j = 200);
+      let s_err_j, _ =
+        post_plain "{\"method\":\"Nested\",\"request\":[[[1]]]}"
+      in
+      assert (s_err_j = 400))
+
 let () =
   test_timeout ();
   test_compression_and_zip_bomb ();
@@ -742,4 +877,5 @@ let () =
   test_retries_dns_lb_and_wait_for_ready ();
   test_health_check_and_watch ();
   test_tls_and_mtls ();
+  test_framed_binary_and_max_nesting_depth ();
   print_endline "All OCaml skir_rpc unit and E2E tests passed!"

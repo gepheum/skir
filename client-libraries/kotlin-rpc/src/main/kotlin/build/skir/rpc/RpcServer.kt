@@ -141,6 +141,14 @@ private const val DEFAULT_INBOUND_HIGH_WATER_MARK = 16
  *     IDs in a future schema version, the injected data could be deserialized
  *     as valid fields, leading to security vulnerabilities or data corruption.
  *     Defaults to [UnrecognizedValuesPolicy.DROP].
+ * @param maxNestingDepth Maximum allowed container nesting depth when
+ *     deserializing incoming request payloads (both Skir binary and JSON).
+ *     Setting a non-negative limit protects the server from denial-of-service
+ *     attacks (such as `StackOverflowError`) caused by maliciously crafted,
+ *     deeply nested payloads. Requests exceeding this limit are rejected with
+ *     [RpcErrorCode.INVALID_ARGUMENT] (framed) or HTTP 400 (HTTP/1.1 unary)
+ *     before recursive parsing occurs. Negative values disable the check.
+ *     Defaults to `128`.
  * @param canSendUnknownErrorMessage Predicate determining whether unexpected
  *     (non-[RpcException], non-[ServiceException]) error messages may be
  *     exposed to clients. Defaults to `{ false }` (masks as
@@ -170,6 +178,7 @@ class RpcServer<AuthMeta>(
     private val minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
     compressionCodecs: List<CompressionCodec> = emptyList(),
     private val unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.DROP,
+    private val maxNestingDepth: Int = 128,
     private val canSendUnknownErrorMessage: (ServerErrorInfo<AuthMeta>) -> Boolean = { false },
     private val errorLogger: ((ServerErrorInfo<AuthMeta>) -> Unit)? = null,
     private val tls: TlsServerOptions? = null,
@@ -966,6 +975,7 @@ class RpcServer<AuthMeta>(
                                         registered.method.requestSerializer,
                                         frame.payload,
                                         unrecognizedPolicy,
+                                        maxNestingDepth,
                                     )
                                 requestQueue.push(msg)
                             }
@@ -1132,6 +1142,14 @@ class RpcServer<AuthMeta>(
 
         val firstChar = reqBody[0]
         if (firstChar.isWhitespace() || firstChar == '{') {
+            if (maxNestingDepth >= 0) {
+                val outerLimit = if (maxNestingDepth == Int.MAX_VALUE) Int.MAX_VALUE else maxNestingDepth + 1
+                try {
+                    expectJsonDepthWithinLimit(reqBody, outerLimit)
+                } catch (e: Exception) {
+                    return SimpleHttpResult(400, "text/plain; charset=utf-8", "bad request: ${e.message}")
+                }
+            }
             val parsed =
                 try {
                     Json.Default.parseToJsonElement(reqBody)
@@ -1209,7 +1227,7 @@ class RpcServer<AuthMeta>(
         val decodedReq: Any? =
             try {
                 if (reqJsonCode != null) {
-                    registered.method.requestSerializer.fromJsonCode(reqJsonCode, policy)
+                    registered.method.requestSerializer.fromJsonCode(reqJsonCode, policy, maxNestingDepth)
                 } else {
                     registered.method.requestSerializer.fromJson(reqJsonElement!!, policy)
                 }
@@ -2109,6 +2127,7 @@ class RpcServer<AuthMeta>(
             minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
             compressionCodecs: List<CompressionCodec> = emptyList(),
             unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.DROP,
+            maxNestingDepth: Int = 128,
             canSendUnknownErrorMessage: (ServerErrorInfo<Unit>) -> Boolean = { false },
             errorLogger: ((ServerErrorInfo<Unit>) -> Unit)? = null,
             tls: TlsServerOptions? = null,
@@ -2127,6 +2146,7 @@ class RpcServer<AuthMeta>(
                 minCompressionBytes = minCompressionBytes,
                 compressionCodecs = compressionCodecs,
                 unrecognizedValues = unrecognizedValues,
+                maxNestingDepth = maxNestingDepth,
                 canSendUnknownErrorMessage = canSendUnknownErrorMessage,
                 errorLogger = errorLogger,
                 tls = tls,
@@ -2192,6 +2212,7 @@ fun RpcServer(
     minCompressionBytes: Int = DEFAULT_MIN_COMPRESSION_BYTES,
     compressionCodecs: List<CompressionCodec> = emptyList(),
     unrecognizedValues: UnrecognizedValuesPolicy = UnrecognizedValuesPolicy.DROP,
+    maxNestingDepth: Int = 128,
     canSendUnknownErrorMessage: (ServerErrorInfo<Unit>) -> Boolean = { false },
     errorLogger: ((ServerErrorInfo<Unit>) -> Unit)? = null,
     tls: TlsServerOptions? = null,
@@ -2209,6 +2230,7 @@ fun RpcServer(
         minCompressionBytes = minCompressionBytes,
         compressionCodecs = compressionCodecs,
         unrecognizedValues = unrecognizedValues,
+        maxNestingDepth = maxNestingDepth,
         canSendUnknownErrorMessage = canSendUnknownErrorMessage,
         errorLogger = errorLogger,
         tls = tls,

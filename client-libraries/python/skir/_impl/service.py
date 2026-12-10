@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final, Generic, Literal, TypeVar, Union, cast
 
+from skir._impl.depth_utils import expect_json_depth_within_limit
 from skir._impl.method import Method, Request, Response
 from skir._impl.never import Never
 from skir._impl.rpc_error import RpcError, rpc_error_code_to_http_status
@@ -150,6 +151,18 @@ class ServiceOptions(Generic[RequestMeta]):
     security vulnerabilities or data corruption.
 
     Defaults to ``False``.
+    """
+
+    max_nesting_depth: int = 128
+    """Maximum allowed container nesting depth when deserializing incoming
+    request payloads.
+
+    Setting a non-negative limit protects the server from denial-of-service
+    attacks (such as ``RecursionError``) caused by maliciously crafted, deeply
+    nested JSON payloads. Requests exceeding this limit are rejected with HTTP
+    400 before recursive parsing occurs.
+
+    Negative values disable the check. Defaults to ``128``.
     """
 
     can_send_unknown_error_message: Union[
@@ -711,6 +724,13 @@ class _HandleRequestFlow(Generic[Request, Response, RequestMeta]):
         first_char = self.req_body[0]
         if first_char.isspace() or first_char == "{":
             # A JSON object
+            if self.options.max_nesting_depth >= 0:
+                try:
+                    expect_json_depth_within_limit(
+                        self.req_body, self.options.max_nesting_depth + 1
+                    )
+                except Exception as e:
+                    return _make_bad_request_response(f"bad request: {e}")
             try:
                 req_body_json = json.loads(self.req_body)
             except json.JSONDecodeError:
@@ -782,6 +802,7 @@ class _HandleRequestFlow(Generic[Request, Response, RequestMeta]):
                 req = request_serializer.from_json_code(
                     request_data[1],
                     keep_unrecognized_values=self.options.keep_unrecognized_values,
+                    max_nesting_depth=self.options.max_nesting_depth,
                 )
             elif request_data[0] == "json":
                 req = request_serializer.from_json(

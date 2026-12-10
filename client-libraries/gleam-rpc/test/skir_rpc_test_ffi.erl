@@ -18,9 +18,20 @@ http_request(MethodBin, UrlBin, HeadersList, BodyBin) ->
     Method = list_to_atom(string:lowercase(binary_to_list(MethodBin))),
     Url = binary_to_list(UrlBin),
     ReqHeaders = [{binary_to_list(K), binary_to_list(V)} || {K, V} <- HeadersList],
+    {ContentType, FilteredHeaders} =
+        lists:foldl(
+            fun({K, V}, {CtAcc, HAcc}) ->
+                case string:lowercase(K) of
+                    "content-type" -> {V, HAcc};
+                    _ -> {CtAcc, [{K, V} | HAcc]}
+                end
+            end,
+            {"text/plain; charset=utf-8", []},
+            ReqHeaders
+        ),
     Req =
         case Method of
-            post -> {Url, ReqHeaders, "text/plain; charset=utf-8", BodyBin};
+            post -> {Url, lists:reverse(FilteredHeaders), ContentType, BodyBin};
             _ -> {Url, ReqHeaders}
         end,
     case httpc:request(Method, Req, [{timeout, 10000}, {autoredirect, false}], [{body_format, binary}]) of

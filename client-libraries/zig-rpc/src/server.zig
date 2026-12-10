@@ -147,6 +147,7 @@ pub fn RequestStreamReader(comptime Req: type) type {
         allocator: std.mem.Allocator,
         serializer: skir_client.Serializer(Req),
         keep_unrecognized_values: bool,
+        max_nesting_depth: i32 = 128,
         decoder: framing.FrameDecoder,
         decoded_queue: std.ArrayList(framing.DecodedFrame) = .empty,
         queue_idx: usize = 0,
@@ -179,7 +180,10 @@ pub fn RequestStreamReader(comptime Req: type) type {
                             const val = self.serializer.deserialize(
                                 self.allocator,
                                 payload,
-                                .{ .keepUnrecognizedValues = self.keep_unrecognized_values },
+                                .{
+                                    .keepUnrecognizedValues = self.keep_unrecognized_values,
+                                    .maxNestingDepth = self.max_nesting_depth,
+                                },
                             ) catch |err| {
                                 const msg = try std.fmt.allocPrint(
                                     self.allocator,
@@ -300,7 +304,7 @@ pub fn ResponseStreamWriter(comptime Resp: type) type {
                 return error.RpcStreamError;
             }
 
-            const raw_json = try self.serializer.serialize(self.allocator, message, .{ .format = .denseJson });
+            const raw_json = try self.serializer.serialize(self.allocator, message, .{ .format = .binary });
             defer self.allocator.free(raw_json);
 
             const encoded = try framing.encodeEnvelopeFrame(self.allocator, raw_json, self.encode_opts);
@@ -465,6 +469,18 @@ pub fn RpcServerOptions(comptime AuthMeta: type) type {
         ///
         /// Defaults to `false`.
         keep_unrecognized_values: bool = false,
+
+        /// Maximum allowed container nesting depth when deserializing incoming
+        /// request payloads (both Skir binary and JSON).
+        ///
+        /// Setting a non-negative limit protects the server from denial-of-service
+        /// attacks (such as stack overflow) caused by maliciously crafted, deeply
+        /// nested payloads. Requests exceeding this limit are rejected with
+        /// `invalid_argument` (framed) or HTTP 400 (HTTP/1.1 unary) before
+        /// recursive parsing occurs.
+        ///
+        /// Negative values disable the check. Defaults to `128`.
+        max_nesting_depth: i32 = 128,
 
         /// Whether unexpected (non-`RpcError`, non-`ServiceError`) error messages may be
         /// exposed to clients. Defaults to `false` (masks as `"internal server error"`).
@@ -781,6 +797,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                             .allocator = call_ctx.allocator,
                             .serializer = b.req_ser,
                             .keep_unrecognized_values = srv.options.keep_unrecognized_values,
+                            .max_nesting_depth = srv.options.max_nesting_depth,
                             .decoder = framing.FrameDecoder.init(
                                 call_ctx.allocator,
                                 srv.options.max_receive_message_bytes,
@@ -867,6 +884,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                             .allocator = call_ctx.allocator,
                             .serializer = b.req_ser,
                             .keep_unrecognized_values = srv.options.keep_unrecognized_values,
+                            .max_nesting_depth = srv.options.max_nesting_depth,
                             .decoder = framing.FrameDecoder.init(
                                 call_ctx.allocator,
                                 srv.options.max_receive_message_bytes,
@@ -951,6 +969,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                             .allocator = call_ctx.allocator,
                             .serializer = b.req_ser,
                             .keep_unrecognized_values = srv.options.keep_unrecognized_values,
+                            .max_nesting_depth = srv.options.max_nesting_depth,
                             .decoder = framing.FrameDecoder.init(
                                 call_ctx.allocator,
                                 srv.options.max_receive_message_bytes,
@@ -1009,7 +1028,10 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                         const req_val = b.req_ser.deserialize(
                             call_ctx.allocator,
                             request_json,
-                            .{ .keepUnrecognizedValues = srv.options.keep_unrecognized_values },
+                            .{
+                                .keepUnrecognizedValues = srv.options.keep_unrecognized_values,
+                                .maxNestingDepth = srv.options.max_nesting_depth,
+                            },
                         ) catch |err| {
                             const msg = try std.fmt.allocPrint(call_ctx.allocator, "bad request: can't parse JSON: {s}", .{@errorName(err)});
                             return .{ .rpc_err = .{
@@ -1087,6 +1109,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                             .allocator = call_ctx.allocator,
                             .serializer = b.req_ser,
                             .keep_unrecognized_values = srv.options.keep_unrecognized_values,
+                            .max_nesting_depth = srv.options.max_nesting_depth,
                             .decoder = framing.FrameDecoder.init(
                                 call_ctx.allocator,
                                 srv.options.max_receive_message_bytes,
@@ -2641,6 +2664,16 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             var readable = false;
 
             if (first == '{' or std.ascii.isWhitespace(first)) {
+                if (self.options.max_nesting_depth >= 0) {
+                    const outer_limit: i32 = if (self.options.max_nesting_depth == std.math.maxInt(i32))
+                        std.math.maxInt(i32)
+                    else
+                        self.options.max_nesting_depth + 1;
+                    checkJsonDepth(body, outer_limit) catch |err| {
+                        const msg = try std.fmt.allocPrint(allocator, "bad request: {s}", .{@errorName(err)});
+                        return simpleBadRequest(msg);
+                    };
+                }
                 const parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch {
                     return simpleBadRequest("bad request: invalid JSON");
                 };
@@ -3053,4 +3086,36 @@ fn appendJsonEscaped(out: *std.ArrayList(u8), allocator: std.mem.Allocator, s: [
         }
     }
     try out.append(allocator, '"');
+}
+
+fn checkJsonDepth(json_code: []const u8, max_nesting_depth: i32) !void {
+    const limit: usize = @intCast(max_nesting_depth);
+    var depth: usize = 0;
+    var in_string = false;
+    var escaped = false;
+    for (json_code) |ch| {
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                in_string = false;
+            }
+        } else {
+            switch (ch) {
+                '"' => in_string = true,
+                '[', '{' => {
+                    depth += 1;
+                    if (depth > limit) return error.MaxNestingDepthExceeded;
+                },
+                ']', '}' => {
+                    if (depth == 0) return error.UnmatchedClosingDelimiter;
+                    depth -= 1;
+                },
+                else => {},
+            }
+        }
+    }
+    if (in_string or depth != 0) return error.UnterminatedJson;
 }

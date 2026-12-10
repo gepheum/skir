@@ -411,4 +411,32 @@ final class RpcTypesTest extends TestCase
             @\unlink($tmpScript);
         }
     }
+
+    public function testServiceMaxNestingDepth(): void
+    {
+        $nestedSer = Serializers::array(Serializers::array(Serializers::int32()));
+        $method = new Method('EchoNested', 2002, $nestedSer, $nestedSer);
+        /** @var Service<mixed> $service */
+        $service = new Service(maxNestingDepth: 2);
+        $service->addMethod($method, static fn(array $req): array => $req);
+
+        // Colon-separated: depth 2 accepted
+        $okColon = $service->handleRequest('EchoNested:2002::[[1,2]]');
+        self::assertSame(200, $okColon->statusCode);
+        self::assertSame('[[1,2]]', $okColon->data);
+
+        // Colon-separated: depth 3 rejected with 400
+        $deepColon = $service->handleRequest('EchoNested:2002::[[[1]]]');
+        self::assertSame(400, $deepColon->statusCode);
+        self::assertStringContainsString('Maximum JSON nesting depth', $deepColon->data);
+
+        // JSON object format: request depth 2 accepted
+        $okJson = $service->handleRequest('{"method":"EchoNested","request":[[1,2]]}');
+        self::assertSame(200, $okJson->statusCode);
+
+        // JSON object format: request depth 3 rejected with 400
+        $deepJson = $service->handleRequest('{"method":"EchoNested","request":[[[1]]]}');
+        self::assertSame(400, $deepJson->statusCode);
+        self::assertStringContainsString('Maximum JSON nesting depth', $deepJson->data);
+    }
 }

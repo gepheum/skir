@@ -722,8 +722,8 @@ defmodule SkirRpc.ClientWritableCall do
   def cancel(%__MODULE__{reader_pid: pid}), do: StreamReader.cancel(pid, :cancelled)
 
   defp encode_req(method, msg) do
-    case Skir.encode_json(method.request, msg) do
-      {:ok, json} -> {:ok, json}
+    case Skir.encode(method.request, msg) do
+      {:ok, bytes} -> {:ok, bytes}
       {:error, err} -> {:error, RpcError.new(:invalid_argument, Exception.message(err))}
     end
   end
@@ -808,8 +808,8 @@ defmodule SkirRpc.BidiDuplexCall do
   def cancel(%__MODULE__{reader_pid: pid}), do: StreamReader.cancel(pid, :cancelled)
 
   defp encode_req(method, msg) do
-    case Skir.encode_json(method.request, msg) do
-      {:ok, json} -> {:ok, json}
+    case Skir.encode(method.request, msg) do
+      {:ok, bytes} -> {:ok, bytes}
       {:error, err} -> {:error, RpcError.new(:invalid_argument, Exception.message(err))}
     end
   end

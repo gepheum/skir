@@ -279,6 +279,44 @@ defmodule Skir.CoreRpcTest do
 
       assert :ok == SimpleRpcClient.close(client)
     end
+
+    test "Service enforces max_nesting_depth on colon-separated and JSON object requests" do
+      nested_type = {:array, {:array, :int32}}
+
+      m_nested = %Method{
+        name: "EchoNested",
+        number: 2002,
+        request: nested_type,
+        response: nested_type
+      }
+
+      service =
+        Service.new(max_nesting_depth: 2)
+        |> Service.add_method(m_nested, fn req, _meta -> {:ok, req} end)
+
+      # Colon-separated: depth 2 accepted
+      ok_colon = Service.handle_request(service, "EchoNested:2002::[[1,2]]")
+      assert ok_colon.status_code == 200
+      assert ok_colon.data == "[[1,2]]"
+
+      # Colon-separated: depth 3 rejected with 400
+      deep_colon = Service.handle_request(service, "EchoNested:2002::[[[1]]]")
+      assert deep_colon.status_code == 400
+      assert deep_colon.data =~ "Maximum JSON nesting depth"
+
+      # JSON object format: request depth 2 accepted
+      ok_json =
+        Service.handle_request(service, ~s({"method":"EchoNested","request":[[1,2]]}))
+
+      assert ok_json.status_code == 200
+
+      # JSON object format: request depth 3 rejected with 400
+      deep_json =
+        Service.handle_request(service, ~s({"method":"EchoNested","request":[[[1]]]}))
+
+      assert deep_json.status_code == 400
+      assert deep_json.data =~ "Maximum JSON nesting depth"
+    end
   end
 
   defp accept_loop(listen_sock, service) do

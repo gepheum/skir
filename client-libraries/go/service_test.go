@@ -717,3 +717,40 @@ func TestService_HandleRequestFromStandardLib_GetPreservesPlus(t *testing.T) {
 		t.Errorf("data = %q, want %q", resp.Data, `"Alice+Bob 100%"`)
 	}
 }
+
+func TestService_MaxNestingDepth(t *testing.T) {
+	nestedSer := ArraySerializer(ArraySerializer(StringSerializer()))
+	nestedMethod := NewMethod("Nested", 9001, nestedSer, nestedSer, "")
+
+	b := NewServiceBuilder[struct{}]()
+	b.MaxNestingDepth = 2
+	b.ErrorLogger = func(MethodErrorInfo[struct{}]) {}
+	_ = AddMethod(b, nestedMethod, func(_ context.Context, req Array[Array[string]], _ struct{}) (Array[Array[string]], error) {
+		return req, nil
+	})
+	svc := b.Build()
+
+	// At limit (depth 2: [["a"]]) — colon format
+	resp := svc.HandleRequest(context.Background(), `Nested:9001::[["a"]]`, struct{}{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("colon at limit: status = %d, want 200; data = %q", resp.StatusCode, resp.Data)
+	}
+
+	// At limit (depth 2: [["a"]]) — JSON object format (outer object adds 1 -> depth 3 <= 2+1)
+	resp = svc.HandleRequest(context.Background(), `{"method":"Nested","request":[["a"]]}`, struct{}{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("json at limit: status = %d, want 200; data = %q", resp.StatusCode, resp.Data)
+	}
+
+	// Above limit (depth 3: [[["a"]]]) — colon format
+	resp = svc.HandleRequest(context.Background(), `Nested:9001::[[["a"]]]`, struct{}{})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("colon above limit: status = %d, want 400; data = %q", resp.StatusCode, resp.Data)
+	}
+
+	// Above limit — JSON object format
+	resp = svc.HandleRequest(context.Background(), `{"method":"Nested","request":[[["a"]]]}`, struct{}{})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("json above limit: status = %d, want 400; data = %q", resp.StatusCode, resp.Data)
+	}
+}

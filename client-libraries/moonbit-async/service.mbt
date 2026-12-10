@@ -31,6 +31,7 @@
 ///   full backward compatibility with `SimpleRpcClient` and Skir Studio.
 pub struct Service[Meta] {
   priv unrecognized_values : @client.UnrecognizedValues
+  priv max_nesting_depth : Int32
   priv can_send_unknown_error_message : (MethodErrorInfo[Meta]) -> Bool
   priv error_logger : (MethodErrorInfo[Meta]) -> Unit
   priv studio_app_js_url : String
@@ -224,7 +225,7 @@ pub struct MethodEntry[Meta] {
   priv doc : String
   priv request_type_descriptor_json : Json
   priv response_type_descriptor_json : Json
-  priv invoke : async (String, @client.UnrecognizedValues, Bool, Meta) -> InvocationOutcome
+  priv invoke : async (String, @client.UnrecognizedValues, Int32, Bool, Meta) -> InvocationOutcome
 }
 
 ///|
@@ -249,9 +250,19 @@ pub fn[Req, Resp, Meta] MethodEntry::rpc(
     doc: rpc_method.doc,
     request_type_descriptor_json: req_serializer.type_descriptor().as_json(),
     response_type_descriptor_json: resp_serializer.type_descriptor().as_json(),
-    invoke: (request_json, unrecognized_values, readable, meta) => {
+    invoke: (
+      request_json,
+      unrecognized_values,
+      max_nesting_depth,
+      readable,
+      meta,
+    ) => {
       let req = match
-        req_serializer.from_json_code(request_json, unrecognized_values~) {
+        req_serializer.from_json_code(
+          request_json,
+          unrecognized_values~,
+          max_nesting_depth~,
+        ) {
         Ok(v) => v
         Err(e) =>
           return LegacyError({
@@ -291,9 +302,19 @@ pub fn[Req, Resp, Meta] MethodEntry::new(
     doc: rpc_method.doc,
     request_type_descriptor_json: req_serializer.type_descriptor().as_json(),
     response_type_descriptor_json: resp_serializer.type_descriptor().as_json(),
-    invoke: (request_json, unrecognized_values, readable, meta) => {
+    invoke: (
+      request_json,
+      unrecognized_values,
+      max_nesting_depth,
+      readable,
+      meta,
+    ) => {
       let req = match
-        req_serializer.from_json_code(request_json, unrecognized_values~) {
+        req_serializer.from_json_code(
+          request_json,
+          unrecognized_values~,
+          max_nesting_depth~,
+        ) {
         Ok(v) => v
         Err(e) =>
           return LegacyError({
@@ -337,6 +358,12 @@ pub fn[Req, Resp, Meta] MethodEntry::new(
 /// - `unrecognized_values`: Legacy enum form of `keep_unrecognized_values`
 ///   (defaults to `Drop`). If either `keep_unrecognized_values = true` or
 ///   `unrecognized_values = Keep` is passed, unrecognized values are preserved.
+/// - `max_nesting_depth`: Maximum allowed container nesting depth when
+///   deserializing incoming request payloads. Setting a non-negative limit
+///   protects the server from denial-of-service attacks (such as stack
+///   overflow) caused by maliciously crafted, deeply nested JSON payloads.
+///   Requests exceeding this limit are rejected with HTTP 400 before recursive
+///   parsing occurs. Negative values disable the check. Defaults to `128`.
 /// - `can_send_unknown_error_message`: decides whether unknown/internal error
 ///   details can be sent back to clients (default: `_ => false`). Never masks
 ///   explicit `@client.RpcError` values.
@@ -347,6 +374,7 @@ pub fn[Meta] Service::new(
   methods : Array[MethodEntry[Meta]],
   keep_unrecognized_values~ : Bool = false,
   unrecognized_values~ : @client.UnrecognizedValues = @client.UnrecognizedValues::Drop,
+  max_nesting_depth~ : Int32 = 128,
   can_send_unknown_error_message~ : (MethodErrorInfo[Meta]) -> Bool = _ => false,
   error_logger~ : (MethodErrorInfo[Meta]) -> Unit = info => {
     println(
@@ -379,6 +407,7 @@ pub fn[Meta] Service::new(
 
   Ok({
     unrecognized_values: effective_unrecognized,
+    max_nesting_depth,
     can_send_unknown_error_message,
     error_logger,
     studio_app_js_url,
@@ -415,6 +444,12 @@ async fn[Meta] Service::handle_json_request(
   body : String,
   meta : Meta,
 ) -> RawResponse {
+  if self.max_nesting_depth >= 0 {
+    match check_json_nesting_depth(body, self.max_nesting_depth + 1) {
+      Err(e) => return raw_bad_request("bad request: " + e)
+      Ok(_) => ()
+    }
+  }
   let root = @json.parse(body) catch {
     _ => return raw_bad_request("bad request: invalid JSON")
   }
@@ -541,7 +576,14 @@ async fn[Meta] Service::invoke_entry(
   readable : Bool,
   meta : Meta,
 ) -> RawResponse {
-  match (entry.invoke)(request_json, unrecognized_values, readable, meta) {
+  match
+    (entry.invoke)(
+      request_json,
+      unrecognized_values,
+      self.max_nesting_depth,
+      readable,
+      meta,
+    ) {
     Success(response_json) => raw_ok_json(response_json)
     StructuredError(rpc_err) => {
       let code = rpc_err.code()
@@ -845,4 +887,48 @@ fn http_status_text(code : HttpErrorCode) -> String {
     Code_510_NotExtended => "Not Extended"
     Code_511_NetworkAuthenticationRequired => "Network Authentication Required"
   }
+}
+
+///|
+fn check_json_nesting_depth(
+  json_code : String,
+  max_nesting_depth : Int32,
+) -> Result[Unit, String] {
+  if max_nesting_depth < 0 {
+    return Err("max_nesting_depth must be non-negative")
+  }
+  let mut depth = 0
+  let mut in_string = false
+  let mut escaped = false
+  for c in json_code {
+    if in_string {
+      if escaped {
+        escaped = false
+      } else if c == '\\' {
+        escaped = true
+      } else if c == '"' {
+        in_string = false
+      }
+    } else if c == '"' {
+      in_string = true
+    } else if c == '[' || c == '{' {
+      depth += 1
+      if depth > max_nesting_depth {
+        return Err(
+          "Maximum JSON nesting depth " +
+          max_nesting_depth.to_string() +
+          " exceeded",
+        )
+      }
+    } else if c == ']' || c == '}' {
+      depth -= 1
+      if depth < 0 {
+        return Err("Unmatched JSON closing delimiter")
+      }
+    }
+  }
+  if in_string || depth != 0 {
+    return Err("Unterminated JSON string or container")
+  }
+  Ok(())
 }

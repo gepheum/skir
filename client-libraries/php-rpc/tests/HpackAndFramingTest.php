@@ -205,4 +205,14 @@ final class HpackAndFramingTest extends TestCase
         self::assertSame('1500m', Timeout::formatTimeoutHeaderMs(1500));
         self::assertSame('200000S', Timeout::formatTimeoutHeaderMs(200_000_000));
     }
+
+    public function testFramingSerializeMessageUsesSkirBinaryAndDeserializesJsonFallback(): void
+    {
+        $strSer = \SkirClient\Serializers::string();
+        $bin = Framing::serializeMessage($strSer, 'hello-binary');
+        self::assertStringStartsWith('skir', $bin);
+        self::assertSame('hello-binary', Framing::deserializeMessage($strSer, $bin, false));
+        // Incoming UTF-8 JSON payload is still decoded transparently
+        self::assertSame('hello-json', Framing::deserializeMessage($strSer, '"hello-json"', false));
+    }
 }

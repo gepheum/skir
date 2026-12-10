@@ -1,6 +1,7 @@
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use skir_client::{
-    Headers, JsonFlavor, PackedErrorDetail, RpcError, RpcErrorCode, Serializer, UnrecognizedValues,
+    DeserializeOptions, Headers, PackedErrorDetail, RpcError, RpcErrorCode, Serializer,
+    UnrecognizedValues,
 };
 
 use crate::compression::CompressionCodec;
@@ -38,30 +39,46 @@ pub fn is_framed_content_type(content_type: Option<&str>) -> bool {
     media_type.eq_ignore_ascii_case(CONTENT_TYPE_SKIR)
 }
 
-/// Serializes a typed Skir message into compact UTF-8 dense JSON bytes.
+/// Serializes a typed Skir message into compact Skir binary bytes (prefixed with `"skir"`).
 pub fn serialize_message<T: 'static>(serializer: &Serializer<T>, value: &T) -> Vec<u8> {
-    serializer.to_json(value, JsonFlavor::Dense).into_bytes()
+    serializer.to_bytes(value)
 }
 
 /// Deserializes uncompressed payload bytes into a typed Skir message using
-/// [`Serializer::from_bytes`] (which accepts **both** UTF-8 JSON and `"skir"`
-/// binary frames transparently).
+/// [`Serializer::from_bytes`] (which accepts **both** Skir `"skir"` binary and
+/// UTF-8 JSON frames transparently).
 pub fn deserialize_message<T: 'static>(
     serializer: &Serializer<T>,
     payload: &[u8],
     keep_unrecognized_values: bool,
+) -> Result<T, RpcError> {
+    deserialize_message_with_max_depth(serializer, payload, keep_unrecognized_values, -1)
+}
+
+/// Like [`deserialize_message`], with an optional maximum container nesting
+/// depth (`< 0` disables the check).
+pub fn deserialize_message_with_max_depth<T: 'static>(
+    serializer: &Serializer<T>,
+    payload: &[u8],
+    keep_unrecognized_values: bool,
+    max_nesting_depth: i32,
 ) -> Result<T, RpcError> {
     let policy = if keep_unrecognized_values {
         UnrecognizedValues::Keep
     } else {
         UnrecognizedValues::Drop
     };
-    serializer.from_bytes(payload, policy).map_err(|e| {
-        RpcError::new(
-            RpcErrorCode::InvalidArgument,
-            format!("Failed to decode Skir message: {e}"),
-        )
-    })
+    let opts = DeserializeOptions::new()
+        .with_unrecognized_values(policy)
+        .with_max_nesting_depth(max_nesting_depth);
+    serializer
+        .from_bytes_with_options(payload, opts)
+        .map_err(|e| {
+            RpcError::new(
+                RpcErrorCode::InvalidArgument,
+                format!("Failed to decode Skir message: {e}"),
+            )
+        })
 }
 
 /// Terminal End-Of-Stream status and trailing metadata decoded from a `0x02`

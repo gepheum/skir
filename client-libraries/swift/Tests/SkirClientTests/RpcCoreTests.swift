@@ -197,6 +197,44 @@ final class RpcCoreTests: XCTestCase {
     XCTAssertEqual(unknownErrResp.data, "server error")
   }
 
+  func testServiceMaxNestingDepth() async throws {
+    let listMethod = Method(
+      name: "EchoNested",
+      number: 20,
+      requestSerializer: Serializers.array(Serializers.array(Serializers.int32)),
+      responseSerializer: Serializers.array(Serializers.array(Serializers.int32))
+    )
+    let service = try Service<Void>(
+      methods: [
+        .init(listMethod) { req, _ in req }
+      ],
+      maxNestingDepth: 2,
+      errorLogger: { _ in }
+    )
+
+    // Colon-separated: depth 2 accepted
+    let okColon = await service.handleRequest("EchoNested:20::[[1,2]]", meta: ())
+    XCTAssertEqual(okColon.statusCode, 200)
+    XCTAssertEqual(okColon.data, "[[1,2]]")
+
+    // Colon-separated: depth 3 rejected with 400
+    let deepColon = await service.handleRequest("EchoNested:20::[[[1]]]", meta: ())
+    XCTAssertEqual(deepColon.statusCode, 400)
+    XCTAssertTrue(deepColon.data.contains("Maximum JSON nesting depth"))
+
+    // JSON object format: request depth 2 (outer object + 2 = 3) accepted
+    let okJson = await service.handleRequest(
+      #"{"method":"EchoNested","request":[[1,2]]}"#, meta: ())
+    XCTAssertEqual(okJson.statusCode, 200)
+    XCTAssertEqual(okJson.data, "[\n  [\n    1,\n    2\n  ]\n]")
+
+    // JSON object format: request depth 3 (outer object + 3 = 4 > 3) rejected with 400
+    let deepJson = await service.handleRequest(
+      #"{"method":"EchoNested","request":[[[1]]]}"#, meta: ())
+    XCTAssertEqual(deepJson.statusCode, 400)
+    XCTAssertTrue(deepJson.data.contains("Maximum JSON nesting depth"))
+  }
+
   // MARK: - SimpleRpcClient validation
 
   func testSimpleRpcClientValidation() async throws {

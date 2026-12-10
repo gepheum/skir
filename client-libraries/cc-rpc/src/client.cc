@@ -2144,9 +2144,7 @@ StreamingRpcClient::StartRawStream(
     st->scheme = ep.is_secure ? "https" : "http";
     st->authority = slot->subchannel->authority_hdr;
     st->path = req_path;
-    st->content_type = (c.payload_format == PayloadFormat::kJson)
-                           ? "application/skir; format=json"
-                           : std::string(kContentTypeSkir);
+    st->content_type = std::string(kContentTypeSkir);
     st->accept_encoding = impl_->compression.AcceptEncodingHeaderValue();
     st->outgoing_headers = std::move(final_hdrs);
     st->outbound_codec = out_codec;

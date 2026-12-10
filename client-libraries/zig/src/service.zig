@@ -1,4 +1,5 @@
 const std = @import("std");
+const depth_mod = @import("depth.zig");
 const method_mod = @import("method.zig");
 const rpc_error_mod = @import("rpc_error.zig");
 const serializer_mod = @import("serializer.zig");
@@ -187,7 +188,7 @@ fn MethodEntry(comptime Meta: type) type {
         request_type_descriptor_json: []const u8,
         response_type_descriptor_json: []const u8,
         invoke_ctx: *anyopaque,
-        invoke_fn: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool, bool, Meta) anyerror!InvokeOutcome(Meta),
+        invoke_fn: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool, i32, bool, Meta) anyerror!InvokeOutcome(Meta),
         destroy_ctx_fn: *const fn (std.mem.Allocator, *anyopaque) void,
     };
 }
@@ -278,6 +279,7 @@ pub fn Service(comptime Meta: type) type {
 
         allocator: std.mem.Allocator,
         keep_unrecognized_values: bool,
+        max_nesting_depth: i32,
         can_send_unknown_error_message_fn: *const fn (*const ErrorInfo) bool,
         error_logger_fn: *const fn (*const ErrorInfo) void,
         studio_app_js_url: []const u8,
@@ -293,6 +295,7 @@ pub fn Service(comptime Meta: type) type {
             return .{
                 .allocator = allocator,
                 .keep_unrecognized_values = false,
+                .max_nesting_depth = 128,
                 .can_send_unknown_error_message_fn = defaultCanSendUnknownErrorMessage(Meta),
                 .error_logger_fn = defaultErrorLogger(Meta),
                 .studio_app_js_url = try allocator.dupe(u8, DEFAULT_STUDIO_APP_JS_URL),
@@ -312,6 +315,20 @@ pub fn Service(comptime Meta: type) type {
         /// Defaults to `false`.
         pub fn setKeepUnrecognizedValues(self: *Self, keep: bool) *Self {
             self.keep_unrecognized_values = keep;
+            return self;
+        }
+
+        /// Maximum allowed container nesting depth when deserializing incoming
+        /// request payloads.
+        ///
+        /// Setting a non-negative limit protects the server from denial-of-service
+        /// attacks (such as stack overflow) caused by maliciously crafted, deeply
+        /// nested JSON payloads. Requests exceeding this limit are rejected with
+        /// HTTP 400 before recursive parsing occurs.
+        ///
+        /// Negative values disable the check. Defaults to `128`.
+        pub fn setMaxNestingDepth(self: *Self, max_nesting_depth: i32) *Self {
+            self.max_nesting_depth = max_nesting_depth;
             return self;
         }
 
@@ -432,6 +449,7 @@ pub fn Service(comptime Meta: type) type {
                         allocator: std.mem.Allocator,
                         request_json: []const u8,
                         keep_unrecognized: bool,
+                        max_nesting_depth: i32,
                         readable: bool,
                         meta: Meta,
                     ) anyerror!InvokeOutcome(Meta) {
@@ -442,6 +460,7 @@ pub fn Service(comptime Meta: type) type {
                             allocator,
                             request_json,
                             keep_unrecognized,
+                            max_nesting_depth,
                         ) catch |err| {
                             const msg = try std.fmt.allocPrint(allocator, "bad request: can't parse JSON: {s}", .{@errorName(err)});
                             return .{ .service_error = .{
@@ -599,6 +618,16 @@ pub fn Service(comptime Meta: type) type {
         }
 
         fn handleJsonRequest(self: *const Self, allocator: std.mem.Allocator, body: []const u8, meta: Meta) !RawResponse {
+            if (self.max_nesting_depth >= 0) {
+                const outer_limit: i32 = if (self.max_nesting_depth == std.math.maxInt(i32))
+                    std.math.maxInt(i32)
+                else
+                    self.max_nesting_depth + 1;
+                depth_mod.expectJsonDepthWithinLimit(body, outer_limit) catch |err| {
+                    const msg = try std.fmt.allocPrint(allocator, "bad request: {s}", .{@errorName(err)});
+                    return RawResponse.badRequest(msg);
+                };
+            }
             const parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch {
                 return RawResponse.badRequest(try allocator.dupe(u8, "bad request: invalid JSON"));
             };
@@ -696,7 +725,7 @@ pub fn Service(comptime Meta: type) type {
             readable: bool,
             meta: Meta,
         ) !RawResponse {
-            const outcome = entry.invoke_fn(entry.invoke_ctx, allocator, request_json, keep_unrecognized, readable, meta) catch |err| {
+            const outcome = entry.invoke_fn(entry.invoke_ctx, allocator, request_json, keep_unrecognized, self.max_nesting_depth, readable, meta) catch |err| {
                 const msg = try std.fmt.allocPrint(allocator, "{s}", .{@errorName(err)});
                 defer allocator.free(msg);
                 const info: ErrorInfo = .{
@@ -783,8 +812,12 @@ fn serializerDeserialize(
     allocator: std.mem.Allocator,
     request_json: []const u8,
     keep_unrecognized: bool,
+    max_nesting_depth: i32,
 ) !Req {
-    return ser.deserialize(allocator, request_json, .{ .keepUnrecognizedValues = keep_unrecognized });
+    return ser.deserialize(allocator, request_json, .{
+        .keepUnrecognizedValues = keep_unrecognized,
+        .maxNestingDepth = max_nesting_depth,
+    });
 }
 
 fn appendRawJsonOrNull(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
@@ -1198,4 +1231,47 @@ test "Service handles colon, JSON, optional null request, rpc_error, service_err
     }
 
     try std.testing.expectEqual(@as(usize, 5), logged);
+}
+
+test "Service enforces max_nesting_depth" {
+    const serializers = @import("serializers.zig");
+    const alloc = std.testing.allocator;
+    const Nested = []const []const []const u8;
+    const nested_ser = serializers.arraySerializer(serializers.arraySerializer(serializers.stringSerializer()));
+    const nested_method: Method(Nested, Nested) = .{
+        .name = "Nested",
+        .number = 9001,
+        .request_serializer = nested_ser,
+        .response_serializer = nested_ser,
+        .doc = "",
+    };
+
+    var svc = try Service(void).init(alloc);
+    defer svc.deinit();
+    _ = svc.setMaxNestingDepth(2);
+    _ = try svc.addMethod(nested_method, struct {
+        fn handle(_: std.mem.Allocator, req: Nested, _: void) MethodResult(Nested) {
+            return .{ .ok = req };
+        }
+    }.handle);
+
+    // At limit (depth 2) — colon & JSON object
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r1 = try svc.handleRequest(arena.allocator(), "Nested:9001::[[\"a\"]]", {});
+        try std.testing.expectEqual(@as(u16, 200), r1.status_code);
+        const r2 = try svc.handleRequest(arena.allocator(), "{\"method\":\"Nested\",\"request\":[[\"a\"]]}", {});
+        try std.testing.expectEqual(@as(u16, 200), r2.status_code);
+    }
+
+    // Above limit (depth 3) — colon & JSON object
+    {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const r3 = try svc.handleRequest(arena.allocator(), "Nested:9001::[[[\"a\"]]]", {});
+        try std.testing.expectEqual(@as(u16, 400), r3.status_code);
+        const r4 = try svc.handleRequest(arena.allocator(), "{\"method\":\"Nested\",\"request\":[[[\"a\"]]]}", {});
+        try std.testing.expectEqual(@as(u16, 400), r4.status_code);
+    }
 }

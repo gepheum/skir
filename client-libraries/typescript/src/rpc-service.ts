@@ -5,6 +5,7 @@ import type {
   Response as ExpressResponse,
   text as ExpressText,
 } from "express";
+import { expectJsonDepthWithinLimit } from "./depth-utils.js";
 import type { Method } from "./method.js";
 import { RpcError, rpcErrorCodeToHttpStatus } from "./rpc-client.js";
 import type { Json } from "./serializers/base.js";
@@ -99,6 +100,8 @@ export class Service<
       keepUnrecognizedValues:
         options?.keepUnrecognizedValues ??
         DEFAULT_SERVICE_OPTIONS.keepUnrecognizedValues,
+      maxNestingDepth:
+        options?.maxNestingDepth ?? DEFAULT_SERVICE_OPTIONS.maxNestingDepth,
       canSendUnknownErrorMessage:
         options?.canSendUnknownErrorMessage ??
         DEFAULT_SERVICE_OPTIONS.canSendUnknownErrorMessage,
@@ -167,6 +170,13 @@ export class Service<
     const firstChar = reqBody.charAt(0);
     if (/\s/.test(firstChar) || firstChar === "{") {
       // A JSON object
+      if (this.options.maxNestingDepth >= 0) {
+        try {
+          expectJsonDepthWithinLimit(reqBody, this.options.maxNestingDepth + 1);
+        } catch (e) {
+          return makeBadRequestResponse(`bad request: ${e}`);
+        }
+      }
       let reqBodyJson: Json;
       try {
         reqBodyJson = JSON.parse(reqBody);
@@ -262,6 +272,7 @@ export class Service<
           this.options.keepUnrecognizedValues
             ? "keep-unrecognized-values"
             : undefined,
+          this.options.maxNestingDepth,
         );
       }
     } catch (e) {
@@ -625,6 +636,19 @@ export interface ServiceOptions<RequestMeta = ExpressRequest> {
   keepUnrecognizedValues: boolean;
 
   /**
+   * Maximum allowed container nesting depth when deserializing incoming
+   * request payloads.
+   *
+   * Setting a non-negative limit protects the server from denial-of-service
+   * attacks (such as `RangeError: Maximum call stack size exceeded`) caused by
+   * maliciously crafted, deeply nested JSON payloads. Requests exceeding this
+   * limit are rejected with HTTP 400 before recursive parsing occurs.
+   *
+   * Negative values disable the check. Defaults to `128`.
+   */
+  maxNestingDepth: number;
+
+  /**
    * Whether the message of an unknown error (i.e. not an `RpcError` or
    * deprecated `ServiceError`) can be sent to the client in the response body,
    * which can help with debugging.
@@ -761,6 +785,7 @@ export interface MethodErrorInfo<RequestMeta, Request> {
 
 const DEFAULT_SERVICE_OPTIONS: ServiceOptions<unknown> = {
   keepUnrecognizedValues: false,
+  maxNestingDepth: 128,
   canSendUnknownErrorMessage: false,
   errorLogger: (errorInfo: MethodErrorInfo<unknown, unknown>) => {
     console.error(`Error in method ${errorInfo.method.name}:`, errorInfo.error);

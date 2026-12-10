@@ -937,4 +937,28 @@ TEST(DepthLimitTest, ParseZeroDepthAllowsScalarsRejectsContainers) {
   }
 }
 
+TEST(DepthLimitTest, ServiceEnforcesMaxNestingDepth) {
+  using Nested = std::vector<std::vector<std::string>>;
+  const skir::service::Method<Nested, Nested> kNested{"Nested", 9001, ""};
+
+  skir::service::Service<int>::Options opts;
+  opts.max_nesting_depth = 2;
+  skir::service::Service<int> svc(std::move(opts));
+  svc.AddMethod(kNested, [](const Nested &req, int) -> Nested { return req; });
+
+  // At limit (depth 2) — colon & JSON object
+  auto ok_colon = svc.HandleRequest(R"(Nested:9001::[["a"]])", 0);
+  EXPECT_EQ(ok_colon.status_code, 200);
+  auto ok_json =
+      svc.HandleRequest(R"({"method":"Nested","request":[["a"]]})", 0);
+  EXPECT_EQ(ok_json.status_code, 200);
+
+  // Above limit (depth 3) — colon & JSON object
+  auto bad_colon = svc.HandleRequest(R"(Nested:9001::[[["a"]]])", 0);
+  EXPECT_EQ(bad_colon.status_code, 400);
+  auto bad_json =
+      svc.HandleRequest(R"({"method":"Nested","request":[[["a"]]]})", 0);
+  EXPECT_EQ(bad_json.status_code, 400);
+}
+
 } // namespace

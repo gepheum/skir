@@ -1157,3 +1157,142 @@ test "ClientWritableCall.write & BidiDuplexCall.write surface RpcError immediate
         try std.testing.expectEqual(expected.len, received);
     }
 }
+
+test "RpcServer framed binary wire format and max_nesting_depth" {
+    const framing = @import("framing.zig");
+    const compression = @import("compression.zig");
+    const alloc = std.testing.allocator;
+    const Nested = []const []const []const u8;
+    const Deep = []const Nested;
+    const nested_ser = comptime skir_client.arraySerializer(skir_client.arraySerializer(skir_client.stringSerializer()));
+    const deep_ser = comptime skir_client.arraySerializer(nested_ser);
+    const m_nested: skir_client.Method(Nested, Nested) = .{
+        .name = "Nested",
+        .number = 9101,
+        .request_serializer = nested_ser,
+        .response_serializer = nested_ser,
+        .doc = "",
+    };
+    const m_deep: skir_client.Method(Deep, Deep) = .{
+        .name = "Deep",
+        .number = 9102,
+        .request_serializer = deep_ser,
+        .response_serializer = deep_ser,
+        .doc = "",
+    };
+
+    var server = try RpcServer(void).init(alloc, .{
+        .port = 0,
+        .max_nesting_depth = 2,
+    });
+    defer server.deinit();
+
+    _ = try server.addMethod(m_nested, struct {
+        fn handle(req: Nested, _: *ServerCallContext(void)) anyerror!HandlerResult(Nested) {
+            return .{ .ok = req };
+        }
+    }.handle);
+    _ = try server.addMethod(m_deep, struct {
+        fn handle(req: Deep, _: *ServerCallContext(void)) anyerror!HandlerResult(Deep) {
+            return .{ .ok = req };
+        }
+    }.handle);
+
+    const bound_port = try server.start();
+    const url = try server.boundUrl(alloc);
+    defer alloc.free(url);
+
+    // 1. Verify framed call with UTF-8 JSON request payload is accepted transparently
+    //    and server replies with Skir binary payload ("skir" prefix).
+    {
+        const json_frame_res = try framing.encodeEnvelopeFrame(alloc, "[[\"from-json\"]]", .{});
+        const json_frame = json_frame_res.ok;
+        defer alloc.free(json_frame);
+
+        var stream = try std.net.tcpConnectToAddress(try std.net.Address.parseIp4("127.0.0.1", bound_port));
+        defer stream.close();
+        const req_hdr = try std.fmt.allocPrint(
+            alloc,
+            "POST /Nested:9101 HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nContent-Type: application/skir\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n",
+            .{ bound_port, json_frame.len },
+        );
+        defer alloc.free(req_hdr);
+        try stream.writeAll(req_hdr);
+        try stream.writeAll(json_frame);
+
+        var resp_buf: std.ArrayList(u8) = .empty;
+        defer resp_buf.deinit(alloc);
+        var tmp: [1024]u8 = undefined;
+        while (true) {
+            const n = stream.read(&tmp) catch break;
+            if (n == 0) break;
+            try resp_buf.appendSlice(alloc, tmp[0..n]);
+        }
+        const header_end = std.mem.indexOf(u8, resp_buf.items, "\r\n\r\n") orelse return error.InvalidHttpResponse;
+        const body_raw = resp_buf.items[header_end + 4 ..];
+        // Unchunk HTTP/1.1 chunked response body
+        var unchunked: std.ArrayList(u8) = .empty;
+        defer unchunked.deinit(alloc);
+        var pos: usize = 0;
+        while (pos < body_raw.len) {
+            const crlf = std.mem.indexOfPos(u8, body_raw, pos, "\r\n") orelse break;
+            const chunk_len = try std.fmt.parseInt(usize, std.mem.trim(u8, body_raw[pos..crlf], " \t"), 16);
+            pos = crlf + 2;
+            if (chunk_len == 0) break;
+            try unchunked.appendSlice(alloc, body_raw[pos .. pos + chunk_len]);
+            pos += chunk_len + 2;
+        }
+        var dec = framing.FrameDecoder.init(alloc, framing.DEFAULT_MAX_MESSAGE_BYTES, compression.identity_codec);
+        defer dec.deinit();
+        var frames: std.ArrayList(framing.DecodedFrame) = .empty;
+        defer {
+            for (frames.items) |*f| f.deinit(alloc);
+            frames.deinit(alloc);
+        }
+        try std.testing.expect((try dec.push(unchunked.items, &frames)) == null);
+        try std.testing.expect(frames.items.len >= 1);
+        try std.testing.expect(frames.items[0] == .message);
+        const payload = frames.items[0].message;
+        try std.testing.expect(payload.len >= 4);
+        try std.testing.expectEqualStrings("skir", payload[0..4]);
+    }
+
+    // 2. Framed client: depth 2 succeeds, depth 3 rejected with invalid_argument
+    {
+        var client = try StreamingRpcClient.init(alloc, url, .{});
+        defer client.deinit();
+
+        const inner = [_][]const u8{"ok"};
+        const ok_val = [_][]const []const u8{&inner};
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+
+        const ok_res = try client.invokeRemote(arena.allocator(), m_nested, &ok_val, .{});
+        try std.testing.expect(ok_res == .ok);
+        try std.testing.expectEqual(@as(usize, 1), ok_res.ok.len);
+
+        const deep_val = [_]Nested{&ok_val};
+        const bad_res = try client.invokeRemote(arena.allocator(), m_deep, &deep_val, .{});
+        try std.testing.expect(bad_res == .err);
+        try std.testing.expectEqual(RpcErrorCode.invalid_argument, bad_res.err.code);
+    }
+
+    // 3. HTTP/1.1 unary: depth 2 succeeds, depth 3 rejected with 400
+    {
+        var simple = try skir_client.SimpleRpcClient.init(alloc, url, .{});
+        defer simple.deinit();
+
+        const inner = [_][]const u8{"ok"};
+        const ok_val = [_][]const []const u8{&inner};
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+
+        const ok_res = try simple.invokeRemote(arena.allocator(), m_nested, &ok_val, .{});
+        try std.testing.expect(ok_res == .ok);
+
+        const deep_val = [_]Nested{&ok_val};
+        const bad_res = try simple.invokeRemote(arena.allocator(), m_deep, &deep_val, .{});
+        try std.testing.expect(bad_res == .err);
+        try std.testing.expectEqual(@as(u16, 400), bad_res.err.status_code);
+    }
+}

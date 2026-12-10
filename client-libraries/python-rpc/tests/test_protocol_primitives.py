@@ -19,8 +19,10 @@ from skir_rpc._framing import (
     EndStreamFrame,
     FrameDecoder,
     MessageFrame,
+    deserialize_message,
     encode_end_stream_frame,
     encode_envelope_frame,
+    serialize_message,
 )
 from skir_rpc._headers import (
     headers_from_incoming_pairs,
@@ -229,6 +231,29 @@ class TestProtocolPrimitives(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(multimap, {"x-trail": ["1", "2"]})
         roundtripped = headers_from_wire_multimap(multimap)
         self.assertEqual(roundtripped.get_all("X-Trail"), ["1", "2"])
+
+    def test_serialize_message_uses_skir_binary_and_deserializes_both(self) -> None:
+        ser = skir.array_serializer(
+            skir.array_serializer(skir.primitive_serializer("int32"))
+        )
+        encoded = serialize_message(ser, ((1, 2), (3,)))
+        self.assertTrue(encoded.startswith(b"skir"))
+        self.assertEqual(deserialize_message(ser, encoded, False), ((1, 2), (3,)))
+        # JSON payload is also accepted transparently
+        self.assertEqual(
+            deserialize_message(ser, b"[[1,2],[3]]", False), ((1, 2), (3,))
+        )
+        # Depth limit enforced on both binary and JSON
+        self.assertEqual(
+            deserialize_message(ser, encoded, False, max_nesting_depth=2),
+            ((1, 2), (3,)),
+        )
+        with self.assertRaises(RpcError) as bin_err:
+            deserialize_message(ser, encoded, False, max_nesting_depth=1)
+        self.assertEqual(bin_err.exception.code, "invalid_argument")
+        with self.assertRaises(RpcError) as json_err:
+            deserialize_message(ser, b"[[1,2],[3]]", False, max_nesting_depth=1)
+        self.assertEqual(json_err.exception.code, "invalid_argument")
 
 
 if __name__ == "__main__":

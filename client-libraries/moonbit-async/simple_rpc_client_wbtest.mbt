@@ -173,3 +173,39 @@ test "SimpleRpcClient validates URL" {
     Ok(_) => fail("expected InvalidArgument for query")
   }
 }
+
+///|
+async test "Service enforces max_nesting_depth" {
+  let nested_ser = @client.vector_serializer(
+    @client.vector_serializer(@client.int32_serializer()),
+  )
+  let nested_method : @client.Method[_, _] = {
+    name: "Nested",
+    number: 111,
+    request_serializer: nested_ser,
+    response_serializer: nested_ser,
+    doc: "",
+  }
+  let entry = MethodEntry::rpc(nested_method, (req, _meta : Unit) => req)
+  let svc = match
+    Service::new([entry], max_nesting_depth=2, error_logger=_ => ()) {
+    Ok(s) => s
+    Err(e) => fail("Service::new failed: " + e)
+  }
+
+  let r_ok_colon = svc.handle_request("Nested:111::[[1,2]]", ())
+  assert_eq(r_ok_colon.status_code, 200)
+  let r_err_colon = svc.handle_request("Nested:111::[[[1]]]", ())
+  assert_eq(r_err_colon.status_code, 400)
+
+  let r_ok_json = svc.handle_request(
+    "{\"method\":\"Nested\",\"request\":[[1,2]]}",
+    (),
+  )
+  assert_eq(r_ok_json.status_code, 200)
+  let r_err_json = svc.handle_request(
+    "{\"method\":\"Nested\",\"request\":[[[1]]]}",
+    (),
+  )
+  assert_eq(r_err_json.status_code, 400)
+}

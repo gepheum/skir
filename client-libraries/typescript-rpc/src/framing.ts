@@ -56,12 +56,12 @@ export function isFramedContentType(contentType: string | undefined): boolean {
   return mediaType === CONTENT_TYPE_SKIR;
 }
 
-/** Serializes a typed Skir message to dense JSON UTF-8 payload bytes. */
+/** Serializes a typed Skir message to Skir binary payload bytes. */
 export function serializeMessage<T>(
   serializer: Serializer<T>,
   value: T,
 ): Uint8Array {
-  return encodeUtf8(serializer.toJsonCode(value));
+  return new Uint8Array(serializer.toBytes(value).toBuffer());
 }
 
 /**
@@ -72,6 +72,7 @@ export function deserializeMessage<T>(
   serializer: Serializer<T>,
   payload: Uint8Array,
   keepUnrecognizedValues: boolean,
+  maxNestingDepth?: number,
 ): T {
   const keep = keepUnrecognizedValues ? "keep-unrecognized-values" : undefined;
   try {
@@ -84,7 +85,7 @@ export function deserializeMessage<T>(
             payload.byteOffset,
             payload.byteOffset + payload.byteLength,
           ) as ArrayBuffer);
-    return serializer.fromBytes(ab, keep);
+    return serializer.fromBytes(ab, keep, maxNestingDepth);
   } catch (err) {
     throw new RpcError(
       "invalid_argument",

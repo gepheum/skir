@@ -203,7 +203,8 @@ let inbound_fail (ch : inbound_channel) (err : Skir.Rpc_error.t) =
 
 let make_framed_reader ~(ch : inbound_channel) ~(codec : Compression.codec)
     ~(max_receive_message_bytes : int) ~(policy : Skir.unrecognized_values)
-    ~(ser : 'req Skir.serializer) : 'req stream_reader =
+    ~(max_nesting_depth : int) ~(ser : 'req Skir.serializer) :
+    'req stream_reader =
   let decoder = Framing.Decoder.create ~max_receive_message_bytes () in
   let pending : Framing.frame Queue.t = Queue.create () in
   let rec next () =
@@ -214,7 +215,10 @@ let make_framed_reader ~(ch : inbound_channel) ~(codec : Compression.codec)
       with
       | Error err -> raise (Skir.Rpc_error.Rpc_exn err)
       | Ok payload -> (
-        match Skir.from_bytes ~unrecognized_values:policy ser payload with
+        match
+          Skir.from_bytes ~unrecognized_values:policy ~max_nesting_depth ser
+            payload
+        with
         | Ok v -> Some v
         | Error msg ->
           Skir.Rpc_error.raise_error Skir.Invalid_argument
@@ -249,6 +253,10 @@ let make_framed_reader ~(ch : inbound_channel) ~(codec : Compression.codec)
   in
   { next }
 
+type simple_request_input =
+  | Simple_json_val of Skir.Json.t
+  | Simple_json_code of string
+
 type 'auth registered_method = {
   meta : Skir.Any_method.t;
   is_health : bool;
@@ -262,7 +270,12 @@ type 'auth registered_method = {
     unit;
   (* Simple HTTP/1.1 unary invocation, if unary *)
   invoke_simple :
-    (Skir.Json.t -> bool -> Skir.unrecognized_values -> 'auth server_call_context -> string)
+    (simple_request_input ->
+    bool ->
+    Skir.unrecognized_values ->
+    int ->
+    'auth server_call_context ->
+    string)
     option;
 }
 
@@ -284,6 +297,17 @@ type 'auth t = {
           you preserve this data and later define those IDs in a future schema
           version, the injected data could be deserialized as valid fields,
           leading to security vulnerabilities or data corruption. *)
+  max_nesting_depth : int;
+      (** Maximum allowed container nesting depth when deserializing incoming
+          request payloads (both Skir binary and JSON).
+
+          Setting a non-negative limit protects the server from
+          denial-of-service attacks (such as stack overflow) caused by
+          maliciously crafted, deeply nested payloads. Requests exceeding this
+          limit are rejected with [Invalid_argument] (framed) or HTTP 400
+          (HTTP/1.1 unary) before recursive parsing occurs.
+
+          Negative values disable the check. Defaults to [-1]. *)
   response_compression : string;
   min_compression_bytes : int;
   max_receive_message_bytes : int;
@@ -351,7 +375,8 @@ let get_health_status (s : 'auth t) ~(service : string) :
   res
 
 let make_server ~auth_extractor ?(base_path = "")
-    ?(keep_unrecognized_values = false) ?(response_compression = "identity")
+    ?(keep_unrecognized_values = false) ?(max_nesting_depth = 128)
+    ?(response_compression = "identity")
     ?(min_compression_bytes = Compression.default_min_compression_bytes)
     ?(max_receive_message_bytes = Compression.default_max_message_bytes)
     ?(max_send_message_bytes = Compression.default_max_message_bytes)
@@ -367,6 +392,7 @@ let make_server ~auth_extractor ?(base_path = "")
       base_path = normalize_base_path base_path;
       auth_extractor;
       keep_unrecognized_values;
+      max_nesting_depth;
       response_compression;
       min_compression_bytes;
       max_receive_message_bytes;
@@ -405,7 +431,8 @@ let make_server ~auth_extractor ?(base_path = "")
       let reader =
         make_framed_reader ~ch ~codec:req_codec
           ~max_receive_message_bytes:s.max_receive_message_bytes
-          ~policy:Skir.Drop ~ser:check_m.request_serializer
+          ~policy:Skir.Drop ~max_nesting_depth:s.max_nesting_depth
+          ~ser:check_m.request_serializer
       in
       let service_name =
         match reader.next () with Some n -> n | None -> ""
@@ -418,13 +445,13 @@ let make_server ~auth_extractor ?(base_path = "")
             (Printf.sprintf "Unknown health service: %S" service_name)
       in
       ignore ctx;
-      let resp_json =
-        Skir.to_dense_json_code check_m.response_serializer status_str
+      let resp_bytes =
+        Skir.to_bytes check_m.response_serializer status_str
       in
       match
         Framing.encode_message_frame ~codec:resp_codec
           ~min_compression_bytes:s.min_compression_bytes
-          ~max_send_message_bytes:s.max_send_message_bytes resp_json
+          ~max_send_message_bytes:s.max_send_message_bytes resp_bytes
       with
       | Ok frame -> send_frame frame
       | Error err -> raise (Skir.Rpc_error.Rpc_exn err)
@@ -443,7 +470,8 @@ let make_server ~auth_extractor ?(base_path = "")
       let reader =
         make_framed_reader ~ch ~codec:req_codec
           ~max_receive_message_bytes:s.max_receive_message_bytes
-          ~policy:Skir.Drop ~ser:watch_m.request_serializer
+          ~policy:Skir.Drop ~max_nesting_depth:s.max_nesting_depth
+          ~ser:watch_m.request_serializer
       in
       let service_name =
         match reader.next () with Some n -> n | None -> ""
@@ -458,14 +486,14 @@ let make_server ~auth_extractor ?(base_path = "")
         | None -> Health.Service_unknown
       in
       let emit st =
-        let resp_json =
-          Skir.to_dense_json_code watch_m.response_serializer
+        let resp_bytes =
+          Skir.to_bytes watch_m.response_serializer
             (Health.serving_status_to_string st)
         in
         match
           Framing.encode_message_frame ~codec:resp_codec
             ~min_compression_bytes:s.min_compression_bytes
-            ~max_send_message_bytes:s.max_send_message_bytes resp_json
+            ~max_send_message_bytes:s.max_send_message_bytes resp_bytes
         with
         | Ok frame -> send_frame frame
         | Error err -> raise (Skir.Rpc_error.Rpc_exn err)
@@ -506,17 +534,22 @@ let make_server ~auth_extractor ?(base_path = "")
       actors could inject fields with IDs not yet defined in your schema. If
       you preserve this data and later define those IDs in a future schema
       version, the injected data could be deserialized as valid fields,
-      leading to security vulnerabilities or data corruption. *)
-let create ?base_path ?keep_unrecognized_values ?response_compression
-    ?min_compression_bytes ?max_receive_message_bytes ?max_send_message_bytes
-    ?custom_codecs ?enable_cors ?enable_health_service
-    ?can_send_unknown_error_message ?can_send_unknown_error_message_fn
-    ?error_logger ?interceptors ?studio_app_js_url ?tls () : unit t =
-  make_server ~auth_extractor:(fun _ -> ()) ?base_path ?keep_unrecognized_values
+    @param max_nesting_depth Maximum allowed container nesting depth when
+      deserializing incoming request payloads (both Skir binary and JSON).
+      Setting a non-negative limit protects against denial-of-service attacks
+      caused by deeply nested payloads. Negative values disable the check.
+      Defaults to [-1]. *)
+let create ?base_path ?keep_unrecognized_values ?max_nesting_depth
     ?response_compression ?min_compression_bytes ?max_receive_message_bytes
     ?max_send_message_bytes ?custom_codecs ?enable_cors ?enable_health_service
     ?can_send_unknown_error_message ?can_send_unknown_error_message_fn
-    ?error_logger ?interceptors ?studio_app_js_url ?tls ()
+    ?error_logger ?interceptors ?studio_app_js_url ?tls () : unit t =
+  make_server ~auth_extractor:(fun _ -> ()) ?base_path ?keep_unrecognized_values
+    ?max_nesting_depth ?response_compression ?min_compression_bytes
+    ?max_receive_message_bytes ?max_send_message_bytes ?custom_codecs
+    ?enable_cors ?enable_health_service ?can_send_unknown_error_message
+    ?can_send_unknown_error_message_fn ?error_logger ?interceptors
+    ?studio_app_js_url ?tls ()
 
 (** Create a standalone {!Rpc_server.t} with a custom [~auth_extractor].
 
@@ -526,17 +559,24 @@ let create ?base_path ?keep_unrecognized_values ?response_compression
       actors could inject fields with IDs not yet defined in your schema. If
       you preserve this data and later define those IDs in a future schema
       version, the injected data could be deserialized as valid fields,
-      leading to security vulnerabilities or data corruption. *)
+      leading to security vulnerabilities or data corruption.
+    @param max_nesting_depth Maximum allowed container nesting depth when
+      deserializing incoming request payloads (both Skir binary and JSON).
+      Setting a non-negative limit protects against denial-of-service attacks
+      caused by deeply nested payloads. Negative values disable the check.
+      Defaults to [-1]. *)
 let create_with_auth ~auth_extractor ?base_path ?keep_unrecognized_values
-    ?response_compression ?min_compression_bytes ?max_receive_message_bytes
-    ?max_send_message_bytes ?custom_codecs ?enable_cors ?enable_health_service
-    ?can_send_unknown_error_message ?can_send_unknown_error_message_fn
-    ?error_logger ?interceptors ?studio_app_js_url ?tls () : 'auth t =
+    ?max_nesting_depth ?response_compression ?min_compression_bytes
+    ?max_receive_message_bytes ?max_send_message_bytes ?custom_codecs
+    ?enable_cors ?enable_health_service ?can_send_unknown_error_message
+    ?can_send_unknown_error_message_fn ?error_logger ?interceptors
+    ?studio_app_js_url ?tls () : 'auth t =
   make_server ~auth_extractor ?base_path ?keep_unrecognized_values
-    ?response_compression ?min_compression_bytes ?max_receive_message_bytes
-    ?max_send_message_bytes ?custom_codecs ?enable_cors ?enable_health_service
-    ?can_send_unknown_error_message ?can_send_unknown_error_message_fn
-    ?error_logger ?interceptors ?studio_app_js_url ?tls ()
+    ?max_nesting_depth ?response_compression ?min_compression_bytes
+    ?max_receive_message_bytes ?max_send_message_bytes ?custom_codecs
+    ?enable_cors ?enable_health_service ?can_send_unknown_error_message
+    ?can_send_unknown_error_message_fn ?error_logger ?interceptors
+    ?studio_app_js_url ?tls ()
 
 let run_with_interceptors (s : 'auth t) (meta : Skir.Any_method.t)
     (ctx : 'auth server_call_context) (core : unit -> unit) : unit =
@@ -557,7 +597,8 @@ let add_method (s : 'auth t) (m : ('req, 'resp) Skir.Method.t)
     let reader =
       make_framed_reader ~ch ~codec:req_codec
         ~max_receive_message_bytes:s.max_receive_message_bytes
-        ~policy:(policy_of s) ~ser:m.request_serializer
+        ~policy:(policy_of s) ~max_nesting_depth:s.max_nesting_depth
+        ~ser:m.request_serializer
     in
     let req =
       match reader.next () with
@@ -568,17 +609,25 @@ let add_method (s : 'auth t) (m : ('req, 'resp) Skir.Method.t)
     in
     run_with_interceptors s meta ctx (fun () ->
         let resp = handler req ctx in
-        let resp_json = Skir.to_dense_json_code m.response_serializer resp in
+        let resp_bytes = Skir.to_bytes m.response_serializer resp in
         match
           Framing.encode_message_frame ~codec:resp_codec
             ~min_compression_bytes:s.min_compression_bytes
-            ~max_send_message_bytes:s.max_send_message_bytes resp_json
+            ~max_send_message_bytes:s.max_send_message_bytes resp_bytes
         with
         | Ok frame -> send_frame frame
         | Error err -> raise (Skir.Rpc_error.Rpc_exn err))
   in
-  let invoke_simple req_json readable policy ctx =
-    match Skir.from_json ~unrecognized_values:policy m.request_serializer req_json with
+  let invoke_simple req_input readable policy max_nesting_depth ctx =
+    let decoded =
+      match req_input with
+      | Simple_json_val req_json ->
+        Skir.from_json ~unrecognized_values:policy m.request_serializer req_json
+      | Simple_json_code code ->
+        Skir.from_json_code ~unrecognized_values:policy ~max_nesting_depth
+          m.request_serializer code
+    in
+    match decoded with
     | Error msg ->
       Skir.Rpc_error.raise_error Skir.Invalid_argument
         ("bad request: can't parse request JSON: " ^ msg)
@@ -600,7 +649,8 @@ let add_response_streaming_method (s : 'auth t)
     let reader =
       make_framed_reader ~ch ~codec:req_codec
         ~max_receive_message_bytes:s.max_receive_message_bytes
-        ~policy:(policy_of s) ~ser:m.request_serializer
+        ~policy:(policy_of s) ~max_nesting_depth:s.max_nesting_depth
+        ~ser:m.request_serializer
     in
     let req =
       match reader.next () with
@@ -619,13 +669,11 @@ let add_response_streaming_method (s : 'auth t)
               in
               Skir.Rpc_error.raise_error code "Stream cancelled"
             else
-              let resp_json =
-                Skir.to_dense_json_code m.response_serializer item
-              in
+              let resp_bytes = Skir.to_bytes m.response_serializer item in
               match
                 Framing.encode_message_frame ~codec:resp_codec
                   ~min_compression_bytes:s.min_compression_bytes
-                  ~max_send_message_bytes:s.max_send_message_bytes resp_json
+                  ~max_send_message_bytes:s.max_send_message_bytes resp_bytes
               with
               | Ok frame -> send_frame frame
               | Error err -> raise (Skir.Rpc_error.Rpc_exn err))
@@ -643,15 +691,16 @@ let add_request_streaming_method (s : 'auth t)
     let reader =
       make_framed_reader ~ch ~codec:req_codec
         ~max_receive_message_bytes:s.max_receive_message_bytes
-        ~policy:(policy_of s) ~ser:m.request_serializer
+        ~policy:(policy_of s) ~max_nesting_depth:s.max_nesting_depth
+        ~ser:m.request_serializer
     in
     run_with_interceptors s meta ctx (fun () ->
         let resp = handler reader ctx in
-        let resp_json = Skir.to_dense_json_code m.response_serializer resp in
+        let resp_bytes = Skir.to_bytes m.response_serializer resp in
         match
           Framing.encode_message_frame ~codec:resp_codec
             ~min_compression_bytes:s.min_compression_bytes
-            ~max_send_message_bytes:s.max_send_message_bytes resp_json
+            ~max_send_message_bytes:s.max_send_message_bytes resp_bytes
         with
         | Ok frame -> send_frame frame
         | Error err -> raise (Skir.Rpc_error.Rpc_exn err))
@@ -668,7 +717,8 @@ let add_bidi_streaming_method (s : 'auth t)
     let reader =
       make_framed_reader ~ch ~codec:req_codec
         ~max_receive_message_bytes:s.max_receive_message_bytes
-        ~policy:(policy_of s) ~ser:m.request_serializer
+        ~policy:(policy_of s) ~max_nesting_depth:s.max_nesting_depth
+        ~ser:m.request_serializer
     in
     run_with_interceptors s meta ctx (fun () ->
         let seq = handler reader ctx in
@@ -680,13 +730,11 @@ let add_bidi_streaming_method (s : 'auth t)
               in
               Skir.Rpc_error.raise_error code "Stream cancelled"
             else
-              let resp_json =
-                Skir.to_dense_json_code m.response_serializer item
-              in
+              let resp_bytes = Skir.to_bytes m.response_serializer item in
               match
                 Framing.encode_message_frame ~codec:resp_codec
                   ~min_compression_bytes:s.min_compression_bytes
-                  ~max_send_message_bytes:s.max_send_message_bytes resp_json
+                  ~max_send_message_bytes:s.max_send_message_bytes resp_bytes
               with
               | Ok frame -> send_frame frame
               | Error err -> raise (Skir.Rpc_error.Rpc_exn err))
@@ -1091,24 +1139,35 @@ let handle_simple_unary (s : 'auth t) ~(req_body : string)
     in
     let parsed =
       if String.unsafe_get trimmed 0 = '{' then
-        match Skir.Json.parse req_body with
-        | Error _ -> Error "bad request: invalid JSON"
-        | Ok (Skir.Json.Object fields) -> (
-          let req_val = List.assoc_opt "request" fields in
-          let method_val = List.assoc_opt "method" fields in
-          match (method_val, req_val) with
-          | _, None ->
-            Error "bad request: missing 'request' field in JSON object"
-          | Some (Skir.Json.String name), Some rj -> Ok (name, None, true, rj)
-          | Some (Skir.Json.Number num_s), Some rj -> (
-            match Int64.of_string_opt num_s with
-            | Some n -> Ok ("?" ^ num_s, Some n, true, rj)
-            | None ->
+        let depth_ok =
+          if s.max_nesting_depth >= 0 then
+            Skir.Depth_utils.expect_json_depth_within_limit req_body
+              (s.max_nesting_depth + 1)
+          else Ok ()
+        in
+        match depth_ok with
+        | Error msg -> Error ("bad request: " ^ msg)
+        | Ok () -> (
+          match Skir.Json.parse req_body with
+          | Error _ -> Error "bad request: invalid JSON"
+          | Ok (Skir.Json.Object fields) -> (
+            let req_val = List.assoc_opt "request" fields in
+            let method_val = List.assoc_opt "method" fields in
+            match (method_val, req_val) with
+            | _, None ->
+              Error "bad request: missing 'request' field in JSON object"
+            | Some (Skir.Json.String name), Some rj ->
+              Ok (name, None, true, Simple_json_val rj)
+            | Some (Skir.Json.Number num_s), Some rj -> (
+              match Int64.of_string_opt num_s with
+              | Some n -> Ok ("?" ^ num_s, Some n, true, Simple_json_val rj)
+              | None ->
+                Error
+                  "bad request: 'method' field must be a string or an integer")
+            | _ ->
               Error
                 "bad request: 'method' field must be a string or an integer")
-          | _ ->
-            Error "bad request: 'method' field must be a string or an integer")
-        | Ok _ -> Error "bad request: expected JSON object"
+          | Ok _ -> Error "bad request: expected JSON object")
       else
         match split_colon4 req_body with
         | None -> Error "bad request: invalid request format"
@@ -1121,13 +1180,11 @@ let handle_simple_unary (s : 'auth t) ~(req_body : string)
             Error "bad request: method number is not an integer"
           else
             let readable = format_str = "readable" in
-            match Skir.Json.parse req_json_code with
-            | Error _ -> Error "bad request: can't parse request JSON"
-            | Ok rj -> Ok (name, num_opt, readable, rj))
+            Ok (name, num_opt, readable, Simple_json_code req_json_code))
     in
     match parsed with
     | Error msg -> (400, "text/plain; charset=utf-8", [], msg)
-    | Ok (name, num_opt, readable, req_json) -> (
+    | Ok (name, num_opt, readable, req_input) -> (
       let rm_res =
         match num_opt with
         | Some n -> (
@@ -1175,7 +1232,9 @@ let handle_simple_unary (s : 'auth t) ~(req_body : string)
               err.message )
           | Ok ctx -> (
             try
-              let out = invoke req_json readable (policy_of s) ctx in
+              let out =
+                invoke req_input readable (policy_of s) s.max_nesting_depth ctx
+              in
               let resp_hdrs =
                 Skir.Headers.entries
                   (Skir.Headers.Builder.build ctx.response_headers)

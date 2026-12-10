@@ -113,4 +113,36 @@ class ServiceTest < Minitest::Test
       thread.join
     end
   end
+
+  def test_service_max_nesting_depth
+    nested_ser = Skir.array_serializer(Skir.array_serializer(Skir.primitive_serializer("int32")))
+    nested_method = Skir::Method.new(
+      name: "EchoNested",
+      number: 2002,
+      request_serializer: nested_ser,
+      response_serializer: nested_ser
+    )
+    service = Skir::Service.new
+    service.options.max_nesting_depth = 2
+    service.add_method(nested_method) { |req| req }
+
+    # Colon-separated: depth 2 accepted
+    res_ok = service.handle_request("EchoNested:2002::[[1,2]]", nil)
+    assert_equal 200, res_ok.status_code
+    assert_equal "[[1,2]]", res_ok.data
+
+    # Colon-separated: depth 3 rejected with 400
+    res_deep = service.handle_request("EchoNested:2002::[[[1]]]", nil)
+    assert_equal 400, res_deep.status_code
+    assert_includes res_deep.data, "Maximum JSON nesting depth"
+
+    # JSON object: request depth 2 accepted
+    res_json_ok = service.handle_request('{"method":"EchoNested","request":[[1,2]]}', nil)
+    assert_equal 200, res_json_ok.status_code
+
+    # JSON object: request depth 3 rejected with 400
+    res_json_deep = service.handle_request('{"method":"EchoNested","request":[[[1]]]}', nil)
+    assert_equal 400, res_json_deep.status_code
+    assert_includes res_json_deep.data, "Maximum JSON nesting depth"
+  end
 end

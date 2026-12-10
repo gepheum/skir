@@ -159,7 +159,7 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
     class Builder<RequestMeta> {
         private val methodImpls: MutableMap<Long, MethodImpl<*, *, RequestMeta>> = mutableMapOf()
         private var keepUnrecognizedValues = false
-        private var maxNestingDepth = -1
+        private var maxNestingDepth = 128
         private var canSendUnknownErrorMessage: (MethodErrorInfo<RequestMeta, *>) -> Boolean = { false }
         private var errorLogger: (MethodErrorInfo<RequestMeta, *>) -> Unit = { errorContext ->
             System.err.println("Error in method ${errorContext.method.name}: ${errorContext.error}")
@@ -203,7 +203,7 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
 
         /**
          * Limits request nesting depth.
-         * Zero and negative values disable the check (default).
+         * Zero and negative values disable the check. Defaults to `128`.
          *
          * @return `this` builder
          */

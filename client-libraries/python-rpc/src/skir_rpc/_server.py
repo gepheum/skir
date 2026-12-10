@@ -35,6 +35,7 @@ from skir import (
     RpcError,
     ServiceError,
 )
+from skir._impl.depth_utils import expect_json_depth_within_limit
 from skir._impl.headers import merge_headers
 from skir._impl.rpc_error import rpc_error_code_to_http_status
 
@@ -252,6 +253,7 @@ class RpcServer(Generic[AuthMeta]):
         min_compression_bytes: int = DEFAULT_MIN_COMPRESSION_BYTES,
         compression_codecs: Sequence[CompressionCodec] = (),
         keep_unrecognized_values: bool = False,
+        max_nesting_depth: int = 128,
         can_send_unknown_error_message: Union[
             bool, Callable[[ServerErrorInfo[AuthMeta]], bool]
         ] = False,
@@ -291,6 +293,14 @@ class RpcServer(Generic[AuthMeta]):
                 IDs in a future schema version, the injected data could be
                 deserialized as valid fields, leading to security
                 vulnerabilities or data corruption. Defaults to ``False``.
+            max_nesting_depth: Maximum allowed container nesting depth when
+                deserializing incoming request payloads (both Skir binary and
+                JSON). Setting a non-negative limit protects the server from
+                denial-of-service attacks (such as ``RecursionError``) caused
+                by maliciously crafted, deeply nested payloads. Requests
+                exceeding this limit are rejected with ``"invalid_argument"``
+                (framed) or HTTP 400 (HTTP/1.1 unary) before recursive parsing
+                occurs. Negative values disable the check. Defaults to ``128``.
             can_send_unknown_error_message: Whether unexpected (non-``RpcError``,
                 non-``ServiceError``) error messages may be exposed to clients.
                 Defaults to ``False`` (masks as ``"internal server error"``).
@@ -320,6 +330,7 @@ class RpcServer(Generic[AuthMeta]):
         self._min_compression_bytes = min_compression_bytes
         self._compression_registry = CompressionRegistry(compression_codecs)
         self._keep_unrecognized_values = keep_unrecognized_values
+        self._max_nesting_depth = max_nesting_depth
         self._can_send_unknown_error_message = can_send_unknown_error_message
         self._error_logger = error_logger
         self._tls = tls
@@ -1494,6 +1505,7 @@ class RpcServer(Generic[AuthMeta]):
                                     registered.method.request_serializer,
                                     frame.payload,
                                     self._keep_unrecognized_values,
+                                    self._max_nesting_depth,
                                 )
                                 request_queue.push(msg)
                     except BaseException as exc:
@@ -1685,6 +1697,18 @@ class RpcServer(Generic[AuthMeta]):
 
         first_char = req_body[0]
         if first_char.isspace() or first_char == "{":
+            if self._max_nesting_depth >= 0:
+                try:
+                    expect_json_depth_within_limit(
+                        req_body, self._max_nesting_depth + 1
+                    )
+                except Exception as exc:
+                    return (
+                        400,
+                        "text/plain; charset=utf-8",
+                        f"bad request: {exc}",
+                        [],
+                    )
             try:
                 parsed_json = json.loads(req_body)
             except Exception:
@@ -1776,6 +1800,7 @@ class RpcServer(Generic[AuthMeta]):
                 decoded_req = registered.method.request_serializer.from_json_code(
                     request_data[1],
                     keep_unrecognized_values=self._keep_unrecognized_values,
+                    max_nesting_depth=self._max_nesting_depth,
                 )
         except Exception as exc:
             return (

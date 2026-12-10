@@ -1122,4 +1122,156 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     assert.equal(await inFlight, "DRAIN:ok");
     await shutdownDone;
   });
+
+  it("enforces RpcServer maxNestingDepth and uses binary serialization for framed SkirRPC", async () => {
+    const nestedSer = arraySerializer(
+      arraySerializer(primitiveSerializer("int32")),
+    );
+    const EchoNested: Method<
+      readonly (readonly number[])[],
+      readonly (readonly number[])[]
+    > = {
+      name: "EchoNested",
+      number: 9901,
+      requestSerializer: nestedSer,
+      responseSerializer: nestedSer,
+      doc: "",
+    };
+    const ServerFirstBidi: BidiStreamingMethod<string, string> = {
+      name: "ServerFirstBidi",
+      number: 9902,
+      requestSerializer: strSer,
+      responseSerializer: strSer,
+      requestStream: true,
+      responseStream: true,
+      doc: "",
+    };
+
+    const server = new RpcServer({ maxNestingDepth: 2 });
+    cleanups.push(() => server.shutdown({ gracePeriodMs: 100 }));
+    server.addMethod(EchoNested, async (req) => req);
+    server.addMethod(ServerFirstBidi, async function* (reqs) {
+      yield "welcome";
+      for await (const msg of reqs) {
+        yield `echo:${msg}`;
+      }
+    });
+
+    const addr = await server.listen({ port: 0, basePath: "/fmt" });
+
+    // 1. StreamingRpcClient and WebStreamingRpcClient serialize framed payloads in binary
+    const defaultClient = new StreamingRpcClient(addr.url);
+    cleanups.push(() => defaultClient.close());
+    assert.deepEqual(await defaultClient.invokeRemote(EchoNested, [[42]]), [
+      [42],
+    ]);
+
+    const webClient = new WebStreamingRpcClient(addr.url);
+    assert.deepEqual(await webClient.invokeRemote(EchoNested, [[7]]), [[7]]);
+
+    // 2. Wire-level verification: framed server always responds in Skir binary (even for JSON requests)
+    for (const payload of [
+      new Uint8Array(nestedSer.toBytes([[42]]).toBuffer()),
+      new Uint8Array(Buffer.from("[[42]]", "utf8")),
+    ]) {
+      const reqFrame = await encodeEnvelopeFrame(payload, {});
+      const resp = await fetch(`${addr.url}/EchoNested:9901`, {
+        method: "POST",
+        headers: { "content-type": CONTENT_TYPE_SKIR },
+        body: reqFrame as Uint8Array<ArrayBuffer>,
+      });
+      assert.equal(resp.status, 200);
+      const decoder = new FrameDecoder({});
+      const frames = await decoder.push(
+        new Uint8Array(await resp.arrayBuffer()),
+      );
+      assert.equal(frames[0]?.kind, "message");
+      if (frames[0]?.kind === "message") {
+        assert.equal(
+          Buffer.from(frames[0].payload.subarray(0, 4)).toString("utf8"),
+          "skir",
+        );
+        assert.deepEqual(
+          nestedSer.fromBytes(frames[0].payload.slice().buffer as ArrayBuffer),
+          [[42]],
+        );
+      }
+    }
+
+    // 3. Bidi-streaming where server sends before receiving any request frame
+    const bidi = defaultClient.openStream(ServerFirstBidi);
+    const bidiIter = bidi[Symbol.asyncIterator]();
+    const first = await bidiIter.next();
+    assert.equal(first.done, false);
+    assert.equal(first.value, "welcome");
+    await bidi.write("hi");
+    bidi.end();
+    const second = await bidiIter.next();
+    assert.equal(second.done, false);
+    assert.equal(second.value, "echo:hi");
+    const done = await bidiIter.next();
+    assert.equal(done.done, true);
+
+    // 4. RpcServer maxNestingDepth rejects deeply nested framed binary, framed JSON, and HTTP/1.1 unary
+    const deepBinary = new Uint8Array(4 + 3 + 1);
+    deepBinary.set(Buffer.from("skir", "utf8"), 0);
+    deepBinary[4] = 247;
+    deepBinary[5] = 247;
+    deepBinary[6] = 247;
+    deepBinary[7] = 0;
+    const deepBinFrame = await encodeEnvelopeFrame(deepBinary, {});
+    const deepBinResp = await fetch(`${addr.url}/EchoNested:9901`, {
+      method: "POST",
+      headers: { "content-type": CONTENT_TYPE_SKIR },
+      body: deepBinFrame as Uint8Array<ArrayBuffer>,
+    });
+    const deepBinDecoder = new FrameDecoder({});
+    const deepBinFrames = await deepBinDecoder.push(
+      new Uint8Array(await deepBinResp.arrayBuffer()),
+    );
+    const deepBinEos = deepBinFrames.find((f) => f.kind === "end-stream");
+    assert.equal(deepBinEos?.kind, "end-stream");
+    if (deepBinEos?.kind === "end-stream") {
+      assert.equal(deepBinEos.envelope.code, "invalid_argument");
+    }
+
+    const deepJsonFrame = await encodeEnvelopeFrame(
+      new Uint8Array(Buffer.from("[[[42]]]", "utf8")),
+      {},
+    );
+    const deepJsonResp = await fetch(`${addr.url}/EchoNested:9901`, {
+      method: "POST",
+      headers: { "content-type": CONTENT_TYPE_SKIR },
+      body: deepJsonFrame as Uint8Array<ArrayBuffer>,
+    });
+    const deepJsonDecoder = new FrameDecoder({});
+    const deepJsonFrames = await deepJsonDecoder.push(
+      new Uint8Array(await deepJsonResp.arrayBuffer()),
+    );
+    const deepJsonEos = deepJsonFrames.find((f) => f.kind === "end-stream");
+    assert.equal(deepJsonEos?.kind, "end-stream");
+    if (deepJsonEos?.kind === "end-stream") {
+      assert.equal(deepJsonEos.envelope.code, "invalid_argument");
+    }
+
+    // HTTP/1.1 unary fallback also enforces maxNestingDepth
+    const http1Ok = await fetch(addr.url, {
+      method: "POST",
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: "EchoNested:9901::[[42]]",
+    });
+    assert.equal(http1Ok.status, 200);
+    const http1BadColon = await fetch(addr.url, {
+      method: "POST",
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: "EchoNested:9901::[[[42]]]",
+    });
+    assert.equal(http1BadColon.status, 400);
+    const http1BadJson = await fetch(addr.url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "EchoNested", request: [[[42]]] }),
+    });
+    assert.equal(http1BadJson.status, 400);
+  });
 });

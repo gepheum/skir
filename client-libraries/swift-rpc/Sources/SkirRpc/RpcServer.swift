@@ -45,17 +45,17 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   // MARK: - Internal handler types
 
   enum MethodKind {
-    case unary(@Sendable (Data, ServerCallContext<AuthMeta>, Bool) async throws -> Data)
+    case unary(@Sendable (Data, ServerCallContext<AuthMeta>, Bool, Int) async throws -> Data)
     case responseStream(
-      @Sendable (Data, ServerCallContext<AuthMeta>, Bool)
+      @Sendable (Data, ServerCallContext<AuthMeta>, Bool, Int)
         -> AsyncThrowingStream<Data, Error>
     )
     case requestStream(
-      @Sendable (AsyncThrowingStream<Data, Error>, ServerCallContext<AuthMeta>, Bool)
+      @Sendable (AsyncThrowingStream<Data, Error>, ServerCallContext<AuthMeta>, Bool, Int)
         async throws -> Data
     )
     case bidiStream(
-      @Sendable (AsyncThrowingStream<Data, Error>, ServerCallContext<AuthMeta>, Bool)
+      @Sendable (AsyncThrowingStream<Data, Error>, ServerCallContext<AuthMeta>, Bool, Int)
         -> AsyncThrowingStream<Data, Error>
     )
   }
@@ -70,7 +70,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     let responseTypeDescriptorJson: String
     let kind: MethodKind
     let invokeSimpleJson:
-      (@Sendable (String, Bool, Bool, ServerCallContext<AuthMeta>) async throws -> String)?
+      (@Sendable (String, Bool, Int, Bool, ServerCallContext<AuthMeta>) async throws -> String)?
   }
 
   // MARK: - Configuration & State
@@ -83,6 +83,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   let maxSendMessageBytes: Int
   let compressionRegistry: CompressionRegistry
   let keepUnrecognizedValues: Bool
+  let maxNestingDepth: Int
   let enableCors: Bool
   let enableHealthService: Bool
   let canSendUnknownErrorMessage: @Sendable (ServerErrorInfo) -> Bool
@@ -132,6 +133,12 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   ///     this data and later define those IDs in a future schema version, the injected
   ///     data could be deserialized as valid fields, leading to security vulnerabilities
   ///     or data corruption.
+  ///   - maxNestingDepth: Maximum allowed container nesting depth when deserializing
+  ///     incoming request payloads (both Skir binary and JSON). Setting a non-negative limit
+  ///     protects the server from denial-of-service attacks (such as stack overflow) caused
+  ///     by maliciously crafted, deeply nested payloads. Requests exceeding this limit are
+  ///     rejected with `invalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary) before
+  ///     recursive parsing occurs. Negative values disable the check. Defaults to `128`.
   ///   - enableCors: Whether to respond to `OPTIONS` preflight requests and attach CORS headers.
   ///     Defaults to `false`.
   ///   - enableHealthService: Whether to register built-in `skir.health.Check` (`-1`),
@@ -151,6 +158,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     maxSendMessageBytes: Int = defaultMaxMessageBytes,
     compressionCodecs: [any CompressionCodec] = [],
     keepUnrecognizedValues: Bool = false,
+    maxNestingDepth: Int = 128,
     enableCors: Bool = false,
     enableHealthService: Bool = true,
     canSendUnknownErrorMessage: @escaping @Sendable (ServerErrorInfo) -> Bool = { _ in false },
@@ -171,6 +179,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     self.maxSendMessageBytes = maxSendMessageBytes
     self.compressionRegistry = CompressionRegistry(customCodecs: compressionCodecs)
     self.keepUnrecognizedValues = keepUnrecognizedValues
+    self.maxNestingDepth = maxNestingDepth
     self.enableCors = enableCors
     self.enableHealthService = enableHealthService
     self.canSendUnknownErrorMessage = canSendUnknownErrorMessage
@@ -193,6 +202,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     maxSendMessageBytes: Int = defaultMaxMessageBytes,
     compressionCodecs: [any CompressionCodec] = [],
     keepUnrecognizedValues: Bool = false,
+    maxNestingDepth: Int = 128,
     enableCors: Bool = false,
     enableHealthService: Bool = true,
     canSendUnknownErrorMessage: @escaping @Sendable (ServerErrorInfo) -> Bool = { _ in false },
@@ -214,6 +224,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       maxSendMessageBytes: maxSendMessageBytes,
       compressionCodecs: compressionCodecs,
       keepUnrecognizedValues: keepUnrecognizedValues,
+      maxNestingDepth: maxNestingDepth,
       enableCors: enableCors,
       enableHealthService: enableHealthService,
       canSendUnknownErrorMessage: canSendUnknownErrorMessage,
@@ -242,20 +253,22 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       responseStream: false,
       requestTypeDescriptorJson: reqSer.typeDescriptor.asJson(),
       responseTypeDescriptorJson: resSer.typeDescriptor.asJson(),
-      kind: .unary { rawReq, ctx, keepUnrecognized in
+      kind: .unary { rawReq, ctx, keepUnrecognized, maxNestingDepth in
         let req: Req
         do {
-          req = try reqSer.fromBytes(Array(rawReq), keepUnrecognized: keepUnrecognized)
+          req = try reqSer.fromBytes(
+            Array(rawReq), keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth)
         } catch {
           throw RpcError(.invalidArgument, "Failed to decode request: \(error)")
         }
         let res = try await handler(req, ctx)
-        return Data(resSer.toJson(res, readable: false).utf8)
+        return Data(resSer.toBytes(res))
       },
-      invokeSimpleJson: { reqJson, keepUnrecognized, readable, ctx in
+      invokeSimpleJson: { reqJson, keepUnrecognized, maxNestingDepth, readable, ctx in
         let req: Req
         do {
-          req = try reqSer.fromJson(reqJson, keepUnrecognized: keepUnrecognized)
+          req = try reqSer.fromJson(
+            reqJson, keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth)
         } catch {
           throw RpcError(.invalidArgument, "bad request: can't parse JSON: \(error)")
         }
@@ -285,12 +298,13 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       responseStream: true,
       requestTypeDescriptorJson: reqSer.typeDescriptor.asJson(),
       responseTypeDescriptorJson: resSer.typeDescriptor.asJson(),
-      kind: .responseStream { rawReq, ctx, keepUnrecognized in
+      kind: .responseStream { rawReq, ctx, keepUnrecognized, maxNestingDepth in
         AsyncThrowingStream { continuation in
           let task = Task {
             let req: Req
             do {
-              req = try reqSer.fromBytes(Array(rawReq), keepUnrecognized: keepUnrecognized)
+              req = try reqSer.fromBytes(
+                Array(rawReq), keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth)
             } catch {
               continuation.finish(
                 throwing: RpcError(.invalidArgument, "Failed to decode request: \(error)"))
@@ -299,7 +313,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
             let stream = handler(req, ctx)
             do {
               for try await item in stream {
-                continuation.yield(Data(resSer.toJson(item, readable: false).utf8))
+                continuation.yield(Data(resSer.toBytes(item)))
               }
               continuation.finish()
             } catch {
@@ -335,14 +349,16 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       responseStream: false,
       requestTypeDescriptorJson: reqSer.typeDescriptor.asJson(),
       responseTypeDescriptorJson: resSer.typeDescriptor.asJson(),
-      kind: .requestStream { rawReqStream, ctx, keepUnrecognized in
+      kind: .requestStream { rawReqStream, ctx, keepUnrecognized, maxNestingDepth in
         let decodedStream = AsyncThrowingStream<Req, Error> { continuation in
           let task = Task {
             do {
               for try await raw in rawReqStream {
                 let req: Req
                 do {
-                  req = try reqSer.fromBytes(Array(raw), keepUnrecognized: keepUnrecognized)
+                  req = try reqSer.fromBytes(
+                    Array(raw), keepUnrecognized: keepUnrecognized,
+                    maxNestingDepth: maxNestingDepth)
                 } catch {
                   throw RpcError(.invalidArgument, "Failed to decode request item: \(error)")
                 }
@@ -357,7 +373,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
           continuation.onTermination = { _ in task.cancel() }
         }
         let res = try await handler(decodedStream, ctx)
-        return Data(resSer.toJson(res, readable: false).utf8)
+        return Data(resSer.toBytes(res))
       },
       invokeSimpleJson: nil
     )
@@ -384,14 +400,16 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       responseStream: true,
       requestTypeDescriptorJson: reqSer.typeDescriptor.asJson(),
       responseTypeDescriptorJson: resSer.typeDescriptor.asJson(),
-      kind: .bidiStream { rawReqStream, ctx, keepUnrecognized in
+      kind: .bidiStream { rawReqStream, ctx, keepUnrecognized, maxNestingDepth in
         let decodedStream = AsyncThrowingStream<Req, Error> { continuation in
           let task = Task {
             do {
               for try await raw in rawReqStream {
                 let req: Req
                 do {
-                  req = try reqSer.fromBytes(Array(raw), keepUnrecognized: keepUnrecognized)
+                  req = try reqSer.fromBytes(
+                    Array(raw), keepUnrecognized: keepUnrecognized,
+                    maxNestingDepth: maxNestingDepth)
                 } catch {
                   throw RpcError(.invalidArgument, "Failed to decode request item: \(error)")
                 }
@@ -410,7 +428,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
             let outStream = handler(decodedStream, ctx)
             do {
               for try await item in outStream {
-                continuation.yield(Data(resSer.toJson(item, readable: false).utf8))
+                continuation.yield(Data(resSer.toBytes(item)))
               }
               continuation.finish()
             } catch {
@@ -600,25 +618,27 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       responseStream: false,
       requestTypeDescriptorJson: Serializers.string.typeDescriptor.asJson(),
       responseTypeDescriptorJson: Serializers.string.typeDescriptor.asJson(),
-      kind: .unary { [weak self] rawReq, _, keepUnrecognized in
+      kind: .unary { [weak self] rawReq, _, keepUnrecognized, maxNestingDepth in
         guard let self else {
           throw RpcError(.unavailable, "Server shut down")
         }
         let serviceName =
-          (try? Serializers.string.fromBytes(Array(rawReq), keepUnrecognized: keepUnrecognized))
+          (try? Serializers.string.fromBytes(
+            Array(rawReq), keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth))
           ?? ""
         let status = self.stateLock.withLock { self.healthStatuses[serviceName] }
         guard let status else {
           throw RpcError(.notFound, "Unknown health service: \(serviceName)")
         }
-        return Data(Serializers.string.toJson(status.rawValue, readable: false).utf8)
+        return Data(Serializers.string.toBytes(status.rawValue))
       },
-      invokeSimpleJson: { [weak self] reqJson, keepUnrecognized, readable, _ in
+      invokeSimpleJson: { [weak self] reqJson, keepUnrecognized, maxNestingDepth, readable, _ in
         guard let self else {
           throw RpcError(.unavailable, "Server shut down")
         }
         let serviceName =
-          (try? Serializers.string.fromJson(reqJson, keepUnrecognized: keepUnrecognized)) ?? ""
+          (try? Serializers.string.fromJson(
+            reqJson, keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth)) ?? ""
         let status = self.stateLock.withLock { self.healthStatuses[serviceName] }
         guard let status else {
           throw RpcError(.notFound, "Unknown health service: \(serviceName)")
@@ -635,14 +655,15 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       responseStream: true,
       requestTypeDescriptorJson: Serializers.string.typeDescriptor.asJson(),
       responseTypeDescriptorJson: Serializers.string.typeDescriptor.asJson(),
-      kind: .responseStream { [weak self] rawReq, ctx, keepUnrecognized in
+      kind: .responseStream { [weak self] rawReq, ctx, keepUnrecognized, maxNestingDepth in
         AsyncThrowingStream { continuation in
           guard let self else {
             continuation.finish()
             return
           }
           let serviceName =
-            (try? Serializers.string.fromBytes(Array(rawReq), keepUnrecognized: keepUnrecognized))
+            (try? Serializers.string.fromBytes(
+              Array(rawReq), keepUnrecognized: keepUnrecognized, maxNestingDepth: maxNestingDepth))
             ?? ""
           let id = UUID()
 
@@ -658,7 +679,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
             ctx.flushResponseHeaders()
             do {
               for try await statusStr in innerStream {
-                continuation.yield(Data(Serializers.string.toJson(statusStr, readable: false).utf8))
+                continuation.yield(Data(Serializers.string.toBytes(statusStr)))
               }
               continuation.finish()
             } catch {
@@ -1111,7 +1132,8 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
         guard let reqData = firstReq else {
           throw RpcError(.invalidArgument, "Missing request message for unary RPC \(method.name)")
         }
-        let resData = try await handler(reqData, ctx, self.keepUnrecognizedValues)
+        let resData = try await handler(
+          reqData, ctx, self.keepUnrecognizedValues, self.maxNestingDepth)
         try sendMessage(resData)
 
       case .responseStream(let handler):
@@ -1124,7 +1146,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
           throw RpcError(
             .invalidArgument, "Missing request message for response-streaming RPC \(method.name)")
         }
-        let resStream = handler(reqData, ctx, self.keepUnrecognizedValues)
+        let resStream = handler(reqData, ctx, self.keepUnrecognizedValues, self.maxNestingDepth)
         for try await resData in resStream {
           if cancellationToken.isCancelled {
             break
@@ -1133,11 +1155,13 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
         }
 
       case .requestStream(let handler):
-        let resData = try await handler(messageStream, ctx, self.keepUnrecognizedValues)
+        let resData = try await handler(
+          messageStream, ctx, self.keepUnrecognizedValues, self.maxNestingDepth)
         try sendMessage(resData)
 
       case .bidiStream(let handler):
-        let resStream = handler(messageStream, ctx, self.keepUnrecognizedValues)
+        let resStream = handler(
+          messageStream, ctx, self.keepUnrecognizedValues, self.maxNestingDepth)
         for try await resData in resStream {
           if cancellationToken.isCancelled {
             break
@@ -1272,6 +1296,11 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
 
     let first = bodyStr.unicodeScalars.first.map { Character($0) } ?? " "
     if first == "{" || first.isWhitespace {
+      if maxNestingDepth >= 0 {
+        if let depthErr = checkJsonNestingDepth(bodyStr, maxNestingDepth: maxNestingDepth + 1) {
+          return (400, "text/plain; charset=utf-8", cors, Array("bad request: \(depthErr)".utf8))
+        }
+      }
       guard let data = bodyStr.data(using: .utf8),
         let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
       else {
@@ -1394,7 +1423,8 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       context: ctx
     )
     var runner: @Sendable () async throws -> Void = {
-      let out = try await invokeSimple(reqJson, self.keepUnrecognizedValues, readable, ctx)
+      let out = try await invokeSimple(
+        reqJson, self.keepUnrecognizedValues, self.maxNestingDepth, readable, ctx)
       resultBox.value = out
     }
     for interceptor in currentInterceptors().reversed() {
@@ -2003,6 +2033,44 @@ private func parseQueryParam(_ query: String?, name: String) -> String? {
       }
       return ""
     }
+  }
+  return nil
+}
+
+private func checkJsonNestingDepth(_ jsonCode: String, maxNestingDepth: Int) -> String? {
+  var depth = 0
+  var inString = false
+  var escaped = false
+  for byte in jsonCode.utf8 {
+    if inString {
+      if escaped {
+        escaped = false
+      } else if byte == 0x5c {  // '\'
+        escaped = true
+      } else if byte == 0x22 {  // '"'
+        inString = false
+      }
+    } else {
+      switch byte {
+      case 0x22:  // '"'
+        inString = true
+      case 0x5b, 0x7b:  // '[', '{'
+        depth += 1
+        if depth > maxNestingDepth {
+          return "Maximum JSON nesting depth \(maxNestingDepth) exceeded"
+        }
+      case 0x5d, 0x7d:  // ']', '}'
+        depth -= 1
+        if depth < 0 {
+          return "Unmatched JSON closing delimiter"
+        }
+      default:
+        break
+      }
+    }
+  }
+  if inString || depth != 0 {
+    return "Unterminated JSON string or container"
   }
   return nil
 }

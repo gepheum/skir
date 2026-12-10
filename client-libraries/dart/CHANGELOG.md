@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.15] - 2026-12-09
+
+Add `maxNestingDepth` option to `Service`.
+
 ## [1.0.14] - 2026-12-09
 
 Add SkirRPC core types and `maxNestingDepth` deserialization option.

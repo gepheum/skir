@@ -1,4 +1,3 @@
-import gleam/bit_array
 import gleam/float
 import gleam/int
 import gleam/list
@@ -487,11 +486,7 @@ fn invoke_unary_once(
     sys.cell_new(Error(rpc_error.new(rpc_error.Internal, "not executed")))
 
   let run_fn = fn(icall: ClientInterceptCall) -> Result(Nil, RpcError) {
-    let req_bytes =
-      bit_array.from_string(serializer.to_dense_json_code(
-        m.request_serializer,
-        request_value,
-      ))
+    let req_bytes = serializer.to_bytes(m.request_serializer, request_value)
     let out_codec = resolve_outbound_codec(client, call_opts)
     use req_frame <- result.try(framing.encode_message_frame(
       req_bytes,
@@ -590,11 +585,7 @@ pub fn invoke_response_stream_with_options(
   let call_cell = sys.cell_new(None)
 
   let run_fn = fn(icall: ClientInterceptCall) -> Result(Nil, RpcError) {
-    let req_bytes =
-      bit_array.from_string(serializer.to_dense_json_code(
-        m.request_serializer,
-        request_value,
-      ))
+    let req_bytes = serializer.to_bytes(m.request_serializer, request_value)
     let out_codec = resolve_outbound_codec(client, call_opts)
     use req_frame <- result.try(framing.encode_message_frame(
       req_bytes,
@@ -702,11 +693,7 @@ pub fn open_client_stream_with_options(
     let trailers_cell = sys.cell_new(headers.empty())
 
     let write_fn = fn(val: req) {
-      let raw =
-        bit_array.from_string(serializer.to_dense_json_code(
-          m.request_serializer,
-          val,
-        ))
+      let raw = serializer.to_bytes(m.request_serializer, val)
       use frame <- result.try(framing.encode_message_frame(
         raw,
         out_codec,
@@ -828,11 +815,7 @@ pub fn open_bidi_stream_with_options(
       )
 
     let write_fn = fn(val: req) {
-      let raw =
-        bit_array.from_string(serializer.to_dense_json_code(
-          m.request_serializer,
-          val,
-        ))
+      let raw = serializer.to_bytes(m.request_serializer, val)
       use frame <- result.try(framing.encode_message_frame(
         raw,
         out_codec,

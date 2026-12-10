@@ -1272,11 +1272,11 @@ let invoke_unary_once (c : t) ~(opts : call_options)
   match open_framed_stream c ~meta ~opts with
   | Error e -> Error e
   | Ok (sess, st, req_codec, _) -> (
-    let req_json = Skir.to_dense_json_code m.request_serializer req in
+    let req_bytes = Skir.to_bytes m.request_serializer req in
     match
       Framing.encode_message_frame ~codec:req_codec
         ~min_compression_bytes:c.min_compression_bytes
-        ~max_send_message_bytes:c.max_send_message_bytes req_json
+        ~max_send_message_bytes:c.max_send_message_bytes req_bytes
     with
     | Error err ->
       (try
@@ -1352,11 +1352,11 @@ let invoke_response_stream ?(options = default_call_options) (c : t)
   match open_framed_stream c ~meta ~opts:options with
   | Error e -> Error e
   | Ok (sess, st, req_codec, _) -> (
-    let req_json = Skir.to_dense_json_code m.request_serializer req in
+    let req_bytes = Skir.to_bytes m.request_serializer req in
     match
       Framing.encode_message_frame ~codec:req_codec
         ~min_compression_bytes:c.min_compression_bytes
-        ~max_send_message_bytes:c.max_send_message_bytes req_json
+        ~max_send_message_bytes:c.max_send_message_bytes req_bytes
     with
     | Error err ->
       (try
@@ -1394,11 +1394,11 @@ let open_client_stream ?(options = default_call_options) (c : t)
           (Skir.Rpc_error.create Skir.Failed_precondition
              "Cannot write after end_write")
       else
-        let req_json = Skir.to_dense_json_code m.request_serializer req in
+        let req_bytes = Skir.to_bytes m.request_serializer req in
         match
           Framing.encode_message_frame ~codec:req_codec
             ~min_compression_bytes:c.min_compression_bytes
-            ~max_send_message_bytes:c.max_send_message_bytes req_json
+            ~max_send_message_bytes:c.max_send_message_bytes req_bytes
         with
         | Error err -> Error err
         | Ok frame -> (
@@ -1482,11 +1482,11 @@ let open_bidi_stream ?(options = default_call_options) (c : t)
           (Skir.Rpc_error.create Skir.Failed_precondition
              "Cannot write after end_write")
       else
-        let req_json = Skir.to_dense_json_code m.request_serializer req in
+        let req_bytes = Skir.to_bytes m.request_serializer req in
         match
           Framing.encode_message_frame ~codec:req_codec
             ~min_compression_bytes:c.min_compression_bytes
-            ~max_send_message_bytes:c.max_send_message_bytes req_json
+            ~max_send_message_bytes:c.max_send_message_bytes req_bytes
         with
         | Error err -> Error err
         | Ok frame -> (

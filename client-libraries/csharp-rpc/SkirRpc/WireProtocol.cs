@@ -64,22 +64,81 @@ public static partial class WireProtocol
         return string.Equals(mediaType, ContentTypeSkir, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Serializes a Skir message into compact UTF-8 dense JSON bytes.</summary>
+    /// <summary>
+    /// Rejects JSON whose container nesting exceeds <paramref name="maxNestingDepth"/>,
+    /// without recursive parsing.
+    /// </summary>
+    internal static void ExpectJsonDepthWithinLimit(string jsonCode, int maxNestingDepth)
+    {
+        if (maxNestingDepth < 0)
+            throw new ArgumentException("maxNestingDepth must be non-negative", nameof(maxNestingDepth));
+
+        int depth = 0;
+        bool inString = false;
+        bool escaped = false;
+        foreach (char c in jsonCode)
+        {
+            if (inString)
+            {
+                if (escaped)
+                {
+                    escaped = false;
+                }
+                else if (c == '\\')
+                {
+                    escaped = true;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+            }
+            else
+            {
+                switch (c)
+                {
+                    case '"':
+                        inString = true;
+                        break;
+                    case '[':
+                    case '{':
+                        depth++;
+                        if (depth > maxNestingDepth)
+                            throw new ArgumentException($"Maximum JSON nesting depth {maxNestingDepth} exceeded");
+                        break;
+                    case ']':
+                    case '}':
+                        depth--;
+                        if (depth < 0)
+                            throw new ArgumentException("Unmatched JSON closing delimiter");
+                        break;
+                }
+            }
+        }
+        if (inString || depth != 0)
+            throw new ArgumentException("Unterminated JSON string or container");
+    }
+
+    /// <summary>Serializes a Skir message into compact Skir binary bytes.</summary>
     public static byte[] SerializeMessage<T>(Serializer<T> serializer, T value) =>
-        Encoding.UTF8.GetBytes(serializer.ToJson(value, readable: false));
+        serializer.ToBytes(value);
 
     /// <summary>
     /// Deserializes uncompressed payload bytes into a Skir message via <see cref="Serializer{T}.FromBytes"/>
-    /// (which transparently accepts both UTF-8 JSON and Skir binary payloads).
+    /// (which transparently accepts both Skir binary and UTF-8 JSON payloads).
     /// </summary>
     public static T DeserializeMessage<T>(
         Serializer<T> serializer,
         byte[] payload,
-        bool keepUnrecognizedValues)
+        bool keepUnrecognizedValues,
+        int maxNestingDepth = -1)
     {
         try
         {
-            return serializer.FromBytes(payload, keepUnrecognizedValues: keepUnrecognizedValues);
+            return serializer.FromBytes(
+                payload,
+                keepUnrecognizedValues: keepUnrecognizedValues,
+                maxNestingDepth: maxNestingDepth);
         }
         catch (Exception ex)
         {

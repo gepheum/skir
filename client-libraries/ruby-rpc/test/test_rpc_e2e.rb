@@ -620,6 +620,93 @@ class RpcE2ETest < Minitest::Test
     end
   end
 
+  def test_framed_binary_serialization_and_json_fallback
+    srv = SkirRpc::RpcServer.new
+    srv.add_method(EchoMethod) { |req| "echo:#{req}" }
+    addr = srv.listen
+    begin
+      # Send a raw HTTP/1.1 framed application/skir request with JSON payload
+      uri = URI("#{addr.url}/Echo:#{EchoMethod.number}")
+      json_frame = SkirRpc::Framing.encode_envelope_frame('"from-json"'.b)
+      http = Net::HTTP.new(uri.host, uri.port)
+      req = Net::HTTP::Post.new(uri.request_uri)
+      req["Content-Type"] = "application/skir"
+      req.body = json_frame
+      resp = http.request(req)
+      assert_equal "200", resp.code
+
+      dec = SkirRpc::FrameDecoder.new
+      frames = dec.push(resp.body.b)
+      dec.finish
+      assert_operator frames.length, :>=, 2
+      assert_instance_of SkirRpc::MessageFrame, frames[0]
+      assert frames[0].payload.start_with?("skir".b), "Server framed response must be Skir binary"
+      assert_equal "echo:from-json", EchoMethod.response_serializer.from_bytes(frames[0].payload)
+    ensure
+      srv.shutdown(grace_period_secs: 0.5)
+    end
+  end
+
+  def test_rpc_server_max_nesting_depth
+    nested_ser = Skir.array_serializer(Skir.array_serializer(Skir.primitive_serializer("int32")))
+    deep_ser = Skir.array_serializer(nested_ser)
+    nested_method = Skir::Method.new(
+      name: "EchoNested",
+      number: 9901,
+      request_serializer: nested_ser,
+      response_serializer: nested_ser
+    )
+
+    srv = SkirRpc::RpcServer.new(max_nesting_depth: 2)
+    srv.add_method(nested_method) { |req| req }
+    addr = srv.listen
+    begin
+      # 1. Framed call at limit succeeds
+      SkirRpc::StreamingRpcClient.open(addr.url) do |client|
+        assert_equal [[1, 2]], client.invoke_remote(nested_method, [[1, 2]])
+      end
+
+      # 2. Framed call exceeding limit (binary depth 3) fails with invalid_argument
+      uri_framed = URI("#{addr.url}/EchoNested:9901")
+      deep_frame = SkirRpc::Framing.encode_envelope_frame(deep_ser.to_bytes([[[1]]]))
+      http = Net::HTTP.new(uri_framed.host, uri_framed.port)
+      req = Net::HTTP::Post.new(uri_framed.request_uri)
+      req["Content-Type"] = "application/skir"
+      req.body = deep_frame
+      resp = http.request(req)
+      dec = SkirRpc::FrameDecoder.new
+      frames = dec.push(resp.body.b)
+      eos = frames.find { |f| f.is_a?(SkirRpc::EndStreamFrame) }
+      refute_nil eos
+      assert_equal "invalid_argument", eos.envelope.code
+
+      # 3. HTTP/1.1 unary colon-separated
+      uri_root = URI(addr.url)
+      req_ok = Net::HTTP::Post.new(uri_root.request_uri)
+      req_ok["Content-Type"] = "text/plain"
+      req_ok.body = "EchoNested:9901::[[1,2]]"
+      assert_equal "200", http.request(req_ok).code
+
+      req_deep = Net::HTTP::Post.new(uri_root.request_uri)
+      req_deep["Content-Type"] = "text/plain"
+      req_deep.body = "EchoNested:9901::[[[1]]]"
+      assert_equal "400", http.request(req_deep).code
+
+      # 4. HTTP/1.1 unary JSON object
+      req_json_ok = Net::HTTP::Post.new(uri_root.request_uri)
+      req_json_ok["Content-Type"] = "application/json"
+      req_json_ok.body = '{"method":"EchoNested","request":[[1,2]]}'
+      assert_equal "200", http.request(req_json_ok).code
+
+      req_json_deep = Net::HTTP::Post.new(uri_root.request_uri)
+      req_json_deep["Content-Type"] = "application/json"
+      req_json_deep.body = '{"method":"EchoNested","request":[[[1]]]}'
+      assert_equal "400", http.request(req_json_deep).code
+    ensure
+      srv.shutdown(grace_period_secs: 0.5)
+    end
+  end
+
   private
 
   def generate_ca_cert(cn)

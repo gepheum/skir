@@ -6,6 +6,7 @@ namespace SkirRpc;
 
 use SkirClient\AnyMethod;
 use SkirClient\Headers;
+use SkirClient\Internal\DepthUtils;
 use SkirClient\Internal\JsonFormatter;
 use SkirClient\RpcError;
 use SkirClient\RpcErrorCode;
@@ -103,6 +104,11 @@ final class RpcServer
      * @param bool $enableHealthService Enables built-in Health Check (`skir.health.Check`, `skir.health.Watch`, `GET /healthz`). Defaults to `true`.
      * @param bool $enableCors Enables permissive CORS headers for browser / `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`.
      * @param string $studioAppJsUrl Custom URL for the Skir Studio standalone JS bundle.
+     * @param int $maxNestingDepth Maximum allowed container nesting depth when deserializing incoming
+     *   request payloads (both Skir binary and JSON). Setting a non-negative limit protects the server
+     *   from denial-of-service attacks caused by maliciously crafted, deeply nested payloads. Requests
+     *   exceeding this limit are rejected with `InvalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary)
+     *   before recursive parsing occurs. Negative values disable the check. Defaults to `128`.
      */
     public function __construct(
         string $basePath = '/',
@@ -121,6 +127,7 @@ final class RpcServer
         private readonly bool $enableHealthService = true,
         private readonly bool $enableCors = true,
         private readonly string $studioAppJsUrl = 'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js',
+        private readonly int $maxNestingDepth = 128,
     ) {
         $this->basePath = self::normalizeBasePath($basePath);
         $this->compressionRegistry = new CompressionRegistry($compressionCodecs);
@@ -1231,9 +1238,10 @@ final class RpcServer
             }
 
             $keepUnrec = $this->keepUnrecognizedValues;
-            $deserializedRequests = (static function () use ($rawPayloadQueue, $method, $keepUnrec): \Generator {
+            $maxDepth = $this->maxNestingDepth;
+            $deserializedRequests = (static function () use ($rawPayloadQueue, $method, $keepUnrec, $maxDepth): \Generator {
                 foreach ($rawPayloadQueue as $payloadBytes) {
-                    yield Framing::deserializeMessage($method->requestSerializer, $payloadBytes, $keepUnrec);
+                    yield Framing::deserializeMessage($method->requestSerializer, $payloadBytes, $keepUnrec, $maxDepth);
                 }
             })();
 
@@ -1339,6 +1347,13 @@ final class RpcServer
         $isJsonCode = false;
 
         if (\str_starts_with($trimmed, '{')) {
+            if ($this->maxNestingDepth >= 0) {
+                try {
+                    DepthUtils::expectJsonDepthWithinLimit($requestBody, $this->maxNestingDepth + 1);
+                } catch (\Throwable $e) {
+                    return [400, 'text/plain; charset=utf-8', "bad request: {$e->getMessage()}", new Headers()];
+                }
+            }
             try {
                 $parsed = \json_decode($requestBody, false, 512, \JSON_BIGINT_AS_STRING | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR);
             } catch (\JsonException) {
@@ -1419,7 +1434,7 @@ final class RpcServer
 
         try {
             $reqObj = $isJsonCode
-                ? $method->requestSerializer->fromJsonCode($reqCode, $this->keepUnrecognizedValues)
+                ? $method->requestSerializer->fromJsonCode($reqCode, $this->keepUnrecognizedValues, $this->maxNestingDepth)
                 : $method->requestSerializer->fromJson($reqJson, $this->keepUnrecognizedValues);
         } catch (\Throwable $e) {
             return [400, 'text/plain; charset=utf-8', "bad request: can't parse JSON: {$e->getMessage()}", new Headers()];

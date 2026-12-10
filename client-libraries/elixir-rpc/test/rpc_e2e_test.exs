@@ -598,6 +598,108 @@ defmodule SkirRpc.RpcE2ETest do
     assert {:ok, "secure:mtls=true"} = StreamingRpcClient.invoke_remote(client, @m_echo, "secure")
   end
 
+  test "framed application/skir uses Skir binary, accepts JSON fallback, and enforces max_nesting_depth" do
+    nested_type = {:array, {:array, :int32}}
+    deep_type = {:array, nested_type}
+
+    m_nested = %Skir.Method{
+      name: "EchoNested",
+      number: 9901,
+      request: nested_type,
+      response: nested_type
+    }
+
+    server =
+      RpcServer.new(max_nesting_depth: 2)
+      |> RpcServer.add_method(@m_echo, fn req, _ctx -> {:ok, "echo:" <> req} end)
+      |> RpcServer.add_method(m_nested, fn req, _ctx -> {:ok, req} end)
+
+    {:ok, server, addr} = RpcServer.listen(server)
+    on_exit(fn -> RpcServer.shutdown(server, grace_period_ms: 500) end)
+
+    # 1. Raw HTTP/1.1 framed request with JSON payload: server accepts JSON transparently
+    #    and responds in Skir binary ("skir" prefix).
+    json_frame = SkirRpc.Framing.encode_frame(0x00, ~s("from-json"))
+
+    {:ok, {{_, 200, _}, _hdrs, resp_body}} =
+      :httpc.request(
+        :post,
+        {String.to_charlist("#{addr.url}/Echo:#{@m_echo.number}"), [], ~c"application/skir",
+         json_frame},
+        [],
+        body_format: :binary
+      )
+
+    {:ok, frames, decoder} =
+      SkirRpc.Framing.Decoder.feed(SkirRpc.Framing.Decoder.new(), resp_body)
+
+    assert :ok == SkirRpc.Framing.Decoder.finish(decoder)
+    assert [%{end_stream: false, payload: payload} | _] = frames
+    assert <<"skir", _::binary>> = payload
+    assert {:ok, "echo:from-json"} = Skir.decode(:string, payload)
+
+    # 2. Framed call at depth 2 succeeds
+    client = StreamingRpcClient.new!(addr.url)
+    on_exit(fn -> StreamingRpcClient.close(client) end)
+    assert {:ok, [[1, 2]]} = StreamingRpcClient.invoke_remote(client, m_nested, [[1, 2]])
+
+    # 3. Framed call exceeding depth 2 (binary depth 3) fails with :invalid_argument
+    deep_bytes = Skir.encode!(deep_type, [[[1]]])
+    deep_frame = SkirRpc.Framing.encode_frame(0x00, deep_bytes)
+
+    {:ok, {{_, 200, _}, _hdrs, deep_resp_body}} =
+      :httpc.request(
+        :post,
+        {String.to_charlist("#{addr.url}/EchoNested:9901"), [], ~c"application/skir", deep_frame},
+        [],
+        body_format: :binary
+      )
+
+    {:ok, deep_frames, _} =
+      SkirRpc.Framing.Decoder.feed(SkirRpc.Framing.Decoder.new(), deep_resp_body)
+
+    eos_frame = Enum.find(deep_frames, & &1.end_stream)
+    assert eos_frame != nil
+
+    assert {:ok, %{code: :invalid_argument}} =
+             SkirRpc.Framing.decode_eos_payload(eos_frame.payload)
+
+    # 4. HTTP/1.1 unary colon-separated and JSON object depth enforcement
+    {:ok, {{_, 200, _}, _, _}} =
+      :httpc.request(
+        :post,
+        {String.to_charlist(addr.url), [], ~c"text/plain", "EchoNested:9901::[[1,2]]"},
+        [],
+        body_format: :binary
+      )
+
+    {:ok, {{_, 400, _}, _, _}} =
+      :httpc.request(
+        :post,
+        {String.to_charlist(addr.url), [], ~c"text/plain", "EchoNested:9901::[[[1]]]"},
+        [],
+        body_format: :binary
+      )
+
+    {:ok, {{_, 200, _}, _, _}} =
+      :httpc.request(
+        :post,
+        {String.to_charlist(addr.url), [], ~c"application/json",
+         ~s({"method":"EchoNested","request":[[1,2]]})},
+        [],
+        body_format: :binary
+      )
+
+    {:ok, {{_, 400, _}, _, _}} =
+      :httpc.request(
+        :post,
+        {String.to_charlist(addr.url), [], ~c"application/json",
+         ~s({"method":"EchoNested","request":[[[1]]]})},
+        [],
+        body_format: :binary
+      )
+  end
+
   defp run_openssl!(args) do
     {_, 0} = System.cmd("openssl", args, stderr_to_stdout: true)
     :ok

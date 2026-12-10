@@ -1,5 +1,7 @@
 package build.skir.rpc
 
+import build.skir.Serializers
+import build.skir.UnrecognizedValuesPolicy
 import build.skir.service.Headers
 import build.skir.service.PackedErrorDetail
 import build.skir.service.RpcErrorCode
@@ -117,4 +119,32 @@ class WireProtocolTest {
             assertThat(items).containsExactly(1, 2, 3, 4, 5, 6).inOrder()
             assertThat(resumes).isAtLeast(1)
         }
+
+    @Test
+    fun `serializeMessage uses Skir binary and deserializeMessage accepts binary and JSON with depth limit`() {
+        val ser = Serializers.list(Serializers.list(Serializers.int32))
+        val value = listOf(listOf(1, 2), listOf(3))
+        val encoded = serializeMessage(ser, value)
+        assertThat(String(encoded.copyOfRange(0, 4), StandardCharsets.US_ASCII)).isEqualTo("skir")
+        assertThat(deserializeMessage(ser, encoded, UnrecognizedValuesPolicy.DROP)).isEqualTo(value)
+
+        val jsonBytes = "[[1,2],[3]]".toByteArray(StandardCharsets.UTF_8)
+        assertThat(deserializeMessage(ser, jsonBytes, UnrecognizedValuesPolicy.DROP)).isEqualTo(value)
+
+        // Depth limit enforced on both binary and JSON
+        val decodedAtLimit =
+            deserializeMessage(ser, encoded, UnrecognizedValuesPolicy.DROP, maxNestingDepth = 2)
+        assertThat(decodedAtLimit).isEqualTo(value)
+        val binErr =
+            assertThrows<RpcException> {
+                deserializeMessage(ser, encoded, UnrecognizedValuesPolicy.DROP, maxNestingDepth = 1)
+            }
+        assertThat(binErr.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
+
+        val jsonErr =
+            assertThrows<RpcException> {
+                deserializeMessage(ser, jsonBytes, UnrecognizedValuesPolicy.DROP, maxNestingDepth = 1)
+            }
+        assertThat(jsonErr.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
+    }
 }

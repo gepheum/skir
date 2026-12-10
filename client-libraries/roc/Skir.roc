@@ -272,6 +272,17 @@ Skir :: [].{
 		## corruption.
 		keep_unrecognized_values : Bool ?? False,
 
+		## Maximum allowed container nesting depth when deserializing incoming
+		## request payloads.
+		##
+		## Setting a non-negative limit protects the server from denial-of-service
+		## attacks (such as stack overflow) caused by maliciously crafted, deeply
+		## nested JSON payloads. Requests exceeding this limit are rejected with
+		## HTTP 400 before recursive parsing occurs.
+		##
+		## Negative values disable the check. Defaults to `128`.
+		max_nesting_depth : I64 ?? 128,
+
 		## Whether unknown error messages from deprecated `ServiceError.UnknownError`
 		## may be returned to clients. Defaults to `False`.
 		## Note: `RpcError` messages are always returned unmasked.
@@ -325,8 +336,12 @@ Skir :: [].{
 					request_td: req_td,
 					response_td: resp_td,
 				},
-				invoke_fn: |req_jv, keep, readable, req_meta, st| {
-					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
+				invoke_fn: |req_input, keep, max_depth, readable, req_meta, st| {
+					decoded = match req_input {
+						JsonVal(req_jv) => InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep)
+						JsonCode(code) => method.request_serializer.from_json_with_max_nesting_depth(code, keep, max_depth)
+					}
+					match decoded {
 						Err(parse_err) => (Err(RpcErr(InternalRpc.RpcError.new(InvalidArgument, "bad request: ${parse_err}"))), st)
 						Ok(req_val) => {
 							(res, next_st) = handler(req_val, req_meta, st)
@@ -372,8 +387,12 @@ Skir :: [].{
 					request_td: req_td,
 					response_td: resp_td,
 				},
-				invoke_fn: |req_jv, keep, readable, req_meta, st| {
-					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
+				invoke_fn: |req_input, keep, max_depth, readable, req_meta, st| {
+					decoded = match req_input {
+						JsonVal(req_jv) => InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep)
+						JsonCode(code) => method.request_serializer.from_json_with_max_nesting_depth(code, keep, max_depth)
+					}
+					match decoded {
 						Err(parse_err) => (Err(LegacyServiceErr(ServiceError.bad_request("bad request: ${parse_err}"))), st)
 						Ok(req_val) => {
 							(res, next_st) = handler(req_val, req_meta, st)
@@ -416,7 +435,7 @@ Skir :: [].{
 				metas = List.map(svc.entries, |e| e.meta_info)
 				return (render_list_json(metas), st)
 			}
-			match parse_rpc_request_body(raw_body) {
+			match parse_rpc_request_body(raw_body, svc.options.max_nesting_depth) {
 				Err(bad_msg) => (
 					{
 						data: bad_msg,
@@ -447,8 +466,9 @@ Skir :: [].{
 						)
 						[entry] => {
 							(res, next_st) = (entry.invoke_fn)(
-								parsed.request_jv,
+								parsed.request_input,
 								svc.options.keep_unrecognized_values,
+								svc.options.max_nesting_depth,
 								parsed.readable,
 								req_meta,
 								st,
@@ -538,8 +558,12 @@ Skir :: [].{
 					request_td: req_td,
 					response_td: resp_td,
 				},
-				invoke!: |req_jv, keep, readable, req_meta| {
-					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
+				invoke!: |req_input, keep, max_depth, readable, req_meta| {
+					decoded = match req_input {
+						JsonVal(req_jv) => InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep)
+						JsonCode(code) => method.request_serializer.from_json_with_max_nesting_depth(code, keep, max_depth)
+					}
+					match decoded {
 						Err(parse_err) => Err(RpcErr(InternalRpc.RpcError.new(InvalidArgument, "bad request: ${parse_err}")))
 						Ok(req_val) => {
 							res = handler!(req_val, req_meta)
@@ -580,8 +604,12 @@ Skir :: [].{
 					request_td: req_td,
 					response_td: resp_td,
 				},
-				invoke!: |req_jv, keep, readable, req_meta| {
-					match InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep) {
+				invoke!: |req_input, keep, max_depth, readable, req_meta| {
+					decoded = match req_input {
+						JsonVal(req_jv) => InternalSerializer.serializer_from_jv(method.request_serializer, req_jv, keep)
+						JsonCode(code) => method.request_serializer.from_json_with_max_nesting_depth(code, keep, max_depth)
+					}
+					match decoded {
 						Err(parse_err) => Err(LegacyServiceErr(ServiceError.bad_request("bad request: ${parse_err}")))
 						Ok(req_val) => {
 							res = handler!(req_val, req_meta)
@@ -618,7 +646,7 @@ Skir :: [].{
 				metas = List.map(svc.entries, |e| e.meta_info)
 				return render_list_json(metas)
 			}
-			match parse_rpc_request_body(raw_body) {
+			match parse_rpc_request_body(raw_body, svc.options.max_nesting_depth) {
 				Err(bad_msg) => {
 					data: bad_msg,
 					status_code: 400,
@@ -644,8 +672,9 @@ Skir :: [].{
 						[entry] => {
 							invoke_fn! = entry.invoke!
 							res = invoke_fn!(
-								parsed.request_jv,
+								parsed.request_input,
 								svc.options.keep_unrecognized_values,
+								svc.options.max_nesting_depth,
 								parsed.readable,
 								req_meta,
 							)
@@ -808,6 +837,17 @@ Skir :: [].{
 	CallOptions := {
 		headers : List(Header) ?? [],
 		keep_unrecognized_values : Bool ?? False,
+
+		## Maximum allowed container nesting depth when deserializing incoming
+		## request payloads.
+		##
+		## Setting a non-negative limit protects the server from denial-of-service
+		## attacks (such as stack overflow) caused by maliciously crafted, deeply
+		## nested JSON payloads. Requests exceeding this limit are rejected with
+		## HTTP 400 before recursive parsing occurs.
+		##
+		## Negative values disable the check. Defaults to `128`.
+		max_nesting_depth : I64 ?? 128,
 		timeout_ms : [TimeoutMilliseconds(U64), NoTimeout] ?? NoTimeout,
 	}
 
@@ -895,20 +935,22 @@ MethodMeta : {
 	response_td : InternalJson.JsonValue,
 }
 
+RequestInput : [JsonVal(InternalJson.JsonValue), JsonCode(Str)]
+
 PureEntry(meta, state) : {
 	meta_info : MethodMeta,
-	invoke_fn : InternalJson.JsonValue, Bool, Bool, meta, state -> (Try(Str, HandlerError), state),
+	invoke_fn : RequestInput, Bool, I64, Bool, meta, state -> (Try(Str, HandlerError), state),
 }
 
 EffectfulEntry(meta) : {
 	meta_info : MethodMeta,
-	invoke! : InternalJson.JsonValue, Bool, Bool, meta => Try(Str, HandlerError),
+	invoke! : RequestInput, Bool, I64, Bool, meta => Try(Str, HandlerError),
 }
 
 ParsedRpcCall : {
 	lookup : [ByNumber(I64), ByName(Str)],
 	readable : Bool,
-	request_jv : InternalJson.JsonValue,
+	request_input : RequestInput,
 }
 
 validate_service_url : Str -> Try({}, Str)
@@ -986,10 +1028,13 @@ render_list_json = |methods| {
 	}
 }
 
-parse_rpc_request_body : Str -> Try(ParsedRpcCall, Str)
-parse_rpc_request_body = |raw_body| {
+parse_rpc_request_body : Str, I64 -> Try(ParsedRpcCall, Str)
+parse_rpc_request_body = |raw_body, max_nesting_depth| {
 	trimmed = Str.trim_start(raw_body)
 	if Str.starts_with(trimmed, "{") {
+		if max_nesting_depth >= 0 {
+			InternalJson.expect_depth_within_limit(raw_body, max_nesting_depth + 1) ? |e| "bad request: ${e}"
+		}
 		root_jv = InternalJson.parse(raw_body) ? |e| "bad request: invalid JSON (${e})"
 		match root_jv {
 			JObject(entries) => {
@@ -1010,7 +1055,7 @@ parse_rpc_request_body = |raw_body| {
 						return Err("bad request: 'method' must be string or integer")
 					}
 				}
-				Ok({ lookup, readable: True, request_jv: req_jv })
+				Ok({ lookup, readable: True, request_input: JsonVal(req_jv) })
 			}
 			_ => Err("bad request: expected JSON object")
 		}
@@ -1041,8 +1086,7 @@ parse_rpc_request_body = |raw_body| {
 			} else {
 				return Err("bad request: unknown format '${format_str}'")
 			}
-		req_jv = InternalJson.parse(req_json_str) ? |e| "bad request: invalid request JSON (${e})"
-		Ok({ lookup, readable, request_jv: req_jv })
+		Ok({ lookup, readable, request_input: JsonCode(req_json_str) })
 	}
 }
 
@@ -1356,4 +1400,30 @@ expect {
 			and bytes_ser.from_bytes_with_max_nesting_depth(bytes_ser.to_bytes([247, 250]), False, 0) == Ok([247, 250])
 
 	depth_checks_ok and neg_disables_ok and zero_ok and scalars_ok
+}
+
+expect {
+	# Service max_nesting_depth enforcement for colon-separated and JSON object bodies
+	nested_ser = Skir.array_serializer(Skir.array_serializer(Skir.int32_serializer()))
+	nested_method : Skir.Method(List(List(I32)), List(List(I32)))
+	nested_method = {
+		name: "Nested",
+		number: 111,
+		request_serializer: nested_ser,
+		response_serializer: nested_ser,
+		doc: "",
+	}
+	svc =
+		Skir.Service.with_options({ max_nesting_depth: 2 })
+			.add_stateless_rpc_method(nested_method, |req, _| Ok(req))
+
+	r_ok_colon = svc.handle_stateless_request("Nested:111::[[1,2]]", {})
+	r_err_colon = svc.handle_stateless_request("Nested:111::[[[1]]]", {})
+	r_ok_json = svc.handle_stateless_request("{\"method\":\"Nested\",\"request\":[[1,2]]}", {})
+	r_err_json = svc.handle_stateless_request("{\"method\":\"Nested\",\"request\":[[[1]]]}", {})
+
+	r_ok_colon.status_code == 200
+		and r_err_colon.status_code == 400
+		and r_ok_json.status_code == 200
+		and r_err_json.status_code == 400
 }

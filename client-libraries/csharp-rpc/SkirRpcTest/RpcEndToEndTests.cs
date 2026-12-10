@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Net;
+using System.Text;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -481,5 +483,67 @@ public class RpcEndToEndTests
             if (ctx.CancellationToken.IsCancellationRequested)
                 cancelledTcs.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task FramedBinaryWireFormatJsonFrameAcceptanceAndMaxNestingDepth()
+    {
+        var nestedSer = Serializers.Array(Serializers.Array(Serializers.Int32));
+        var deepSer = Serializers.Array(nestedSer);
+        var nestedMethod = new Method<ImmutableArray<ImmutableArray<int>>, string>(
+            "Nested", 71001, "", nestedSer, Serializers.String);
+        var deepMethod = new Method<ImmutableArray<ImmutableArray<ImmutableArray<int>>>, string>(
+            "Deep", 71002, "", deepSer, Serializers.String);
+
+        await using var server = new RpcServer(new RpcServerOptions<object?>
+        {
+            MaxNestingDepth = 2,
+        });
+        server.AddMethod(nestedMethod, (req, _) => Task.FromResult($"n={req.Length}"));
+        server.AddMethod(deepMethod, (req, _) => Task.FromResult($"d={req.Length}"));
+        var addr = await server.ListenAsync();
+
+        await using (var client = new StreamingRpcClient(addr.Url))
+        {
+            string ok = await client.InvokeRemoteAsync(
+                nestedMethod,
+                ImmutableArray.Create(ImmutableArray.Create(1, 2)));
+            Assert.Equal("n=1", ok);
+
+            var ex = await Assert.ThrowsAsync<RpcException>(() =>
+                client.InvokeRemoteAsync(
+                    deepMethod,
+                    ImmutableArray.Create(ImmutableArray.Create(ImmutableArray.Create(1)))));
+            Assert.Equal(RpcErrorCode.InvalidArgument, ex.Code);
+        }
+
+        // Raw HTTP/1.1 framed POST with JSON payload: accepted transparently, response is Skir binary
+        using var httpClient = new HttpClient();
+        byte[] jsonFrame = WireProtocol.EncodeEnvelopeFrame(Encoding.UTF8.GetBytes("[[1,2]]"));
+        using var framedContent = new ByteArrayContent(jsonFrame);
+        framedContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/skir");
+        using var framedResp = await httpClient.PostAsync($"{addr.Url}/Nested:71001", framedContent);
+        Assert.Equal(System.Net.HttpStatusCode.OK, framedResp.StatusCode);
+        byte[] respBytes = await framedResp.Content.ReadAsByteArrayAsync();
+        var dec = new FrameDecoder();
+        var frames = dec.Push(respBytes);
+        dec.Finish();
+        var msgFrames = frames.Where(f => !f.IsEndStream).ToList();
+        Assert.Single(msgFrames);
+        Assert.Equal("skir", Encoding.ASCII.GetString(msgFrames[0].MessagePayload!, 0, 4));
+        Assert.Equal("n=1", Serializers.String.FromBytes(msgFrames[0].MessagePayload!));
+
+        // HTTP/1.1 unary fallback enforces MaxNestingDepth
+        async Task<int> PostSimpleAsync(string body)
+        {
+            using var content = new StringContent(body, Encoding.UTF8, "text/plain");
+            using var r = await httpClient.PostAsync(addr.Url, content);
+            return (int)r.StatusCode;
+        }
+
+        Assert.Equal(200, await PostSimpleAsync("Nested:71001:dense:[[1,2]]"));
+        Assert.Equal(200, await PostSimpleAsync("{\"method\":\"Nested\",\"request\":[[1,2]]}"));
+        Assert.Equal(400, await PostSimpleAsync("Deep:71002:dense:[[[1]]]"));
+        Assert.Equal(400, await PostSimpleAsync("{\"method\":\"Deep\",\"request\":[[[1]]]}"));
     }
 }

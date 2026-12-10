@@ -715,7 +715,38 @@ let test_max_nesting_depth () =
   assert_err (Skir.from_json_code ~max_nesting_depth:0 list_i32 "[]");
   assert_err
     (Skir.from_bytes ~max_nesting_depth:0 list_i32 (Skir.to_bytes list_i32 []));
-  assert_err (Skir.from_bytes ~max_nesting_depth:0 list_i32 "[]")
+  assert_err (Skir.from_bytes ~max_nesting_depth:0 list_i32 "[]");
+
+  (* Service max_nesting_depth enforcement *)
+  let nested_method : (int32 list list, int32 list list) Skir.Method.t =
+    {
+      name = "Nested";
+      number = 42L;
+      request_serializer = nested_i32;
+      response_serializer = nested_i32;
+      doc = "";
+    }
+  in
+  let svc = Skir.Service.create ~max_nesting_depth:2 () in
+  Skir.Service.add_method svc nested_method (fun req _meta -> req);
+  let r_ok_colon =
+    Skir.Service.handle_request svc "Nested:42::[[1,2]]" ()
+  in
+  assert (r_ok_colon.status_code = 200);
+  let r_err_colon =
+    Skir.Service.handle_request svc "Nested:42::[[[1]]]" ()
+  in
+  assert (r_err_colon.status_code = 400);
+  let r_ok_json =
+    Skir.Service.handle_request svc
+      "{\"method\":\"Nested\",\"request\":[[1,2]]}" ()
+  in
+  assert (r_ok_json.status_code = 200);
+  let r_err_json =
+    Skir.Service.handle_request svc
+      "{\"method\":\"Nested\",\"request\":[[[1]]]}" ()
+  in
+  assert (r_err_json.status_code = 400)
 
 let () =
   test_timestamps ();

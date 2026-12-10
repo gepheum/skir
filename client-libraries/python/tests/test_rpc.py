@@ -287,6 +287,68 @@ class SkirClientRpcTestCase(unittest.TestCase):
         await asyncio.sleep(0)
         return {"x-caller": "async-provider"}
 
+    def test_service_max_nesting_depth(self) -> None:
+        nested_ser = skir.array_serializer(
+            skir.array_serializer(skir.primitive_serializer("int32"))
+        )
+        nested_method = skir.Method(
+            name="Nested",
+            number=70001,
+            request_serializer=nested_ser,
+            response_serializer=skir.primitive_serializer("int32"),
+            doc="",
+        )
+
+        service = skir.Service[None]()
+        service.options.max_nesting_depth = 2
+        service.add_method(nested_method, lambda req: sum(len(x) for x in req))
+
+        # At limit (depth 2: [[1, 2]]): accepted for both colon-separated and JSON object
+        r_ok_colon = service.handle_request("Nested:70001:dense:[[1,2]]", None)
+        self.assertEqual(r_ok_colon.status_code, 200)
+        self.assertEqual(r_ok_colon.data, "2")
+
+        r_ok_json = service.handle_request(
+            '{"method":"Nested","request":[[1,2]]}', None
+        )
+        self.assertEqual(r_ok_json.status_code, 200)
+        self.assertEqual(r_ok_json.data, "2")
+
+        # Above limit (depth 3: [[[1]]]): rejected with 400
+        deep_ser = skir.array_serializer(nested_ser)
+        deep_method = skir.Method(
+            name="Deep",
+            number=70002,
+            request_serializer=deep_ser,
+            response_serializer=skir.primitive_serializer("int32"),
+            doc="",
+        )
+        service.add_method(deep_method, lambda req: len(req))
+
+        r_bad_colon = service.handle_request("Deep:70002:dense:[[[1]]]", None)
+        self.assertEqual(r_bad_colon.status_code, 400)
+
+        r_bad_json = service.handle_request('{"method":"Deep","request":[[[1]]]}', None)
+        self.assertEqual(r_bad_json.status_code, 400)
+
+        # Also verify ServiceAsync
+        async_service = skir.ServiceAsync[None]()
+        async_service.options.max_nesting_depth = 2
+        async_service.add_method(nested_method, lambda req: sum(len(x) for x in req))
+        async_service.add_method(deep_method, lambda req: len(req))
+
+        async def run_async() -> None:
+            ok1 = await async_service.handle_request("Nested:70001:dense:[[1,2]]", None)
+            self.assertEqual(ok1.status_code, 200)
+            bad1 = await async_service.handle_request("Deep:70002:dense:[[[1]]]", None)
+            self.assertEqual(bad1.status_code, 400)
+            bad2 = await async_service.handle_request(
+                '{"method":"Deep","request":[[[1]]]}', None
+            )
+            self.assertEqual(bad2.status_code, 400)
+
+        asyncio.run(run_async())
+
 
 if __name__ == "__main__":
     unittest.main()

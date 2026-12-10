@@ -240,5 +240,59 @@ void main() {
       expect(response.statusCode, equals(200));
       expect(response.data, equals('"User user123: hello"'));
     });
+
+    test('enforces maxNestingDepth', () async {
+      final nestedSer = Serializers.iterable(
+        Serializers.iterable(Serializers.int32),
+      );
+      final deepSer = Serializers.iterable(nestedSer);
+      final nestedMethod = Method<Iterable<Iterable<int>>, int>(
+        'Nested',
+        70001,
+        nestedSer,
+        Serializers.int32,
+        '',
+      );
+      final deepMethod = Method<Iterable<Iterable<Iterable<int>>>, int>(
+        'Deep',
+        70002,
+        deepSer,
+        Serializers.int32,
+        '',
+      );
+
+      final service = Service<void>();
+      service.options.maxNestingDepth = 2;
+      service.addMethod(nestedMethod, (req, _) async => req.length);
+      service.addMethod(deepMethod, (req, _) async => req.length);
+
+      // At limit (depth 2)
+      final okColon = await service.handleRequest(
+        'Nested:70001:dense:[[1,2]]',
+        null,
+      );
+      expect(okColon.statusCode, equals(200));
+      expect(okColon.data, equals('1'));
+
+      final okJson = await service.handleRequest(
+        '{"method":"Nested","request":[[1,2]]}',
+        null,
+      );
+      expect(okJson.statusCode, equals(200));
+      expect(okJson.data, equals('1'));
+
+      // Above limit (depth 3)
+      final badColon = await service.handleRequest(
+        'Deep:70002:dense:[[[1]]]',
+        null,
+      );
+      expect(badColon.statusCode, equals(400));
+
+      final badJson = await service.handleRequest(
+        '{"method":"Deep","request":[[[1]]]}',
+        null,
+      );
+      expect(badJson.statusCode, equals(400));
+    });
   });
 }

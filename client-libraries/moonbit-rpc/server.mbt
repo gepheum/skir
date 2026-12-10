@@ -180,11 +180,13 @@ priv struct RegisteredMethod[Auth] {
     async (Bytes) -> Unit,
     ServerCallContext[Auth],
     @client.UnrecognizedValues,
+    Int32,
   ) -> Unit
   /// Handles a simple HTTP/1.1 unary JSON request (returns `None` for streaming methods).
   handle_simple_unary : (async (
     String,
     @client.UnrecognizedValues,
+    Int32,
     Bool,
     ServerCallContext[Auth],
   ) -> String)?
@@ -203,6 +205,7 @@ pub struct RpcServer[Auth] {
   priv base_path : String
   priv auth_extractor : async (@client.Headers) -> Auth
   priv keep_unrecognized_values : Bool
+  priv max_nesting_depth : Int32
   priv response_compression : String
   priv min_compression_bytes : Int32
   priv max_receive_message_bytes : Int32
@@ -237,6 +240,13 @@ pub struct RpcServer[Auth] {
 ///   you preserve this data and later define those IDs in a future schema
 ///   version, the injected data could be deserialized as valid fields, leading
 ///   to security vulnerabilities or data corruption.
+/// - `max_nesting_depth`: Maximum allowed container nesting depth when
+///   deserializing incoming request payloads (both Skir binary and JSON).
+///   Setting a non-negative limit protects the server from denial-of-service
+///   attacks (such as stack overflow) caused by maliciously crafted, deeply
+///   nested payloads. Requests exceeding this limit are rejected with
+///   `InvalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary) before recursive
+///   parsing occurs. Negative values disable the check. Defaults to `128`.
 /// - `response_compression`: Preferred outbound response compression codec
 ///   (defaults to `"identity"`).
 /// - `min_compression_bytes`: Minimum uncompressed payload size in bytes
@@ -245,6 +255,7 @@ pub fn[Auth] RpcServer::new(
   auth_extractor~ : async (@client.Headers) -> Auth,
   base_path~ : String = "/",
   keep_unrecognized_values~ : Bool = false,
+  max_nesting_depth~ : Int32 = 128,
   response_compression~ : String = "identity",
   min_compression_bytes~ : Int32 = default_min_compression_bytes,
   max_receive_message_bytes~ : Int32 = default_max_message_bytes,
@@ -265,6 +276,7 @@ pub fn[Auth] RpcServer::new(
     base_path: normalized_base,
     auth_extractor,
     keep_unrecognized_values,
+    max_nesting_depth,
     response_compression: response_compression.to_lower(),
     min_compression_bytes,
     max_receive_message_bytes,
@@ -300,6 +312,7 @@ pub fn[Auth] RpcServer::new(
 pub fn RpcServer::new_unauthenticated(
   base_path~ : String = "/",
   keep_unrecognized_values~ : Bool = false,
+  max_nesting_depth~ : Int32 = 128,
   response_compression~ : String = "identity",
   min_compression_bytes~ : Int32 = default_min_compression_bytes,
   max_receive_message_bytes~ : Int32 = default_max_message_bytes,
@@ -317,6 +330,7 @@ pub fn RpcServer::new_unauthenticated(
     auth_extractor=_ => (),
     base_path~,
     keep_unrecognized_values~,
+    max_nesting_depth~,
     response_compression~,
     min_compression_bytes~,
     max_receive_message_bytes~,
@@ -417,7 +431,7 @@ pub fn[Req, Resp, Auth] RpcServer::add_method(
     meta,
     request_type_descriptor_json: req_ser.type_descriptor().as_json(),
     response_type_descriptor_json: resp_ser.type_descriptor().as_json(),
-    handle_framed: (reader, write_bytes, ctx, unrecognized) => {
+    handle_framed: (reader, write_bytes, ctx, unrecognized, max_nesting_depth) => {
       let raw_req = match reader.next() {
         Some(b) => b
         None =>
@@ -427,7 +441,11 @@ pub fn[Req, Resp, Auth] RpcServer::add_method(
           )
       }
       let req = match
-        req_ser.from_bytes(raw_req, unrecognized_values=unrecognized) {
+        req_ser.from_bytes(
+          raw_req,
+          unrecognized_values=unrecognized,
+          max_nesting_depth~,
+        ) {
         Ok(v) => v
         Err(e) =>
           raise @client.RpcError::new(
@@ -436,11 +454,21 @@ pub fn[Req, Resp, Auth] RpcServer::add_method(
           )
       }
       let resp = handler(req, ctx)
-      write_bytes(@utf8.encode(resp_ser.to_dense_json_code(resp)))
+      write_bytes(resp_ser.to_bytes(resp))
     },
-    handle_simple_unary: Some((req_json, unrecognized, readable, ctx) => {
+    handle_simple_unary: Some((
+      req_json,
+      unrecognized,
+      max_nesting_depth,
+      readable,
+      ctx,
+    ) => {
       let req = match
-        req_ser.from_json_code(req_json, unrecognized_values=unrecognized) {
+        req_ser.from_json_code(
+          req_json,
+          unrecognized_values=unrecognized,
+          max_nesting_depth~,
+        ) {
         Ok(v) => v
         Err(e) =>
           raise @client.RpcError::new(
@@ -474,7 +502,7 @@ pub fn[Req, Resp, Auth] RpcServer::add_response_streaming_method(
     meta,
     request_type_descriptor_json: req_ser.type_descriptor().as_json(),
     response_type_descriptor_json: resp_ser.type_descriptor().as_json(),
-    handle_framed: (reader, write_bytes, ctx, unrecognized) => {
+    handle_framed: (reader, write_bytes, ctx, unrecognized, max_nesting_depth) => {
       let raw_req = match reader.next() {
         Some(b) => b
         None =>
@@ -484,7 +512,11 @@ pub fn[Req, Resp, Auth] RpcServer::add_response_streaming_method(
           )
       }
       let req = match
-        req_ser.from_bytes(raw_req, unrecognized_values=unrecognized) {
+        req_ser.from_bytes(
+          raw_req,
+          unrecognized_values=unrecognized,
+          max_nesting_depth~,
+        ) {
         Ok(v) => v
         Err(e) =>
           raise @client.RpcError::new(
@@ -493,9 +525,7 @@ pub fn[Req, Resp, Auth] RpcServer::add_response_streaming_method(
           )
       }
       let writer : StreamWriter[Resp] = {
-        write_fn: msg => {
-          write_bytes(@utf8.encode(resp_ser.to_dense_json_code(msg)))
-        },
+        write_fn: msg => write_bytes(resp_ser.to_bytes(msg)),
       }
       handler(req, writer, ctx)
     },
@@ -519,12 +549,17 @@ pub fn[Req, Resp, Auth] RpcServer::add_request_streaming_method(
     meta,
     request_type_descriptor_json: req_ser.type_descriptor().as_json(),
     response_type_descriptor_json: resp_ser.type_descriptor().as_json(),
-    handle_framed: (reader, write_bytes, ctx, unrecognized) => {
+    handle_framed: (reader, write_bytes, ctx, unrecognized, max_nesting_depth) => {
       let typed_reader : ServerStreamReader[Req] = {
         next_fn: () => {
           match reader.next() {
             Some(raw) =>
-              match req_ser.from_bytes(raw, unrecognized_values=unrecognized) {
+              match
+                req_ser.from_bytes(
+                  raw,
+                  unrecognized_values=unrecognized,
+                  max_nesting_depth~,
+                ) {
                 Ok(v) => Some(v)
                 Err(e) =>
                   raise @client.RpcError::new(
@@ -537,7 +572,7 @@ pub fn[Req, Resp, Auth] RpcServer::add_request_streaming_method(
         },
       }
       let resp = handler(typed_reader, ctx)
-      write_bytes(@utf8.encode(resp_ser.to_dense_json_code(resp)))
+      write_bytes(resp_ser.to_bytes(resp))
     },
     handle_simple_unary: None,
   }
@@ -564,12 +599,17 @@ pub fn[Req, Resp, Auth] RpcServer::add_bidi_streaming_method(
     meta,
     request_type_descriptor_json: req_ser.type_descriptor().as_json(),
     response_type_descriptor_json: resp_ser.type_descriptor().as_json(),
-    handle_framed: (reader, write_bytes, ctx, unrecognized) => {
+    handle_framed: (reader, write_bytes, ctx, unrecognized, max_nesting_depth) => {
       let typed_reader : ServerStreamReader[Req] = {
         next_fn: () => {
           match reader.next() {
             Some(raw) =>
-              match req_ser.from_bytes(raw, unrecognized_values=unrecognized) {
+              match
+                req_ser.from_bytes(
+                  raw,
+                  unrecognized_values=unrecognized,
+                  max_nesting_depth~,
+                ) {
                 Ok(v) => Some(v)
                 Err(e) =>
                   raise @client.RpcError::new(
@@ -582,9 +622,7 @@ pub fn[Req, Resp, Auth] RpcServer::add_bidi_streaming_method(
         },
       }
       let writer : StreamWriter[Resp] = {
-        write_fn: msg => {
-          write_bytes(@utf8.encode(resp_ser.to_dense_json_code(msg)))
-        },
+        write_fn: msg => write_bytes(resp_ser.to_bytes(msg)),
       }
       handler(typed_reader, writer, ctx)
     },
@@ -1029,7 +1067,13 @@ async fn[Auth] RpcServer::handle_h2_framed_rpc(
 
   let run_with_interceptors = async fn() {
     self.execute_interceptors(entry.meta, ctx, 0, () => {
-      (entry.handle_framed)(req_reader, write_response_bytes, ctx, unrecognized)
+      (entry.handle_framed)(
+        req_reader,
+        write_response_bytes,
+        ctx,
+        unrecognized,
+        self.max_nesting_depth,
+      )
     })
   }
 
@@ -1541,7 +1585,13 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
 
   let outcome : Result[Unit, Error] = Ok(
     self.execute_interceptors(entry.meta, ctx, 0, () => {
-      (entry.handle_framed)(req_reader, write_response_bytes, ctx, unrecognized)
+      (entry.handle_framed)(
+        req_reader,
+        write_response_bytes,
+        ctx,
+        unrecognized,
+        self.max_nesting_depth,
+      )
     }),
   ) catch {
     e => Err(e)
@@ -1617,6 +1667,18 @@ async fn[Auth] RpcServer::dispatch_simple_unary(
     body.has_prefix(" ") ||
     body.has_prefix("\n") ||
     body.has_prefix("\t") {
+    if self.max_nesting_depth >= 0 {
+      match check_json_nesting_depth(body, self.max_nesting_depth + 1) {
+        Err(e) =>
+          return (
+            400,
+            "text/plain; charset=utf-8",
+            @client.Headers::empty(),
+            "bad request: " + e,
+          )
+        Ok(_) => ()
+      }
+    }
     let root = @json.parse(body) catch {
       _ =>
         return (
@@ -1757,7 +1819,13 @@ async fn[Auth] RpcServer::dispatch_simple_unary(
   let mut resp_json = ""
   let outcome : Result[Unit, Error] = Ok(
     self.execute_interceptors(entry.meta, ctx, 0, () => {
-      resp_json = unary_fn(req_json, unrecognized, readable, ctx)
+      resp_json = unary_fn(
+        req_json,
+        unrecognized,
+        self.max_nesting_depth,
+        readable,
+        ctx,
+      )
     }),
   ) catch {
     e => Err(e)
@@ -2092,4 +2160,48 @@ fn int_to_hex(n : Int32) -> String {
     i = i - 1
   }
   sb.to_string()
+}
+
+///|
+fn check_json_nesting_depth(
+  json_code : String,
+  max_nesting_depth : Int32,
+) -> Result[Unit, String] {
+  if max_nesting_depth < 0 {
+    return Err("max_nesting_depth must be non-negative")
+  }
+  let mut depth = 0
+  let mut in_string = false
+  let mut escaped = false
+  for c in json_code {
+    if in_string {
+      if escaped {
+        escaped = false
+      } else if c == '\\' {
+        escaped = true
+      } else if c == '"' {
+        in_string = false
+      }
+    } else if c == '"' {
+      in_string = true
+    } else if c == '[' || c == '{' {
+      depth += 1
+      if depth > max_nesting_depth {
+        return Err(
+          "Maximum JSON nesting depth " +
+          max_nesting_depth.to_string() +
+          " exceeded",
+        )
+      }
+    } else if c == ']' || c == '}' {
+      depth -= 1
+      if depth < 0 {
+        return Err("Unmatched JSON closing delimiter")
+      }
+    }
+  }
+  if in_string || depth != 0 {
+    return Err("Unterminated JSON string or container")
+  }
+  Ok(())
 }

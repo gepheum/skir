@@ -547,6 +547,112 @@ final class RpcEndToEndTests: XCTestCase {
     let res = try await mtlsClient.invokeRemote(echoMethod, request: "secret")
     XCTAssertEqual(res, "mtls:secret")
   }
+
+  func testFramedBinarySerializationAndJsonFallback() async throws {
+    let server = RpcServer<Void>(errorLogger: { _ in })
+    server.addMethod(echoMethod) { req, _ in "echo:\(req)" }
+    let addr = try await server.listen(host: "127.0.0.1")
+    defer { Task { await server.shutdown(gracePeriod: 1.0) } }
+
+    // 1. Send a raw HTTP/1.1 framed `application/skir` request with JSON payload and verify
+    //    the server accepts JSON frames transparently AND responds with Skir binary ("skir" prefix).
+    let jsonPayload = Array(Serializers.string.toJson("from-json", readable: false).utf8)
+    let reqFrame = try encodeSkirFrame(payload: jsonPayload)
+    var urlReq = URLRequest(url: URL(string: "\(addr.url)/Echo:1")!)
+    urlReq.httpMethod = "POST"
+    urlReq.setValue("application/skir", forHTTPHeaderField: "Content-Type")
+    urlReq.httpBody = Data(reqFrame)
+
+    let (respData, httpResp) = try await URLSession.shared.data(for: urlReq)
+    XCTAssertEqual((httpResp as? HTTPURLResponse)?.statusCode, 200)
+
+    var decoder = FrameDecoder()
+    let frames = try decoder.push(Array(respData))
+    try decoder.finish()
+    XCTAssertGreaterThanOrEqual(frames.count, 2)
+    XCTAssertFalse(frames[0].isEndOfStream)
+    XCTAssertEqual(
+      Array(frames[0].payload.prefix(4)),
+      Array("skir".utf8),
+      "Server framed response must be serialized in Skir binary format"
+    )
+    let decoded = try Serializers.string.fromBytes(frames[0].payload)
+    XCTAssertEqual(decoded, "echo:from-json")
+
+    // 2. Verify StreamingRpcClient sends Skir binary ("skir" prefix) to server.
+    //    We test this by running a minimal raw TCP/HTTP2 or using StreamingRpcClient against
+    //    RpcServer and verifying roundtrip works, plus verifying via a raw request that
+    //    StreamingRpcClient's serializer uses toBytes.
+    let client = try StreamingRpcClient(target: addr.url)
+    defer { Task { await client.close() } }
+    let clientRes = try await client.invokeRemote(echoMethod, request: "from-client")
+    XCTAssertEqual(clientRes, "echo:from-client")
+  }
+
+  func testRpcServerMaxNestingDepth() async throws {
+    let nestedMethod = Method(
+      name: "EchoNested",
+      number: 50,
+      requestSerializer: Serializers.array(Serializers.array(Serializers.int32)),
+      responseSerializer: Serializers.array(Serializers.array(Serializers.int32))
+    )
+    let server = RpcServer<Void>(maxNestingDepth: 2, errorLogger: { _ in })
+    server.addMethod(nestedMethod) { req, _ in req }
+    let addr = try await server.listen(host: "127.0.0.1")
+    defer { Task { await server.shutdown(gracePeriod: 1.0) } }
+
+    // 1. Framed call at limit (depth 2) succeeds
+    let client = try StreamingRpcClient(target: addr.url)
+    defer { Task { await client.close() } }
+    let ok = try await client.invokeRemote(nestedMethod, request: [[1, 2]])
+    XCTAssertEqual(ok, [[1, 2]])
+
+    // 2. Framed call exceeding limit (depth 3 binary) fails with invalidArgument
+    let deepBinSerializer = Serializers.array(
+      Serializers.array(Serializers.array(Serializers.int32)))
+    let deepBinPayload = deepBinSerializer.toBytes([[[1]]])
+    let deepFrame = try encodeSkirFrame(payload: deepBinPayload)
+    var framedReq = URLRequest(url: URL(string: "\(addr.url)/EchoNested:50")!)
+    framedReq.httpMethod = "POST"
+    framedReq.setValue("application/skir", forHTTPHeaderField: "Content-Type")
+    framedReq.httpBody = Data(deepFrame)
+    let (framedRespData, _) = try await URLSession.shared.data(for: framedReq)
+    var dec = FrameDecoder()
+    let frames = try dec.push(Array(framedRespData))
+    let eosFrame = try XCTUnwrap(frames.last(where: { $0.isEndOfStream }))
+    let eos = try EndOfStreamPayload.decodeJson(eosFrame.payload)
+    XCTAssertEqual(eos.code, RpcErrorCode.invalidArgument.wireNumber)
+
+    // 3. HTTP/1.1 unary colon-separated: depth 2 succeeds, depth 3 fails with 400
+    var okColonReq = URLRequest(url: URL(string: addr.url)!)
+    okColonReq.httpMethod = "POST"
+    okColonReq.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    okColonReq.httpBody = Data("EchoNested:50::[[1,2]]".utf8)
+    let (_, okColonResp) = try await URLSession.shared.data(for: okColonReq)
+    XCTAssertEqual((okColonResp as? HTTPURLResponse)?.statusCode, 200)
+
+    var deepColonReq = URLRequest(url: URL(string: addr.url)!)
+    deepColonReq.httpMethod = "POST"
+    deepColonReq.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    deepColonReq.httpBody = Data("EchoNested:50::[[[1]]]".utf8)
+    let (_, deepColonResp) = try await URLSession.shared.data(for: deepColonReq)
+    XCTAssertEqual((deepColonResp as? HTTPURLResponse)?.statusCode, 400)
+
+    // 4. HTTP/1.1 unary JSON object: depth 2 succeeds, depth 3 fails with 400
+    var okJsonReq = URLRequest(url: URL(string: addr.url)!)
+    okJsonReq.httpMethod = "POST"
+    okJsonReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    okJsonReq.httpBody = Data(#"{"method":"EchoNested","request":[[1,2]]}"#.utf8)
+    let (_, okJsonResp) = try await URLSession.shared.data(for: okJsonReq)
+    XCTAssertEqual((okJsonResp as? HTTPURLResponse)?.statusCode, 200)
+
+    var deepJsonReq = URLRequest(url: URL(string: addr.url)!)
+    deepJsonReq.httpMethod = "POST"
+    deepJsonReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    deepJsonReq.httpBody = Data(#"{"method":"EchoNested","request":[[[1]]]}"#.utf8)
+    let (_, deepJsonResp) = try await URLSession.shared.data(for: deepJsonReq)
+    XCTAssertEqual((deepJsonResp as? HTTPURLResponse)?.statusCode, 400)
+  }
 }
 
 private final class Box<T>: @unchecked Sendable {

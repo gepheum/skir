@@ -637,9 +637,7 @@ async fn[Req, Resp, G] StreamingRpcClient::invoke_unary_once(
     rpc_method.response_serializer,
     options,
   )
-  let req_bytes = @utf8.encode(
-    rpc_method.request_serializer.to_dense_json_code(request),
-  )
+  let req_bytes = rpc_method.request_serializer.to_bytes(request)
   (stream_call.write_bytes)(req_bytes)
   (stream_call.end_send)()
   let first = (stream_call.read_next)()
@@ -675,9 +673,7 @@ pub async fn[Req, Resp, G] StreamingRpcClient::invoke_response_stream(
     rpc_method.response_serializer,
     options,
   )
-  let req_bytes = @utf8.encode(
-    rpc_method.request_serializer.to_dense_json_code(request),
-  )
+  let req_bytes = rpc_method.request_serializer.to_bytes(request)
   (stream_call.write_bytes)(req_bytes)
   (stream_call.end_send)()
   {
@@ -723,9 +719,7 @@ pub async fn[Req, Resp, G] StreamingRpcClient::open_client_stream(
   )
   {
     write_fn: msg => {
-      let payload = @utf8.encode(
-        rpc_method.request_serializer.to_dense_json_code(msg),
-      )
+      let payload = rpc_method.request_serializer.to_bytes(msg)
       (stream_call.write_bytes)(payload)
     },
     end_fn: stream_call.end_send,
@@ -769,9 +763,7 @@ pub async fn[Req, Resp, G] StreamingRpcClient::open_bidi_stream(
   )
   {
     write_fn: msg => {
-      let payload = @utf8.encode(
-        rpc_method.request_serializer.to_dense_json_code(msg),
-      )
+      let payload = rpc_method.request_serializer.to_bytes(msg)
       (stream_call.write_bytes)(payload)
     },
     end_fn: stream_call.end_send,

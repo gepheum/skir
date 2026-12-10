@@ -781,7 +781,7 @@ pub fn ClientWritableCall(comptime Req: type, comptime Resp: type) type {
         /// Serializes and sends `req` on the outbound HTTP/2 stream, immediately surfacing
         /// any `RpcError` (such as `resource_exhausted`, `cancelled`, or `deadline_exceeded`).
         pub fn write(self: *Self, req: Req) !RpcResult(void) {
-            const raw_json = try self.req_serializer.serialize(self.state.allocator, req, .{ .format = .denseJson });
+            const raw_json = try self.req_serializer.serialize(self.state.allocator, req, .{ .format = .binary });
             defer self.state.allocator.free(raw_json);
             if (try self.state.writeSerializedMessage(raw_json, false)) |re| {
                 return .{ .err = re };
@@ -879,7 +879,7 @@ pub fn BidiDuplexCall(comptime Req: type, comptime Resp: type) type {
         /// Serializes and sends `req` immediately on the outbound HTTP/2 stream, immediately
         /// surfacing any `RpcError` (such as `resource_exhausted`, `cancelled`, or `deadline_exceeded`).
         pub fn write(self: *Self, req: Req) !RpcResult(void) {
-            const raw_json = try self.req_serializer.serialize(self.state.allocator, req, .{ .format = .denseJson });
+            const raw_json = try self.req_serializer.serialize(self.state.allocator, req, .{ .format = .binary });
             defer self.state.allocator.free(raw_json);
             if (try self.state.writeSerializedMessage(raw_json, false)) |re| {
                 return .{ .err = re };
@@ -1270,7 +1270,7 @@ pub const StreamingRpcClient = struct {
         call_opts: CallOptions,
     ) !*ServerStreamingCall(ServingStatus) {
         const method = health.healthWatchMethod();
-        const req_json = try method.request_serializer.serialize(allocator, service_name, .{ .format = .denseJson });
+        const req_json = try method.request_serializer.serialize(allocator, service_name, .{ .format = .binary });
         defer allocator.free(req_json);
 
         const handle = try allocator.create(ServerStreamingCall(ServingStatus));
@@ -1385,7 +1385,7 @@ pub const StreamingRpcClient = struct {
         call_opts: CallOptions,
     ) !RpcResult(@TypeOf(method).Resp) {
         const Resp = @TypeOf(method).Resp;
-        const req_json = method.request_serializer.serialize(allocator, request, .{ .format = .denseJson }) catch |err| {
+        const req_json = method.request_serializer.serialize(allocator, request, .{ .format = .binary }) catch |err| {
             const msg = try std.fmt.allocPrint(allocator, "Failed to serialize request: {s}", .{@errorName(err)});
             return .{ .err = .{
                 .code = .internal,
@@ -1495,7 +1495,7 @@ pub const StreamingRpcClient = struct {
         }
         const Resp = M.Resp;
 
-        const req_json = try method.request_serializer.serialize(allocator, request, .{ .format = .denseJson });
+        const req_json = try method.request_serializer.serialize(allocator, request, .{ .format = .binary });
         defer allocator.free(req_json);
 
         const handle = try allocator.create(ServerStreamingCall(Resp));

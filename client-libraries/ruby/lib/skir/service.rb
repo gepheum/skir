@@ -5,6 +5,7 @@ require "cgi"
 require "json"
 require "logger"
 require "sorbet-runtime"
+require_relative "internal/depth_utils"
 require_relative "method"
 require_relative "rpc_error"
 
@@ -147,6 +148,18 @@ module Skir
     sig { returns(T::Boolean) }
     attr_accessor :keep_unrecognized_values
 
+    # Maximum allowed container nesting depth when deserializing incoming
+    # request payloads.
+    #
+    # Setting a non-negative limit protects the server from denial-of-service
+    # attacks (such as `SystemStackError` or `JSON::NestingError`) caused by
+    # maliciously crafted, deeply nested JSON payloads. Requests exceeding this
+    # limit are rejected with HTTP 400 before recursive parsing occurs.
+    #
+    # Negative values disable the check. Defaults to `128`.
+    sig { returns(Integer) }
+    attr_accessor :max_nesting_depth
+
     # Whether the message of an unknown error (i.e. not an {RpcError} or
     # {ServiceError}) can be sent to the client in the response body, which can
     # help with debugging.
@@ -183,6 +196,7 @@ module Skir
     sig { void }
     def initialize
       @keep_unrecognized_values = T.let(false, T::Boolean)
+      @max_nesting_depth = T.let(128, Integer)
       @can_send_unknown_error_message = T.let(
         false,
         T.any(T::Boolean, T.proc.params(arg0: MethodErrorInfo[RequestMeta]).returns(T::Boolean))
@@ -420,6 +434,13 @@ module Skir
       raw_payload = T.let(nil, T.untyped)
 
       if first_char.match?(/\A\s\z/) || first_char == "{"
+        if @options.max_nesting_depth >= 0
+          begin
+            Internal::DepthUtils.expect_json_depth_within_limit(req_body, @options.max_nesting_depth + 1)
+          rescue StandardError => e
+            return make_bad_request_response("bad request: #{e.message}")
+          end
+        end
         begin
           req_body_json = JSON.parse(req_body)
         rescue JSON::ParserError
@@ -486,7 +507,11 @@ module Skir
           if is_json_obj
             req_ser.from_json(raw_payload, keep_unrecognized_values: @options.keep_unrecognized_values)
           else
-            req_ser.from_json_code(raw_payload, keep_unrecognized_values: @options.keep_unrecognized_values)
+            req_ser.from_json_code(
+              raw_payload,
+              keep_unrecognized_values: @options.keep_unrecognized_values,
+              max_nesting_depth: @options.max_nesting_depth
+            )
           end
       rescue StandardError => e
         return make_bad_request_response("bad request: can't parse JSON: #{e.message}")

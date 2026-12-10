@@ -194,4 +194,60 @@ describe("serializer maxNestingDepth", () => {
       assert.throws(() => listInt32.fromBytes(bytes, undefined, 0));
     }
   });
+
+  it("Service enforces maxNestingDepth on colon and JSON request bodies", async () => {
+    const nested = skir.arraySerializer(
+      skir.arraySerializer(skir.primitiveSerializer("int32")),
+    );
+    const echoNested: skir.Method<
+      readonly (readonly number[])[],
+      readonly (readonly number[])[]
+    > = {
+      name: "EchoNested",
+      number: 9901,
+      requestSerializer: nested,
+      responseSerializer: nested,
+      doc: "",
+    };
+
+    const service = new skir.Service<unknown>({ maxNestingDepth: 2 });
+    service.addMethod(echoNested, async (req) => req);
+
+    // Depth 2 passes for both colon-separated and JSON object formats.
+    const okColon = await service.handleRequest("EchoNested:9901::[[42]]", {});
+    expect(okColon.statusCode).toBe(200);
+    expect(okColon.data).toBe("[[42]]");
+
+    const okJson = await service.handleRequest(
+      JSON.stringify({ method: "EchoNested", request: [[42]] }),
+      {},
+    );
+    expect(okJson.statusCode).toBe(200);
+
+    // Depth 3 is rejected with HTTP 400 before parsing.
+    const badColon = await service.handleRequest(
+      "EchoNested:9901::[[[42]]]",
+      {},
+    );
+    expect(badColon.statusCode).toBe(400);
+
+    const badJson = await service.handleRequest(
+      JSON.stringify({ method: "EchoNested", request: [[[42]]] }),
+      {},
+    );
+    expect(badJson.statusCode).toBe(400);
+
+    // Deeply nested malicious payload is rejected iteratively without stack overflow.
+    const deep = "[".repeat(10000) + "0" + "]".repeat(10000);
+    const deepColon = await service.handleRequest(
+      `EchoNested:9901::${deep}`,
+      {},
+    );
+    expect(deepColon.statusCode).toBe(400);
+    const deepJson = await service.handleRequest(
+      `{"method":"EchoNested","request":${deep}}`,
+      {},
+    );
+    expect(deepJson.statusCode).toBe(400);
+  });
 });

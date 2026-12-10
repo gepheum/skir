@@ -1375,6 +1375,18 @@ struct ServiceOptions {
   // Defaults to `UnrecognizedValuesPolicy::kDrop`.
   UnrecognizedValuesPolicy unrecognized_values =
       UnrecognizedValuesPolicy::kDrop;
+
+  // Maximum allowed container nesting depth when deserializing incoming
+  // request payloads.
+  //
+  // Setting a non-negative limit protects the server from denial-of-service
+  // attacks (such as stack overflow) caused by maliciously crafted, deeply
+  // nested JSON payloads. Requests exceeding this limit are rejected with HTTP
+  // 400 before recursive parsing occurs.
+  //
+  // Negative values disable the check. Defaults to `128`.
+  int max_nesting_depth = 128;
+
   std::string studio_app_js_url =
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
 };
@@ -3003,7 +3015,8 @@ struct RequestBody {
   bool has_request = false;
   absl::string_view request_data;
 
-  absl::Status Parse(absl::string_view request_body);
+  absl::Status Parse(absl::string_view request_body,
+                     int max_nesting_depth = -1);
 };
 
 struct MethodDescriptor {
@@ -3445,7 +3458,8 @@ public:
           GetStudioHtml(options_.studio_app_js_url));
     }
 
-    if (const absl::Status status = request_body_parsed_.Parse(request_body_);
+    if (const absl::Status status = request_body_parsed_.Parse(
+            request_body_, options_.max_nesting_depth);
         !status.ok()) {
       return skir_internal::MakeBadRequestResponse(
           absl::StrCat("bad request: ", status.message()));
@@ -3491,7 +3505,8 @@ private:
       return;
     }
     absl::StatusOr<RequestType> request = skir::Parse<RequestType>(
-        request_body_parsed_.request_data, options_.unrecognized_values);
+        request_body_parsed_.request_data, options_.unrecognized_values,
+        options_.max_nesting_depth);
     if (!request.ok()) {
       raw_response_ = skir_internal::MakeBadRequestResponse(
           absl::StrCat("bad request: ", request.status().message()));
@@ -3715,6 +3730,17 @@ public:
     // Defaults to `false` (`UnrecognizedValuesPolicy::kDrop`).
     bool keep_unrecognized_values = false;
 
+    // Maximum allowed container nesting depth when deserializing incoming
+    // request payloads.
+    //
+    // Setting a non-negative limit protects the server from denial-of-service
+    // attacks (such as stack overflow) caused by maliciously crafted, deeply
+    // nested JSON payloads. Requests exceeding this limit are rejected with
+    // HTTP 400 before recursive parsing occurs.
+    //
+    // Negative values disable the check. Defaults to `128`.
+    int max_nesting_depth = 128;
+
     // Whether the message of an unknown error (i.e. an `absl::Status` rather
     // than an explicit `RpcError` or `Error`) can be sent to the client in the
     // response body, which can help with debugging.
@@ -3781,8 +3807,8 @@ public:
     entry.invoke = [this, meta = entry.metadata, policy, fn = std::move(fn)](
                        absl::string_view req_json, bool readable,
                        const RequestMeta &req_meta) -> RawResponse {
-      absl::StatusOr<RequestType> parsed_req =
-          skir::Parse<RequestType>(req_json, policy);
+      absl::StatusOr<RequestType> parsed_req = skir::Parse<RequestType>(
+          req_json, policy, options_.max_nesting_depth);
       if (!parsed_req.ok()) {
         return skir_internal::MakeBadRequestResponse(absl::StrCat(
             "bad request: can't parse JSON: ", parsed_req.status().message()));
@@ -3870,7 +3896,9 @@ public:
     }
 
     skir_internal::RequestBody parsed;
-    if (const absl::Status status = parsed.Parse(request_body); !status.ok()) {
+    if (const absl::Status status =
+            parsed.Parse(request_body, options_.max_nesting_depth);
+        !status.ok()) {
       return skir_internal::MakeBadRequestResponse(
           absl::StrCat("bad request: ", status.message()));
     }

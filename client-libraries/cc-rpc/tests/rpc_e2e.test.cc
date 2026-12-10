@@ -1161,4 +1161,67 @@ TEST(SkirRpcE2ETest, AuthExtractorWithContextReceivesPeerMethodAndProtocol) {
   client.Close();
 }
 
+TEST(SkirRpcE2ETest, FramedBinaryWireFormatAndMaxNestingDepth) {
+  using Nested = std::vector<std::vector<std::string>>;
+  using Deep = std::vector<Nested>;
+  const Method<Nested, Nested> kNested{"Nested", 9101, ""};
+  const Method<Deep, Deep> kDeep{"Deep", 9102, ""};
+
+  // Verify default PayloadFormat is kBinary and serializes with "skir" prefix.
+  std::string bin_payload = skir::rpc::internal::SerializePayload(
+      std::string("hello"), PayloadFormat::kBinary);
+  EXPECT_EQ(bin_payload.substr(0, 4), "skir");
+  // Verify DeserializePayload accepts both binary and JSON transparently.
+  auto dec_bin =
+      skir::rpc::internal::DeserializePayload<std::string>(bin_payload, false);
+  ASSERT_TRUE(dec_bin.ok());
+  EXPECT_EQ(*dec_bin, "hello");
+  auto dec_json =
+      skir::rpc::internal::DeserializePayload<std::string>(R"("hello")", false);
+  ASSERT_TRUE(dec_json.ok());
+  EXPECT_EQ(*dec_json, "hello");
+
+  RpcServerOptions<> opts;
+  opts.max_nesting_depth = 2;
+  RpcServer<> server(std::move(opts));
+  server.AddMethod(
+      kNested,
+      [](const Nested &req, ServerCallContext<> &) -> RpcResult<Nested> {
+        return req;
+      });
+  server.AddMethod(
+      kDeep, [](const Deep &req, ServerCallContext<> &) -> RpcResult<Deep> {
+        return req;
+      });
+  ASSERT_TRUE(server.Start("127.0.0.1", 0).ok());
+
+  StreamingRpcClient client(server.url());
+  EXPECT_EQ(StreamingRpcClientOptions{}.payload_format, PayloadFormat::kBinary);
+  EXPECT_EQ(RpcServerOptions<>{}.payload_format, PayloadFormat::kBinary);
+
+  // Framed binary: depth 2 succeeds
+  Nested ok_val = {{"ok"}};
+  auto ok_res = client.InvokeRemote(kNested, ok_val);
+  ASSERT_TRUE(ok_res.ok()) << ok_res.error();
+  EXPECT_EQ(*ok_res, ok_val);
+
+  // Framed binary: depth 3 rejected with kInvalidArgument
+  Deep deep_val = {ok_val};
+  auto bad_res = client.InvokeRemote(kDeep, deep_val);
+  ASSERT_FALSE(bad_res.ok());
+  EXPECT_EQ(bad_res.error().code(), RpcErrorCode::kInvalidArgument);
+
+  // HTTP/1.1 unary: depth 2 succeeds, depth 3 rejected with 400
+  skir::service::SimpleRpcClient simple(server.url());
+  auto simple_ok = simple.InvokeRemote(kNested, ok_val);
+  ASSERT_TRUE(simple_ok.ok()) << simple_ok.error();
+  EXPECT_EQ(*simple_ok, ok_val);
+
+  auto simple_bad = simple.InvokeRemote(kDeep, deep_val);
+  ASSERT_FALSE(simple_bad.ok());
+  EXPECT_EQ(simple_bad.error().http_status(), 400);
+
+  client.Close();
+}
+
 } // namespace

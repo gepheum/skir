@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SkirClient.Internal;
 
 namespace SkirClient;
 
@@ -179,6 +180,7 @@ public sealed class MethodErrorInfo<TMeta>
 public sealed class Service<TMeta>
 {
     private readonly bool _keepUnrecognizedValues;
+    private readonly int _maxNestingDepth;
     private readonly Func<MethodErrorInfo<TMeta>, bool> _canSendUnknownErrorMessage;
     private readonly Action<MethodErrorInfo<TMeta>> _errorLogger;
     private readonly string _studioAppJsUrl;
@@ -187,6 +189,7 @@ public sealed class Service<TMeta>
 
     internal Service(
         bool keepUnrecognizedValues,
+        int maxNestingDepth,
         Func<MethodErrorInfo<TMeta>, bool> canSendUnknownErrorMessage,
         Action<MethodErrorInfo<TMeta>> errorLogger,
         string studioAppJsUrl,
@@ -194,6 +197,7 @@ public sealed class Service<TMeta>
         Dictionary<string, long> byName)
     {
         _keepUnrecognizedValues = keepUnrecognizedValues;
+        _maxNestingDepth = maxNestingDepth;
         _canSendUnknownErrorMessage = canSendUnknownErrorMessage;
         _errorLogger = errorLogger;
         _studioAppJsUrl = studioAppJsUrl;
@@ -266,6 +270,19 @@ public sealed class Service<TMeta>
 
     private async Task<RawResponse> HandleJsonRequest(string body, TMeta meta)
     {
+        if (_maxNestingDepth >= 0)
+        {
+            int outerLimit = _maxNestingDepth == int.MaxValue ? int.MaxValue : _maxNestingDepth + 1;
+            try
+            {
+                DepthUtils.ExpectDepthWithinLimit(body, outerLimit);
+            }
+            catch (Exception ex)
+            {
+                return RawResponse.BadRequest($"bad request: {ex.Message}");
+            }
+        }
+
         JsonNode? root;
         try
         {
@@ -348,7 +365,7 @@ public sealed class Service<TMeta>
         string rawRequest = requestJson;
         try
         {
-            string responseJson = await entry.Invoke(requestJson, keepUnrecognized, readable, meta).ConfigureAwait(false);
+            string responseJson = await entry.Invoke(requestJson, keepUnrecognized, _maxNestingDepth, readable, meta).ConfigureAwait(false);
             return RawResponse.OkJson(responseJson);
         }
         catch (Exception ex)
@@ -457,6 +474,7 @@ public sealed class Service<TMeta>
 public sealed class ServiceBuilder<TMeta>
 {
     private bool _keepUnrecognizedValues;
+    private int _maxNestingDepth = 128;
     private Func<MethodErrorInfo<TMeta>, bool> _canSendUnknownErrorMessage = _ => false;
     private Action<MethodErrorInfo<TMeta>> _errorLogger =
         info => Console.Error.WriteLine($"skir: error in method \"{info.MethodName}\": {info.Error.Message}");
@@ -482,14 +500,15 @@ public sealed class ServiceBuilder<TMeta>
             method.Doc,
             method.RequestSerializer.TypeDescriptor.AsJson(),
             method.ResponseSerializer.TypeDescriptor.AsJson(),
-            async (requestJson, keepUnrecognized, readable, meta) =>
+            async (requestJson, keepUnrecognized, maxNestingDepth, readable, meta) =>
             {
                 TRequest req;
                 try
                 {
                     req = method.RequestSerializer.FromJson(
                         requestJson,
-                        keepUnrecognizedValues: keepUnrecognized);
+                        keepUnrecognizedValues: keepUnrecognized,
+                        maxNestingDepth: maxNestingDepth);
                 }
                 catch (Exception ex)
                 {
@@ -522,6 +541,26 @@ public sealed class ServiceBuilder<TMeta>
     public ServiceBuilder<TMeta> SetKeepUnrecognizedValues(bool keep)
     {
         _keepUnrecognizedValues = keep;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the maximum allowed container nesting depth when deserializing incoming
+    /// request payloads.
+    /// <para>
+    /// Setting a non-negative limit protects the server from denial-of-service
+    /// attacks (such as stack overflow) caused by maliciously crafted, deeply nested
+    /// JSON payloads. Requests exceeding this limit are rejected with HTTP 400
+    /// before recursive parsing occurs.
+    /// </para>
+    /// <para>
+    /// Negative values disable the check. Defaults to <c>128</c>.
+    /// </para>
+    /// </summary>
+    /// <returns>The same builder for fluent chaining.</returns>
+    public ServiceBuilder<TMeta> SetMaxNestingDepth(int maxNestingDepth)
+    {
+        _maxNestingDepth = maxNestingDepth;
         return this;
     }
 
@@ -573,6 +612,7 @@ public sealed class ServiceBuilder<TMeta>
     public Service<TMeta> Build() =>
         new(
             _keepUnrecognizedValues,
+            _maxNestingDepth,
             _canSendUnknownErrorMessage,
             _errorLogger,
             _studioAppJsUrl,
@@ -589,4 +629,4 @@ internal sealed record MethodEntry<TMeta>(
     string Doc,
     string RequestTypeDescriptorJson,
     string ResponseTypeDescriptorJson,
-    Func<string, bool, bool, TMeta, Task<string>> Invoke);
+    Func<string, bool, int, bool, TMeta, Task<string>> Invoke);

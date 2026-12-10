@@ -67,20 +67,22 @@ def is_framed_content_type(content_type: str | None) -> bool:
 
 
 def serialize_message(serializer: Serializer[T], value: T) -> bytes:
-    """Serializes a typed Skir message to compact dense JSON UTF-8 payload bytes."""
-    return serializer.to_json_code(value).encode("utf-8")
+    """Serializes a typed Skir message to compact Skir binary payload bytes."""
+    return serializer.to_bytes(value)
 
 
 def deserialize_message(
     serializer: Serializer[T],
     payload: bytes,
     keep_unrecognized_values: bool,
+    max_nesting_depth: int = -1,
 ) -> T:
     """Deserializes raw uncompressed payload bytes via `serializer.from_bytes()` (JSON or Skir binary)."""
     try:
         return serializer.from_bytes(
             payload,
             keep_unrecognized_values=keep_unrecognized_values,
+            max_nesting_depth=max_nesting_depth,
         )
     except Exception as exc:
         raise RpcError(

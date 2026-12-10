@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using SkirClient;
 using SkirRpc;
@@ -89,5 +90,28 @@ public class WireProtocolTests
         Assert.Equal(TimeSpan.FromHours(2), WireProtocol.ParseTimeoutHeader("2H"));
         Assert.Equal(TimeSpan.FromMilliseconds(1), WireProtocol.ParseTimeoutHeader("500u"));
         Assert.Null(WireProtocol.ParseTimeoutHeader("invalid"));
+    }
+
+    [Fact]
+    public void SerializeMessageUsesSkirBinaryAndDeserializesBothWithDepthLimit()
+    {
+        var ser = Serializers.Array(Serializers.Array(Serializers.Int32));
+        var value = ImmutableArray.Create(ImmutableArray.Create(1, 2), ImmutableArray.Create(3));
+        byte[] encoded = WireProtocol.SerializeMessage(ser, value);
+        Assert.Equal("skir", Encoding.ASCII.GetString(encoded, 0, 4));
+        Assert.Equal(2, WireProtocol.DeserializeMessage(ser, encoded, keepUnrecognizedValues: false).Length);
+
+        byte[] jsonBytes = Encoding.UTF8.GetBytes("[[1,2],[3]]");
+        Assert.Equal(2, WireProtocol.DeserializeMessage(ser, jsonBytes, keepUnrecognizedValues: false).Length);
+
+        // Depth limit enforced on both binary and JSON
+        Assert.Equal(2, WireProtocol.DeserializeMessage(ser, encoded, keepUnrecognizedValues: false, maxNestingDepth: 2).Length);
+        var binEx = Assert.Throws<RpcException>(() =>
+            WireProtocol.DeserializeMessage(ser, encoded, keepUnrecognizedValues: false, maxNestingDepth: 1));
+        Assert.Equal(RpcErrorCode.InvalidArgument, binEx.Code);
+
+        var jsonEx = Assert.Throws<RpcException>(() =>
+            WireProtocol.DeserializeMessage(ser, jsonBytes, keepUnrecognizedValues: false, maxNestingDepth: 1));
+        Assert.Equal(RpcErrorCode.InvalidArgument, jsonEx.Code);
     }
 }

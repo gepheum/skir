@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:skir_client/skir_client.dart';
 import 'package:skir_rpc/skir_rpc.dart';
@@ -778,6 +779,108 @@ void main() {
         expect(res, contains('secure|'));
         expect(res, contains('dart-mtls-client'));
       });
+    },
+  );
+
+  test(
+    'framed binary wire format, JSON frame acceptance, and maxNestingDepth',
+    () async {
+      final nestedSer = Serializers.iterable(
+        Serializers.iterable(Serializers.int32),
+      );
+      final deepSer = Serializers.iterable(nestedSer);
+      final nestedMethod = Method<Iterable<Iterable<int>>, String>(
+        'Nested',
+        71001,
+        nestedSer,
+        Serializers.string,
+        '',
+      );
+      final deepMethod = Method<Iterable<Iterable<Iterable<int>>>, String>(
+        'Deep',
+        71002,
+        deepSer,
+        Serializers.string,
+        '',
+      );
+
+      final server = RpcServer.create(maxNestingDepth: 2, errorLogger: (_) {});
+      server.addMethod(nestedMethod, (req, _) async => 'n=${req.length}');
+      server.addMethod(deepMethod, (req, _) async => 'd=${req.length}');
+      final addr = await server.listen();
+      addTearDown(
+        () => server.shutdown(gracePeriod: const Duration(seconds: 2)),
+      );
+
+      final client = StreamingRpcClient(addr.url);
+      addTearDown(client.close);
+
+      // 1. Framed call with StreamingRpcClient: at limit succeeds, above limit fails with invalidArgument
+      final ok = await client.invokeRemote(nestedMethod, const [
+        [1, 2],
+      ]);
+      expect(ok, equals('n=1'));
+
+      await expectLater(
+        () => client.invokeRemote(deepMethod, const [
+          [
+            [1],
+          ],
+        ]),
+        throwsA(
+          isA<RpcError>().having(
+            (e) => e.code,
+            'code',
+            RpcErrorCode.invalidArgument,
+          ),
+        ),
+      );
+
+      // 2. Raw HTTP/1.1 framed POST with JSON payload: accepted transparently, response is Skir binary
+      final httpClient = HttpClient();
+      addTearDown(() => httpClient.close(force: true));
+
+      final framedReq = await httpClient.postUrl(
+        Uri.parse('${addr.url}/Nested:71001'),
+      );
+      framedReq.headers.set('content-type', 'application/skir');
+      framedReq.add(
+        encodeFrame(0x00, Uint8List.fromList(utf8.encode('[[1,2]]'))),
+      );
+      final framedResp = await framedReq.close();
+      expect(framedResp.statusCode, equals(200));
+      final respBytes = await framedResp.fold<List<int>>(
+        <int>[],
+        (acc, chunk) => acc..addAll(chunk),
+      );
+      final dec = FrameDecoder();
+      final frames = dec.addChunk(respBytes);
+      dec.verifyEndOfStream();
+      final msgFrames = frames.where((f) => !f.isEndStream).toList();
+      expect(msgFrames, hasLength(1));
+      expect(ascii.decode(msgFrames[0].payload.sublist(0, 4)), equals('skir'));
+      expect(Serializers.string.fromBytes(msgFrames[0].payload), equals('n=1'));
+
+      // 3. HTTP/1.1 unary fallback enforces maxNestingDepth
+      Future<int> postSimple(String body) async {
+        final req = await httpClient.postUrl(Uri.parse(addr.url));
+        req.headers.set('content-type', 'text/plain; charset=utf-8');
+        req.write(body);
+        final resp = await req.close();
+        await resp.drain<void>();
+        return resp.statusCode;
+      }
+
+      expect(await postSimple('Nested:71001:dense:[[1,2]]'), equals(200));
+      expect(
+        await postSimple('{"method":"Nested","request":[[1,2]]}'),
+        equals(200),
+      );
+      expect(await postSimple('Deep:71002:dense:[[[1]]]'), equals(400));
+      expect(
+        await postSimple('{"method":"Deep","request":[[[1]]]}'),
+        equals(400),
+      );
     },
   );
 }

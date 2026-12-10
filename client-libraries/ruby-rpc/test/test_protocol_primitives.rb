@@ -13,7 +13,15 @@ class ProtocolPrimitivesTest < Minitest::Test
   def test_framing_chunk_splits_compression_and_error_bounds
     str_ser = Skir.primitive_serializer("string")
     msg1 = SkirRpc::Framing.serialize_message(str_ser, "alpha")
+    assert msg1.start_with?("skir".b), "serialize_message must emit Skir binary format"
     msg2 = SkirRpc::Framing.serialize_message(str_ser, "beta-" * 100)
+    assert msg2.start_with?("skir".b), "serialize_message must emit Skir binary format"
+    # deserialize_message still accepts UTF-8 JSON payloads transparently
+    assert_equal "alpha", SkirRpc::Framing.deserialize_message(str_ser, '"alpha"'.b, true)
+    assert msg1.start_with?("skir".b), "serialize_message must produce Skir binary starting with 'skir'"
+    assert msg2.start_with?("skir".b), "serialize_message must produce Skir binary starting with 'skir'"
+    # deserialize_message still accepts UTF-8 JSON transparently
+    assert_equal "alpha", SkirRpc::Framing.deserialize_message(str_ser, '"alpha"'.b, true)
 
     f1 = SkirRpc::Framing.encode_envelope_frame(
       msg1,

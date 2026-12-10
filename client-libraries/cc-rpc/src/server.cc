@@ -748,7 +748,8 @@ struct RpcServerEngine::Impl {
     }
 
     skir_internal::RequestBody parsed;
-    if (absl::Status s = parsed.Parse(req_body); !s.ok()) {
+    if (absl::Status s = parsed.Parse(req_body, config.max_nesting_depth);
+        !s.ok()) {
       return skir_internal::MakeBadRequestResponse(
           absl::StrCat("bad request: ", s.message()));
     }
@@ -1656,19 +1657,14 @@ struct RpcServerEngine::Impl {
     }
 
     // 3. Framed SkirRPC stream (`POST` + `content-type: application/skir`)
-    PayloadFormat requested_format = config.payload_format;
     if (st->http_method == "POST" &&
-        IsFramedContentType(st->request_headers.GetFirst("content-type"),
-                            &requested_format)) {
-      if (config.payload_format == PayloadFormat::kJson) {
-        requested_format = PayloadFormat::kJson;
-      }
+        IsFramedContentType(st->request_headers.GetFirst("content-type"))) {
       ExecuteFramedStream(
           pathname, st->request_headers,
           st->authority.empty()
               ? std::string(st->request_headers.GetFirst("host"))
               : st->authority,
-          conn->peer, conn->tls_peer_subject, requested_format,
+          conn->peer, conn->tls_peer_subject, PayloadFormat::kBinary,
           st->cancel_source,
           // read_raw_chunk_fn:
           [st]() -> RpcResult<absl::optional<std::string>> {
@@ -2320,17 +2316,13 @@ struct RpcServerEngine::Impl {
       }
 
       // 3. Framed `application/skir` over HTTP/1.1 chunked response
-      PayloadFormat req_fmt = config.payload_format;
       if (http_method == "POST" &&
-          IsFramedContentType(req_headers.GetFirst("content-type"), &req_fmt)) {
-        if (config.payload_format == PayloadFormat::kJson) {
-          req_fmt = PayloadFormat::kJson;
-        }
+          IsFramedContentType(req_headers.GetFirst("content-type"))) {
         CancellationSource cancel_src;
         bool write_ok = true;
         ExecuteFramedStream(
             pathname, req_headers, std::string(req_headers.GetFirst("host")),
-            peer_str, sock->peer_subject(), req_fmt, cancel_src,
+            peer_str, sock->peer_subject(), PayloadFormat::kBinary, cancel_src,
             next_h1_body_chunk,
             // send_initial_headers:
             [&](const Headers &resp_hdrs) {

@@ -41,7 +41,7 @@ final class Framing
     }
 
     /**
-     * Serializes a typed Skir message to dense JSON UTF-8 payload bytes.
+     * Serializes a typed Skir message to compact Skir binary payload bytes.
      *
      * @template T
      * @param Serializer<T> $serializer
@@ -49,12 +49,12 @@ final class Framing
      */
     public static function serializeMessage(Serializer $serializer, mixed $value): string
     {
-        return $serializer->toJsonCode($value, readable: false);
+        return $serializer->toBytes($value)->toBytes();
     }
 
     /**
      * Deserializes raw uncompressed payload bytes via `Serializer::fromBytes()`
-     * (accepting both UTF-8 JSON and Skir `"skir"` binary transparently).
+     * (accepting both Skir `"skir"` binary and UTF-8 JSON transparently).
      *
      * @template T
      * @param Serializer<T> $serializer
@@ -64,9 +64,10 @@ final class Framing
         Serializer $serializer,
         string $payload,
         bool $keepUnrecognizedValues,
+        int $maxNestingDepth = -1,
     ): mixed {
         try {
-            return $serializer->fromBytes($payload, $keepUnrecognizedValues);
+            return $serializer->fromBytes($payload, $keepUnrecognizedValues, $maxNestingDepth);
         } catch (\Throwable $e) {
             throw new RpcError(
                 RpcErrorCode::InvalidArgument,

@@ -239,18 +239,51 @@ internal fun resolveEffectiveDeadlineEpochMs(
     return result
 }
 
+internal fun expectJsonDepthWithinLimit(
+    jsonCode: String,
+    maxNestingDepth: Int,
+) {
+    require(maxNestingDepth >= 0) { "maxNestingDepth must be non-negative" }
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (character in jsonCode) {
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                character == '\\' -> escaped = true
+                character == '"' -> inString = false
+            }
+        } else {
+            when (character) {
+                '"' -> inString = true
+                '[', '{' -> {
+                    depth++
+                    require(depth <= maxNestingDepth) { "Maximum JSON nesting depth $maxNestingDepth exceeded" }
+                }
+                ']', '}' -> {
+                    depth--
+                    require(depth >= 0) { "Unmatched JSON closing delimiter" }
+                }
+            }
+        }
+    }
+    require(!inString && depth == 0) { "Unterminated JSON string or container" }
+}
+
 internal fun <T> serializeMessage(
     serializer: Serializer<T>,
     value: T,
-): ByteArray = serializer.toJsonCode(value).toByteArray(StandardCharsets.UTF_8)
+): ByteArray = serializer.toBytes(value).toByteArray()
 
 internal fun <T> deserializeMessage(
     serializer: Serializer<T>,
     payload: ByteArray,
     unrecognizedValues: UnrecognizedValuesPolicy,
+    maxNestingDepth: Int = -1,
 ): T {
     return try {
-        serializer.fromBytes(payload, unrecognizedValues)
+        serializer.fromBytes(payload, unrecognizedValues, maxNestingDepth)
     } catch (e: Exception) {
         throw RpcException(
             RpcErrorCode.INVALID_ARGUMENT,

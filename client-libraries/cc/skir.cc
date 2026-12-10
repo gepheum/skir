@@ -2815,11 +2815,23 @@ void ParseUnrecognizedFields(ByteSource &source, size_t array_len,
   }
 }
 
-absl::Status RequestBody::Parse(absl::string_view request_body) {
+absl::Status RequestBody::Parse(absl::string_view request_body,
+                                int max_nesting_depth) {
   if (const char first_char = (request_body.empty() ? '\0' : request_body[0]);
       first_char == '{' || first_char == ' ' || first_char == '\t' ||
       first_char == '\r' || first_char == '\n') {
     // A JSON object
+    if (max_nesting_depth >= 0) {
+      const int outer_limit =
+          max_nesting_depth == std::numeric_limits<int>::max()
+              ? std::numeric_limits<int>::max()
+              : max_nesting_depth + 1;
+      if (absl::Status depth_status =
+              ExpectJsonDepthWithinLimit(request_body, outer_limit);
+          !depth_status.ok()) {
+        return depth_status;
+      }
+    }
     JsonTokenizer tokenizer(request_body.begin(), request_body.end(),
                             skir::UnrecognizedValuesPolicy::kDrop);
     if (tokenizer.Next() != JsonTokenType::kLeftCurlyBracket) {

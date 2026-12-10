@@ -83,10 +83,11 @@ inline constexpr size_t kDefaultCompressionMinBytes = 256;
 // Inbound messages always decode both Skir binary (`"skir"`) and UTF-8 JSON
 // payloads transparently via `skir::Parse<T>`.
 enum class PayloadFormat {
-  // Compact Skir dense JSON format (`skir::ToDenseJson`), default across all
-  // SkirRPC languages.
+  // Compact Skir dense JSON format (`skir::ToDenseJson`), used for HTTP/1.1
+  // unary responses.
   kJson,
-  // Compact Skir binary format (`skir::ToBytes`).
+  // Compact Skir binary format (`skir::ToBytes`), default for framed
+  // `application/skir` messages across all SkirRPC languages.
   kBinary,
   // Human-readable pretty-printed Skir JSON (`skir::ToReadableJson`), used for
   // `:readable:` / JSON-object HTTP/1.1 requests (e.g. Skir Studio).
@@ -325,7 +326,7 @@ struct RawServerCallContext {
   std::string authority;
   std::string protocol;
   std::string tls_peer_subject;
-  PayloadFormat outbound_format = PayloadFormat::kJson;
+  PayloadFormat outbound_format = PayloadFormat::kBinary;
   std::function<void()> flush_headers_fn;
   std::shared_ptr<void> auth_holder;
 };
@@ -343,6 +344,7 @@ struct RawServerConfig {
   std::string base_path = "/";
   absl::optional<TlsServerOptions> tls;
   bool keep_unrecognized_values = false;
+  int max_nesting_depth = 128;
   bool can_send_unknown_error_message = false;
   std::function<bool(const RawServerCallContext &, absl::string_view)>
       can_send_unknown_error_predicate;
@@ -356,7 +358,7 @@ struct RawServerConfig {
   std::string response_compression;
   size_t min_compression_bytes = kDefaultCompressionMinBytes;
   std::vector<std::shared_ptr<CompressionCodec>> compression_codecs;
-  PayloadFormat payload_format = PayloadFormat::kJson;
+  PayloadFormat payload_format = PayloadFormat::kBinary;
   uint32_t max_concurrent_streams = 256;
   bool enable_health_service = true;
   CorsConfig cors;
@@ -405,11 +407,12 @@ std::string SerializePayload(const T &msg, PayloadFormat format) {
 
 template <typename T>
 RpcResult<T> DeserializePayload(absl::string_view payload,
-                                bool keep_unrecognized_values) {
+                                bool keep_unrecognized_values,
+                                int max_nesting_depth = -1) {
   const UnrecognizedValuesPolicy policy = keep_unrecognized_values
                                               ? UnrecognizedValuesPolicy::kKeep
                                               : UnrecognizedValuesPolicy::kDrop;
-  absl::StatusOr<T> parsed = skir::Parse<T>(payload, policy);
+  absl::StatusOr<T> parsed = skir::Parse<T>(payload, policy, max_nesting_depth);
   if (!parsed.ok()) {
     return RpcError(RpcErrorCode::kInvalidArgument,
                     absl::StrCat("Failed to decode Skir message: ",
@@ -421,9 +424,10 @@ RpcResult<T> DeserializePayload(absl::string_view payload,
 template <>
 inline RpcResult<ServingStatus>
 DeserializePayload<ServingStatus>(absl::string_view payload,
-                                  bool keep_unrecognized_values) {
-  RpcResult<std::string> raw =
-      DeserializePayload<std::string>(payload, keep_unrecognized_values);
+                                  bool keep_unrecognized_values,
+                                  int max_nesting_depth) {
+  RpcResult<std::string> raw = DeserializePayload<std::string>(
+      payload, keep_unrecognized_values, max_nesting_depth);
   if (!raw.ok()) {
     return std::move(raw).error();
   }
@@ -498,8 +502,9 @@ public:
 template <typename Request> class RequestStreamReader {
 public:
   RequestStreamReader(internal::RawStreamReader *raw,
-                      bool keep_unrecognized_values)
-      : raw_(*raw), keep_unrecognized_values_(keep_unrecognized_values) {}
+                      bool keep_unrecognized_values, int max_nesting_depth = -1)
+      : raw_(*raw), keep_unrecognized_values_(keep_unrecognized_values),
+        max_nesting_depth_(max_nesting_depth) {}
 
   // Blocks until the next request message arrives, `absl::nullopt` on clean
   // client `END_STREAM`, or an `RpcError` if the stream failed or was
@@ -513,7 +518,7 @@ public:
       return absl::optional<Request>(absl::nullopt);
     }
     RpcResult<Request> decoded = internal::DeserializePayload<Request>(
-        **next_raw, keep_unrecognized_values_);
+        **next_raw, keep_unrecognized_values_, max_nesting_depth_);
     if (!decoded.ok()) {
       return std::move(decoded).error();
     }
@@ -523,6 +528,7 @@ public:
 private:
   internal::RawStreamReader &raw_;
   bool keep_unrecognized_values_;
+  int max_nesting_depth_;
 };
 
 // Typed server-side outbound message writer for response-streaming and
@@ -688,6 +694,18 @@ template <typename AuthMeta = Headers> struct RpcServerOptions {
   // Defaults to `false`.
   bool keep_unrecognized_values = false;
 
+  // Maximum allowed container nesting depth when deserializing incoming
+  // request payloads (both Skir binary and JSON).
+  //
+  // Setting a non-negative limit protects the server from denial-of-service
+  // attacks (such as stack overflow) caused by maliciously crafted, deeply
+  // nested payloads. Requests exceeding this limit are rejected with
+  // `INVALID_ARGUMENT` (framed) or HTTP 400 (HTTP/1.1 unary) before recursive
+  // parsing occurs.
+  //
+  // Negative values disable the check. Defaults to `128`.
+  int max_nesting_depth = 128;
+
   // Whether unexpected (non-`RpcError`, non-`service::Error`) error messages
   // may be exposed to clients. Defaults to `false` (masks as
   // `"internal server error"`).
@@ -721,7 +739,7 @@ template <typename AuthMeta = Headers> struct RpcServerOptions {
 
   // Default outbound message serialization format (`kJson` dense UTF-8 JSON by
   // default; inbound frames decode both UTF-8 JSON and Skir binary).
-  PayloadFormat payload_format = PayloadFormat::kJson;
+  PayloadFormat payload_format = PayloadFormat::kBinary;
 
   // HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection (default `256`).
   uint32_t max_concurrent_streams = 256;
@@ -758,6 +776,7 @@ template <typename AuthMeta = Headers> class RpcServer {
 public:
   explicit RpcServer(RpcServerOptions<AuthMeta> options = {})
       : keep_unrecognized_values_(options.keep_unrecognized_values),
+        max_nesting_depth_(options.max_nesting_depth),
         engine_(MakeRawConfig(options)) {
     for (const auto &ic : options.interceptors) {
       if (ic) {
@@ -815,18 +834,19 @@ public:
     using Req = typename Traits::request_type;
     using Res = typename Traits::response_type;
     const bool keep = keep_unrecognized_values_;
+    const int max_depth = max_nesting_depth_;
     auto fn = std::forward<Handler>(handler);
 
     engine_.RegisterMethod(
         Traits::GetMetadata(method),
         skir_internal::MakeMethodDescriptor(method),
         /*is_builtin=*/false,
-        [keep, fn = std::move(fn)](
+        [keep, max_depth, fn = std::move(fn)](
             internal::RawServerCallContext &raw_ctx,
             internal::RawStreamReader &reader,
             internal::RawStreamWriter &writer) -> RpcResult<void> {
-          RpcResult<Req> req =
-              ReadSingleRequest<Req>(reader, keep, raw_ctx.method.name);
+          RpcResult<Req> req = ReadSingleRequest<Req>(reader, keep, max_depth,
+                                                      raw_ctx.method.name);
           if (!req.ok()) {
             return std::move(req).error();
           }
@@ -891,16 +911,17 @@ public:
     desc.response_stream = true;
 
     const bool keep = keep_unrecognized_values_;
+    const int max_depth = max_nesting_depth_;
     auto fn = std::forward<Handler>(handler);
 
     engine_.RegisterMethod(
         std::move(meta), std::move(desc), /*is_builtin=*/false,
-        [keep, fn = std::move(fn)](
+        [keep, max_depth, fn = std::move(fn)](
             internal::RawServerCallContext &raw_ctx,
             internal::RawStreamReader &reader,
             internal::RawStreamWriter &writer) -> RpcResult<void> {
-          RpcResult<Req> req =
-              ReadSingleRequest<Req>(reader, keep, raw_ctx.method.name);
+          RpcResult<Req> req = ReadSingleRequest<Req>(reader, keep, max_depth,
+                                                      raw_ctx.method.name);
           if (!req.ok()) {
             return std::move(req).error();
           }
@@ -970,17 +991,18 @@ public:
     desc.response_stream = false;
 
     const bool keep = keep_unrecognized_values_;
+    const int max_depth = max_nesting_depth_;
     auto fn = std::forward<Handler>(handler);
 
     engine_.RegisterMethod(
         std::move(meta), std::move(desc), /*is_builtin=*/false,
-        [keep, fn = std::move(fn)](
+        [keep, max_depth, fn = std::move(fn)](
             internal::RawServerCallContext &raw_ctx,
             internal::RawStreamReader &reader,
             internal::RawStreamWriter &writer) -> RpcResult<void> {
           AuthMeta *auth_ptr = EnsureAuthPtr(raw_ctx);
           ServerCallContext<AuthMeta> ctx(&raw_ctx, auth_ptr);
-          RequestStreamReader<Req> typed_reader(&reader, keep);
+          RequestStreamReader<Req> typed_reader(&reader, keep, max_depth);
 
           RpcResult<Res> res = fn(typed_reader, ctx);
           if (!res.ok()) {
@@ -1021,17 +1043,18 @@ public:
     desc.response_stream = true;
 
     const bool keep = keep_unrecognized_values_;
+    const int max_depth = max_nesting_depth_;
     auto fn = std::forward<Handler>(handler);
 
     engine_.RegisterMethod(
         std::move(meta), std::move(desc), /*is_builtin=*/false,
-        [keep, fn = std::move(fn)](
+        [keep, max_depth, fn = std::move(fn)](
             internal::RawServerCallContext &raw_ctx,
             internal::RawStreamReader &reader,
             internal::RawStreamWriter &writer) -> RpcResult<void> {
           AuthMeta *auth_ptr = EnsureAuthPtr(raw_ctx);
           ServerCallContext<AuthMeta> ctx(&raw_ctx, auth_ptr);
-          RequestStreamReader<Req> typed_reader(&reader, keep);
+          RequestStreamReader<Req> typed_reader(&reader, keep, max_depth);
           ResponseStreamWriter<Res> typed_writer(&writer,
                                                  raw_ctx.outbound_format);
 
@@ -1106,9 +1129,9 @@ private:
   }
 
   template <typename Req>
-  static RpcResult<Req> ReadSingleRequest(internal::RawStreamReader &reader,
-                                          bool keep_unrecognized,
-                                          absl::string_view method_name) {
+  static RpcResult<Req>
+  ReadSingleRequest(internal::RawStreamReader &reader, bool keep_unrecognized,
+                    int max_nesting_depth, absl::string_view method_name) {
     RpcResult<absl::optional<std::string>> first = reader.NextRawPayload();
     if (!first.ok()) {
       return std::move(first).error();
@@ -1118,8 +1141,8 @@ private:
                       absl::StrCat("Missing request message for method '",
                                    method_name, "'"));
     }
-    RpcResult<Req> decoded =
-        internal::DeserializePayload<Req>(**first, keep_unrecognized);
+    RpcResult<Req> decoded = internal::DeserializePayload<Req>(
+        **first, keep_unrecognized, max_nesting_depth);
     if (!decoded.ok()) {
       return std::move(decoded).error();
     }
@@ -1145,6 +1168,7 @@ private:
     raw.base_path = std::move(opts.base_path);
     raw.tls = std::move(opts.tls);
     raw.keep_unrecognized_values = opts.keep_unrecognized_values;
+    raw.max_nesting_depth = opts.max_nesting_depth;
     raw.can_send_unknown_error_message = opts.can_send_unknown_error_message;
     raw.max_receive_message_bytes = opts.max_receive_message_bytes;
     raw.max_send_message_bytes = opts.max_send_message_bytes;
@@ -1237,6 +1261,7 @@ private:
   }
 
   bool keep_unrecognized_values_ = false;
+  int max_nesting_depth_ = 128;
   internal::RpcServerEngine engine_;
 };
 
@@ -1372,7 +1397,7 @@ struct ClientInterceptCall {
   CancellationToken cancel_token;
   std::string request_compression;
   bool wait_for_ready = false;
-  PayloadFormat payload_format = PayloadFormat::kJson;
+  PayloadFormat payload_format = PayloadFormat::kBinary;
 };
 
 // Client-side RPC interceptor wrapping stream creation and lifecycle.
@@ -1632,7 +1657,7 @@ private:
   }
 
   std::shared_ptr<internal::RawClientStreamHandle> handle_;
-  PayloadFormat format_ = PayloadFormat::kJson;
+  PayloadFormat format_ = PayloadFormat::kBinary;
   bool keep_unrecognized_values_ = true;
   absl::optional<RpcError> init_error_;
 };
@@ -1761,7 +1786,7 @@ private:
   }
 
   std::shared_ptr<internal::RawClientStreamHandle> handle_;
-  PayloadFormat format_ = PayloadFormat::kJson;
+  PayloadFormat format_ = PayloadFormat::kBinary;
   bool keep_unrecognized_values_ = true;
   absl::optional<RpcError> init_error_;
 };
@@ -1788,7 +1813,7 @@ struct StreamingRpcClientOptions {
 
   // Outbound message serialization format (`kJson` dense UTF-8 JSON by
   // default).
-  PayloadFormat payload_format = PayloadFormat::kJson;
+  PayloadFormat payload_format = PayloadFormat::kBinary;
 
   // Whether to retain unrecognized schema fields/variants when deserializing
   // responses. Defaults to `true`.

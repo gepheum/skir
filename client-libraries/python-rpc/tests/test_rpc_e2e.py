@@ -664,6 +664,107 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
             finally:
                 await server.shutdown()
 
+    async def test_framed_binary_wire_and_max_nesting_depth(self) -> None:
+        import urllib.error
+        import urllib.request
+
+        from skir_rpc._framing import FrameDecoder, MessageFrame, encode_envelope_frame
+
+        nested_ser = skir.array_serializer(
+            skir.array_serializer(skir.primitive_serializer("int32"))
+        )
+        deep_ser = skir.array_serializer(nested_ser)
+        nested_method = skir.Method(
+            name="Nested",
+            number=71001,
+            request_serializer=nested_ser,
+            response_serializer=skir.primitive_serializer("string"),
+            doc="",
+        )
+        deep_method = skir.Method(
+            name="Deep",
+            number=71002,
+            request_serializer=deep_ser,
+            response_serializer=skir.primitive_serializer("string"),
+            doc="",
+        )
+
+        server = RpcServer(max_nesting_depth=2)
+        server.add_method(nested_method, lambda req, _ctx: f"n={len(req)}")
+        server.add_method(deep_method, lambda req, _ctx: f"d={len(req)}")
+        addr = await server.listen(port=0)
+        try:
+            # 1. Framed call with StreamingRpcClient: at limit succeeds, above limit fails with invalid_argument
+            async with StreamingRpcClient(addr.url) as client:
+                ok = await client.invoke_remote(nested_method, ((1, 2),))
+                self.assertEqual(ok, "n=1")
+
+                with self.assertRaises(RpcError) as err_ctx:
+                    await client.invoke_remote(deep_method, (((1,),),))
+                self.assertEqual(err_ctx.exception.code, "invalid_argument")
+
+            # 2. Raw HTTP/1.1 framed POST with JSON payload: accepted transparently, response is Skir binary
+            json_frame = await encode_envelope_frame(b"[[1,2]]")
+            raw_req = urllib.request.Request(
+                f"{addr.url}/Nested:71001",
+                data=json_frame,
+                headers={"content-type": "application/skir"},
+                method="POST",
+            )
+
+            def do_raw_post(req: urllib.request.Request) -> bytes:
+                with urllib.request.urlopen(req) as resp:
+                    return resp.read()
+
+            raw_body = await asyncio.to_thread(do_raw_post, raw_req)
+            dec = FrameDecoder()
+            frames = await dec.push(raw_body)
+            dec.finish()
+            msg_frames = [f for f in frames if isinstance(f, MessageFrame)]
+            self.assertEqual(len(msg_frames), 1)
+            self.assertTrue(msg_frames[0].payload.startswith(b"skir"))
+            self.assertEqual(
+                skir.primitive_serializer("string").from_bytes(msg_frames[0].payload),
+                "n=1",
+            )
+
+            # 3. HTTP/1.1 unary fallback enforces max_nesting_depth
+            def do_simple_post(body: str) -> int:
+                r = urllib.request.Request(
+                    addr.url,
+                    data=body.encode("utf-8"),
+                    headers={"content-type": "text/plain; charset=utf-8"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(r) as resp:
+                        return resp.status
+                except urllib.error.HTTPError as e:
+                    return e.code
+
+            self.assertEqual(
+                await asyncio.to_thread(do_simple_post, "Nested:71001:dense:[[1,2]]"),
+                200,
+            )
+            self.assertEqual(
+                await asyncio.to_thread(
+                    do_simple_post, '{"method":"Nested","request":[[1,2]]}'
+                ),
+                200,
+            )
+            self.assertEqual(
+                await asyncio.to_thread(do_simple_post, "Deep:71002:dense:[[[1]]]"),
+                400,
+            )
+            self.assertEqual(
+                await asyncio.to_thread(
+                    do_simple_post, '{"method":"Deep","request":[[[1]]]}'
+                ),
+                400,
+            )
+        finally:
+            await server.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

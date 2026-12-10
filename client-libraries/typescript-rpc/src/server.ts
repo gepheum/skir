@@ -238,6 +238,20 @@ export interface RpcServerOptions<AuthMeta = undefined> {
   readonly keepUnrecognizedValues?: boolean;
 
   /**
+   * Maximum allowed container nesting depth when deserializing incoming
+   * request payloads (both Skir binary and JSON).
+   *
+   * Setting a non-negative limit protects the server from denial-of-service
+   * attacks (such as `RangeError: Maximum call stack size exceeded`) caused by
+   * maliciously crafted, deeply nested payloads. Requests exceeding this limit
+   * are rejected with `invalid_argument` (framed) or HTTP 400 (HTTP/1.1 unary)
+   * before recursive parsing occurs.
+   *
+   * Negative values disable the check. Defaults to `128`.
+   */
+  readonly maxNestingDepth?: number;
+
+  /**
    * Whether unexpected (non-`RpcError`, non-`ServiceError`) error messages may
    * be exposed to clients. Defaults to `false` (masks as `"internal server error"`).
    */
@@ -1295,6 +1309,7 @@ export class RpcServer<AuthMeta = undefined> {
       });
 
       const keepUnrecognized = Boolean(this.options.keepUnrecognizedValues);
+      const maxNestingDepth = this.options.maxNestingDepth ?? 128;
       let pumpChain = Promise.resolve();
 
       adapter.readable.on("data", (chunk: Buffer | Uint8Array) => {
@@ -1311,6 +1326,7 @@ export class RpcServer<AuthMeta = undefined> {
                   registered.method.requestSerializer,
                   frame.payload,
                   keepUnrecognized,
+                  maxNestingDepth,
                 );
                 requestQueue.push(decoded);
               }
@@ -1682,8 +1698,19 @@ export class RpcServer<AuthMeta = undefined> {
     let format: "dense" | "readable";
     let requestData: ["json", Json] | ["json-code", string];
 
+    const maxNestingDepth = this.options.maxNestingDepth ?? 128;
     const firstChar = reqBody.charAt(0);
     if (/\s/.test(firstChar) || firstChar === "{") {
+      if (maxNestingDepth >= 0) {
+        const depthErr = checkJsonNestingDepth(reqBody, maxNestingDepth + 1);
+        if (depthErr !== undefined) {
+          return {
+            statusCode: 400,
+            contentType: "text/plain; charset=utf-8",
+            data: `bad request: ${depthErr}`,
+          };
+        }
+      }
       let parsedJson: Record<string, unknown>;
       try {
         const rawParsed: unknown = JSON.parse(reqBody);
@@ -1790,6 +1817,7 @@ export class RpcServer<AuthMeta = undefined> {
           : registered.method.requestSerializer.fromJsonCode(
               requestData[1],
               keep,
+              maxNestingDepth,
             );
     } catch (e) {
       return {
@@ -1989,4 +2017,41 @@ async function* singleValueIterable<T>(
   promise: Promise<T> | T,
 ): AsyncIterable<T> {
   yield await promise;
+}
+
+function checkJsonNestingDepth(
+  jsonCode: string,
+  maxNestingDepth: number,
+): string | undefined {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < jsonCode.length; i++) {
+    const ch = jsonCode.charCodeAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === 0x5c /* \\ */) {
+        escaped = true;
+      } else if (ch === 0x22 /* " */) {
+        inString = false;
+      }
+    } else if (ch === 0x22 /* " */) {
+      inString = true;
+    } else if (ch === 0x5b /* [ */ || ch === 0x7b /* { */) {
+      depth++;
+      if (depth > maxNestingDepth) {
+        return `Maximum JSON nesting depth ${maxNestingDepth} exceeded`;
+      }
+    } else if (ch === 0x5d /* ] */ || ch === 0x7d /* } */) {
+      depth--;
+      if (depth < 0) {
+        return "Unmatched JSON closing delimiter";
+      }
+    }
+  }
+  if (inString || depth !== 0) {
+    return "Unterminated JSON string or container";
+  }
+  return undefined;
 }

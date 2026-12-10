@@ -293,3 +293,55 @@ pub fn simple_call_options_defaults_test() {
   let _ = Some(100)
   Nil
 }
+
+pub fn service_max_nesting_depth_test() {
+  let nested_ser =
+    skir_client.list_serializer(
+      skir_client.list_serializer(skir_client.int32_serializer()),
+    )
+  let nested_method =
+    method.Method(
+      name: "Nested",
+      number: 11,
+      doc: "Echoes nested list",
+      request_serializer: nested_ser,
+      response_serializer: nested_ser,
+    )
+
+  let svc =
+    service.new(empty_message: Nil)
+    |> service.set_max_nesting_depth(2)
+    |> service.add_rpc_method(nested_method, fn(req, meta, _state) {
+      #(Ok(req), meta, Nil)
+    })
+
+  // Colon format: depth 2 accepted, depth 3 rejected with 400
+  let #(ok_colon, _) =
+    service.handle_request(svc, "Nested:11::[[1,2]]", Nil, Nil)
+  ok_colon.status_code |> should.equal(200)
+
+  let #(err_colon, _) =
+    service.handle_request(svc, "Nested:11::[[[1]]]", Nil, Nil)
+  err_colon.status_code |> should.equal(400)
+  string.contains(err_colon.data, "nesting depth") |> should.be_true()
+
+  // JSON object format: request depth 2 (outer + 2 = 3) accepted, depth 3 rejected
+  let #(ok_json, _) =
+    service.handle_request(
+      svc,
+      "{\"method\":\"Nested\",\"request\":[[1,2]]}",
+      Nil,
+      Nil,
+    )
+  ok_json.status_code |> should.equal(200)
+
+  let #(err_json, _) =
+    service.handle_request(
+      svc,
+      "{\"method\":\"Nested\",\"request\":[[[1]]]}",
+      Nil,
+      Nil,
+    )
+  err_json.status_code |> should.equal(400)
+  string.contains(err_json.data, "nesting depth") |> should.be_true()
+}

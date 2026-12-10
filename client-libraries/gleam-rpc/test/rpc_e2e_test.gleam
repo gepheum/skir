@@ -9,9 +9,11 @@ import skir_client
 import skir_client/headers
 import skir_client/method
 import skir_client/rpc_error
+import skir_client/serializer
 import skir_client/simple_rpc_client
 import skir_rpc
 import skir_rpc/client
+import skir_rpc/framing
 import skir_rpc/health
 import skir_rpc/internal/sys
 import skir_rpc/server
@@ -711,6 +713,149 @@ pub fn tls_and_mtls_test() {
   mtls_err.code |> should.equal(rpc_error.Unavailable)
   client.close(c_no_cert)
 
+  server.shutdown(running, 2000)
+}
+
+pub fn framed_binary_serialization_and_json_compat_test() {
+  let assert Ok(running) =
+    server.new()
+    |> server.add_method(echo_method(), fn(req, _ctx) { Ok("echo:" <> req) })
+    |> server.listen()
+
+  // 1. Send a UTF-8 JSON framed request; server must accept it transparently
+  //    and respond with Skir binary (starting with "skir").
+  let json_frame = framing.wrap_raw_frame(0, <<"\"from-json\"":utf8>>)
+  let assert Ok(#(status, _hdrs, body)) =
+    ffi_http_request(
+      "POST",
+      server.url(running) <> "/Echo:101",
+      [#("content-type", "application/skir")],
+      json_frame,
+    )
+  status |> should.equal(200)
+  let decoder = framing.new_decoder(4_194_304, None)
+  let assert Ok(#(frames, _)) = framing.decode_chunk(decoder, body)
+  let assert [framing.MessageFrame(payload), framing.EndStreamFrame(eos)] =
+    frames
+  eos.code |> should.equal(0)
+  let assert <<"skir", _:bits>> = payload
+  serializer.from_bytes(skir_client.string_serializer(), payload)
+  |> should.equal(Ok("echo:from-json"))
+
+  // 2. Send a Skir binary framed request; server responds with Skir binary.
+  let bin_req = serializer.to_bytes(skir_client.string_serializer(), "from-bin")
+  let bin_frame = framing.wrap_raw_frame(0, bin_req)
+  let assert Ok(#(status2, _hdrs2, body2)) =
+    ffi_http_request(
+      "POST",
+      server.url(running) <> "/Echo:101",
+      [#("content-type", "application/skir")],
+      bin_frame,
+    )
+  status2 |> should.equal(200)
+  let assert Ok(#(frames2, _)) =
+    framing.decode_chunk(framing.new_decoder(4_194_304, None), body2)
+  let assert [framing.MessageFrame(payload2), framing.EndStreamFrame(eos2)] =
+    frames2
+  eos2.code |> should.equal(0)
+  let assert <<"skir", _:bits>> = payload2
+  serializer.from_bytes(skir_client.string_serializer(), payload2)
+  |> should.equal(Ok("echo:from-bin"))
+
+  server.shutdown(running, 2000)
+}
+
+pub fn rpc_server_max_nesting_depth_test() {
+  let nested_ser =
+    skir_client.list_serializer(
+      skir_client.list_serializer(skir_client.int32_serializer()),
+    )
+  let nested_method =
+    method.Method(
+      name: "Nested",
+      number: 111,
+      doc: "Echoes nested list",
+      request_serializer: nested_ser,
+      response_serializer: nested_ser,
+    )
+  let deep_ser = skir_client.list_serializer(nested_ser)
+
+  let opts =
+    server.RpcServerOptions(..server.default_options(), max_nesting_depth: 2)
+  let assert Ok(running) =
+    server.new_with_options(opts)
+    |> server.add_method(nested_method, fn(req, _ctx) { Ok(req) })
+    |> server.listen()
+
+  // Framed: depth 2 accepted via StreamingRpcClient
+  let assert Ok(c) = client.new(server.url(running))
+  client.invoke_remote(c, nested_method, [[1, 2]])
+  |> should.equal(Ok([[1, 2]]))
+
+  // Framed: depth 3 Skir binary rejected with InvalidArgument (code 3)
+  let deep_bin = serializer.to_bytes(deep_ser, [[[1]]])
+  let assert Ok(#(200, _, body_bin)) =
+    ffi_http_request(
+      "POST",
+      server.url(running) <> "/Nested:111",
+      [#("content-type", "application/skir")],
+      framing.wrap_raw_frame(0, deep_bin),
+    )
+  let assert Ok(#([framing.EndStreamFrame(eos_bin)], _)) =
+    framing.decode_chunk(framing.new_decoder(4_194_304, None), body_bin)
+  eos_bin.code |> should.equal(3)
+
+  // Framed: depth 3 JSON rejected with InvalidArgument (code 3)
+  let assert Ok(#(200, _, body_json)) =
+    ffi_http_request(
+      "POST",
+      server.url(running) <> "/Nested:111",
+      [#("content-type", "application/skir")],
+      framing.wrap_raw_frame(0, <<"[[[1]]]":utf8>>),
+    )
+  let assert Ok(#([framing.EndStreamFrame(eos_json)], _)) =
+    framing.decode_chunk(framing.new_decoder(4_194_304, None), body_json)
+  eos_json.code |> should.equal(3)
+
+  // HTTP/1.1 unary fallback colon format: depth 2 accepted, depth 3 rejected (400)
+  let assert Ok(#(s_ok_colon, _, _)) =
+    ffi_http_request(
+      "POST",
+      server.url(running),
+      [#("content-type", "text/plain")],
+      <<"Nested:111::[[1,2]]":utf8>>,
+    )
+  s_ok_colon |> should.equal(200)
+
+  let assert Ok(#(s_err_colon, _, _)) =
+    ffi_http_request(
+      "POST",
+      server.url(running),
+      [#("content-type", "text/plain")],
+      <<"Nested:111::[[[1]]]":utf8>>,
+    )
+  s_err_colon |> should.equal(400)
+
+  // HTTP/1.1 unary fallback JSON object format: depth 2 accepted, depth 3 rejected (400)
+  let assert Ok(#(s_ok_obj, _, _)) =
+    ffi_http_request(
+      "POST",
+      server.url(running),
+      [#("content-type", "application/json")],
+      <<"{\"method\":\"Nested\",\"request\":[[1,2]]}":utf8>>,
+    )
+  s_ok_obj |> should.equal(200)
+
+  let assert Ok(#(s_err_obj, _, _)) =
+    ffi_http_request(
+      "POST",
+      server.url(running),
+      [#("content-type", "application/json")],
+      <<"{\"method\":\"Nested\",\"request\":[[[1]]]}":utf8>>,
+    )
+  s_err_obj |> should.equal(400)
+
+  client.close(c)
   server.shutdown(running, 2000)
 }
 

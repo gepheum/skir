@@ -325,3 +325,106 @@ async test "RetryPolicy and DNS RoundRobin load balancing" {
     s1.shutdown(grace_period_ms=500)
   })
 }
+
+///|
+async test "Framed Skir binary serialization, JSON compat, and RpcServer max_nesting_depth" {
+  let echo_m : @client.Method[String, String] = {
+    name: "Echo",
+    number: 3001,
+    request_serializer: @client.string_serializer(),
+    response_serializer: @client.string_serializer(),
+    doc: "",
+  }
+  let nested_ser = @client.vector_serializer(
+    @client.vector_serializer(@client.int32_serializer()),
+  )
+  let deep_ser = @client.vector_serializer(nested_ser)
+  let nested_m : @client.Method[_, _] = {
+    name: "Nested",
+    number: 3002,
+    request_serializer: nested_ser,
+    response_serializer: nested_ser,
+    doc: "",
+  }
+
+  let server = RpcServer::new_unauthenticated(max_nesting_depth=2)
+  server.add_method(echo_m, (req, _ctx) => "echo:" + req)
+  server.add_method(nested_m, (req, _ctx) => req)
+
+  @async.with_task_group(group => {
+    let addr = server.listen(group)
+    let client = StreamingRpcClient::new(addr.url)
+
+    // 1. Incoming JSON frame accepted transparently; server replies in Skir binary ("skir" prefix)
+    let json_frame = encode_message_frame(
+      @utf8.encode("\"from-json\""),
+      identity_codec(),
+      256,
+      4194304,
+    )
+    let (resp1, body1) = @http.post(addr.url + "/Echo:3001", json_frame, headers={
+      "content-type": "application/skir",
+    })
+    assert_eq(resp1.code, 200)
+    let dec1 = FrameDecoder::new()
+    let frames1 = dec1.push(body1.binary())
+    assert_eq(frames1.length(), 2)
+    assert_true(!frames1[0].is_end_stream())
+    let payload = frames1[0].payload
+    assert_true(payload.length() >= 4)
+    assert_eq(payload[0], b's')
+    assert_eq(payload[1], b'k')
+    assert_eq(payload[2], b'i')
+    assert_eq(payload[3], b'r')
+    assert_eq(
+      @client.string_serializer().from_bytes(payload),
+      Ok("echo:from-json"),
+    )
+
+    // 2. Framed max_nesting_depth: depth 2 accepted via StreamingRpcClient
+    let v2 = nested_ser.from_json_code("[[1,2]]").unwrap()
+    let ok_nested = client.invoke_remote(group, nested_m, v2)
+    assert_eq(nested_ser.to_dense_json_code(ok_nested), "[[1,2]]")
+
+    // 3. Framed max_nesting_depth: depth 3 Skir binary rejected with InvalidArgument (code 3)
+    let v3 = deep_ser.from_json_code("[[[1]]]").unwrap()
+    let deep_bin = deep_ser.to_bytes(v3)
+    let deep_frame = encode_message_frame(
+      deep_bin,
+      identity_codec(),
+      256,
+      4194304,
+    )
+    let (resp_bin, body_bin) = @http.post(
+      addr.url + "/Nested:3002",
+      deep_frame,
+      headers={ "content-type": "application/skir" },
+    )
+    assert_eq(resp_bin.code, 200)
+    let dec_bin = FrameDecoder::new()
+    let frames_bin = dec_bin.push(body_bin.binary())
+    assert_eq(frames_bin.length(), 1)
+    assert_true(frames_bin[0].is_end_stream())
+    let env = decode_end_stream_envelope(frames_bin[0].payload)
+    assert_eq(env.code, 3)
+
+    // 4. HTTP/1.1 unary fallback: colon & JSON object depth limits
+    let (r_ok_c, _) = @http.post(addr.url, "Nested:3002::[[1,2]]")
+    assert_eq(r_ok_c.code, 200)
+    let (r_err_c, _) = @http.post(addr.url, "Nested:3002::[[[1]]]")
+    assert_eq(r_err_c.code, 400)
+    let (r_ok_j, _) = @http.post(
+      addr.url,
+      "{\"method\":\"Nested\",\"request\":[[1,2]]}",
+    )
+    assert_eq(r_ok_j.code, 200)
+    let (r_err_j, _) = @http.post(
+      addr.url,
+      "{\"method\":\"Nested\",\"request\":[[[1]]]}",
+    )
+    assert_eq(r_err_j.code, 400)
+
+    client.close()
+    server.shutdown(grace_period_ms=500)
+  })
+}

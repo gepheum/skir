@@ -312,7 +312,7 @@ public final class StreamingRpcClient: @unchecked Sendable {
         deadlineEpochMs: deadlineEpochMs
       )
 
-      let reqBytes = Array(method.requestSerializer.toJson(request, readable: false).utf8)
+      let reqBytes = method.requestSerializer.toBytes(request)
       try await streamHandle.sendMessage(reqBytes, endStream: true)
 
       let cancelParent = options.parentContext?.cancellationToken
@@ -403,7 +403,7 @@ public final class StreamingRpcClient: @unchecked Sendable {
               handle.cancel(reason: "parent_cancelled")
             }
 
-            let reqBytes = Array(method.requestSerializer.toJson(request, readable: false).utf8)
+            let reqBytes = method.requestSerializer.toBytes(request)
             try await handle.sendMessage(reqBytes, endStream: true)
 
             for try await payload in handle.inboundMessages {
@@ -514,7 +514,7 @@ public final class StreamingRpcClient: @unchecked Sendable {
     return ClientWritableCall(
       writeHandler: { req in
         let handle = try await handleTask.value
-        let bytes = Array(method.requestSerializer.toJson(req, readable: false).utf8)
+        let bytes = method.requestSerializer.toBytes(req)
         try await handle.sendMessage(bytes, endStream: false)
       },
       endHandler: {
@@ -638,7 +638,7 @@ public final class StreamingRpcClient: @unchecked Sendable {
       stream: responseStream,
       writeHandler: { req in
         let handle = try await handleTask.value
-        let bytes = Array(method.requestSerializer.toJson(req, readable: false).utf8)
+        let bytes = method.requestSerializer.toBytes(req)
         try await handle.sendMessage(bytes, endStream: false)
       },
       endHandler: {

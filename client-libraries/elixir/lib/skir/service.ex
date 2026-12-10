@@ -10,6 +10,7 @@ defmodule Skir.Service do
   defdelegate new(opts \\ []), to: Skir.RPC.Service
   defdelegate add_method(service, method, handler), to: Skir.RPC.Service
   defdelegate set_keep_unrecognized_values(service, value), to: Skir.RPC.Service
+  defdelegate set_max_nesting_depth(service, value), to: Skir.RPC.Service
   defdelegate set_can_send_unknown_error_message(service, value), to: Skir.RPC.Service
   defdelegate set_error_logger(service, fun), to: Skir.RPC.Service
   defdelegate set_studio_app_js_url(service, url), to: Skir.RPC.Service

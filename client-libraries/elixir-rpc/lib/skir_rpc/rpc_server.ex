@@ -72,6 +72,7 @@ defmodule SkirRpc.RpcServer do
             min_compression_bytes: 256,
             codecs: %{},
             keep_unrecognized_values: false,
+            max_nesting_depth: 128,
             max_receive_message_bytes: 4_194_304,
             max_send_message_bytes: 4_194_304,
             enable_cors: true,
@@ -110,6 +111,11 @@ defmodule SkirRpc.RpcServer do
     fields with IDs not yet defined in your schema. If you preserve this data and later define
     those IDs in a future schema version, the injected data could be deserialized as valid fields,
     leading to security vulnerabilities or data corruption.
+  - `:max_nesting_depth` — Maximum allowed container nesting depth when deserializing incoming
+    request payloads (both Skir binary and JSON). Setting a non-negative limit protects the server
+    from denial-of-service attacks caused by maliciously crafted, deeply nested payloads. Requests
+    exceeding this limit are rejected with `:invalid_argument` (framed) or HTTP 400 (HTTP/1.1 unary)
+    before recursive parsing occurs. Negative values disable the check. Defaults to `128`.
   - `:max_receive_message_bytes` — maximum inbound message size (default `4_194_304`).
   - `:max_send_message_bytes` — maximum outbound message size (default `4_194_304`).
   - `:enable_cors` — enable CORS headers and `OPTIONS` preflight (default `true`).
@@ -140,6 +146,7 @@ defmodule SkirRpc.RpcServer do
       min_compression_bytes: Keyword.get(opts, :min_compression_bytes, 256),
       codecs: codecs,
       keep_unrecognized_values: Keyword.get(opts, :keep_unrecognized_values, false),
+      max_nesting_depth: Keyword.get(opts, :max_nesting_depth, 128),
       max_receive_message_bytes: Keyword.get(opts, :max_receive_message_bytes, 4_194_304),
       max_send_message_bytes: Keyword.get(opts, :max_send_message_bytes, 4_194_304),
       enable_cors: Keyword.get(opts, :enable_cors, true),
@@ -1452,7 +1459,8 @@ defmodule SkirRpc.RpcServer do
            Framing.decompress_frame(frame, req_codec, config.max_receive_message_bytes) do
       case Skir.decode(method.request, raw,
              unknown_fields: unknown_policy,
-             max_bytes: config.max_receive_message_bytes
+             max_bytes: config.max_receive_message_bytes,
+             max_nesting_depth: config.max_nesting_depth
            ) do
         {:ok, value} ->
           {:ok, value}
@@ -1511,9 +1519,9 @@ defmodule SkirRpc.RpcServer do
   end
 
   defp send_framed_message!(proto, wire, skir_type, value, resp_codec, config) do
-    case Skir.encode_json(skir_type, value) do
-      {:ok, json} ->
-        case Framing.encode_message_frame(json, resp_codec,
+    case Skir.encode(skir_type, value) do
+      {:ok, bytes} ->
+        case Framing.encode_message_frame(bytes, resp_codec,
                max_send_message_bytes: config.max_send_message_bytes,
                min_compression_bytes: config.min_compression_bytes
              ) do
@@ -1728,6 +1736,7 @@ defmodule SkirRpc.RpcServer do
     svc =
       Service.new(
         keep_unrecognized_values: config.keep_unrecognized_values,
+        max_nesting_depth: config.max_nesting_depth,
         studio_app_js_url: config.studio_app_js_url,
         max_request_bytes: config.max_receive_message_bytes,
         can_send_unknown_error_message: fn info ->

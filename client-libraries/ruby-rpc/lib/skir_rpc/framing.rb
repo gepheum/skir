@@ -91,29 +91,34 @@ module SkirRpc
       media_type == CONTENT_TYPE_SKIR
     end
 
-    # Serializes a typed Skir message to compact dense JSON UTF-8 payload bytes.
+    # Serializes a typed Skir message to compact Skir binary payload bytes.
     sig do
       type_parameters(:T)
         .params(serializer: Skir::Serializer[T.type_parameter(:T)], value: T.type_parameter(:T))
         .returns(String)
     end
     def self.serialize_message(serializer, value)
-      serializer.to_json_code(value).b
+      serializer.to_bytes(value)
     end
 
     # Deserializes raw uncompressed payload bytes via `serializer.from_bytes`
-    # (accepting both UTF-8 JSON and Skir binary payloads transparently).
+    # (accepting both Skir binary and UTF-8 JSON payloads transparently).
     sig do
       type_parameters(:T)
         .params(
           serializer: Skir::Serializer[T.type_parameter(:T)],
           payload: String,
-          keep_unrecognized_values: T::Boolean
+          keep_unrecognized_values: T::Boolean,
+          max_nesting_depth: Integer
         )
         .returns(T.type_parameter(:T))
     end
-    def self.deserialize_message(serializer, payload, keep_unrecognized_values)
-      serializer.from_bytes(payload, keep_unrecognized_values: keep_unrecognized_values)
+    def self.deserialize_message(serializer, payload, keep_unrecognized_values, max_nesting_depth: -1)
+      serializer.from_bytes(
+        payload,
+        keep_unrecognized_values: keep_unrecognized_values,
+        max_nesting_depth: max_nesting_depth
+      )
     rescue StandardError => e
       raise Skir::RpcError.new(
         "invalid_argument",

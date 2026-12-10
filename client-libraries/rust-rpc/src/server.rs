@@ -14,8 +14,8 @@ use bytes::{Bytes, BytesMut};
 use futures_core::Stream;
 use futures_util::{FutureExt, StreamExt};
 use skir_client::{
-    AnyMethod, BidiStreamingMethod, Headers, JsonFlavor, Method, RequestStreamingMethod,
-    ResponseStreamingMethod, RpcError, RpcErrorCode, UnrecognizedValues,
+    AnyMethod, BidiStreamingMethod, DeserializeOptions, Headers, JsonFlavor, Method,
+    RequestStreamingMethod, ResponseStreamingMethod, RpcError, RpcErrorCode, UnrecognizedValues,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpListener;
@@ -24,9 +24,9 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::compression::{CompressionCodec, CompressionRegistry};
 use crate::framing::{
-    deserialize_message, encode_end_stream_frame, encode_envelope_frame, is_framed_content_type,
-    serialize_message, DecodedFrame, EndStreamEnvelope, FrameDecoder, CONTENT_TYPE_SKIR,
-    DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_MIN_COMPRESSION_BYTES,
+    deserialize_message_with_max_depth, encode_end_stream_frame, encode_envelope_frame,
+    is_framed_content_type, serialize_message, DecodedFrame, EndStreamEnvelope, FrameDecoder,
+    CONTENT_TYPE_SKIR, DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_MIN_COMPRESSION_BYTES,
 };
 use crate::health::{health_check_method, health_watch_method, HealthRegistry, ServingStatus};
 use crate::status::{
@@ -660,6 +660,18 @@ pub struct RpcServerOptions<AuthMeta = ()> {
     /// Defaults to `false`.
     pub keep_unrecognized_values: bool,
 
+    /// Maximum allowed container nesting depth when deserializing incoming
+    /// request payloads (both Skir binary and JSON).
+    ///
+    /// Setting a non-negative limit protects the server from denial-of-service
+    /// attacks (such as stack overflow) caused by maliciously crafted, deeply
+    /// nested payloads. Requests exceeding this limit are rejected with
+    /// `InvalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary) before recursive
+    /// parsing occurs.
+    ///
+    /// Negative values disable the check. Defaults to `128`.
+    pub max_nesting_depth: i32,
+
     /// Predicate controlling whether unexpected (non-[`RpcError`],
     /// non-`ServiceError`) error messages may be exposed to clients. Defaults
     /// to `false` (masks as `"internal server error"`).
@@ -721,6 +733,7 @@ impl<AuthMeta> RpcServerOptions<AuthMeta> {
             auth_extractor: None,
             interceptors: Vec::new(),
             keep_unrecognized_values: false,
+            max_nesting_depth: 128,
             can_send_unknown_error_message: Arc::new(|_| false),
             error_logger: Arc::new(|info| {
                 eprintln!(
@@ -800,6 +813,17 @@ impl<AuthMeta> RpcServerOptions<AuthMeta> {
     /// Defaults to `false`.
     pub fn with_keep_unrecognized_values(mut self, keep: bool) -> Self {
         self.keep_unrecognized_values = keep;
+        self
+    }
+
+    /// Sets the maximum allowed container nesting depth when deserializing
+    /// incoming request payloads (both Skir binary and JSON).
+    ///
+    /// Setting a non-negative limit protects the server from denial-of-service
+    /// attacks caused by deeply nested payloads. Negative values disable the
+    /// check. Defaults to `128`.
+    pub fn with_max_nesting_depth(mut self, max_nesting_depth: i32) -> Self {
+        self.max_nesting_depth = max_nesting_depth;
         self
     }
 
@@ -943,18 +967,21 @@ where
         RegisteredMethod {
             method: method_arc,
             is_builtin,
-            decode_req: Arc::new(move |bytes, keep| {
-                let val = deserialize_message(&req_ser, bytes, keep)?;
+            decode_req: Arc::new(move |bytes, keep, max_depth| {
+                let val = deserialize_message_with_max_depth(&req_ser, bytes, keep, max_depth)?;
                 Ok(Box::new(val) as BoxMessage)
             }),
-            decode_simple_json: Some(Arc::new(move |json_code, keep| {
+            decode_simple_json: Some(Arc::new(move |json_code, keep, max_depth| {
                 let policy = if keep {
                     UnrecognizedValues::Keep
                 } else {
                     UnrecognizedValues::Drop
                 };
+                let opts = DeserializeOptions::new()
+                    .with_unrecognized_values(policy)
+                    .with_max_nesting_depth(max_depth);
                 let val = req_ser_simple
-                    .from_json(json_code, policy)
+                    .from_json_with_options(json_code, opts)
                     .map_err(|e| e.to_string())?;
                 Ok(Box::new(val) as BoxMessage)
             })),
@@ -1001,8 +1028,8 @@ where
         RegisteredMethod {
             method: method_arc,
             is_builtin,
-            decode_req: Arc::new(move |bytes, keep| {
-                let val = deserialize_message(&req_ser, bytes, keep)?;
+            decode_req: Arc::new(move |bytes, keep, max_depth| {
+                let val = deserialize_message_with_max_depth(&req_ser, bytes, keep, max_depth)?;
                 Ok(Box::new(val) as BoxMessage)
             }),
             decode_simple_json: None,
@@ -1046,8 +1073,8 @@ where
         RegisteredMethod {
             method: method_arc,
             is_builtin,
-            decode_req: Arc::new(move |bytes, keep| {
-                let val = deserialize_message(&req_ser, bytes, keep)?;
+            decode_req: Arc::new(move |bytes, keep, max_depth| {
+                let val = deserialize_message_with_max_depth(&req_ser, bytes, keep, max_depth)?;
                 Ok(Box::new(val) as BoxMessage)
             }),
             decode_simple_json: None,
@@ -1088,8 +1115,8 @@ where
         RegisteredMethod {
             method: method_arc,
             is_builtin,
-            decode_req: Arc::new(move |bytes, keep| {
-                let val = deserialize_message(&req_ser, bytes, keep)?;
+            decode_req: Arc::new(move |bytes, keep, max_depth| {
+                let val = deserialize_message_with_max_depth(&req_ser, bytes, keep, max_depth)?;
                 Ok(Box::new(val) as BoxMessage)
             }),
             decode_simple_json: None,
@@ -1171,8 +1198,9 @@ where
 pub struct RegisteredMethod<AuthMeta> {
     method: Arc<dyn AnyMethod>,
     is_builtin: bool,
-    decode_req: Arc<dyn Fn(&[u8], bool) -> Result<BoxMessage, RpcError> + Send + Sync>,
-    decode_simple_json: Option<Arc<dyn Fn(&str, bool) -> Result<BoxMessage, String> + Send + Sync>>,
+    decode_req: Arc<dyn Fn(&[u8], bool, i32) -> Result<BoxMessage, RpcError> + Send + Sync>,
+    decode_simple_json:
+        Option<Arc<dyn Fn(&str, bool, i32) -> Result<BoxMessage, String> + Send + Sync>>,
     encode_res: Arc<dyn Fn(BoxMessage) -> Vec<u8> + Send + Sync>,
     encode_simple_json: Option<Arc<dyn Fn(BoxMessage, JsonFlavor) -> String + Send + Sync>>,
     invoke:
@@ -1390,18 +1418,21 @@ impl<AuthMeta: Send + Sync + 'static> RpcServer<AuthMeta> {
         let reg = RegisteredMethod {
             method: method_arc,
             is_builtin: false,
-            decode_req: Arc::new(move |bytes, keep| {
-                let val = deserialize_message(&req_ser, bytes, keep)?;
+            decode_req: Arc::new(move |bytes, keep, max_depth| {
+                let val = deserialize_message_with_max_depth(&req_ser, bytes, keep, max_depth)?;
                 Ok(Box::new(val) as BoxMessage)
             }),
-            decode_simple_json: Some(Arc::new(move |json_code, keep| {
+            decode_simple_json: Some(Arc::new(move |json_code, keep, max_depth| {
                 let policy = if keep {
                     UnrecognizedValues::Keep
                 } else {
                     UnrecognizedValues::Drop
                 };
+                let opts = DeserializeOptions::new()
+                    .with_unrecognized_values(policy)
+                    .with_max_nesting_depth(max_depth);
                 let val = req_ser_simple
-                    .from_json(json_code, policy)
+                    .from_json_with_options(json_code, opts)
                     .map_err(|e| e.to_string())?;
                 Ok(Box::new(val) as BoxMessage)
             })),
@@ -1492,6 +1523,7 @@ impl<AuthMeta: Send + Sync + 'static> RpcServer<AuthMeta> {
             auth_extractor: self.options.auth_extractor.clone(),
             interceptors: self.options.interceptors.clone(),
             keep_unrecognized_values: self.options.keep_unrecognized_values,
+            max_nesting_depth: self.options.max_nesting_depth,
             can_send_unknown_error_message: Arc::clone(
                 &self.options.can_send_unknown_error_message,
             ),
@@ -2233,6 +2265,7 @@ async fn execute_h2_framed_call<AuthMeta>(
         mpsc::channel::<Result<BoxMessage, HandlerFailure>>(DEFAULT_INBOUND_HIGH_WATER_MARK);
     let max_recv = shared.options.max_receive_message_bytes;
     let keep_unrecognized = shared.options.keep_unrecognized_values;
+    let max_nesting_depth = shared.options.max_nesting_depth;
     let decode_req = Arc::clone(&registered.decode_req);
     let cancel_for_reader = Arc::clone(&cancel_state);
 
@@ -2265,7 +2298,7 @@ async fn execute_h2_framed_call<AuthMeta>(
                     let _ = recv_body.flow_control().release_capacity(chunk_len);
                     for frame in frames {
                         if let DecodedFrame::Message(payload) = frame {
-                            match (decode_req)(&payload, keep_unrecognized) {
+                            match (decode_req)(&payload, keep_unrecognized, max_nesting_depth) {
                                 Ok(msg) => {
                                     if req_tx.send(Ok(msg)).await.is_err() {
                                         return;
@@ -3092,6 +3125,7 @@ async fn execute_h1_framed_call<S: AsyncRead + AsyncWrite + Unpin, AuthMeta>(
                         match (registered.decode_req)(
                             &payload,
                             shared.options.keep_unrecognized_values,
+                            shared.options.max_nesting_depth,
                         ) {
                             Ok(msg) => initial_items.push(Ok(msg)),
                             Err(e) => {
@@ -3710,6 +3744,13 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
         let (method_name, method_number, flavor, request_json) = if first == '{'
             || first.is_ascii_whitespace()
         {
+            if self.options.max_nesting_depth >= 0 {
+                if let Err(err) =
+                    check_json_depth(req_body, self.options.max_nesting_depth.saturating_add(1))
+                {
+                    return SimpleResponsePayload::bad_request(format!("bad request: {err}"));
+                }
+            }
             let Ok(v) = serde_json::from_str::<serde_json::Value>(req_body) else {
                 return SimpleResponsePayload::bad_request("bad request: invalid JSON");
             };
@@ -3799,7 +3840,11 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
             return SimpleResponsePayload::bad_request("bad request: method is not unary");
         };
 
-        let decoded_req = match decode_json(&request_json, self.options.keep_unrecognized_values) {
+        let decoded_req = match decode_json(
+            &request_json,
+            self.options.keep_unrecognized_values,
+            self.options.max_nesting_depth,
+        ) {
             Ok(r) => r,
             Err(e) => {
                 return SimpleResponsePayload::bad_request(format!(
@@ -4118,4 +4163,45 @@ fn http_reason_phrase(status: u16) -> &'static str {
         504 => "Gateway Timeout",
         _ => "Error",
     }
+}
+
+fn check_json_depth(json_code: &str, max_nesting_depth: i32) -> Result<(), String> {
+    let limit = max_nesting_depth as usize;
+    let mut depth: usize = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    for byte in json_code.bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b'[' | b'{' => {
+                    depth += 1;
+                    if depth > limit {
+                        return Err(format!(
+                            "maximum JSON nesting depth {max_nesting_depth} exceeded"
+                        ));
+                    }
+                }
+                b']' | b'}' => {
+                    if depth == 0 {
+                        return Err("unmatched JSON closing delimiter".to_owned());
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if in_string || depth != 0 {
+        return Err("unterminated JSON string or container".to_owned());
+    }
+    Ok(())
 }

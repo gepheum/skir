@@ -1247,3 +1247,38 @@ async fn simple_http_error_forwards_rpc_error_and_response_headers() {
 
     server.shutdown(Duration::from_millis(100)).await;
 }
+
+#[tokio::test]
+async fn rpc_server_max_nesting_depth_enforced() {
+    let nested_ser = Serializer::array(Serializer::array(Serializer::string()));
+    let deep_ser = Serializer::array(nested_ser.clone());
+    let m_nested = Method::new("Nested", 9101, nested_ser.clone(), nested_ser, "");
+    let m_deep = Method::new("Deep", 9102, deep_ser.clone(), deep_ser, "");
+
+    let mut server = RpcServer::with_options(RpcServerOptions::new().with_max_nesting_depth(2));
+    server.add_method(&m_nested, |req, _ctx| async move { Ok(req) });
+    server.add_method(&m_deep, |req, _ctx| async move { Ok(req) });
+
+    let addr = server.listen("127.0.0.1", 0).await.unwrap();
+    let client = StreamingRpcClient::new(&addr.url).unwrap();
+
+    // Framed binary: depth 2 succeeds
+    let ok_val = vec![vec!["ok".to_owned()]];
+    let got = client.invoke_remote(&m_nested, &ok_val).await.unwrap();
+    assert_eq!(got, ok_val);
+
+    // Framed binary: depth 3 rejected with InvalidArgument
+    let deep_val = vec![ok_val.clone()];
+    let err = client.invoke_remote(&m_deep, &deep_val).await.unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+
+    // HTTP/1.1 unary: depth 2 succeeds, depth 3 rejected with 400
+    let simple = SimpleRpcClient::new(&addr.url).unwrap();
+    let got_simple = simple.invoke_remote(&m_nested, &ok_val).await.unwrap();
+    assert_eq!(got_simple, ok_val);
+
+    let err_simple = simple.invoke_remote(&m_deep, &deep_val).await.unwrap_err();
+    assert_eq!(err_simple.status_code, 400);
+
+    server.shutdown(Duration::from_millis(100)).await;
+}

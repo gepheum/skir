@@ -236,6 +236,17 @@ class ServiceOptions<RequestMeta> {
   /// security vulnerabilities or data corruption.
   bool keepUnrecognizedValues = false;
 
+  /// Maximum allowed container nesting depth when deserializing incoming
+  /// request payloads.
+  ///
+  /// Setting a non-negative limit protects the server from denial-of-service
+  /// attacks (such as stack overflow) caused by maliciously crafted, deeply
+  /// nested JSON payloads. Requests exceeding this limit are rejected with HTTP
+  /// 400 before recursive parsing occurs.
+  ///
+  /// Negative values disable the check. Defaults to `128`.
+  int maxNestingDepth = 128;
+
   /// A predicate which determines whether the message of an unknown error (i.e.
   /// not an [RpcError] or [ServiceError]) can be sent to the client in the
   /// response body. Can help with debugging.
@@ -397,6 +408,16 @@ class Service<RequestMeta> implements RequestHandler<RequestMeta> {
     final firstChar = requestBody[0];
     if (firstChar == '{' || firstChar.trim().isEmpty) {
       // A JSON object
+      if (options.maxNestingDepth >= 0) {
+        try {
+          internal__expectJsonDepthWithinLimit(
+            requestBody,
+            options.maxNestingDepth + 1,
+          );
+        } catch (e) {
+          return RawResponse._badRequest('bad request: $e');
+        }
+      }
       final dynamic reqBodyJson;
       try {
         reqBodyJson = jsonDecode(requestBody);
@@ -502,6 +523,7 @@ class Service<RequestMeta> implements RequestHandler<RequestMeta> {
         request = methodImpl.method.requestSerializer.fromJsonCode(
           requestData as String,
           keepUnrecognizedValues: options.keepUnrecognizedValues,
+          maxNestingDepth: options.maxNestingDepth,
         );
       }
     } catch (e) {

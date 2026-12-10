@@ -172,15 +172,18 @@ fn format_agnostic_message_decoding_accepts_json_and_skir_binary() {
     let ser = Serializer::array(Serializer::string());
     let val = vec!["alpha".to_owned(), "beta".to_owned()];
 
-    let json_bytes = serialize_message(&ser, &val);
-    assert_eq!(deserialize_message(&ser, &json_bytes, true).unwrap(), val);
-
-    let skir_bin_bytes = ser.to_bytes(&val);
+    let skir_bin_bytes = serialize_message(&ser, &val);
     assert!(skir_bin_bytes.starts_with(b"skir"));
     assert_eq!(
         deserialize_message(&ser, &skir_bin_bytes, true).unwrap(),
         val
     );
+
+    let json_bytes = ser
+        .to_json(&val, skir_client::JsonFlavor::Dense)
+        .into_bytes();
+    assert!(!json_bytes.starts_with(b"skir"));
+    assert_eq!(deserialize_message(&ser, &json_bytes, true).unwrap(), val);
 
     assert!(is_framed_content_type(Some("application/skir")));
     assert!(is_framed_content_type(Some(

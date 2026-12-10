@@ -51,6 +51,7 @@ class RpcServer<AuthMeta> {
   final int _maxReceiveMessageBytes;
   final int _maxSendMessageBytes;
   final bool _keepUnrecognizedValues;
+  final int _maxNestingDepth;
   final bool _enableCors;
   final bool _enableHealthService;
   final bool Function(ServerErrorInfo<AuthMeta>) _canSendUnknownErrorMessage;
@@ -94,6 +95,15 @@ class RpcServer<AuthMeta> {
   /// preserve this data and later define those IDs in a future schema version,
   /// the injected data could be deserialized as valid fields, leading to
   /// security vulnerabilities or data corruption.
+  ///
+  /// [maxNestingDepth] sets the maximum allowed container nesting depth when
+  /// deserializing incoming request payloads (both Skir binary and JSON).
+  /// Setting a non-negative limit protects the server from denial-of-service
+  /// attacks (such as stack overflow) caused by maliciously crafted, deeply
+  /// nested payloads. Requests exceeding this limit are rejected with
+  /// [RpcErrorCode.invalidArgument] (framed) or HTTP 400 (HTTP/1.1 unary)
+  /// before recursive parsing occurs. Negative values disable the check.
+  /// Defaults to `128`.
   RpcServer({
     String basePath = '',
     AuthExtractor<AuthMeta>? authExtractor,
@@ -104,6 +114,7 @@ class RpcServer<AuthMeta> {
     int maxReceiveMessageBytes = defaultMaxMessageBytes,
     int maxSendMessageBytes = defaultMaxMessageBytes,
     bool keepUnrecognizedValues = false,
+    int maxNestingDepth = 128,
     bool enableCors = true,
     bool enableHealthService = true,
     bool Function(ServerErrorInfo<AuthMeta>)? canSendUnknownErrorMessage,
@@ -120,6 +131,7 @@ class RpcServer<AuthMeta> {
        _maxReceiveMessageBytes = maxReceiveMessageBytes,
        _maxSendMessageBytes = maxSendMessageBytes,
        _keepUnrecognizedValues = keepUnrecognizedValues,
+       _maxNestingDepth = maxNestingDepth,
        _enableCors = enableCors,
        _enableHealthService = enableHealthService,
        _canSendUnknownErrorMessage =
@@ -143,6 +155,7 @@ class RpcServer<AuthMeta> {
     int maxReceiveMessageBytes = defaultMaxMessageBytes,
     int maxSendMessageBytes = defaultMaxMessageBytes,
     bool keepUnrecognizedValues = false,
+    int maxNestingDepth = 128,
     bool enableCors = true,
     bool enableHealthService = true,
     bool Function(ServerErrorInfo<void>)? canSendUnknownErrorMessage,
@@ -160,6 +173,7 @@ class RpcServer<AuthMeta> {
       maxReceiveMessageBytes: maxReceiveMessageBytes,
       maxSendMessageBytes: maxSendMessageBytes,
       keepUnrecognizedValues: keepUnrecognizedValues,
+      maxNestingDepth: maxNestingDepth,
       enableCors: enableCors,
       enableHealthService: enableHealthService,
       canSendUnknownErrorMessage: canSendUnknownErrorMessage,
@@ -1094,23 +1108,21 @@ class RpcServer<AuthMeta> {
             );
           }
           flushHeaders();
-          final jsonBytes = Uint8List.fromList(
-            utf8.encode(
-              registered.method.responseSerializer.toJsonCode(responseMsg),
-            ),
+          final payloadBytes = registered.method.responseSerializer.toBytes(
+            responseMsg,
           );
-          if (jsonBytes.length > _maxSendMessageBytes) {
+          if (payloadBytes.length > _maxSendMessageBytes) {
             throw RpcError(
               RpcErrorCode.resourceExhausted,
-              'Response message of ${jsonBytes.length} bytes exceeds '
+              'Response message of ${payloadBytes.length} bytes exceeds '
               'maxSendMessageBytes ($_maxSendMessageBytes)',
             );
           }
           var flags = 0;
-          var wireBytes = jsonBytes;
+          var wireBytes = payloadBytes;
           if (resCodec.name != 'identity' &&
-              jsonBytes.length >= _minCompressionBytes) {
-            wireBytes = resCodec.compress(jsonBytes);
+              payloadBytes.length >= _minCompressionBytes) {
+            wireBytes = resCodec.compress(payloadBytes);
             flags |= frameFlagCompressed;
           }
           sendChunk(encodeFrame(flags, wireBytes));
@@ -1193,6 +1205,7 @@ class RpcServer<AuthMeta> {
           yield serializer.fromBytes(
             payload,
             keepUnrecognizedValues: _keepUnrecognizedValues,
+            maxNestingDepth: _maxNestingDepth,
           );
         } catch (e) {
           throw RpcError(
@@ -1281,6 +1294,16 @@ class RpcServer<AuthMeta> {
 
     final firstChar = requestBody[0];
     if (firstChar == '{' || firstChar.trim().isEmpty) {
+      if (_maxNestingDepth >= 0) {
+        try {
+          internal__expectJsonDepthWithinLimit(
+            requestBody,
+            _maxNestingDepth + 1,
+          );
+        } catch (e) {
+          return _SimpleResponse.plain(400, 'bad request: $e');
+        }
+      }
       final dynamic decoded;
       try {
         decoded = jsonDecode(requestBody);
@@ -1398,6 +1421,7 @@ class RpcServer<AuthMeta> {
         decodedRequest = registered.method.requestSerializer.fromJsonCode(
           requestData as String,
           keepUnrecognizedValues: _keepUnrecognizedValues,
+          maxNestingDepth: _maxNestingDepth,
         );
       }
     } catch (e) {

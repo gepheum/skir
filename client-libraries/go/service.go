@@ -184,6 +184,17 @@ type ServiceBuilder[RequestMeta any] struct {
 	// to security vulnerabilities or data corruption.
 	KeepUnrecognizedValues bool
 
+	// MaxNestingDepth limits the maximum container nesting depth when
+	// deserializing incoming request payloads.
+	//
+	// Setting a positive limit protects the server from denial-of-service
+	// attacks caused by maliciously crafted, deeply nested JSON payloads.
+	// Requests exceeding this limit are rejected with HTTP 400 before
+	// recursive parsing occurs.
+	//
+	// Negative values disable the check. Defaults to 128 when zero/unset.
+	MaxNestingDepth int
+
 	// CanSendUnknownErrorMessage is called when a non-ServiceError is returned
 	// by a method implementation. If it returns true, the raw error message is
 	// included in the HTTP 500 response body; otherwise a generic
@@ -259,6 +270,7 @@ const defaultStudioAppJsUrl = "https://cdn.jsdelivr.net/npm/skir-studio/dist/ski
 //     GOAWAY draining.
 type Service[RequestMeta any] struct {
 	keepUnrecognizedValues     bool
+	maxNestingDepth            int
 	canSendUnknownErrorMessage func(MethodErrorInfo[RequestMeta]) bool
 	errorLogger                func(MethodErrorInfo[RequestMeta])
 	studioAppJsUrl             string
@@ -278,6 +290,7 @@ type serviceMethodEntry[RequestMeta any] struct {
 		ctx context.Context,
 		requestJson string,
 		keepUnrecognized bool,
+		maxNestingDepth int,
 		readable bool,
 		meta RequestMeta,
 	) (string, error)
@@ -305,16 +318,18 @@ func AddMethod[Req, Resp, RequestMeta any](
 			ctx context.Context,
 			requestJson string,
 			keepUnrecognized bool,
+			maxNestingDepth int,
 			readable bool,
 			meta RequestMeta,
 		) (string, error) {
-			var req Req
-			var err error
+			var opts []DeserializeOption
 			if keepUnrecognized {
-				req, err = method.RequestSerializer().FromJson(requestJson, KeepUnrecognizedValues{})
-			} else {
-				req, err = method.RequestSerializer().FromJson(requestJson)
+				opts = append(opts, KeepUnrecognizedValues{})
 			}
+			if maxNestingDepth > 0 {
+				opts = append(opts, WithMaxNestingDepth(maxNestingDepth))
+			}
+			req, err := method.RequestSerializer().FromJson(requestJson, opts...)
 			if err != nil {
 				return "", &ServiceError{StatusCode: HttpErrorCode_BadRequest, Message: "invalid request: " + err.Error()}
 			}
@@ -345,8 +360,13 @@ func AddMethod[Req, Resp, RequestMeta any](
 
 // Build creates a Service from this builder.
 func (b *ServiceBuilder[RequestMeta]) Build() *Service[RequestMeta] {
+	maxNestingDepth := b.MaxNestingDepth
+	if maxNestingDepth == 0 {
+		maxNestingDepth = 128
+	}
 	return &Service[RequestMeta]{
 		keepUnrecognizedValues:     b.KeepUnrecognizedValues,
+		maxNestingDepth:            maxNestingDepth,
 		canSendUnknownErrorMessage: b.CanSendUnknownErrorMessage,
 		errorLogger:                b.ErrorLogger,
 		studioAppJsUrl:             b.StudioAppJsUrl,
@@ -483,6 +503,11 @@ func htmlEscapeAttr(s string) string {
 // The "method" field must be either a JSON string (name lookup) or a JSON
 // integer (number lookup).
 func (s *Service[RequestMeta]) handleJsonRequest(ctx context.Context, body string, meta RequestMeta) RawResponse {
+	if s.maxNestingDepth > 0 {
+		if err := expectJsonDepthWithinLimit(body, s.maxNestingDepth+1); err != nil {
+			return rawBadRequest("bad request: " + err.Error())
+		}
+	}
 	v, err := fastjson.Parse(body)
 	if err != nil {
 		return rawBadRequest("bad request: invalid JSON")
@@ -564,7 +589,7 @@ func (s *Service[RequestMeta]) invokeEntry(
 	readable bool,
 	meta RequestMeta,
 ) RawResponse {
-	responseJson, err := entry.invoke(ctx, requestJson, keepUnrecognized, readable, meta)
+	responseJson, err := entry.invoke(ctx, requestJson, keepUnrecognized, s.maxNestingDepth, readable, meta)
 	if err == nil {
 		return RawResponse{
 			Data:        responseJson,

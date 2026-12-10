@@ -3513,13 +3513,23 @@ module Service = struct
     req_meta : 'meta;
   }
 
+  type request_input =
+    | Json_val of Json.t
+    | Json_code of string
+
   type 'meta erased_method = {
     em_name : string;
     em_number : int64;
     em_doc : string;
     em_request_td : unit -> Type_descriptor.t;
     em_response_td : unit -> Type_descriptor.t;
-    em_invoke : Json.t -> bool -> unrecognized_values -> 'meta -> (string, int * string) result;
+    em_invoke :
+      request_input ->
+      bool ->
+      unrecognized_values ->
+      int ->
+      'meta ->
+      (string, int * string) result;
   }
 
   type 'meta t = {
@@ -3533,6 +3543,17 @@ module Service = struct
             in a future schema version, the injected data could be deserialized
             as valid fields, leading to security vulnerabilities or data
             corruption. *)
+    mutable max_nesting_depth : int;
+        (** Maximum allowed container nesting depth when deserializing incoming
+            request payloads.
+
+            Setting a non-negative limit protects the server from
+            denial-of-service attacks (such as stack overflow) caused by
+            maliciously crafted, deeply nested JSON payloads. Requests
+            exceeding this limit are rejected with HTTP 400 before recursive
+            parsing occurs.
+
+            Negative values disable the check. Defaults to [-1]. *)
     mutable can_send_unknown_error_message : bool;
     mutable can_send_unknown_error_message_fn :
       ('meta method_error_info -> bool) option;
@@ -3554,13 +3575,17 @@ module Service = struct
         actors could inject fields with IDs not yet defined in your schema. If
         you preserve this data and later define those IDs in a future schema
         version, the injected data could be deserialized as valid fields,
-        leading to security vulnerabilities or data corruption. *)
-  let create ?(keep_unrecognized_values = false)
+        @param max_nesting_depth Maximum allowed container nesting depth when
+        deserializing incoming request payloads. Setting a non-negative limit
+        protects against denial-of-service attacks caused by deeply nested JSON
+        payloads. Negative values disable the check. Defaults to [-1]. *)
+  let create ?(keep_unrecognized_values = false) ?(max_nesting_depth = 128)
       ?(can_send_unknown_error_message = false)
       ?can_send_unknown_error_message_fn ?error_logger
       ?(studio_app_js_url = default_studio_url) () =
     {
       keep_unrecognized_values;
+      max_nesting_depth;
       can_send_unknown_error_message;
       can_send_unknown_error_message_fn;
       error_logger;
@@ -3572,8 +3597,16 @@ module Service = struct
 
   let add_method (svc : 'meta t) (m : ('req, 'resp) Method.t)
       (handler : 'req -> 'meta -> 'resp) =
-    let invoke req_json readable policy meta =
-      match from_json ~unrecognized_values:policy m.request_serializer req_json with
+    let invoke req_input readable policy max_nesting_depth meta =
+      let decoded =
+        match req_input with
+        | Json_val req_json ->
+          from_json ~unrecognized_values:policy m.request_serializer req_json
+        | Json_code code ->
+          from_json_code ~unrecognized_values:policy ~max_nesting_depth
+            m.request_serializer code
+      in
+      match decoded with
       | Error msg -> Error (400, "bad request: can't parse request JSON: " ^ msg)
       | Ok req -> (
         try
@@ -3700,24 +3733,35 @@ module Service = struct
     else
       let parsed_req =
         if String.unsafe_get trimmed 0 = '{' then
-          match Json.parse req_body with
-          | Error _ -> Error "bad request: invalid JSON"
-          | Ok (Json.Object fields) -> (
-            let req_val = List.assoc_opt "request" fields in
-            let method_val = List.assoc_opt "method" fields in
-            match (method_val, req_val) with
-            | _, None ->
-              Error "bad request: missing 'request' field in JSON object"
-            | Some (Json.String name), Some rj -> Ok (name, None, true, rj)
-            | Some (Json.Number num_s), Some rj -> (
-              match Int64.of_string_opt num_s with
-              | Some n -> Ok ("?" ^ num_s, Some n, true, rj)
-              | None ->
+          let depth_ok =
+            if svc.max_nesting_depth >= 0 then
+              Depth_utils.expect_json_depth_within_limit req_body
+                (svc.max_nesting_depth + 1)
+            else Ok ()
+          in
+          match depth_ok with
+          | Error msg -> Error ("bad request: " ^ msg)
+          | Ok () -> (
+            match Json.parse req_body with
+            | Error _ -> Error "bad request: invalid JSON"
+            | Ok (Json.Object fields) -> (
+              let req_val = List.assoc_opt "request" fields in
+              let method_val = List.assoc_opt "method" fields in
+              match (method_val, req_val) with
+              | _, None ->
+                Error "bad request: missing 'request' field in JSON object"
+              | Some (Json.String name), Some rj ->
+                Ok (name, None, true, Json_val rj)
+              | Some (Json.Number num_s), Some rj -> (
+                match Int64.of_string_opt num_s with
+                | Some n -> Ok ("?" ^ num_s, Some n, true, Json_val rj)
+                | None ->
+                  Error
+                    "bad request: 'method' field must be a string or an integer")
+              | _ ->
                 Error
                   "bad request: 'method' field must be a string or an integer")
-            | _ ->
-              Error "bad request: 'method' field must be a string or an integer")
-          | Ok _ -> Error "bad request: expected JSON object"
+            | Ok _ -> Error "bad request: expected JSON object")
         else
           match split_colon4 req_body with
           | None -> Error "bad request: invalid request format"
@@ -3733,9 +3777,7 @@ module Service = struct
               Error "bad request: method number is not an integer"
             else
               let readable = format_str = "readable" in
-              match Json.parse req_json_code with
-              | Error _ -> Error "bad request: can't parse request JSON"
-              | Ok rj -> Ok (name, num_opt, readable, rj))
+              Ok (name, num_opt, readable, Json_code req_json_code))
       in
       match parsed_req with
       | Error msg ->
@@ -3744,7 +3786,7 @@ module Service = struct
           content_type = "text/plain; charset=utf-8";
           data = msg;
         }
-      | Ok (name, num_opt, readable, req_json) -> (
+      | Ok (name, num_opt, readable, req_input) -> (
         let em_opt =
           match num_opt with
           | Some n -> Hashtbl.find_opt svc.by_number n
@@ -3759,7 +3801,9 @@ module Service = struct
           }
         | Some em -> (
           let policy = if svc.keep_unrecognized_values then Keep else Drop in
-          match em.em_invoke req_json readable policy req_meta with
+          match
+            em.em_invoke req_input readable policy svc.max_nesting_depth req_meta
+          with
           | Ok data ->
             {
               status_code = 200;

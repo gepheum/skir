@@ -220,6 +220,17 @@ pub type RpcServerOptions(auth_meta) {
     /// version, the injected data could be deserialized as valid fields,
     /// leading to security vulnerabilities or data corruption.
     keep_unrecognized_values: Bool,
+    /// Maximum allowed container nesting depth when deserializing incoming
+    /// request payloads (both Skir binary and JSON).
+    ///
+    /// Setting a non-negative limit protects the server from denial-of-service
+    /// attacks (such as stack exhaustion) caused by maliciously crafted, deeply
+    /// nested payloads. Requests exceeding this limit are rejected with
+    /// `InvalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary) before recursive
+    /// parsing occurs.
+    ///
+    /// Negative values disable the check. Defaults to `128`.
+    max_nesting_depth: Int,
     /// Whether to handle CORS `OPTIONS` preflight requests and emit CORS
     /// headers. Defaults to `True`.
     enable_cors: Bool,
@@ -259,6 +270,7 @@ pub fn default_options_with_auth(
     max_receive_message_bytes: default_max_message_bytes,
     max_send_message_bytes: default_max_message_bytes,
     keep_unrecognized_values: False,
+    max_nesting_depth: 128,
     enable_cors: True,
     enable_health_service: True,
     studio_app_js_url: default_studio_url,
@@ -387,6 +399,7 @@ pub fn add_method(
     writer: StreamWriter(BitArray),
     ctx: ServerCallContext(auth_meta),
     keep_unrecognized: Bool,
+    max_nesting_depth: Int,
   ) {
     use first_opt <- result.try(stream.next(reader))
     case first_opt {
@@ -401,18 +414,14 @@ pub fn add_method(
             m.request_serializer,
             req_bytes,
             keep_unrecognized_values: keep_unrecognized,
-            max_nesting_depth: -1,
+            max_nesting_depth: max_nesting_depth,
           )
           |> result.map_error(fn(e) {
             rpc_error.new(rpc_error.InvalidArgument, "Invalid request: " <> e)
           }),
         )
         use res <- result.try(handler(req, ctx))
-        let res_bytes =
-          bit_array.from_string(serializer.to_dense_json_code(
-            m.response_serializer,
-            res,
-          ))
+        let res_bytes = serializer.to_bytes(m.response_serializer, res)
         stream.write(writer, res_bytes)
       }
     }
@@ -423,13 +432,14 @@ pub fn add_method(
     readable: Bool,
     ctx: ServerCallContext(auth_meta),
     keep_unrecognized: Bool,
+    max_nesting_depth: Int,
   ) {
     use req <- result.try(
       serializer.from_json_code_with_options(
         m.request_serializer,
         req_json,
         keep_unrecognized_values: keep_unrecognized,
-        max_nesting_depth: -1,
+        max_nesting_depth: max_nesting_depth,
       )
       |> result.map_error(fn(e) {
         rpc_error.new(rpc_error.InvalidArgument, "bad request: " <> e)
@@ -477,6 +487,7 @@ pub fn add_response_streaming_method(
     raw_writer: StreamWriter(BitArray),
     ctx: ServerCallContext(auth_meta),
     keep_unrecognized: Bool,
+    max_nesting_depth: Int,
   ) {
     use first_opt <- result.try(stream.next(reader))
     case first_opt {
@@ -491,7 +502,7 @@ pub fn add_response_streaming_method(
             m.request_serializer,
             req_bytes,
             keep_unrecognized_values: keep_unrecognized,
-            max_nesting_depth: -1,
+            max_nesting_depth: max_nesting_depth,
           )
           |> result.map_error(fn(e) {
             rpc_error.new(rpc_error.InvalidArgument, "Invalid request: " <> e)
@@ -500,11 +511,7 @@ pub fn add_response_streaming_method(
         let typed_writer =
           stream.new_writer(
             fn(val) {
-              let bytes =
-                bit_array.from_string(serializer.to_dense_json_code(
-                  m.response_serializer,
-                  val,
-                ))
+              let bytes = serializer.to_bytes(m.response_serializer, val)
               stream.write(raw_writer, bytes)
             },
             fn() { stream.close_writer(raw_writer) },
@@ -558,15 +565,17 @@ pub fn add_request_streaming_method(
     raw_writer: StreamWriter(BitArray),
     ctx: ServerCallContext(auth_meta),
     keep_unrecognized: Bool,
+    max_nesting_depth: Int,
   ) {
     let typed_reader =
-      make_typed_reader(raw_reader, m.request_serializer, keep_unrecognized)
+      make_typed_reader(
+        raw_reader,
+        m.request_serializer,
+        keep_unrecognized,
+        max_nesting_depth,
+      )
     use res <- result.try(handler(typed_reader, ctx))
-    let res_bytes =
-      bit_array.from_string(serializer.to_dense_json_code(
-        m.response_serializer,
-        res,
-      ))
+    let res_bytes = serializer.to_bytes(m.response_serializer, res)
     stream.write(raw_writer, res_bytes)
   }
 
@@ -608,17 +617,19 @@ pub fn add_bidi_streaming_method(
     raw_writer: StreamWriter(BitArray),
     ctx: ServerCallContext(auth_meta),
     keep_unrecognized: Bool,
+    max_nesting_depth: Int,
   ) {
     let typed_reader =
-      make_typed_reader(raw_reader, m.request_serializer, keep_unrecognized)
+      make_typed_reader(
+        raw_reader,
+        m.request_serializer,
+        keep_unrecognized,
+        max_nesting_depth,
+      )
     let typed_writer =
       stream.new_writer(
         fn(val) {
-          let bytes =
-            bit_array.from_string(serializer.to_dense_json_code(
-              m.response_serializer,
-              val,
-            ))
+          let bytes = serializer.to_bytes(m.response_serializer, val)
           stream.write(raw_writer, bytes)
         },
         fn() { stream.close_writer(raw_writer) },
@@ -770,10 +781,11 @@ type RegisteredMethod(auth_meta) {
       StreamWriter(BitArray),
       ServerCallContext(auth_meta),
       Bool,
+      Int,
     ) ->
       Result(Nil, RpcError),
     simple_handler: Option(
-      fn(String, Bool, ServerCallContext(auth_meta), Bool) ->
+      fn(String, Bool, ServerCallContext(auth_meta), Bool, Int) ->
         Result(String, RpcError),
     ),
   )
@@ -1118,6 +1130,7 @@ fn handle_framed_rpc(
                       raw_writer,
                       ctx,
                       server.options.keep_unrecognized_values,
+                      server.options.max_nesting_depth,
                     )
                   }
                   let result_val =
@@ -1403,7 +1416,15 @@ fn handle_simple_unary_invoke(
   handle: ServerStreamHandle,
 ) -> Nil {
   let parsed = case string.starts_with(body, "{") {
-    True -> parse_simple_json_body(body)
+    True -> {
+      let depth_check = case server.options.max_nesting_depth >= 0 {
+        True ->
+          check_json_nesting_depth(body, server.options.max_nesting_depth + 1)
+        False -> Ok(Nil)
+      }
+      use _ <- result.try(depth_check)
+      parse_simple_json_body(body)
+    }
     False -> parse_simple_colon_body(body)
   }
 
@@ -1467,6 +1488,7 @@ fn handle_simple_unary_invoke(
                       readable,
                       ctx,
                       server.options.keep_unrecognized_values,
+                      server.options.max_nesting_depth,
                     )
                   {
                     Ok(resp_json) -> {
@@ -1679,6 +1701,7 @@ fn make_typed_reader(
   raw_reader: StreamReader(BitArray),
   ser: serializer.Serializer(a),
   keep_unrecognized: Bool,
+  max_nesting_depth: Int,
 ) -> StreamReader(a) {
   stream.new_reader(
     fn() {
@@ -1690,7 +1713,7 @@ fn make_typed_reader(
             ser,
             bytes,
             keep_unrecognized_values: keep_unrecognized,
-            max_nesting_depth: -1,
+            max_nesting_depth: max_nesting_depth,
           )
           |> result.map(Some)
           |> result.map_error(fn(e) {
@@ -1703,6 +1726,117 @@ fn make_typed_reader(
     },
     fn() { stream.cancel_reader(raw_reader) },
   )
+}
+
+fn check_json_nesting_depth(
+  json_code: String,
+  max_nesting_depth: Int,
+) -> Result(Nil, String) {
+  scan_json_depth_bytes(
+    bit_array.from_string(json_code),
+    max_nesting_depth,
+    0,
+    False,
+    False,
+  )
+}
+
+fn scan_json_depth_bytes(
+  bits: BitArray,
+  max_nesting_depth: Int,
+  depth: Int,
+  in_string: Bool,
+  escaped: Bool,
+) -> Result(Nil, String) {
+  case bits {
+    <<>> ->
+      case in_string || depth != 0 {
+        True -> Error("Unterminated JSON string or container")
+        False -> Ok(Nil)
+      }
+    <<byte, rest:bits>> ->
+      case in_string {
+        True ->
+          case escaped {
+            True ->
+              scan_json_depth_bytes(rest, max_nesting_depth, depth, True, False)
+            False ->
+              case byte {
+                92 ->
+                  scan_json_depth_bytes(
+                    rest,
+                    max_nesting_depth,
+                    depth,
+                    True,
+                    True,
+                  )
+                34 ->
+                  scan_json_depth_bytes(
+                    rest,
+                    max_nesting_depth,
+                    depth,
+                    False,
+                    False,
+                  )
+                _ ->
+                  scan_json_depth_bytes(
+                    rest,
+                    max_nesting_depth,
+                    depth,
+                    True,
+                    False,
+                  )
+              }
+          }
+        False ->
+          case byte {
+            34 ->
+              scan_json_depth_bytes(rest, max_nesting_depth, depth, True, False)
+            91 | 123 -> {
+              let next_depth = depth + 1
+              case next_depth > max_nesting_depth {
+                True ->
+                  Error(
+                    "Maximum JSON nesting depth "
+                    <> int.to_string(max_nesting_depth)
+                    <> " exceeded",
+                  )
+                False ->
+                  scan_json_depth_bytes(
+                    rest,
+                    max_nesting_depth,
+                    next_depth,
+                    False,
+                    False,
+                  )
+              }
+            }
+            93 | 125 -> {
+              let next_depth = depth - 1
+              case next_depth < 0 {
+                True -> Error("Unmatched JSON closing delimiter")
+                False ->
+                  scan_json_depth_bytes(
+                    rest,
+                    max_nesting_depth,
+                    next_depth,
+                    False,
+                    False,
+                  )
+              }
+            }
+            _ ->
+              scan_json_depth_bytes(
+                rest,
+                max_nesting_depth,
+                depth,
+                False,
+                False,
+              )
+          }
+      }
+    _ -> Error("Invalid non-byte-aligned JSON input")
+  }
 }
 
 fn resolve_framed_method(

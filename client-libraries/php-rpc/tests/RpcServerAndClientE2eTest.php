@@ -458,7 +458,8 @@ final class RpcServerAndClientE2eTest extends TestCase
             $frames = $fDec->push($rawFramedResp);
             $fDec->finish();
             self::assertCount(4, $frames); // 3 message frames + 1 0x02 end-stream frame
-            self::assertSame('"chunk-0"', $frames[0]->payload);
+            self::assertStringStartsWith('skir', $frames[0]->payload);
+            self::assertSame('chunk-0', Serializers::string()->fromBytes($frames[0]->payload));
             self::assertTrue($frames[3]->isEndStream);
             self::assertTrue($frames[3]->envelope?->isOk());
 
@@ -675,6 +676,142 @@ final class RpcServerAndClientE2eTest extends TestCase
         } finally {
             $client->close();
             $server->shutdown(0.5);
+        }
+    }
+
+    public function testFramedBinarySerializationAndMaxNestingDepth(): void
+    {
+        $serverScript = <<<'PHP'
+        <?php
+        declare(strict_types=1);
+        require $argv[1];
+
+        use SkirClient\Method;
+        use SkirClient\Serializers;
+        use SkirRpc\RpcServer;
+
+        $echo = new Method('Echo', 601, Serializers::string(), Serializers::string());
+        $nestedSer = Serializers::array(Serializers::array(Serializers::int32()));
+        $nestedMethod = new Method('EchoNested', 602, $nestedSer, $nestedSer);
+
+        $server = new RpcServer(maxNestingDepth: 2);
+        $server->addMethod($echo, static fn(string $req): string => "echo:{$req}");
+        $server->addMethod($nestedMethod, static fn(array $req): array => $req);
+
+        $addr = $server->listen(0, '127.0.0.1');
+        fwrite(STDOUT, "READY {$addr->url}\n");
+        fflush(STDOUT);
+        $server->serve();
+        PHP;
+
+        $tmpFile = \tempnam(\sys_get_temp_dir(), 'skir_rpc_depth_');
+        \assert(\is_string($tmpFile));
+        \file_put_contents($tmpFile, $serverScript);
+        $autoload = \dirname(__DIR__) . '/vendor/autoload.php';
+
+        $pipes = [];
+        $proc = \proc_open(
+            [\PHP_BINARY, $tmpFile, $autoload],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        self::assertIsResource($proc);
+
+        try {
+            $ready = \fgets($pipes[1]);
+            self::assertIsString($ready);
+            self::assertStringStartsWith('READY ', $ready);
+            $url = \trim(\substr($ready, 6));
+
+            $nestedSer = Serializers::array(Serializers::array(Serializers::int32()));
+            $deepSer = Serializers::array($nestedSer);
+            $nestedMethod = new Method('EchoNested', 602, $nestedSer, $nestedSer);
+
+            // 1. Raw HTTP/1.1 framed request with JSON payload: server accepts JSON transparently
+            //    and responds with Skir binary ("skir" prefix).
+            $jsonFrame = Framing::encodeEnvelopeFrame('"from-json"');
+            $ctx = \stream_context_create([
+                'http' => [
+                    'method' => 'POST',
+                    'protocol_version' => 1.1,
+                    'header' => "Content-Type: application/skir\r\nConnection: close",
+                    'content' => $jsonFrame,
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $baseUrl = \rtrim($url, '/');
+            $rawResp = \file_get_contents("{$baseUrl}/Echo:601", false, $ctx);
+            self::assertIsString($rawResp);
+            $dec = new FrameDecoder();
+            $frames = $dec->push($rawResp);
+            $dec->finish();
+            self::assertGreaterThanOrEqual(2, \count($frames));
+            self::assertFalse($frames[0]->isEndStream);
+            self::assertStringStartsWith('skir', $frames[0]->payload);
+            self::assertSame('echo:from-json', Serializers::string()->fromBytes($frames[0]->payload));
+
+            // 2. Framed call at depth 2 succeeds
+            $client = new StreamingRpcClient($url);
+            try {
+                self::assertSame([[1, 2]], $client->invokeRemote($nestedMethod, [[1, 2]]));
+            } finally {
+                $client->close();
+            }
+
+            // 3. Framed call exceeding depth 2 (binary depth 3) fails with InvalidArgument
+            $deepFrame = Framing::encodeEnvelopeFrame($deepSer->toBytes([[[1]]])->toBytes());
+            $deepCtx = \stream_context_create([
+                'http' => [
+                    'method' => 'POST',
+                    'protocol_version' => 1.1,
+                    'header' => "Content-Type: application/skir\r\nConnection: close",
+                    'content' => $deepFrame,
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $deepResp = \file_get_contents("{$baseUrl}/EchoNested:602", false, $deepCtx);
+            self::assertIsString($deepResp);
+            $dec2 = new FrameDecoder();
+            $frames2 = $dec2->push($deepResp);
+            $eos = null;
+            foreach ($frames2 as $f) {
+                if ($f->isEndStream) {
+                    $eos = $f->envelope;
+                }
+            }
+            self::assertNotNull($eos);
+            self::assertSame(RpcErrorCode::InvalidArgument, $eos->errorCode);
+
+            // 4. HTTP/1.1 unary colon-separated and JSON object depth enforcement
+            $postUnary = static function (string $contentType, string $body) use ($url): int {
+                $c = \stream_context_create([
+                    'http' => [
+                        'method' => 'POST',
+                        'protocol_version' => 1.1,
+                        'header' => "Content-Type: {$contentType}\r\nConnection: close",
+                        'content' => $body,
+                        'ignore_errors' => true,
+                    ],
+                ]);
+                \file_get_contents($url, false, $c);
+                $statusLine = \http_get_last_response_headers()[0] ?? '';
+                \preg_match('/\s(\d{3})\s/', $statusLine, $m);
+                return isset($m[1]) ? (int) $m[1] : 0;
+            };
+
+            self::assertSame(200, $postUnary('text/plain', 'EchoNested:602::[[1,2]]'));
+            self::assertSame(400, $postUnary('text/plain', 'EchoNested:602::[[[1]]]'));
+            self::assertSame(200, $postUnary('application/json', '{"method":"EchoNested","request":[[1,2]]}'));
+            self::assertSame(400, $postUnary('application/json', '{"method":"EchoNested","request":[[[1]]]}'));
+        } finally {
+            @\proc_terminate($proc);
+            foreach ($pipes as $p) {
+                if (\is_resource($p)) {
+                    @\fclose($p);
+                }
+            }
+            @\proc_close($proc);
+            @\unlink($tmpFile);
         }
     }
 

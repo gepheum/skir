@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SkirClient;
 
+use SkirClient\Internal\DepthUtils;
 use SkirClient\Internal\JsonFormatter;
 use SkirClient\Internal\TransformedRequestHandler;
 
@@ -112,6 +113,19 @@ final class Service implements RequestHandler
     public bool $keepUnrecognizedValues = false;
 
     /**
+     * Maximum allowed container nesting depth when deserializing incoming
+     * request payloads.
+     *
+     * Setting a non-negative limit protects the server from denial-of-service
+     * attacks (such as stack overflow or excessive recursion) caused by
+     * maliciously crafted, deeply nested JSON payloads. Requests exceeding this
+     * limit are rejected with HTTP 400 before recursive parsing occurs.
+     *
+     * Negative values disable the check. Defaults to `128`.
+     */
+    public int $maxNestingDepth = 128;
+
+    /**
      * Whether the message of an unknown error (i.e. not an {@see RpcError} or
      * {@see ServiceError}) can be sent to the client in the response body, which
      * can help with debugging.
@@ -149,6 +163,7 @@ final class Service implements RequestHandler
 
     /**
      * @param bool $keepUnrecognizedValues **WARNING:** Only enable this for data from trusted sources. Malicious actors could inject fields with IDs not yet defined in your schema. Defaults to `false`.
+     * @param int $maxNestingDepth Maximum allowed container nesting depth when deserializing incoming request payloads. Negative values disable the check. Defaults to `128`.
      * @param bool|\Closure(MethodErrorInfo<RequestMeta, mixed>): bool $canSendUnknownErrorMessage Whether unexpected error messages may be sent to clients. Defaults to `false`.
      * @param ?\Closure(MethodErrorInfo<RequestMeta, mixed>): void $errorLogger Callback invoked when an error is thrown during method execution.
      * @param string $studioAppJsUrl URL to the Skir Studio JavaScript bundle.
@@ -158,8 +173,10 @@ final class Service implements RequestHandler
         bool|\Closure $canSendUnknownErrorMessage = false,
         ?\Closure $errorLogger = null,
         string $studioAppJsUrl = 'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js',
+        int $maxNestingDepth = 128,
     ) {
         $this->keepUnrecognizedValues = $keepUnrecognizedValues;
+        $this->maxNestingDepth = $maxNestingDepth;
         $this->canSendUnknownErrorMessage = $canSendUnknownErrorMessage;
         $this->errorLogger = $errorLogger;
         $this->studioAppJsUrl = $studioAppJsUrl;
@@ -256,6 +273,13 @@ final class Service implements RequestHandler
         $isJsonCode = false;
 
         if (\str_starts_with($trimmed, '{')) {
+            if ($this->maxNestingDepth >= 0) {
+                try {
+                    DepthUtils::expectJsonDepthWithinLimit($requestBody, $this->maxNestingDepth + 1);
+                } catch (\Throwable $e) {
+                    return self::badRequest("bad request: {$e->getMessage()}");
+                }
+            }
             try {
                 $parsed = \json_decode($requestBody, false, 512, \JSON_BIGINT_AS_STRING | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR);
             } catch (\JsonException) {
@@ -339,7 +363,7 @@ final class Service implements RequestHandler
         $method = $foundEntry['method'];
         try {
             if ($isJsonCode) {
-                $reqObj = $method->requestSerializer->fromJsonCode($reqCode, $this->keepUnrecognizedValues);
+                $reqObj = $method->requestSerializer->fromJsonCode($reqCode, $this->keepUnrecognizedValues, $this->maxNestingDepth);
             } else {
                 $reqObj = $method->requestSerializer->fromJson($reqJson, $this->keepUnrecognizedValues);
             }

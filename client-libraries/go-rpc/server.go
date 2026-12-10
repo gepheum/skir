@@ -124,6 +124,17 @@ type RpcServerOptions[AuthMeta any] struct {
 	// to security vulnerabilities or data corruption.
 	KeepUnrecognizedValues bool
 
+	// MaxNestingDepth limits the maximum container nesting depth when
+	// deserializing incoming request payloads (both Skir binary and JSON).
+	//
+	// Setting a positive limit protects the server from denial-of-service
+	// attacks caused by maliciously crafted, deeply nested payloads. Requests
+	// exceeding this limit are rejected with INVALID_ARGUMENT (framed) or HTTP
+	// 400 (HTTP/1.1 unary) before recursive parsing occurs.
+	//
+	// Negative values disable the check. Defaults to 128 when zero/unset.
+	MaxNestingDepth int
+
 	// ResponseCompression sets the preferred outbound compression codec for
 	// framed responses (e.g. "gzip", "deflate"). Explicit opt-in; defaults to
 	// "identity" (uncompressed).
@@ -195,11 +206,23 @@ type ServerAddress struct {
 }
 
 type registeredMethod[AuthMeta any] struct {
-	method      skir.AnyMethod
-	isBuiltin   bool
-	decodeReq   func(payload []byte, keepUnrecognized bool) (any, error)
-	encodeRes   func(val any, readable bool) ([]byte, error)
-	invokeTyped func(requests *StreamReader[any], writer *ServerStreamWriter[any], ctx *ServerCallContext[AuthMeta]) error
+	method        skir.AnyMethod
+	isBuiltin     bool
+	decodeReq     func(payload []byte, keepUnrecognized bool, maxNestingDepth int) (any, error)
+	encodeResBin  func(val any) ([]byte, error)
+	encodeResJson func(val any, readable bool) ([]byte, error)
+	invokeTyped   func(requests *StreamReader[any], writer *ServerStreamWriter[any], ctx *ServerCallContext[AuthMeta]) error
+}
+
+func buildDeserializeOpts(keepUnrecognized bool, maxNestingDepth int) []skir.DeserializeOption {
+	var opts []skir.DeserializeOption
+	if keepUnrecognized {
+		opts = append(opts, skir.KeepUnrecognizedValues{})
+	}
+	if maxNestingDepth > 0 {
+		opts = append(opts, skir.WithMaxNestingDepth(maxNestingDepth))
+	}
+	return opts
 }
 
 // RpcServer is a standalone single-port HTTP/2 + HTTP/1.1 SkirRPC server.
@@ -236,6 +259,9 @@ type RpcServer[AuthMeta any] struct {
 // NewRpcServerWithAuth creates an [RpcServer] with custom AuthMeta extracted
 // per request via opts.AuthExtractor.
 func NewRpcServerWithAuth[AuthMeta any](opts RpcServerOptions[AuthMeta]) *RpcServer[AuthMeta] {
+	if opts.MaxNestingDepth == 0 {
+		opts.MaxNestingDepth = 128
+	}
 	if opts.MinCompressionBytes <= 0 {
 		opts.MinCompressionBytes = DefaultMinCompressionBytes
 	}
@@ -351,13 +377,14 @@ func (s *RpcServer[AuthMeta]) registerHealthMethods() {
 	_ = s.registerEntry(&registeredMethod[AuthMeta]{
 		method:    HealthCheckMethod,
 		isBuiltin: true,
-		decodeReq: func(payload []byte, keep bool) (any, error) {
-			if keep {
-				return skir.StringSerializer().FromBytes(payload, skir.KeepUnrecognizedValues{})
-			}
-			return skir.StringSerializer().FromBytes(payload)
+		decodeReq: func(payload []byte, keep bool, maxDepth int) (any, error) {
+			return skir.StringSerializer().FromBytes(payload, buildDeserializeOpts(keep, maxDepth)...)
 		},
-		encodeRes: func(val any, readable bool) ([]byte, error) {
+		encodeResBin: func(val any) ([]byte, error) {
+			str, _ := val.(string)
+			return skir.StringSerializer().ToBytes(str), nil
+		},
+		encodeResJson: func(val any, readable bool) ([]byte, error) {
 			str, _ := val.(string)
 			if readable {
 				return []byte(skir.StringSerializer().ToJson(str, skir.Readable{})), nil
@@ -381,13 +408,14 @@ func (s *RpcServer[AuthMeta]) registerHealthMethods() {
 	_ = s.registerEntry(&registeredMethod[AuthMeta]{
 		method:    HealthWatchMethod,
 		isBuiltin: true,
-		decodeReq: func(payload []byte, keep bool) (any, error) {
-			if keep {
-				return skir.StringSerializer().FromBytes(payload, skir.KeepUnrecognizedValues{})
-			}
-			return skir.StringSerializer().FromBytes(payload)
+		decodeReq: func(payload []byte, keep bool, maxDepth int) (any, error) {
+			return skir.StringSerializer().FromBytes(payload, buildDeserializeOpts(keep, maxDepth)...)
 		},
-		encodeRes: func(val any, readable bool) ([]byte, error) {
+		encodeResBin: func(val any) ([]byte, error) {
+			str, _ := val.(string)
+			return skir.StringSerializer().ToBytes(str), nil
+		},
+		encodeResJson: func(val any, readable bool) ([]byte, error) {
 			str, _ := val.(string)
 			if readable {
 				return []byte(skir.StringSerializer().ToJson(str, skir.Readable{})), nil
@@ -473,13 +501,17 @@ func AddMethod[Req, Res, AuthMeta any](
 ) error {
 	return s.registerEntry(&registeredMethod[AuthMeta]{
 		method: method,
-		decodeReq: func(payload []byte, keep bool) (any, error) {
-			if keep {
-				return method.RequestSerializer().FromBytes(payload, skir.KeepUnrecognizedValues{})
-			}
-			return method.RequestSerializer().FromBytes(payload)
+		decodeReq: func(payload []byte, keep bool, maxDepth int) (any, error) {
+			return method.RequestSerializer().FromBytes(payload, buildDeserializeOpts(keep, maxDepth)...)
 		},
-		encodeRes: func(val any, readable bool) ([]byte, error) {
+		encodeResBin: func(val any) ([]byte, error) {
+			res, ok := val.(Res)
+			if !ok {
+				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
+			}
+			return method.ResponseSerializer().ToBytes(res), nil
+		},
+		encodeResJson: func(val any, readable bool) ([]byte, error) {
 			res, ok := val.(Res)
 			if !ok {
 				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
@@ -519,13 +551,17 @@ func AddResponseStreamingMethod[Req, Res, AuthMeta any](
 ) error {
 	return s.registerEntry(&registeredMethod[AuthMeta]{
 		method: method,
-		decodeReq: func(payload []byte, keep bool) (any, error) {
-			if keep {
-				return method.RequestSerializer().FromBytes(payload, skir.KeepUnrecognizedValues{})
-			}
-			return method.RequestSerializer().FromBytes(payload)
+		decodeReq: func(payload []byte, keep bool, maxDepth int) (any, error) {
+			return method.RequestSerializer().FromBytes(payload, buildDeserializeOpts(keep, maxDepth)...)
 		},
-		encodeRes: func(val any, readable bool) ([]byte, error) {
+		encodeResBin: func(val any) ([]byte, error) {
+			res, ok := val.(Res)
+			if !ok {
+				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
+			}
+			return method.ResponseSerializer().ToBytes(res), nil
+		},
+		encodeResJson: func(val any, readable bool) ([]byte, error) {
 			res, ok := val.(Res)
 			if !ok {
 				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
@@ -566,13 +602,17 @@ func AddRequestStreamingMethod[Req, Res, AuthMeta any](
 ) error {
 	return s.registerEntry(&registeredMethod[AuthMeta]{
 		method: method,
-		decodeReq: func(payload []byte, keep bool) (any, error) {
-			if keep {
-				return method.RequestSerializer().FromBytes(payload, skir.KeepUnrecognizedValues{})
-			}
-			return method.RequestSerializer().FromBytes(payload)
+		decodeReq: func(payload []byte, keep bool, maxDepth int) (any, error) {
+			return method.RequestSerializer().FromBytes(payload, buildDeserializeOpts(keep, maxDepth)...)
 		},
-		encodeRes: func(val any, readable bool) ([]byte, error) {
+		encodeResBin: func(val any) ([]byte, error) {
+			res, ok := val.(Res)
+			if !ok {
+				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
+			}
+			return method.ResponseSerializer().ToBytes(res), nil
+		},
+		encodeResJson: func(val any, readable bool) ([]byte, error) {
 			res, ok := val.(Res)
 			if !ok {
 				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
@@ -614,13 +654,17 @@ func AddBidiStreamingMethod[Req, Res, AuthMeta any](
 ) error {
 	return s.registerEntry(&registeredMethod[AuthMeta]{
 		method: method,
-		decodeReq: func(payload []byte, keep bool) (any, error) {
-			if keep {
-				return method.RequestSerializer().FromBytes(payload, skir.KeepUnrecognizedValues{})
-			}
-			return method.RequestSerializer().FromBytes(payload)
+		decodeReq: func(payload []byte, keep bool, maxDepth int) (any, error) {
+			return method.RequestSerializer().FromBytes(payload, buildDeserializeOpts(keep, maxDepth)...)
 		},
-		encodeRes: func(val any, readable bool) ([]byte, error) {
+		encodeResBin: func(val any) ([]byte, error) {
+			res, ok := val.(Res)
+			if !ok {
+				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
+			}
+			return method.ResponseSerializer().ToBytes(res), nil
+		},
+		encodeResJson: func(val any, readable bool) ([]byte, error) {
 			res, ok := val.(Res)
 			if !ok {
 				return nil, skir.NewRpcError(skir.RpcErrorCodeInternal, "response type mismatch")
@@ -970,7 +1014,7 @@ func (s *RpcServer[AuthMeta]) serveFramedRPC(w http.ResponseWriter, r *http.Requ
 				if frame.IsEndStream {
 					return nil, io.EOF
 				}
-				msg, decErr := entry.decodeReq(frame.Payload, s.opts.KeepUnrecognizedValues)
+				msg, decErr := entry.decodeReq(frame.Payload, s.opts.KeepUnrecognizedValues, s.opts.MaxNestingDepth)
 				if decErr != nil {
 					return nil, skir.NewRpcError(skir.RpcErrorCodeInvalidArgument, "failed to decode request: "+decErr.Error()).WithCause(decErr)
 				}
@@ -985,7 +1029,7 @@ func (s *RpcServer[AuthMeta]) serveFramedRPC(w http.ResponseWriter, r *http.Requ
 			if err := callCtx.Err(); err != nil {
 				return contextToRpcError(err)
 			}
-			payload, err := entry.encodeRes(val, false)
+			payload, err := entry.encodeResBin(val)
 			if err != nil {
 				return err
 			}
@@ -1318,7 +1362,7 @@ func (s *RpcServer[AuthMeta]) serveSimpleUnary(w http.ResponseWriter, r *http.Re
 		callContext.Auth = auth
 	}
 
-	reqVal, decErr := entry.decodeReq([]byte(reqJson), s.opts.KeepUnrecognizedValues)
+	reqVal, decErr := entry.decodeReq([]byte(reqJson), s.opts.KeepUnrecognizedValues, s.opts.MaxNestingDepth)
 	if decErr != nil {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
@@ -1362,7 +1406,7 @@ func (s *RpcServer[AuthMeta]) serveSimpleUnary(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	outBytes, encErr := entry.encodeRes(responseVal, readable)
+	outBytes, encErr := entry.encodeResJson(responseVal, readable)
 	if encErr != nil {
 		rpcErr := s.normalizeHandlerError(encErr, entry.method, callContext)
 		s.writePreStreamError(w, rpcErr, respHeaders)
@@ -1378,6 +1422,11 @@ func (s *RpcServer[AuthMeta]) serveSimpleUnary(w http.ResponseWriter, r *http.Re
 }
 
 func (s *RpcServer[AuthMeta]) parseSimpleJsonRequest(body string) (*registeredMethod[AuthMeta], string, string) {
+	if s.opts.MaxNestingDepth > 0 {
+		if err := checkJsonDepth(body, s.opts.MaxNestingDepth+1); err != nil {
+			return nil, "", "bad request: " + err.Error()
+		}
+	}
 	v, err := fastjson.Parse(body)
 	if err != nil {
 		return nil, "", "bad request: invalid JSON"
@@ -1521,4 +1570,41 @@ func (s *RpcServer[AuthMeta]) serveStudio(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, studioHtmlTemplate, escaped)
+}
+
+func checkJsonDepth(jsonCode string, maxNestingDepth int) error {
+	depth := 0
+	inString := false
+	escaped := false
+	for i := 0; i < len(jsonCode); i++ {
+		ch := jsonCode[i]
+		if inString {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inString = false
+			}
+		} else {
+			switch ch {
+			case '"':
+				inString = true
+			case '[', '{':
+				depth++
+				if depth > maxNestingDepth {
+					return fmt.Errorf("skir: maximum JSON nesting depth %d exceeded", maxNestingDepth)
+				}
+			case ']', '}':
+				depth--
+				if depth < 0 {
+					return fmt.Errorf("skir: unmatched JSON closing delimiter")
+				}
+			}
+		}
+	}
+	if inString || depth != 0 {
+		return fmt.Errorf("skir: unterminated JSON string or container")
+	}
+	return nil
 }

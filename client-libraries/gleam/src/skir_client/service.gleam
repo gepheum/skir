@@ -6,6 +6,7 @@ import gleam/json
 import gleam/list
 import gleam/result
 import gleam/string
+import skir_client/internal/depth_utils
 import skir_client/internal/json_utils
 import skir_client/method.{type Method}
 import skir_client/rpc_error.{type RpcError}
@@ -107,8 +108,13 @@ type HandlerError {
   CanonicalRpcError(RpcError)
 }
 
+type RequestInput {
+  JsonDynamic(dynamic.Dynamic)
+  JsonCode(String)
+}
+
 type InvokeFn(req_meta, state, message) =
-  fn(dynamic.Dynamic, Bool, Bool, req_meta, state) ->
+  fn(RequestInput, Bool, Int, Bool, req_meta, state) ->
     #(Result(String, HandlerError), req_meta, message)
 
 type ErasedMethod(req_meta, state, message) {
@@ -137,22 +143,38 @@ fn make_erased_method(
     |> serializer.type_descriptor()
     |> type_descriptor.type_descriptor_to_json()
 
-  let invoke = fn(request_dynamic, keep_bool, readable, req_meta, state) {
-    case
-      decode.run(
-        request_dynamic,
-        serializer.json_decoder_with_options(
+  let invoke = fn(
+    request_input,
+    keep_bool,
+    max_nesting_depth,
+    readable,
+    req_meta,
+    state,
+  ) {
+    let decoded = case request_input {
+      JsonDynamic(request_dynamic) ->
+        decode.run(
+          request_dynamic,
+          serializer.json_decoder_with_options(
+            method.request_serializer,
+            keep_unrecognized_values: keep_bool,
+          ),
+        )
+        |> result.map_error(json_utils.decode_errors_to_string)
+      JsonCode(request_json) ->
+        serializer.from_json_code_with_options(
           method.request_serializer,
+          request_json,
           keep_unrecognized_values: keep_bool,
-        ),
-      )
-    {
-      Error(errors) -> #(
+          max_nesting_depth: max_nesting_depth,
+        )
+    }
+    case decoded {
+      Error(err_msg) -> #(
         Error(
           LegacyServiceError(ServiceError(
             status: E400xBadRequest,
-            message: "bad request: "
-              <> json_utils.decode_errors_to_string(errors),
+            message: "bad request: " <> err_msg,
           )),
         ),
         req_meta,
@@ -209,21 +231,38 @@ fn make_erased_rpc_method(
     |> serializer.type_descriptor()
     |> type_descriptor.type_descriptor_to_json()
 
-  let invoke = fn(request_dynamic, keep_bool, readable, req_meta, state) {
-    case
-      decode.run(
-        request_dynamic,
-        serializer.json_decoder_with_options(
+  let invoke = fn(
+    request_input,
+    keep_bool,
+    max_nesting_depth,
+    readable,
+    req_meta,
+    state,
+  ) {
+    let decoded = case request_input {
+      JsonDynamic(request_dynamic) ->
+        decode.run(
+          request_dynamic,
+          serializer.json_decoder_with_options(
+            method.request_serializer,
+            keep_unrecognized_values: keep_bool,
+          ),
+        )
+        |> result.map_error(json_utils.decode_errors_to_string)
+      JsonCode(request_json) ->
+        serializer.from_json_code_with_options(
           method.request_serializer,
+          request_json,
           keep_unrecognized_values: keep_bool,
-        ),
-      )
-    {
-      Error(errors) -> #(
+          max_nesting_depth: max_nesting_depth,
+        )
+    }
+    case decoded {
+      Error(err_msg) -> #(
         Error(
           CanonicalRpcError(rpc_error.new(
             rpc_error.InvalidArgument,
-            "bad request: " <> json_utils.decode_errors_to_string(errors),
+            "bad request: " <> err_msg,
           )),
         ),
         req_meta,
@@ -311,6 +350,7 @@ fn make_erased_rpc_method(
 pub opaque type Service(req_meta, state, message) {
   Service(
     keep_unrecognized: Bool,
+    max_nesting_depth: Int,
     can_send_unknown_error_message: fn(ServiceErrorInfo(req_meta, state)) ->
       Bool,
     error_logger: fn(ServiceErrorInfo(req_meta, state)) -> Nil,
@@ -340,6 +380,7 @@ pub fn new(
 ) -> Service(req_meta, state, message) {
   Service(
     keep_unrecognized: False,
+    max_nesting_depth: 128,
     can_send_unknown_error_message: fn(_info) { False },
     error_logger: noop_error_logger,
     empty_message: empty_message,
@@ -408,6 +449,22 @@ pub fn set_keep_unrecognized_values(
   keep: Bool,
 ) -> Service(req_meta, state, message) {
   Service(..service, keep_unrecognized: keep)
+}
+
+/// Sets the maximum allowed container nesting depth when deserializing incoming
+/// request payloads.
+///
+/// Setting a non-negative limit protects the server from denial-of-service
+/// attacks (such as stack exhaustion) caused by maliciously crafted, deeply
+/// nested JSON payloads. Requests exceeding this limit are rejected with HTTP
+/// 400 before recursive parsing occurs.
+///
+/// Negative values disable the check. Defaults to `128`.
+pub fn set_max_nesting_depth(
+  service: Service(req_meta, state, message),
+  max_nesting_depth: Int,
+) -> Service(req_meta, state, message) {
+  Service(..service, max_nesting_depth: max_nesting_depth)
 }
 
 /// Decides whether unknown internal error messages may be sent to clients.
@@ -487,30 +544,49 @@ fn handle_json_request(
   req_meta: req_meta,
   state: state,
 ) -> #(RawResponse, message) {
-  case parse_json_format(body) {
+  let depth_check = case service.max_nesting_depth >= 0 {
+    True ->
+      depth_utils.expect_json_depth_within_limit(
+        body,
+        service.max_nesting_depth + 1,
+      )
+    False -> Ok(Nil)
+  }
+  case depth_check {
     Error(msg) -> #(
-      RawResponse(status_code: 400, content_type: "text/plain", data: msg),
+      RawResponse(
+        status_code: 400,
+        content_type: "text/plain",
+        data: "bad request: " <> msg,
+      ),
       service.empty_message,
     )
-    Ok(#(method_id, request_dynamic)) ->
-      case lookup_method(service, method_id) {
-        Error(_) -> #(
-          RawResponse(
-            status_code: 404,
-            content_type: "text/plain",
-            data: "method not found",
-          ),
+    Ok(Nil) ->
+      case parse_json_format(body) {
+        Error(msg) -> #(
+          RawResponse(status_code: 400, content_type: "text/plain", data: msg),
           service.empty_message,
         )
-        Ok(entry) ->
-          invoke_entry(
-            service,
-            entry,
-            request_dynamic,
-            readable: True,
-            req_meta: req_meta,
-            state: state,
-          )
+        Ok(#(method_id, request_dynamic)) ->
+          case lookup_method(service, method_id) {
+            Error(_) -> #(
+              RawResponse(
+                status_code: 404,
+                content_type: "text/plain",
+                data: "method not found",
+              ),
+              service.empty_message,
+            )
+            Ok(entry) ->
+              invoke_entry(
+                service,
+                entry,
+                JsonDynamic(request_dynamic),
+                readable: True,
+                req_meta: req_meta,
+                state: state,
+              )
+          }
       }
   }
 }
@@ -526,7 +602,7 @@ fn handle_colon_request(
       RawResponse(status_code: 400, content_type: "text/plain", data: msg),
       service.empty_message,
     )
-    Ok(#(method_id, readable, request_dynamic)) ->
+    Ok(#(method_id, readable, request_json)) ->
       case lookup_method(service, method_id) {
         Error(_) -> #(
           RawResponse(
@@ -540,7 +616,7 @@ fn handle_colon_request(
           invoke_entry(
             service,
             entry,
-            request_dynamic,
+            JsonCode(request_json),
             readable: readable,
             req_meta: req_meta,
             state: state,
@@ -562,15 +638,16 @@ fn lookup_method(
 fn invoke_entry(
   service: Service(req_meta, state, message),
   entry: ErasedMethod(req_meta, state, message),
-  request_dynamic: dynamic.Dynamic,
+  request_input: RequestInput,
   readable readable: Bool,
   req_meta req_meta: req_meta,
   state state: state,
 ) -> #(RawResponse, message) {
   let #(result, new_req_meta, new_state) =
     entry.invoke(
-      request_dynamic,
+      request_input,
       service.keep_unrecognized,
+      service.max_nesting_depth,
       readable,
       req_meta,
       state,
@@ -743,9 +820,7 @@ fn parse_json_format(
   Ok(#(mid, request_dyn))
 }
 
-fn parse_colon_format(
-  body: String,
-) -> Result(#(MethodId, Bool, dynamic.Dynamic), String) {
+fn parse_colon_format(body: String) -> Result(#(MethodId, Bool, String), String) {
   case split_colon4(body) {
     Error(_) ->
       Error("invalid request format; expected name:number:format:requestJson")
@@ -759,10 +834,7 @@ fn parse_colon_format(
           }
       }
       let readable = format == "readable"
-      case json.parse(from: request_json, using: decode.dynamic) {
-        Ok(request_dynamic) -> Ok(#(method_id, readable, request_dynamic))
-        Error(_) -> Error("invalid request JSON")
-      }
+      Ok(#(method_id, readable, request_json))
     }
   }
 }

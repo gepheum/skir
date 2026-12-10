@@ -65,6 +65,22 @@ public sealed class RpcServerOptions<TAuthMeta>
     /// </summary>
     public bool KeepUnrecognizedValues { get; init; }
 
+    /// <summary>
+    /// Maximum allowed container nesting depth when deserializing incoming request
+    /// payloads (both Skir binary and JSON).
+    /// <para>
+    /// Setting a non-negative limit protects the server from denial-of-service
+    /// attacks (such as stack overflow) caused by maliciously crafted, deeply nested
+    /// payloads. Requests exceeding this limit are rejected with
+    /// <see cref="RpcErrorCode.InvalidArgument"/> (framed) or HTTP 400 (HTTP/1.1 unary)
+    /// before recursive parsing occurs.
+    /// </para>
+    /// <para>
+    /// Negative values disable the check. Defaults to <c>128</c>.
+    /// </para>
+    /// </summary>
+    public int MaxNestingDepth { get; init; } = 128;
+
     /// <summary>Whether to expose built-in health checking (<c>Check</c>, <c>Watch</c>, and <c>GET /healthz</c>). Defaults to <see langword="true"/>.</summary>
     public bool EnableHealthService { get; init; } = true;
 
@@ -143,12 +159,15 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
                 TResponse res = await handler(req, ctx).ConfigureAwait(false);
                 return SingleItemAsync(res);
             },
-            unaryJsonHandler: async (reqJson, keepUnrecognized, readable, ctx) =>
+            unaryJsonHandler: async (reqJson, keepUnrecognized, maxNestingDepth, readable, ctx) =>
             {
                 TRequest req;
                 try
                 {
-                    req = method.RequestSerializer.FromJson(reqJson, keepUnrecognizedValues: keepUnrecognized);
+                    req = method.RequestSerializer.FromJson(
+                        reqJson,
+                        keepUnrecognizedValues: keepUnrecognized,
+                        maxNestingDepth: maxNestingDepth);
                 }
                 catch (Exception ex)
                 {
@@ -387,7 +406,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
     private void RegisterMethod<TRequest, TResponse>(
         IAnyMethod<TRequest, TResponse> method,
         Func<IAsyncEnumerable<TRequest>, ServerCallContext<TAuthMeta>, Task<IAsyncEnumerable<TResponse>>> handler,
-        Func<string, bool, bool, ServerCallContext<TAuthMeta>, Task<string>>? unaryJsonHandler)
+        Func<string, bool, int, bool, ServerCallContext<TAuthMeta>, Task<string>>? unaryJsonHandler)
     {
         if (_byNum.ContainsKey(method.Number))
             throw new InvalidOperationException($"skir: method number {method.Number} already registered");
@@ -396,7 +415,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             method,
             method.RequestSerializer.TypeDescriptor.AsJson(),
             method.ResponseSerializer.TypeDescriptor.AsJson(),
-            DeserializeRequest: (bytes, keep) => WireProtocol.DeserializeMessage(method.RequestSerializer, bytes, keep),
+            DeserializeRequest: (bytes, keep, maxDepth) => WireProtocol.DeserializeMessage(method.RequestSerializer, bytes, keep, maxDepth),
             SerializeResponse: obj => WireProtocol.SerializeMessage(method.ResponseSerializer, (TResponse)obj!),
             InvokeFramed: async (rawReqs, ctx) =>
             {
@@ -612,6 +631,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             method,
             _options.MaxReceiveMessageBytes,
             _options.KeepUnrecognizedValues,
+            _options.MaxNestingDepth,
             callCts.Token);
 
         EndStreamEnvelope endEnvelope;
@@ -807,6 +827,20 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         char first = body.Length == 0 ? ' ' : body[0];
         if (first == '{' || char.IsWhiteSpace(first))
         {
+            if (_options.MaxNestingDepth >= 0)
+            {
+                int outerLimit = _options.MaxNestingDepth == int.MaxValue ? int.MaxValue : _options.MaxNestingDepth + 1;
+                try
+                {
+                    WireProtocol.ExpectJsonDepthWithinLimit(body, outerLimit);
+                }
+                catch (Exception ex)
+                {
+                    await WritePlainErrorAsync(http, 400, $"bad request: {ex.Message}").ConfigureAwait(false);
+                    return;
+                }
+            }
+
             JsonNode? root;
             try { root = JsonNode.Parse(body); }
             catch
@@ -929,6 +963,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             string respJson = await method.InvokeUnaryJson(
                 requestJson,
                 _options.KeepUnrecognizedValues,
+                _options.MaxNestingDepth,
                 readable,
                 ctx).ConfigureAwait(false);
 
@@ -1077,6 +1112,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         RegisteredMethod method,
         int maxReceiveMessageBytes,
         bool keepUnrecognizedValues,
+        int maxNestingDepth,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var decoder = new FrameDecoder(maxReceiveMessageBytes, codec);
@@ -1092,7 +1128,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             {
                 if (frame.IsEndStream)
                     continue;
-                yield return method.DeserializeRequest(frame.MessagePayload!, keepUnrecognizedValues);
+                yield return method.DeserializeRequest(frame.MessagePayload!, keepUnrecognizedValues, maxNestingDepth);
             }
         }
         decoder.Finish();
@@ -1254,10 +1290,10 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         IAnyMethod Descriptor,
         string RequestTypeDescriptorJson,
         string ResponseTypeDescriptorJson,
-        Func<byte[], bool, object?> DeserializeRequest,
+        Func<byte[], bool, int, object?> DeserializeRequest,
         Func<object?, byte[]> SerializeResponse,
         Func<IAsyncEnumerable<object?>, ServerCallContext<TAuthMeta>, Task<IAsyncEnumerable<object?>>> InvokeFramed,
-        Func<string, bool, bool, ServerCallContext<TAuthMeta>, Task<string>>? InvokeUnaryJson);
+        Func<string, bool, int, bool, ServerCallContext<TAuthMeta>, Task<string>>? InvokeUnaryJson);
 }
 
 /// <summary>

@@ -494,6 +494,18 @@ SkirRpc :: [].{
 	##   before every framed SkirRPC handler.
 	RpcServerOptions(meta) := {
 		keep_unrecognized_values : Bool ?? False,
+
+		## Maximum allowed container nesting depth when deserializing incoming
+		## request payloads (both Skir binary and JSON).
+		##
+		## Setting a non-negative limit protects the server from denial-of-service
+		## attacks (such as stack overflow) caused by maliciously crafted, deeply
+		## nested payloads. Requests exceeding this limit are rejected with
+		## `InvalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary) before recursive
+		## parsing occurs.
+		##
+		## Negative values disable the check. Defaults to `128`.
+		max_nesting_depth : I64 ?? 128,
 		max_receive_message_bytes : U64 ?? 4_194_304,
 		max_send_message_bytes : U64 ?? 4_194_304,
 		base_path : Str ?? "",
@@ -558,19 +570,23 @@ SkirRpc :: [].{
 					request_td: SkirInternal.type_descriptor_to_json_value(method.request_serializer.type_descriptor()),
 					response_td: SkirInternal.type_descriptor_to_json_value(method.response_serializer.type_descriptor()),
 				},
-				invoke_framed: |req_payloads, ctx, keep| {
+				invoke_framed: |req_payloads, ctx, keep, max_depth| {
 					if List.len(req_payloads) != 1 {
 						return Err(Skir.RpcError.new(InvalidArgument, "unary RPC requires exactly 1 request message"))
 					}
 					first_payload = List.get(req_payloads, 0).ok_or([])
-					req_val = decode_message_payload(method.request_serializer, first_payload, keep)?
+					req_val = decode_message_payload(method.request_serializer, first_payload, keep, max_depth)?
 					(resp_val, trailers) = handler(req_val, ctx)?
-					resp_bytes = Str.to_utf8(method.response_serializer.to_dense_json(resp_val))
+					resp_bytes = method.response_serializer.to_bytes(resp_val)
 					Ok(([resp_bytes], trailers))
 				},
 				invoke_unary_json: Some(
-					|req_jv, ctx, keep, readable| {
-						req_val = match SkirInternal.serializer_from_jv(method.request_serializer, req_jv, keep) {
+					|req_input, ctx, keep, max_depth, readable| {
+						decoded = match req_input {
+							JsonVal(req_jv) => SkirInternal.serializer_from_jv(method.request_serializer, req_jv, keep)
+							JsonCode(code) => method.request_serializer.from_json_with_max_nesting_depth(code, keep, max_depth)
+						}
+						req_val = match decoded {
 							Ok(v) => v
 							Err(e) => {
 								return Err(Skir.RpcError.new(InvalidArgument, "bad request: ${e}"))
@@ -616,14 +632,14 @@ SkirRpc :: [].{
 					request_td: SkirInternal.type_descriptor_to_json_value(method.request_serializer.type_descriptor()),
 					response_td: SkirInternal.type_descriptor_to_json_value(method.response_serializer.type_descriptor()),
 				},
-				invoke_framed: |req_payloads, ctx, keep| {
+				invoke_framed: |req_payloads, ctx, keep, max_depth| {
 					if List.len(req_payloads) != 1 {
 						return Err(Skir.RpcError.new(InvalidArgument, "response-streaming RPC requires exactly 1 request message"))
 					}
 					first_payload = List.get(req_payloads, 0).ok_or([])
-					req_val = decode_message_payload(method.request_serializer, first_payload, keep)?
+					req_val = decode_message_payload(method.request_serializer, first_payload, keep, max_depth)?
 					(resp_vals, trailers) = handler(req_val, ctx)?
-					resp_payloads = List.map(resp_vals, |v| Str.to_utf8(method.response_serializer.to_dense_json(v)))
+					resp_payloads = List.map(resp_vals, |v| method.response_serializer.to_bytes(v))
 					Ok((resp_payloads, trailers))
 				},
 				invoke_unary_json: None,
@@ -645,14 +661,14 @@ SkirRpc :: [].{
 					request_td: SkirInternal.type_descriptor_to_json_value(method.request_serializer.type_descriptor()),
 					response_td: SkirInternal.type_descriptor_to_json_value(method.response_serializer.type_descriptor()),
 				},
-				invoke_framed: |req_payloads, ctx, keep| {
+				invoke_framed: |req_payloads, ctx, keep, max_depth| {
 					var $reqs = List.with_capacity(List.len(req_payloads))
 					for p in req_payloads {
-						v = decode_message_payload(method.request_serializer, p, keep)?
+						v = decode_message_payload(method.request_serializer, p, keep, max_depth)?
 						$reqs = List.append($reqs, v)
 					}
 					(resp_val, trailers) = handler($reqs, ctx)?
-					resp_bytes = Str.to_utf8(method.response_serializer.to_dense_json(resp_val))
+					resp_bytes = method.response_serializer.to_bytes(resp_val)
 					Ok(([resp_bytes], trailers))
 				},
 				invoke_unary_json: None,
@@ -674,14 +690,14 @@ SkirRpc :: [].{
 					request_td: SkirInternal.type_descriptor_to_json_value(method.request_serializer.type_descriptor()),
 					response_td: SkirInternal.type_descriptor_to_json_value(method.response_serializer.type_descriptor()),
 				},
-				invoke_framed: |req_payloads, ctx, keep| {
+				invoke_framed: |req_payloads, ctx, keep, max_depth| {
 					var $reqs = List.with_capacity(List.len(req_payloads))
 					for p in req_payloads {
-						v = decode_message_payload(method.request_serializer, p, keep)?
+						v = decode_message_payload(method.request_serializer, p, keep, max_depth)?
 						$reqs = List.append($reqs, v)
 					}
 					(resp_vals, trailers) = handler($reqs, ctx)?
-					resp_payloads = List.map(resp_vals, |v| Str.to_utf8(method.response_serializer.to_dense_json(v)))
+					resp_payloads = List.map(resp_vals, |v| method.response_serializer.to_bytes(v))
 					Ok((resp_payloads, trailers))
 				},
 				invoke_unary_json: None,
@@ -824,7 +840,7 @@ SkirRpc :: [].{
 		## Builds a framed `application/skir` `http.Request` for a unary `Method`.
 		build_unary_request : StreamingRpcClient, Skir.Method(req, resp), req, StreamingCallOptions -> Try(Request, Skir.RpcError)
 		build_unary_request = |client, method, req_val, opts| {
-			payload = Str.to_utf8(method.request_serializer.to_dense_json(req_val))
+			payload = method.request_serializer.to_bytes(req_val)
 			build_framed_request(client, method.name, method.number, [payload], opts)
 		}
 
@@ -840,7 +856,7 @@ SkirRpc :: [].{
 				)
 			}
 			first = List.get(payloads, 0).ok_or([])
-			val = decode_message_payload(method.response_serializer, first, keep)?
+			val = decode_message_payload(method.response_serializer, first, keep, -1)?
 			Ok({ value: val, headers: resp_hdrs, trailers })
 		}
 
@@ -857,7 +873,7 @@ SkirRpc :: [].{
 		## Builds a framed `application/skir` `http.Request` for a response-streaming method.
 		build_response_streaming_request : StreamingRpcClient, Skir.ResponseStreamingMethod(req, resp), req, StreamingCallOptions -> Try(Request, Skir.RpcError)
 		build_response_streaming_request = |client, method, req_val, opts| {
-			payload = Str.to_utf8(method.request_serializer.to_dense_json(req_val))
+			payload = method.request_serializer.to_bytes(req_val)
 			build_framed_request(client, method.name, method.number, [payload], opts)
 		}
 
@@ -883,7 +899,7 @@ SkirRpc :: [].{
 		## Builds a framed `application/skir` `http.Request` for a request-streaming method.
 		build_request_streaming_request : StreamingRpcClient, Skir.RequestStreamingMethod(req, resp), List(req), StreamingCallOptions -> Try(Request, Skir.RpcError)
 		build_request_streaming_request = |client, method, req_vals, opts| {
-			payloads = List.map(req_vals, |v| Str.to_utf8(method.request_serializer.to_dense_json(v)))
+			payloads = List.map(req_vals, |v| method.request_serializer.to_bytes(v))
 			build_framed_request(client, method.name, method.number, payloads, opts)
 		}
 
@@ -899,7 +915,7 @@ SkirRpc :: [].{
 				)
 			}
 			first = List.get(payloads, 0).ok_or([])
-			val = decode_message_payload(method.response_serializer, first, keep)?
+			val = decode_message_payload(method.response_serializer, first, keep, -1)?
 			Ok({ value: val, headers: resp_hdrs, trailers })
 		}
 
@@ -916,7 +932,7 @@ SkirRpc :: [].{
 		## Builds a framed `application/skir` `http.Request` for a bidi-streaming method.
 		build_bidi_streaming_request : StreamingRpcClient, Skir.BidiStreamingMethod(req, resp), List(req), StreamingCallOptions -> Try(Request, Skir.RpcError)
 		build_bidi_streaming_request = |client, method, req_vals, opts| {
-			payloads = List.map(req_vals, |v| Str.to_utf8(method.request_serializer.to_dense_json(v)))
+			payloads = List.map(req_vals, |v| method.request_serializer.to_bytes(v))
 			build_framed_request(client, method.name, method.number, payloads, opts)
 		}
 
@@ -983,10 +999,12 @@ ServerMethodMeta : {
 	response_td : SkirInternal.JsonValue,
 }
 
+SimpleRequestInput : [JsonVal(SkirInternal.JsonValue), JsonCode(Str)]
+
 ServerMethodEntry(meta) : {
 	meta_info : ServerMethodMeta,
-	invoke_framed : List(List(U8)), SkirRpc.ServerCallContext(meta), Bool -> Try((List(List(U8)), Skir.Headers), Skir.RpcError),
-	invoke_unary_json : Skir.Option((SkirInternal.JsonValue, SkirRpc.ServerCallContext(meta), Bool, Bool -> Try(Str, Skir.RpcError))),
+	invoke_framed : List(List(U8)), SkirRpc.ServerCallContext(meta), Bool, I64 -> Try((List(List(U8)), Skir.Headers), Skir.RpcError),
+	invoke_unary_json : Skir.Option((SimpleRequestInput, SkirRpc.ServerCallContext(meta), Bool, I64, Bool -> Try(Str, Skir.RpcError))),
 }
 
 build_raw_frame : U8, List(U8) -> List(U8)
@@ -1114,9 +1132,9 @@ parse_end_stream_envelope = |payload| {
 	}
 }
 
-decode_message_payload : Skir.Serializer(a), List(U8), Bool -> Try(a, Skir.RpcError)
-decode_message_payload = |serializer, payload, keep|
-	match serializer.from_bytes_with_options(payload, keep) {
+decode_message_payload : Skir.Serializer(a), List(U8), Bool, I64 -> Try(a, Skir.RpcError)
+decode_message_payload = |serializer, payload, keep, max_nesting_depth|
+	match serializer.from_bytes_with_max_nesting_depth(payload, keep, max_nesting_depth) {
 		Ok(v) => Ok(v)
 		Err(e) => Err(Skir.RpcError.new(InvalidArgument, "failed to decode Skir message: ${e}"))
 	}
@@ -1125,7 +1143,7 @@ decode_all_messages : Skir.Serializer(a), List(List(U8)), Bool -> Try(List(a), S
 decode_all_messages = |serializer, payloads, keep| {
 	var $out = List.with_capacity(List.len(payloads))
 	for p in payloads {
-		v = decode_message_payload(serializer, p, keep)?
+		v = decode_message_payload(serializer, p, keep, -1)?
 		$out = List.append($out, v)
 	}
 	Ok($out)
@@ -1365,7 +1383,7 @@ handle_framed_request = |srv, path, norm_base, req_headers, body_bytes, req_meta
 			srv.options.max_send_message_bytes,
 		)
 		Some(entry) => {
-			match (entry.invoke_framed)($req_payloads, ctx, srv.options.keep_unrecognized_values) {
+			match (entry.invoke_framed)($req_payloads, ctx, srv.options.keep_unrecognized_values, srv.options.max_nesting_depth) {
 				Err(rpc_err) => build_framed_error_response(rpc_err, srv.options.max_send_message_bytes)
 				Ok((resp_payloads, trailers)) => encode_framed_success_response(resp_payloads, trailers, srv.options.max_send_message_bytes)
 			}
@@ -1382,7 +1400,7 @@ handle_builtin_health_framed = |srv, method_num, req_payloads| {
 		)
 	}
 	first = List.get(req_payloads, 0).ok_or([])
-	service_name = match decode_message_payload(Skir.string_serializer(), first, False) {
+	service_name = match decode_message_payload(Skir.string_serializer(), first, False, srv.options.max_nesting_depth) {
 		Ok(s) => s
 		Err(e) => {
 			return build_framed_error_response(e, srv.options.max_send_message_bytes)
@@ -1391,7 +1409,7 @@ handle_builtin_health_framed = |srv, method_num, req_payloads| {
 	if method_num == -1 {
 		match srv.get_health_status(service_name) {
 			Some(st) => {
-				resp_bytes = Str.to_utf8(Skir.string_serializer().to_dense_json(st.to_str()))
+				resp_bytes = Skir.string_serializer().to_bytes(st.to_str())
 				encode_framed_success_response([resp_bytes], Skir.Headers.empty, srv.options.max_send_message_bytes)
 			}
 			None => build_framed_error_response(
@@ -1405,7 +1423,7 @@ handle_builtin_health_framed = |srv, method_num, req_payloads| {
 			Some(s) => s
 			None => ServiceUnknown
 		}
-		resp_bytes = Str.to_utf8(Skir.string_serializer().to_dense_json(st.to_str()))
+		resp_bytes = Skir.string_serializer().to_bytes(st.to_str())
 		encode_framed_success_response([resp_bytes], Skir.Headers.empty, srv.options.max_send_message_bytes)
 	}
 }
@@ -1474,7 +1492,7 @@ handle_simple_unary = |srv, raw_body, req_headers, req_meta| {
 			.add_header("content-type", "application/json")
 			.with_body(Str.to_utf8(payload))
 	}
-	match parse_simple_rpc_body(raw_body) {
+	match parse_simple_rpc_body(raw_body, srv.options.max_nesting_depth) {
 		Err(bad_msg) =>
 			Response.from_status(400)
 				.add_header("content-type", "text/plain; charset=utf-8")
@@ -1518,7 +1536,7 @@ handle_simple_unary = |srv, raw_body, req_headers, req_meta| {
 								timeout_ms: None,
 								meta: req_meta,
 							}
-							match invoke_fn(parsed.request_jv, ctx, srv.options.keep_unrecognized_values, parsed.readable) {
+							match invoke_fn(parsed.request_input, ctx, srv.options.keep_unrecognized_values, srv.options.max_nesting_depth, parsed.readable) {
 								Ok(json_out) =>
 									Response.from_status(200)
 										.add_header("content-type", "application/json")
@@ -1545,13 +1563,16 @@ handle_simple_unary = |srv, raw_body, req_headers, req_meta| {
 SimpleParsedBody : {
 	lookup : [ByNumber(I64), ByName(Str)],
 	readable : Bool,
-	request_jv : SkirInternal.JsonValue,
+	request_input : SimpleRequestInput,
 }
 
-parse_simple_rpc_body : Str -> Try(SimpleParsedBody, Str)
-parse_simple_rpc_body = |raw_body| {
+parse_simple_rpc_body : Str, I64 -> Try(SimpleParsedBody, Str)
+parse_simple_rpc_body = |raw_body, max_nesting_depth| {
 	trimmed = Str.trim_start(raw_body)
 	if Str.starts_with(trimmed, "{") {
+		if max_nesting_depth >= 0 {
+			SkirInternal.json_expect_depth_within_limit(raw_body, max_nesting_depth + 1) ? |e| "bad request: ${e}"
+		}
 		root_jv = SkirInternal.json_parse(raw_body) ? |e| "bad request: invalid JSON (${e})"
 		match root_jv {
 			JObject(entries) => {
@@ -1570,7 +1591,7 @@ parse_simple_rpc_body = |raw_body| {
 						return Err("bad request: 'method' must be string or integer")
 					}
 				}
-				Ok({ lookup, readable: True, request_jv: req_jv })
+				Ok({ lookup, readable: True, request_input: JsonVal(req_jv) })
 			}
 			_ => Err("bad request: expected JSON object")
 		}
@@ -1601,8 +1622,7 @@ parse_simple_rpc_body = |raw_body| {
 			} else {
 				return Err("bad request: unknown format '${format_str}'")
 			}
-		req_jv = SkirInternal.json_parse(req_json_str) ? |e| "bad request: invalid request JSON (${e})"
-		Ok({ lookup, readable, request_jv: req_jv })
+		Ok({ lookup, readable, request_input: JsonCode(req_json_str) })
 	}
 }
 
@@ -2016,4 +2036,129 @@ expect {
 		and !Str.contains(list_body, "skir.health")
 		and Str.contains(Str.from_utf8_lossy(Response.body(studio_resp)), "<skir-studio-app>")
 		and simple_resp == Ok("val:14")
+}
+
+expect {
+	# Framed Skir binary serialization, transparent JSON frame compat, and RpcServer max_nesting_depth
+	echo_m : Skir.Method(Str, Str)
+	echo_m = {
+		name: "Echo",
+		number: 201,
+		request_serializer: Skir.string_serializer(),
+		response_serializer: Skir.string_serializer(),
+		doc: "",
+	}
+	nested_ser = Skir.array_serializer(Skir.array_serializer(Skir.int32_serializer()))
+	deep_ser = Skir.array_serializer(nested_ser)
+	nested_m : Skir.Method(List(List(I32)), List(List(I32)))
+	nested_m = {
+		name: "Nested",
+		number: 202,
+		request_serializer: nested_ser,
+		response_serializer: nested_ser,
+		doc: "",
+	}
+	srv =
+		SkirRpc.RpcServer.with_options({ max_nesting_depth: 2 })
+			.add_unary(echo_m, |req, _| Ok("echo:${req}"))
+			.add_unary(nested_m, |req, _| Ok(req))
+
+	client = match SkirRpc.StreamingRpcClient.new("http://localhost:8787") {
+		Ok(c) => c
+		Err(e) => crash e
+	}
+
+	# 1. Client outbound framed request uses Skir binary ("skir" prefix = [0x73, 0x6B, 0x69, 0x72])
+	client_req_binary_ok = match client.build_unary_request(echo_m, "hi", {}) {
+		Ok(http_req) => {
+			dec = SkirRpc.FrameDecoder.empty(4_194_304)
+			match dec.push(Request.body(http_req)) {
+				Ok((_, [MessageFrame(p)])) =>
+					List.sublist(p, { start: 0, len: 4 }) == [0x73, 0x6B, 0x69, 0x72]
+				_ => False
+			}
+		}
+		Err(_) => False
+	}
+
+	# 2. Server accepts incoming UTF-8 JSON frame transparently and replies in Skir binary
+	json_req_frame = match SkirRpc.encode_message_frame(Str.to_utf8("\"from-json\""), 4_194_304) {
+		Ok(f) => f
+		Err(_) => []
+	}
+	json_http_req =
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/Echo:201")
+			.add_header("content-type", "application/skir")
+			.with_body(json_req_frame)
+	json_http_resp = srv.handle_http_request(json_http_req, {})
+	server_reply_binary_ok = {
+		dec = SkirRpc.FrameDecoder.empty(4_194_304)
+		match dec.push(Response.body(json_http_resp)) {
+			Ok((_, [MessageFrame(p), EndStreamFrame(env)])) =>
+				env.status == OkStatus
+					and List.sublist(p, { start: 0, len: 4 }) == [0x73, 0x6B, 0x69, 0x72]
+					and Skir.string_serializer().from_bytes(p) == Ok("echo:from-json")
+			_ => False
+		}
+	}
+
+	# 3. Framed max_nesting_depth: depth 2 accepted, depth 3 binary & JSON rejected with InvalidArgument
+	framed_depth2_ok = match client.build_unary_request(nested_m, [[1, 2]], {}) {
+		Ok(req) => match client.decode_unary_response(nested_m, srv.handle_http_request(req, {}), {}) {
+			Ok(res) => res.value == [[1, 2]]
+			Err(_) => False
+		}
+		Err(_) => False
+	}
+	deep_bin_frame = match SkirRpc.encode_message_frame(deep_ser.to_bytes([[[1]]]), 4_194_304) {
+		Ok(f) => f
+		Err(_) => []
+	}
+	deep_bin_req =
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/Nested:202")
+			.add_header("content-type", "application/skir")
+			.with_body(deep_bin_frame)
+	framed_depth3_bin_err = match client.decode_unary_response(nested_m, srv.handle_http_request(deep_bin_req, {}), {}) {
+		Err(e) => e.code == InvalidArgument
+		Ok(_) => False
+	}
+	deep_json_frame = match SkirRpc.encode_message_frame(Str.to_utf8("[[[1]]]"), 4_194_304) {
+		Ok(f) => f
+		Err(_) => []
+	}
+	deep_json_req =
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/Nested:202")
+			.add_header("content-type", "application/skir")
+			.with_body(deep_json_frame)
+	framed_depth3_json_err = match client.decode_unary_response(nested_m, srv.handle_http_request(deep_json_req, {}), {}) {
+		Err(e) => e.code == InvalidArgument
+		Ok(_) => False
+	}
+
+	# 4. HTTP/1.1 unary fallback: colon & JSON object depth limits
+	post_plain = |body|
+		srv.handle_http_request(
+			Request.from_method(HttpMethod.POST)
+				.with_uri("http://localhost:8787/")
+				.add_header("content-type", "text/plain")
+				.with_body(Str.to_utf8(body)),
+			{},
+		)
+	h1_ok_c = Response.status(post_plain("Nested:202::[[1,2]]")) == 200
+	h1_err_c = Response.status(post_plain("Nested:202::[[[1]]]")) == 400
+	h1_ok_j = Response.status(post_plain("{\"method\":\"Nested\",\"request\":[[1,2]]}")) == 200
+	h1_err_j = Response.status(post_plain("{\"method\":\"Nested\",\"request\":[[[1]]]}")) == 400
+
+	client_req_binary_ok
+		and server_reply_binary_ok
+		and framed_depth2_ok
+		and framed_depth3_bin_err
+		and framed_depth3_json_err
+		and h1_ok_c
+		and h1_err_c
+		and h1_ok_j
+		and h1_err_j
 }
