@@ -26,6 +26,7 @@ jobs:
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-zig-rpc.git" /tmp/mirror
           rsync -a --delete --exclude='.git' --exclude='.zig-cache' --exclude='zig-out' --exclude='.DS_Store' client-libraries/zig-rpc/ /tmp/mirror/
           cd /tmp/mirror
+          python3 -c 'import re; p="build.zig.zon"; s=open(p).read(); s=re.sub(r"\s*\.skir_client\s*=\s*\.\{[^}]*\},?", "", s); open(p,"w").write(s)'
           zig fetch --save=skir_client "git+https://github.com/gepheum/skir-zig-client.git"
           if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
             LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
