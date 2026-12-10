@@ -38,6 +38,7 @@ let err_stream_closed = 0x5
 let err_frame_size_error = 0x6
 let err_refused_stream = 0x7
 let err_cancel = 0x8
+let err_enhance_your_calm = 0xb
 
 let default_max_frame_size = 16384
 let initial_conn_window = 65535
@@ -67,8 +68,9 @@ let encode_frame ~(ftype : int) ~(flags : int) ~(stream_id : int)
   if len > 0 then Bytes.blit_string payload 0 out 9 len;
   Bytes.unsafe_to_string out
 
-let read_frame (tr : Tls_transport.t) : raw_frame option =
-  match Tls_transport.read_exact tr 9 with
+let read_frame_with_deadline (tr : Tls_transport.t) ~(deadline : float option) :
+    raw_frame option =
+  match Tls_transport.read_exact_with_deadline tr 9 ~deadline with
   | None -> None
   | Some hdr ->
     let b0 = Char.code (String.unsafe_get hdr 0) in
@@ -84,9 +86,12 @@ let read_frame (tr : Tls_transport.t) : raw_frame option =
     let stream_id = (s0 lsl 24) lor (s1 lsl 16) lor (s2 lsl 8) lor s3 in
     if len = 0 then Some { ftype; flags; stream_id; payload = "" }
     else
-      match Tls_transport.read_exact tr len with
+      match Tls_transport.read_exact_with_deadline tr len ~deadline with
       | None -> None
       | Some payload -> Some { ftype; flags; stream_id; payload }
+
+let read_frame (tr : Tls_transport.t) : raw_frame option =
+  read_frame_with_deadline tr ~deadline:None
 
 let encode_u32_be n =
   let b = Bytes.create 4 in
@@ -287,8 +292,8 @@ let send_initial_settings (w : writer) ?(max_concurrent_streams = 256) () : unit
   in
   send_raw w (sframe ^ wframe)
 
-let read_header_block (tr : Tls_transport.t) (first : raw_frame) :
-    (string, string) result =
+let read_header_block_with_deadline (tr : Tls_transport.t) (first : raw_frame)
+    ~(deadline : float option) : (string, string) result =
   match strip_headers_framing first with
   | Error e -> Error e
   | Ok chunk ->
@@ -297,7 +302,7 @@ let read_header_block (tr : Tls_transport.t) (first : raw_frame) :
       let buf = Buffer.create (String.length chunk * 2) in
       Buffer.add_string buf chunk;
       let rec loop () =
-        match read_frame tr with
+        match read_frame_with_deadline tr ~deadline with
         | None -> Error "EOF while reading CONTINUATION frame"
         | Some f ->
           if f.ftype <> ft_continuation || f.stream_id <> first.stream_id then
@@ -308,3 +313,7 @@ let read_header_block (tr : Tls_transport.t) (first : raw_frame) :
             else loop ())
       in
       loop ()
+
+let read_header_block (tr : Tls_transport.t) (first : raw_frame) :
+    (string, string) result =
+  read_header_block_with_deadline tr first ~deadline:None

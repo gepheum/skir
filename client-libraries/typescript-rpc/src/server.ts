@@ -473,6 +473,7 @@ export class RpcServer<AuthMeta = undefined> {
     const h1Server = http.createServer((req, res) => {
       void this.handleHttp1Request(req, res);
     });
+    h1Server.headersTimeout = 30_000;
     this.h1Server = h1Server;
 
     if (this.options.tls) {
@@ -1006,6 +1007,20 @@ export class RpcServer<AuthMeta = undefined> {
           return;
         }
       } else if (httpMethod === "POST") {
+        const maxBytes =
+          this.options.maxReceiveMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
+        const contentLengthHeader = headers["content-length"];
+        if (typeof contentLengthHeader === "string") {
+          const parsedLength = Number(contentLengthHeader.trim());
+          if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+            this.sendH2PlainResponse(
+              stream,
+              413,
+              `Request body exceeds maximum size (${maxBytes} bytes)`,
+            );
+            return;
+          }
+        }
         try {
           reqBody = await this.readFullH2StreamUtf8(stream);
         } catch (err) {
@@ -1612,6 +1627,19 @@ export class RpcServer<AuthMeta = undefined> {
     } else if (method === "POST") {
       const maxBytes =
         this.options.maxReceiveMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
+      const contentLengthHeader = req.headers["content-length"];
+      if (typeof contentLengthHeader === "string") {
+        const parsedLength = Number(contentLengthHeader.trim());
+        if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+          res.writeHead(413, {
+            "content-type": "text/plain; charset=utf-8",
+            connection: "close",
+            ...cors,
+          });
+          res.end("Payload Too Large");
+          return;
+        }
+      }
       const chunks: Buffer[] = [];
       let total = 0;
       try {
@@ -1621,6 +1649,7 @@ export class RpcServer<AuthMeta = undefined> {
           if (total > maxBytes) {
             res.writeHead(413, {
               "content-type": "text/plain; charset=utf-8",
+              connection: "close",
               ...cors,
             });
             res.end("Payload Too Large");

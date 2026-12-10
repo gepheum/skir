@@ -109,6 +109,13 @@ final class RpcServer
      *   from denial-of-service attacks caused by maliciously crafted, deeply nested payloads. Requests
      *   exceeding this limit are rejected with `InvalidArgument` (framed) or HTTP 400 (HTTP/1.1 unary)
      *   before recursive parsing occurs. Negative values disable the check. Defaults to `128`.
+     * @param int $headerReadTimeoutMs Maximum time in milliseconds to receive an HTTP/1.1 request head
+     *   or HTTP/2 client connection preface before closing the connection. Defaults to `30_000`.
+     * @param int $idleTimeoutMs Maximum time in milliseconds an idle connection (0 active streams) may
+     *   remain open with no inbound data before closing cleanly. Defaults to `60_000`.
+     * @param int $maxRapidResets Maximum number of client `RST_STREAM` frames allowed within a 10-second
+     *   window on an HTTP/2 connection before sending `GOAWAY(ENHANCE_YOUR_CALM)` and closing. When `<= 0`,
+     *   defaults to `max($maxConcurrentStreams * 2, 100)`.
      */
     public function __construct(
         string $basePath = '/',
@@ -128,6 +135,9 @@ final class RpcServer
         private readonly bool $enableCors = true,
         private readonly string $studioAppJsUrl = 'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js',
         private readonly int $maxNestingDepth = 128,
+        private readonly int $headerReadTimeoutMs = 30_000,
+        private readonly int $idleTimeoutMs = 60_000,
+        private readonly int $maxRapidResets = 0,
     ) {
         $this->basePath = self::normalizeBasePath($basePath);
         $this->compressionRegistry = new CompressionRegistry($compressionCodecs);
@@ -434,7 +444,8 @@ final class RpcServer
 
         if ($this->tls !== null) {
             $cryptoMethod = \STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | \STREAM_CRYPTO_METHOD_TLSv1_3_SERVER;
-            $deadline = \microtime(true) + 10.0;
+            $handshakeTimeout = $this->headerReadTimeoutMs > 0 ? ($this->headerReadTimeoutMs / 1000.0) : 10.0;
+            $deadline = \microtime(true) + $handshakeTimeout;
             while (true) {
                 if ($this->shuttingDown || !\is_resource($conn)) {
                     $this->closeRawSocket($sid, $conn);
@@ -444,12 +455,13 @@ final class RpcServer
                 if ($res === true) {
                     break;
                 }
-                if ($res === false || \microtime(true) >= $deadline) {
+                $remaining = $deadline - \microtime(true);
+                if ($res === false || $remaining <= 0.0) {
                     $this->closeRawSocket($sid, $conn);
                     return;
                 }
                 // $res === 0: SSL_ERROR_WANT_READ / WANT_WRITE
-                $loop->waitForReadable($conn, 0.05);
+                $loop->waitForReadable($conn, \min(0.05, $remaining));
             }
 
             $meta = \stream_get_meta_data($conn);
@@ -481,7 +493,8 @@ final class RpcServer
 
         // Cleartext (or TLS without ALPN): peek first 4 bytes to demultiplex h2c ("PRI ") vs HTTP/1.1
         $initial = '';
-        $peekDeadline = \microtime(true) + 10.0;
+        $peekTimeout = $this->headerReadTimeoutMs > 0 ? ($this->headerReadTimeoutMs / 1000.0) : 10.0;
+        $peekDeadline = \microtime(true) + $peekTimeout;
         while (\strlen($initial) < 4) {
             if ($this->shuttingDown || !\is_resource($conn)) {
                 $this->closeRawSocket($sid, $conn);
@@ -496,11 +509,12 @@ final class RpcServer
                 }
                 continue;
             }
-            if (@\feof($conn) || \microtime(true) >= $peekDeadline) {
+            $remaining = $peekDeadline - \microtime(true);
+            if (@\feof($conn) || $remaining <= 0.0) {
                 $this->closeRawSocket($sid, $conn);
                 return;
             }
-            $loop->waitForReadable($conn, 0.25);
+            $loop->waitForReadable($conn, \min(0.25, $remaining));
         }
 
         if ($initial === 'PRI ') {
@@ -535,6 +549,9 @@ final class RpcServer
             onClose: function () use ($sid): void {
                 unset($this->activeH2Connections[$sid]);
             },
+            maxRapidResets: $this->maxRapidResets,
+            headerReadTimeoutMs: $this->headerReadTimeoutMs,
+            idleTimeoutMs: $this->idleTimeoutMs,
         );
         $this->activeH2Connections[$sid] = $h2;
         $h2->start();
@@ -546,6 +563,7 @@ final class RpcServer
         $pseudoPath = '/';
         $pseudoAuthority = '';
         $contentType = null;
+        $contentLength = null;
         $skirEncoding = null;
         $skirAcceptEncoding = null;
         $skirTimeout = null;
@@ -567,6 +585,9 @@ final class RpcServer
                     break;
                 case 'content-type':
                     $contentType = $v;
+                    break;
+                case 'content-length':
+                    $contentLength = self::tryParseExactInt(\trim($v));
                     break;
                 case 'skir-encoding':
                     $skirEncoding = $v;
@@ -760,17 +781,22 @@ final class RpcServer
             if ($pseudoMethod === 'GET') {
                 $body = \rawurldecode($queryString);
             } else {
+                $maxBytes = $this->maxReceiveMessageBytes;
+                if ($contentLength !== null && $contentLength > $maxBytes) {
+                    $this->sendH2SimpleTextResponse($stream, 413, 'Payload Too Large');
+                    return;
+                }
                 /** @var Deferred<string> $bodyDeferred */
                 $bodyDeferred = new Deferred();
                 $acc = '';
-                $maxBytes = $this->maxReceiveMessageBytes;
                 $stream->attachCallbacks(
                     onHeaders: null,
                     onData: static function (string $chunk) use (&$acc, $maxBytes, $bodyDeferred): void {
-                        $acc .= $chunk;
-                        if (\strlen($acc) > $maxBytes) {
-                            $bodyDeferred->reject(new RpcError(RpcErrorCode::ResourceExhausted, 'Request body too large'));
+                        if (\strlen($acc) + \strlen($chunk) > $maxBytes) {
+                            $bodyDeferred->reject(new RpcError(RpcErrorCode::ResourceExhausted, 'Payload Too Large'));
+                            return;
                         }
+                        $acc .= $chunk;
                     },
                     onEnd: static function () use (&$acc, $bodyDeferred): void {
                         $bodyDeferred->resolve($acc);
@@ -781,7 +807,10 @@ final class RpcServer
                 );
                 try {
                     $body = $bodyDeferred->await();
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    if ($e instanceof RpcError && $e->errorCode === RpcErrorCode::ResourceExhausted && !$stream->isClosed()) {
+                        $this->sendH2SimpleTextResponse($stream, 413, 'Payload Too Large');
+                    }
                     return;
                 }
             }
@@ -848,10 +877,52 @@ final class RpcServer
     ): void {
         $loop = EventLoop::current();
         $buffer = $initialBuffer;
+        $requestsHandled = 0;
 
         try {
             while (!$this->isShuttingDown() && \is_resource($conn)) {
+                // On subsequent keep-alive requests with empty buffer, enforce idle timeout waiting for first byte
+                if ($requestsHandled > 0 && $buffer === '') {
+                    $idleSecs = $this->idleTimeoutMs > 0 ? ($this->idleTimeoutMs / 1000.0) : null;
+                    $idleDeadline = $idleSecs !== null ? (\microtime(true) + $idleSecs) : null;
+                    while (true) {
+                        if (!\is_resource($conn)) {
+                            return;
+                        }
+                        $chunk = @\fread($conn, 16_384);
+                        if ($chunk !== false && $chunk !== '') {
+                            $buffer .= $chunk;
+                            break;
+                        }
+                        if (@\feof($conn)) {
+                            return;
+                        }
+                        $waitSecs = null;
+                        if ($idleDeadline !== null) {
+                            $remaining = $idleDeadline - \microtime(true);
+                            if ($remaining <= 0.0) {
+                                return;
+                            }
+                            $waitSecs = \min(0.25, $remaining);
+                        }
+                        if (!$loop->waitForReadable($conn, $waitSecs) && $idleDeadline !== null && \microtime(true) >= $idleDeadline) {
+                            return;
+                        }
+                    }
+                }
+
+                // Enforce total header-read timeout and 64 KiB header block cap
+                $headerDeadline = $this->headerReadTimeoutMs > 0
+                    ? (\microtime(true) + ($this->headerReadTimeoutMs / 1000.0))
+                    : null;
                 while (!\str_contains($buffer, "\r\n\r\n")) {
+                    if (\strlen($buffer) > 65_536) {
+                        $this->writeHttp1SimpleResponse($conn, 431, 'text/plain; charset=utf-8', 'Request Header Fields Too Large', new Headers(), true);
+                        return;
+                    }
+                    if (!\is_resource($conn)) {
+                        return;
+                    }
                     $chunk = @\fread($conn, 16_384);
                     if ($chunk !== false && $chunk !== '') {
                         $buffer .= $chunk;
@@ -861,10 +932,22 @@ final class RpcServer
                         }
                         continue;
                     }
-                    if (@\feof($conn) || !$loop->waitForReadable($conn, 15.0)) {
+                    if (@\feof($conn)) {
+                        return;
+                    }
+                    $waitSecs = 15.0;
+                    if ($headerDeadline !== null) {
+                        $remaining = $headerDeadline - \microtime(true);
+                        if ($remaining <= 0.0) {
+                            return;
+                        }
+                        $waitSecs = \min(0.25, $remaining);
+                    }
+                    if (!$loop->waitForReadable($conn, $waitSecs) && ($headerDeadline === null || \microtime(true) >= $headerDeadline)) {
                         return;
                     }
                 }
+                $requestsHandled++;
 
                 $sepPos = \strpos($buffer, "\r\n\r\n");
                 \assert($sepPos !== false);
@@ -905,7 +988,10 @@ final class RpcServer
                             $contentType = $v;
                             break;
                         case 'content-length':
-                            $contentLength = (int) $v;
+                            $parsedCl = self::tryParseExactInt($v);
+                            if ($parsedCl !== null && $parsedCl >= 0) {
+                                $contentLength = $parsedCl;
+                            }
                             break;
                         case 'transfer-encoding':
                             if (\stripos($v, 'chunked') !== false) {
@@ -965,10 +1051,20 @@ final class RpcServer
 
                 // 3. Framed SkirRPC over HTTP/1.1 (`WebStreamingRpcClient` / chunked response)
                 if ($httpMethod === 'POST' && Framing::isFramedContentType($contentType)) {
-                    $reqBodyBytes = $this->readHttp1RequestBody($conn, $buffer, $contentLength, $isChunked);
-                    if ($reqBodyBytes === null) {
+                    $framedMax = $this->maxReceiveMessageBytes * 4 + 65_536;
+                    if ($contentLength !== null && $contentLength > $framedMax) {
+                        $this->writeHttp1SimpleResponse($conn, 413, 'text/plain; charset=utf-8', 'Payload Too Large', new Headers(), true);
                         return;
                     }
+                    $bodyRes = $this->readHttp1RequestBody($conn, $buffer, $contentLength, $isChunked, $framedMax);
+                    if ($bodyRes['tooLarge']) {
+                        $this->writeHttp1SimpleResponse($conn, 413, 'text/plain; charset=utf-8', 'Payload Too Large', new Headers(), true);
+                        return;
+                    }
+                    if (!$bodyRes['ok']) {
+                        return;
+                    }
+                    $reqBodyBytes = $bodyRes['body'];
 
                     $methodSegment = $this->extractFramedMethodSegment($pathOnly);
                     if ($methodSegment === null) {
@@ -1123,11 +1219,19 @@ final class RpcServer
                 // 4. Simple HTTP/1.1 Unary Protocol (`GET` / `POST` on `{basePath}`)
                 $reqBodyBytes = '';
                 if ($httpMethod === 'POST') {
-                    $readBody = $this->readHttp1RequestBody($conn, $buffer, $contentLength ?? 0, $isChunked);
-                    if ($readBody === null) {
+                    if ($contentLength !== null && $contentLength > $this->maxReceiveMessageBytes) {
+                        $this->writeHttp1SimpleResponse($conn, 413, 'text/plain; charset=utf-8', 'Payload Too Large', new Headers(), true);
                         return;
                     }
-                    $reqBodyBytes = $readBody;
+                    $bodyRes = $this->readHttp1RequestBody($conn, $buffer, $contentLength ?? 0, $isChunked, $this->maxReceiveMessageBytes);
+                    if ($bodyRes['tooLarge']) {
+                        $this->writeHttp1SimpleResponse($conn, 413, 'text/plain; charset=utf-8', 'Payload Too Large', new Headers(), true);
+                        return;
+                    }
+                    if (!$bodyRes['ok']) {
+                        return;
+                    }
+                    $reqBodyBytes = $bodyRes['body'];
                 } else {
                     $reqBodyBytes = \rawurldecode($queryString);
                 }
@@ -1626,6 +1730,25 @@ final class RpcServer
         return new RpcError(RpcErrorCode::Internal, $msg, previous: $e);
     }
 
+    private function sendH2SimpleTextResponse(H2Stream $stream, int $statusCode, string $body): void
+    {
+        if ($stream->isClosed()) {
+            return;
+        }
+        $hdrs = [
+            [':status', (string) $statusCode],
+            ['content-type', 'text/plain; charset=utf-8'],
+            ['content-length', (string) \strlen($body)],
+        ];
+        if ($this->enableCors) {
+            foreach ($this->corsResponseHeaders() as $pair) {
+                $hdrs[] = $pair;
+            }
+        }
+        $stream->sendHeaders($hdrs, endStream: false);
+        $stream->writeData($body, endStream: true);
+    }
+
     private function sendH2ImmediateFramedError(H2Stream $stream, RpcErrorCode $code, string $message): void
     {
         if ($stream->isClosed()) {
@@ -1675,7 +1798,8 @@ final class RpcServer
         Headers $extraHeaders,
         bool $closeAfter,
     ): void {
-        $out = "HTTP/1.1 {$statusCode} OK\r\n"
+        $reason = self::httpReasonPhrase($statusCode);
+        $out = "HTTP/1.1 {$statusCode} {$reason}\r\n"
             . "content-type: {$contentType}\r\n"
             . 'content-length: ' . \strlen($body) . "\r\n"
             . 'connection: ' . ($closeAfter ? 'close' : 'keep-alive') . "\r\n";
@@ -1691,29 +1815,54 @@ final class RpcServer
         $this->writeAllToSocket($conn, $out);
     }
 
+    private static function httpReasonPhrase(int $statusCode): string
+    {
+        return match ($statusCode) {
+            200 => 'OK',
+            204 => 'No Content',
+            400 => 'Bad Request',
+            401 => 'Unauthorized',
+            403 => 'Forbidden',
+            404 => 'Not Found',
+            408 => 'Request Timeout',
+            413 => 'Payload Too Large',
+            429 => 'Too Many Requests',
+            431 => 'Request Header Fields Too Large',
+            500 => 'Internal Server Error',
+            501 => 'Not Implemented',
+            503 => 'Service Unavailable',
+            504 => 'Gateway Timeout',
+            default => 'Status',
+        };
+    }
+
     /**
      * @param resource $conn
+     * @return array{ok: bool, body: string, tooLarge: bool}
      */
     private function readHttp1RequestBody(
         mixed $conn,
         string &$buffer,
         ?int $contentLength,
         bool $isChunked,
-    ): ?string {
+        int $maxBytes,
+    ): array {
         $loop = EventLoop::current();
-        $maxTotal = $this->maxReceiveMessageBytes * 4 + 65_536;
 
         if ($isChunked) {
             $decoded = '';
             while (true) {
                 while (!\str_contains($buffer, "\r\n")) {
+                    if (\strlen($buffer) > 8192) {
+                        return ['ok' => false, 'body' => '', 'tooLarge' => false];
+                    }
                     $c = @\fread($conn, 16_384);
                     if ($c !== false && $c !== '') {
                         $buffer .= $c;
                         continue;
                     }
                     if (@\feof($conn) || !$loop->waitForReadable($conn, 15.0)) {
-                        return null;
+                        return ['ok' => false, 'body' => '', 'tooLarge' => false];
                     }
                 }
                 $rnPos = \strpos($buffer, "\r\n");
@@ -1721,7 +1870,11 @@ final class RpcServer
                 $sizeLine = \trim(\explode(';', \substr($buffer, 0, $rnPos), 2)[0]);
                 $buffer = \substr($buffer, $rnPos + 2);
                 if ($sizeLine === '' || \preg_match('/^[0-9a-fA-F]+$/', $sizeLine) !== 1) {
-                    return null;
+                    return ['ok' => false, 'body' => '', 'tooLarge' => false];
+                }
+                // Guard against hex overflow and check chunk size BEFORE reading/allocating!
+                if (\strlen($sizeLine) > 15) {
+                    return ['ok' => false, 'body' => '', 'tooLarge' => true];
                 }
                 $chunkLen = (int) \hexdec($sizeLine);
                 if ($chunkLen === 0) {
@@ -1739,29 +1892,33 @@ final class RpcServer
                     if ($trPos !== false) {
                         $buffer = \substr($buffer, $trPos + 2);
                     }
-                    return $decoded;
+                    return ['ok' => true, 'body' => $decoded, 'tooLarge' => false];
+                }
+                if ($chunkLen < 0 || $chunkLen > ($maxBytes - \strlen($decoded))) {
+                    return ['ok' => false, 'body' => '', 'tooLarge' => true];
                 }
                 while (\strlen($buffer) < $chunkLen + 2) {
-                    $c = @\fread($conn, 16_384);
+                    $needed = ($chunkLen + 2) - \strlen($buffer);
+                    $c = @\fread($conn, \max(1, \min(16_384, $needed)));
                     if ($c !== false && $c !== '') {
                         $buffer .= $c;
                         continue;
                     }
                     if (@\feof($conn) || !$loop->waitForReadable($conn, 15.0)) {
-                        return null;
+                        return ['ok' => false, 'body' => '', 'tooLarge' => false];
                     }
                 }
                 $decoded .= \substr($buffer, 0, $chunkLen);
                 $buffer = \substr($buffer, $chunkLen + 2);
-                if (\strlen($decoded) > $maxTotal) {
-                    return null;
-                }
             }
         }
 
         $len = $contentLength ?? 0;
+        if ($len > $maxBytes) {
+            return ['ok' => false, 'body' => '', 'tooLarge' => true];
+        }
         if ($len <= 0) {
-            return '';
+            return ['ok' => true, 'body' => '', 'tooLarge' => false];
         }
         while (\strlen($buffer) < $len) {
             $toRead = \max(1, \min(65_536, $len - \strlen($buffer)));
@@ -1771,12 +1928,12 @@ final class RpcServer
                 continue;
             }
             if (@\feof($conn) || !$loop->waitForReadable($conn, 15.0)) {
-                return null;
+                return ['ok' => false, 'body' => '', 'tooLarge' => false];
             }
         }
         $body = \substr($buffer, 0, $len);
         $buffer = \substr($buffer, $len);
-        return $body;
+        return ['ok' => true, 'body' => $body, 'tooLarge' => false];
     }
 
     /**

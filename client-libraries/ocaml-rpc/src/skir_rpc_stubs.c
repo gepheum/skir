@@ -625,6 +625,13 @@ CAMLprim value skir_tls_write(value v_ssl, value v_buf, value v_off, value v_len
   CAMLreturn(Val_int(written));
 }
 
+CAMLprim value skir_tls_pending(value v_ssl) {
+  CAMLparam1(v_ssl);
+  SSL *ssl = Ssl_val(v_ssl);
+  int n = ssl ? SSL_pending(ssl) : 0;
+  CAMLreturn(Val_int(n));
+}
+
 CAMLprim value skir_tls_shutdown(value v_ssl) {
   CAMLparam1(v_ssl);
   SSL *ssl = Ssl_val(v_ssl);

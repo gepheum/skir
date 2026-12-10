@@ -19,6 +19,7 @@
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -1731,6 +1732,17 @@ struct RpcServerEngine::Impl {
         }
         req_body = std::move(*dec);
       } else if (st->http_method == "POST") {
+        if (st->request_headers.Has("content-length")) {
+          uint64_t cl = 0;
+          if (absl::SimpleAtoi(st->request_headers.GetFirst("content-length"),
+                               &cl) &&
+              cl > config.max_receive_message_bytes) {
+            cors_hdrs.Set("content-type", "text/plain; charset=utf-8");
+            SubmitSimpleH2Response(conn, st, 413, cors_hdrs,
+                                   "Payload Too Large");
+            return;
+          }
+        }
         for (;;) {
           std::unique_lock<std::mutex> lock(st->mu);
           st->cv.wait(lock, [&]() {
@@ -2088,9 +2100,10 @@ struct RpcServerEngine::Impl {
     } h1_guard{this, sock.get()};
 
     std::string buf;
-    const auto read_more = [&]() -> RpcResult<bool> {
+    const auto read_more = [&](absl::optional<absl::Time> deadline =
+                                   absl::nullopt) -> RpcResult<bool> {
       char tmp[8192];
-      RpcResult<size_t> n = sock->ReadSome(tmp, sizeof(tmp));
+      RpcResult<size_t> n = sock->ReadSome(tmp, sizeof(tmp), deadline);
       if (!n.ok()) {
         return n.error();
       }
@@ -2103,10 +2116,20 @@ struct RpcServerEngine::Impl {
 
     while (!IsShuttingDown()) {
       size_t hdr_end = std::string::npos;
+      absl::optional<absl::Time> header_deadline;
+      if (!buf.empty()) {
+        header_deadline = absl::Now() + absl::Seconds(30);
+      }
       while ((hdr_end = buf.find("\r\n\r\n")) == std::string::npos) {
-        RpcResult<bool> more = read_more();
+        const absl::Time deadline = header_deadline.has_value()
+                                        ? *header_deadline
+                                        : (absl::Now() + absl::Seconds(60));
+        RpcResult<bool> more = read_more(deadline);
         if (!more.ok() || !more.value()) {
           return;
+        }
+        if (!header_deadline.has_value()) {
+          header_deadline = absl::Now() + absl::Seconds(30);
         }
         if (buf.size() > 256 * 1024) {
           return;
@@ -2191,6 +2214,7 @@ struct RpcServerEngine::Impl {
       }
       bool body_eof = !req_chunked && (remaining_content_len == 0);
 
+      uint64_t remaining_body_limit = std::numeric_limits<uint64_t>::max();
       const auto next_h1_body_chunk =
           [&]() -> RpcResult<absl::optional<std::string>> {
         if (body_eof) {
@@ -2199,6 +2223,10 @@ struct RpcServerEngine::Impl {
         if (req_chunked) {
           size_t line_end = std::string::npos;
           while ((line_end = buf.find("\r\n")) == std::string::npos) {
+            if (buf.size() > 8192) {
+              return RpcError(RpcErrorCode::kInvalidArgument,
+                              "HTTP/1.1 chunk header line too long");
+            }
             RpcResult<bool> more = read_more();
             if (!more.ok()) {
               return more.error();
@@ -2225,6 +2253,10 @@ struct RpcServerEngine::Impl {
             for (;;) {
               size_t trl_end = std::string::npos;
               while ((trl_end = buf.find("\r\n")) == std::string::npos) {
+                if (buf.size() > 8192) {
+                  return RpcError(RpcErrorCode::kInvalidArgument,
+                                  "HTTP/1.1 chunk trailer line too long");
+                }
                 RpcResult<bool> more = read_more();
                 if (!more.ok() || !more.value()) {
                   body_eof = true;
@@ -2240,6 +2272,10 @@ struct RpcServerEngine::Impl {
             body_eof = true;
             return absl::optional<std::string>(absl::nullopt);
           }
+          if (chunk_sz > remaining_body_limit) {
+            return RpcError(RpcErrorCode::kResourceExhausted,
+                            "Payload Too Large");
+          }
           while (buf.size() < chunk_sz + 2) {
             RpcResult<bool> more = read_more();
             if (!more.ok()) {
@@ -2252,6 +2288,9 @@ struct RpcServerEngine::Impl {
           }
           std::string chunk(buf.data(), static_cast<size_t>(chunk_sz));
           buf.erase(0, static_cast<size_t>(chunk_sz) + 2);
+          if (remaining_body_limit != std::numeric_limits<uint64_t>::max()) {
+            remaining_body_limit -= chunk_sz;
+          }
           return absl::optional<std::string>(std::move(chunk));
         }
 
@@ -2409,10 +2448,23 @@ struct RpcServerEngine::Impl {
         }
         full_body = std::move(*dec);
       } else if (http_method == "POST") {
+        // Reject oversized Content-Length upfront without buffering the body.
+        if (!req_chunked &&
+            remaining_content_len > config.max_receive_message_bytes) {
+          cors_hdrs.Set("content-type", "text/plain; charset=utf-8");
+          (void)send_h1_plain(413, "Payload Too Large", cors_hdrs,
+                              "Payload Too Large");
+          return;
+        }
+        remaining_body_limit = config.max_receive_message_bytes;
         bool too_large = false;
         while (!body_eof) {
           RpcResult<absl::optional<std::string>> c = next_h1_body_chunk();
           if (!c.ok()) {
+            if (c.error().code() == RpcErrorCode::kResourceExhausted) {
+              too_large = true;
+              break;
+            }
             cors_hdrs.Set("content-type", "text/plain; charset=utf-8");
             (void)send_h1_plain(400, "Bad Request", cors_hdrs,
                                 "bad request: failed to read request body");

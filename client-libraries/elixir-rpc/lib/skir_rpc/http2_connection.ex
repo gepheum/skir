@@ -24,6 +24,16 @@ defmodule SkirRpc.HTTP2Connection do
     :keepalive_timer,
     :ping_timeout_timer,
     :pending_ping_data,
+    :header_read_timeout_ms,
+    :idle_timeout_ms,
+    :preface_timer,
+    :idle_timer,
+    :idle_timer_ref,
+    local_max_concurrent_streams: 256,
+    max_rapid_resets: 512,
+    rapid_reset_window_ms: 10_000,
+    rst_window_start_ms: nil,
+    rst_count: 0,
     buffer: <<>>,
     preface_received: false,
     hpack_decoder: %HPACK{},
@@ -104,6 +114,17 @@ defmodule SkirRpc.HTTP2Connection do
     on_stream = Keyword.fetch!(opts, :on_stream)
     on_close = Keyword.get(opts, :on_close)
     max_concurrent = Keyword.get(opts, :max_concurrent_streams, 256)
+    max_rapid_resets = Keyword.get(opts, :max_rapid_resets) || max(max_concurrent * 2, 100)
+    rapid_reset_window_ms = Keyword.get(opts, :rapid_reset_window_ms, 10_000)
+    header_read_timeout_ms = Keyword.get(opts, :header_read_timeout_ms, 30_000)
+    idle_timeout_ms = Keyword.get(opts, :idle_timeout_ms, 60_000)
+
+    preface_timer =
+      if is_integer(header_read_timeout_ms) and header_read_timeout_ms > 0 do
+        Process.send_after(self(), :preface_timeout, header_read_timeout_ms)
+      else
+        nil
+      end
 
     state = %__MODULE__{
       role: :server,
@@ -111,6 +132,12 @@ defmodule SkirRpc.HTTP2Connection do
       transport: transport,
       on_stream: on_stream,
       on_close: on_close,
+      local_max_concurrent_streams: max_concurrent,
+      max_rapid_resets: max_rapid_resets,
+      rapid_reset_window_ms: rapid_reset_window_ms,
+      header_read_timeout_ms: header_read_timeout_ms,
+      idle_timeout_ms: idle_timeout_ms,
+      preface_timer: preface_timer,
       buffer: initial_buffer,
       preface_received: false,
       hpack_decoder: HPACK.new()
@@ -270,7 +297,7 @@ defmodule SkirRpc.HTTP2Connection do
       {stream, rest_streams} ->
         if stream.mon_ref, do: Process.demonitor(stream.mon_ref, [:flush])
         _ = raw_send(state, HTTP2.encode_rst_stream(stream_id, error_code))
-        state = %{state | streams: rest_streams}
+        state = refresh_idle_timer(%{state | streams: rest_streams})
         maybe_stop_if_drained(state)
     end
   end
@@ -294,7 +321,7 @@ defmodule SkirRpc.HTTP2Connection do
 
     if state.buffer != <<>> do
       case process_incoming(state) do
-        {:ok, new_state} -> {:noreply, new_state}
+        {:ok, new_state} -> {:noreply, refresh_idle_timer(new_state)}
         {:stop, new_state} -> {:stop, :normal, new_state}
       end
     else
@@ -312,7 +339,7 @@ defmodule SkirRpc.HTTP2Connection do
           setopts(new_state.transport, new_state.socket, active: :once)
         end
 
-        maybe_stop_if_drained(new_state)
+        maybe_stop_if_drained(refresh_idle_timer(new_state))
 
       {:stop, new_state} ->
         {:stop, :normal, new_state}
@@ -348,6 +375,29 @@ defmodule SkirRpc.HTTP2Connection do
     end
   end
 
+  def handle_info(:preface_timeout, state) do
+    if state.role == :server and not state.preface_received and not state.closed do
+      {:stop, :normal, notify_and_close(state, :preface_timeout)}
+    else
+      {:noreply, %{state | preface_timer: nil}}
+    end
+  end
+
+  def handle_info({:idle_timeout, ref}, %{idle_timer_ref: ref} = state) do
+    if state.role == :server and not state.closed and map_size(state.streams) == 0 do
+      _ =
+        raw_send(state, HTTP2.encode_goaway(state.last_remote_stream_id, HTTP2.error_no_error()))
+
+      {:stop, :normal, notify_and_close(state, :idle_timeout)}
+    else
+      {:noreply, %{state | idle_timer: nil, idle_timer_ref: nil}}
+    end
+  end
+
+  def handle_info({:idle_timeout, _stale_ref}, state) do
+    {:noreply, state}
+  end
+
   def handle_info(:keepalive_ping_timeout, state) do
     if state.pending_ping_data != nil do
       {:stop, :normal, notify_and_close(state, :keepalive_timeout)}
@@ -369,7 +419,7 @@ defmodule SkirRpc.HTTP2Connection do
           _ = raw_send(state, HTTP2.encode_rst_stream(stream_id, err_code))
         end
 
-        state = %{state | streams: Map.delete(state.streams, stream_id)}
+        state = refresh_idle_timer(%{state | streams: Map.delete(state.streams, stream_id)})
         maybe_stop_if_drained(state)
     end
   end
@@ -395,8 +445,15 @@ defmodule SkirRpc.HTTP2Connection do
         {:ok, state}
 
       binary_part(buf, 0, byte_size(preface)) == preface ->
+        if state.preface_timer, do: Process.cancel_timer(state.preface_timer)
         rest = binary_part(buf, byte_size(preface), byte_size(buf) - byte_size(preface))
-        process_incoming(%{state | preface_received: true, buffer: rest})
+
+        process_incoming(%{
+          state
+          | preface_received: true,
+            preface_timer: nil,
+            buffer: rest
+        })
 
       true ->
         {:stop, notify_and_close(state, :invalid_preface)}
@@ -549,14 +606,42 @@ defmodule SkirRpc.HTTP2Connection do
   defp handle_goaway(_, state), do: {:ok, %{state | draining: true}}
 
   defp handle_rst_stream(stream_id, <<error_code::32-big>>, state) do
-    case Map.pop(state.streams, stream_id) do
-      {nil, _} ->
-        {:ok, state}
+    state =
+      if state.role == :server do
+        now = System.monotonic_time(:millisecond)
 
-      {stream, rest} ->
-        if stream.mon_ref, do: Process.demonitor(stream.mon_ref, [:flush])
-        send(stream.owner, {:h2_rst_stream, stream_id, error_code})
-        {:ok, %{state | streams: rest}}
+        {window_start, count} =
+          if state.rst_window_start_ms == nil or
+               now - state.rst_window_start_ms >= state.rapid_reset_window_ms do
+            {now, 1}
+          else
+            {state.rst_window_start_ms, state.rst_count + 1}
+          end
+
+        %{state | rst_window_start_ms: window_start, rst_count: count}
+      else
+        state
+      end
+
+    if state.role == :server and state.max_rapid_resets > 0 and
+         state.rst_count > state.max_rapid_resets do
+      _ =
+        raw_send(
+          state,
+          HTTP2.encode_goaway(state.last_remote_stream_id, HTTP2.error_enhance_your_calm())
+        )
+
+      {:stop, notify_and_close(state, :enhance_your_calm)}
+    else
+      case Map.pop(state.streams, stream_id) do
+        {nil, _} ->
+          {:ok, state}
+
+        {stream, rest} ->
+          if stream.mon_ref, do: Process.demonitor(stream.mon_ref, [:flush])
+          send(stream.owner, {:h2_rst_stream, stream_id, error_code})
+          {:ok, refresh_idle_timer(%{state | streams: rest})}
+      end
     end
   end
 
@@ -614,28 +699,43 @@ defmodule SkirRpc.HTTP2Connection do
               stream = %{stream | remote_closed: stream.remote_closed or end_stream}
               {:ok, update_or_cleanup_stream(state, stream_id, stream)}
             else
-              state = %{
-                state
-                | last_remote_stream_id: max(state.last_remote_stream_id, stream_id)
-              }
+              cond do
+                state.draining ->
+                  _ = raw_send(state, HTTP2.encode_rst_stream(stream_id, HTTP2.error_cancel()))
+                  {:ok, state}
 
-              if state.draining do
-                _ = raw_send(state, HTTP2.encode_rst_stream(stream_id, HTTP2.error_cancel()))
-                {:ok, state}
-              else
-                {:ok, owner_pid} = state.on_stream.(self(), stream_id, headers, end_stream)
-                mon_ref = Process.monitor(owner_pid)
+                map_size(state.streams) >= state.local_max_concurrent_streams ->
+                  _ =
+                    raw_send(
+                      state,
+                      HTTP2.encode_rst_stream(stream_id, HTTP2.error_refused_stream())
+                    )
 
-                stream = %{
-                  owner: owner_pid,
-                  mon_ref: mon_ref,
-                  remote_window: state.peer_initial_window_size,
-                  send_queue: :queue.new(),
-                  local_closed: false,
-                  remote_closed: end_stream
-                }
+                  {:ok, state}
 
-                {:ok, %{state | streams: Map.put(state.streams, stream_id, stream)}}
+                true ->
+                  state = %{
+                    state
+                    | last_remote_stream_id: max(state.last_remote_stream_id, stream_id)
+                  }
+
+                  {:ok, owner_pid} = state.on_stream.(self(), stream_id, headers, end_stream)
+                  mon_ref = Process.monitor(owner_pid)
+
+                  stream = %{
+                    owner: owner_pid,
+                    mon_ref: mon_ref,
+                    remote_window: state.peer_initial_window_size,
+                    send_queue: :queue.new(),
+                    local_closed: false,
+                    remote_closed: end_stream
+                  }
+
+                  {:ok,
+                   refresh_idle_timer(%{
+                     state
+                     | streams: Map.put(state.streams, stream_id, stream)
+                   })}
               end
             end
 
@@ -769,11 +869,26 @@ defmodule SkirRpc.HTTP2Connection do
   defp update_or_cleanup_stream(state, stream_id, stream) do
     if stream.local_closed and stream.remote_closed and :queue.is_empty(stream.send_queue) do
       if stream.mon_ref, do: Process.demonitor(stream.mon_ref, [:flush])
-      %{state | streams: Map.delete(state.streams, stream_id)}
+      refresh_idle_timer(%{state | streams: Map.delete(state.streams, stream_id)})
     else
       %{state | streams: Map.put(state.streams, stream_id, stream)}
     end
   end
+
+  defp refresh_idle_timer(%{role: :server} = state) do
+    if state.idle_timer, do: Process.cancel_timer(state.idle_timer)
+
+    if state.preface_received and not state.closed and map_size(state.streams) == 0 and
+         is_integer(state.idle_timeout_ms) and state.idle_timeout_ms > 0 do
+      ref = make_ref()
+      timer = Process.send_after(self(), {:idle_timeout, ref}, state.idle_timeout_ms)
+      %{state | idle_timer: timer, idle_timer_ref: ref}
+    else
+      %{state | idle_timer: nil, idle_timer_ref: nil}
+    end
+  end
+
+  defp refresh_idle_timer(state), do: state
 
   defp maybe_stop_if_drained(state) do
     if state.draining and map_size(state.streams) == 0 do
@@ -796,6 +911,8 @@ defmodule SkirRpc.HTTP2Connection do
   defp notify_and_close(state, reason) do
     if state.keepalive_timer, do: Process.cancel_timer(state.keepalive_timer)
     if state.ping_timeout_timer, do: Process.cancel_timer(state.ping_timeout_timer)
+    if state.preface_timer, do: Process.cancel_timer(state.preface_timer)
+    if state.idle_timer, do: Process.cancel_timer(state.idle_timer)
 
     Enum.each(state.streams, fn {sid, s} ->
       if s.mon_ref, do: Process.demonitor(s.mon_ref, [:flush])

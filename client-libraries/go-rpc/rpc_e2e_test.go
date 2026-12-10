@@ -877,6 +877,53 @@ func TestRpcServer_MaxNestingDepth(t *testing.T) {
 	}
 }
 
+func TestSimpleUnaryBodySizeLimit(t *testing.T) {
+	_, addr := startFullTestServer(t, RpcServerOptions[struct{}]{
+		MaxReceiveMessageBytes: 64,
+	})
+
+	// Payload within the 64-byte limit returns 200.
+	resp, err := http.Post(addr.URL, "text/plain", strings.NewReader(`Echo:101::"hi"`))
+	if err != nil {
+		t.Fatalf("http.Post within limit: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("within-limit status = %d, want 200", resp.StatusCode)
+	}
+
+	// Oversized payload with Content-Length returns 413.
+	oversized := `Echo:101::"` + strings.Repeat("a", 80) + `"`
+	resp, err = http.Post(addr.URL, "text/plain", strings.NewReader(oversized))
+	if err != nil {
+		t.Fatalf("http.Post oversized Content-Length: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized Content-Length status = %d, want 413", resp.StatusCode)
+	}
+
+	// Oversized chunked payload (ContentLength == -1) returns 413.
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(oversized))
+		_ = pw.Close()
+	}()
+	req, err := http.NewRequest(http.MethodPost, addr.URL, pr)
+	if err != nil {
+		t.Fatalf("http.NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("http.DefaultClient.Do oversized chunked: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized chunked status = %d, want 413", resp.StatusCode)
+	}
+}
+
 func generateSelfSignedCA(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

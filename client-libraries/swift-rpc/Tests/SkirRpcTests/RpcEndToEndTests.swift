@@ -653,6 +653,44 @@ final class RpcEndToEndTests: XCTestCase {
     let (_, deepJsonResp) = try await URLSession.shared.data(for: deepJsonReq)
     XCTAssertEqual((deepJsonResp as? HTTPURLResponse)?.statusCode, 400)
   }
+
+  func testSimpleHttp1BodySizeLimit() async throws {
+    let echoMethod = Method(
+      name: "EchoLimit",
+      number: 51,
+      requestSerializer: Serializers.string,
+      responseSerializer: Serializers.string
+    )
+    let server = RpcServer<Void>(maxReceiveMessageBytes: 64, errorLogger: { _ in })
+    server.addMethod(echoMethod) { req, _ in "ok:\(req)" }
+    let addr = try await server.listen(host: "127.0.0.1")
+    defer { Task { await server.shutdown(gracePeriod: 1.0) } }
+
+    // 1. Payload within limit returns 200.
+    var okReq = URLRequest(url: URL(string: addr.url)!)
+    okReq.httpMethod = "POST"
+    okReq.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    okReq.httpBody = Data(#"EchoLimit:51::"hi""#.utf8)
+    let (_, okResp) = try await URLSession.shared.data(for: okReq)
+    XCTAssertEqual((okResp as? HTTPURLResponse)?.statusCode, 200)
+
+    // 2. Oversized Content-Length POST returns 413.
+    let bigBody = Data("EchoLimit:51::\"\(String(repeating: "a", count: 80))\"".utf8)
+    var bigReq = URLRequest(url: URL(string: addr.url)!)
+    bigReq.httpMethod = "POST"
+    bigReq.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    bigReq.httpBody = bigBody
+    let (_, bigResp) = try await URLSession.shared.data(for: bigReq)
+    XCTAssertEqual((bigResp as? HTTPURLResponse)?.statusCode, 413)
+
+    // 3. Oversized chunked POST (no Content-Length) returns 413.
+    var chunkedReq = URLRequest(url: URL(string: addr.url)!)
+    chunkedReq.httpMethod = "POST"
+    chunkedReq.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    chunkedReq.httpBodyStream = InputStream(data: bigBody)
+    let (_, chunkedResp) = try await URLSession.shared.data(for: chunkedReq)
+    XCTAssertEqual((chunkedResp as? HTTPURLResponse)?.statusCode, 413)
+  }
 }
 
 private final class Box<T>: @unchecked Sendable {

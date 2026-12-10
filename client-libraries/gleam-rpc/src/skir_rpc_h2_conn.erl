@@ -1,6 +1,7 @@
 -module(skir_rpc_h2_conn).
 -export([
     start_server/5,
+    start_server/6,
     start_client/4,
     open_stream/3,
     send_headers/4,
@@ -29,7 +30,14 @@
 -define(FLAG_PADDED, 16#08).
 -define(FLAG_PRIORITY, 16#20).
 
+-define(ERR_NO_ERROR, 16#00).
+-define(ERR_REFUSED_STREAM, 16#07).
+-define(ERR_ENHANCE_YOUR_CALM, 16#0B).
+
 -define(LOCAL_WINDOW_SIZE, 1048576).
+-define(DEFAULT_MAX_CONCURRENT_STREAMS, 256).
+-define(RAPID_RESET_WINDOW_MS, 10000).
+-define(MAX_H2_HEADER_BLOCK_BYTES, 65536).
 
 -record(stream, {
     id :: pos_integer(),
@@ -65,14 +73,33 @@
     keepalive_interval_ms = undefined :: undefined | pos_integer(),
     keepalive_timeout_ms = 5000 :: pos_integer(),
     ping_timer = undefined :: undefined | reference(),
-    ping_deadline_timer = undefined :: undefined | reference()
+    ping_deadline_timer = undefined :: undefined | reference(),
+    local_max_concurrent_streams = ?DEFAULT_MAX_CONCURRENT_STREAMS :: pos_integer(),
+    max_rapid_resets = 512 :: pos_integer(),
+    rst_window_start_ms = 0 :: integer(),
+    rst_count = 0 :: non_neg_integer(),
+    header_read_timeout_ms = 30000 :: non_neg_integer(),
+    idle_timeout_ms = 60000 :: non_neg_integer(),
+    preface_timer = undefined :: undefined | reference(),
+    idle_timer = undefined :: undefined | reference()
 }).
 
 %% ============================================================================
 %% Public API
 %% ============================================================================
 
-start_server(Transport, Socket, InitBuf, PeerCert, {OnStream, OnClose}) ->
+start_server(Transport, Socket, InitBuf, PeerCert, Callbacks) ->
+    start_server(Transport, Socket, InitBuf, PeerCert, #{}, Callbacks).
+
+start_server(Transport, Socket, InitBuf, PeerCert, Opts, {OnStream, OnClose}) ->
+    MaxStreams = max(1, maps:get(max_concurrent_streams, Opts, ?DEFAULT_MAX_CONCURRENT_STREAMS)),
+    MaxRapidResets =
+        case maps:get(max_rapid_resets, Opts, 0) of
+            N when is_integer(N), N > 0 -> N;
+            _ -> max(MaxStreams * 2, 100)
+        end,
+    HeaderReadTimeoutMs = maps:get(header_read_timeout_ms, Opts, 30000),
+    IdleTimeoutMs = maps:get(idle_timeout_ms, Opts, 60000),
     Pid = spawn(fun() ->
         State0 = #state{
             role = server,
@@ -84,14 +111,26 @@ start_server(Transport, Socket, InitBuf, PeerCert, {OnStream, OnClose}) ->
             hpack_dec = skir_rpc_hpack:new(),
             on_stream = OnStream,
             peer_cert = PeerCert,
-            on_close = OnClose
+            on_close = OnClose,
+            local_max_concurrent_streams = MaxStreams,
+            max_rapid_resets = MaxRapidResets,
+            header_read_timeout_ms = HeaderReadTimeoutMs,
+            idle_timeout_ms = IdleTimeoutMs
         },
         receive
             {socket_ready} ->
                 send_initial_settings(State0),
+                PrefTimer =
+                    if
+                        HeaderReadTimeoutMs > 0 ->
+                            erlang:send_after(HeaderReadTimeoutMs, self(), preface_timeout);
+                        true ->
+                            undefined
+                    end,
                 set_active_once(Transport, Socket),
-                State1 = process_buf(State0),
-                loop(State1)
+                State1 = process_buf(State0#state{preface_timer = PrefTimer}),
+                State2 = refresh_idle_timer(State1),
+                loop(State2)
         end
     end),
     _ = Transport:controlling_process(Socket, Pid),
@@ -204,11 +243,11 @@ loop(State = #state{transport = Transport, socket = Socket}) ->
         {tcp, Socket, Data} ->
             set_active_once(Transport, Socket),
             State1 = process_buf(State#state{buf = <<(State#state.buf)/binary, Data/binary>>}),
-            loop(State1);
+            loop(refresh_idle_timer(State1));
         {ssl, Socket, Data} ->
             set_active_once(Transport, Socket),
             State1 = process_buf(State#state{buf = <<(State#state.buf)/binary, Data/binary>>}),
-            loop(State1);
+            loop(refresh_idle_timer(State1));
         {tcp_closed, Socket} ->
             cleanup(State#state{closed = true});
         {ssl_closed, Socket} ->
@@ -222,13 +261,13 @@ loop(State = #state{transport = Transport, socket = Socket}) ->
             loop(State1);
         {send_headers, StreamId, Headers, EndStream} ->
             State1 = handle_send_headers(StreamId, Headers, EndStream, State),
-            loop(State1);
+            loop(refresh_idle_timer(State1));
         {send_data, StreamId, Bin, EndStream} ->
             State1 = handle_send_data(StreamId, Bin, EndStream, State),
-            loop(State1);
+            loop(refresh_idle_timer(State1));
         {reset_stream, StreamId, ErrorCode} ->
             State1 = handle_local_reset(StreamId, ErrorCode, State),
-            loop(State1);
+            loop(refresh_idle_timer(State1));
         send_goaway ->
             State1 = handle_send_goaway(State),
             loop(State1);
@@ -245,13 +284,39 @@ loop(State = #state{transport = Transport, socket = Socket}) ->
             loop(State1);
         keepalive_timeout ->
             cleanup(State#state{closed = true});
+        preface_timeout ->
+            case State#state.preface_done of
+                false -> cleanup(State#state{closed = true});
+                true -> loop(State#state{preface_timer = undefined})
+            end;
+        idle_timeout ->
+            case {State#state.role, maps:size(State#state.streams)} of
+                {server, 0} ->
+                    LastId = State#state.last_peer_stream_id,
+                    Goaway = make_frame(?FRAME_GOAWAY, 0, 0, <<LastId:32, ?ERR_NO_ERROR:32>>),
+                    _ = transport_send(Transport, Socket, Goaway),
+                    cleanup(State#state{closed = true});
+                _ ->
+                    loop(State#state{idle_timer = undefined})
+            end;
         close ->
             cleanup(State#state{closed = true})
     end.
 
-cleanup(#state{transport = Transport, socket = Socket, streams = Streams, on_close = OnClose, ping_timer = PT, ping_deadline_timer = PDT}) ->
+cleanup(#state{
+    transport = Transport,
+    socket = Socket,
+    streams = Streams,
+    on_close = OnClose,
+    ping_timer = PT,
+    ping_deadline_timer = PDT,
+    preface_timer = PrefT,
+    idle_timer = IdleT
+}) ->
     cancel_timer(PT),
     cancel_timer(PDT),
+    cancel_timer(PrefT),
+    cancel_timer(IdleT),
     maps:foreach(
         fun(_Id, #stream{chan = Chan}) ->
             skir_rpc_sys_ffi:chan_push(Chan, conn_closed),
@@ -270,10 +335,10 @@ cleanup(#state{transport = Transport, socket = Socket, streams = Streams, on_clo
 %% Outbound Operations
 %% ============================================================================
 
-send_initial_settings(#state{transport = Transport, socket = Socket}) ->
-    %% SETTINGS: MAX_CONCURRENT_STREAMS=1000, INITIAL_WINDOW_SIZE=1MB
+send_initial_settings(#state{transport = Transport, socket = Socket, local_max_concurrent_streams = MaxStreams}) ->
+    %% SETTINGS: MAX_CONCURRENT_STREAMS, INITIAL_WINDOW_SIZE=1MB
     Payload = <<
-        3:16, 1000:32,
+        3:16, MaxStreams:32,
         4:16, (?LOCAL_WINDOW_SIZE):32
     >>,
     SettingsFrame = make_frame(?FRAME_SETTINGS, 0, 0, Payload),
@@ -480,7 +545,8 @@ process_buf(State = #state{preface_done = false, buf = Buf}) ->
         true ->
             case Buf of
                 <<"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", Rest/binary>> ->
-                    process_buf(State#state{preface_done = true, buf = Rest});
+                    cancel_timer(State#state.preface_timer),
+                    process_buf(State#state{preface_done = true, preface_timer = undefined, buf = Rest});
                 _ ->
                     State#state{closed = true}
             end
@@ -525,14 +591,21 @@ handle_frame(?FRAME_WINDOW_UPDATE, _Flags, StreamId, <<_:1, Inc:31>>, State = #s
         error ->
             State
     end;
-handle_frame(?FRAME_RST_STREAM, _Flags, StreamId, <<ErrCode:32>>, State = #state{streams = Streams}) ->
-    case maps:take(StreamId, Streams) of
-        {#stream{chan = Chan}, Streams1} ->
-            skir_rpc_sys_ffi:chan_push(Chan, {rst, ErrCode}),
-            skir_rpc_sys_ffi:chan_close(Chan),
-            State#state{streams = Streams1};
-        error ->
-            State
+handle_frame(?FRAME_RST_STREAM, _Flags, StreamId, <<ErrCode:32>>, State = #state{role = Role, streams = Streams}) ->
+    State1 =
+        case maps:take(StreamId, Streams) of
+            {#stream{chan = Chan}, Streams1} ->
+                skir_rpc_sys_ffi:chan_push(Chan, {rst, ErrCode}),
+                skir_rpc_sys_ffi:chan_close(Chan),
+                State#state{streams = Streams1};
+            error ->
+                State
+        end,
+    case Role of
+        server ->
+            check_rapid_reset(State1);
+        client ->
+            State1
     end;
 handle_frame(?FRAME_HEADERS, Flags, StreamId, Payload, State) ->
     case strip_headers_payload(Flags, Payload) of
@@ -550,11 +623,16 @@ handle_frame(?FRAME_HEADERS, Flags, StreamId, Payload, State) ->
     end;
 handle_frame(?FRAME_CONTINUATION, Flags, StreamId, Fragment, State = #state{pending_headers = {StreamId, EndStream, Prev}}) ->
     Combined = <<Prev/binary, Fragment/binary>>,
-    case (Flags band ?FLAG_END_HEADERS) =/= 0 of
+    if
+        byte_size(Combined) > ?MAX_H2_HEADER_BLOCK_BYTES ->
+            State#state{closed = true};
         true ->
-            deliver_headers_block(StreamId, EndStream, Combined, State#state{pending_headers = undefined});
-        false ->
-            State#state{pending_headers = {StreamId, EndStream, Combined}}
+            case (Flags band ?FLAG_END_HEADERS) =/= 0 of
+                true ->
+                    deliver_headers_block(StreamId, EndStream, Combined, State#state{pending_headers = undefined});
+                false ->
+                    State#state{pending_headers = {StreamId, EndStream, Combined}}
+            end
     end;
 handle_frame(?FRAME_DATA, Flags, StreamId, Payload, State = #state{streams = Streams, transport = Transport, socket = Socket}) ->
     DataLen = byte_size(Payload),
@@ -613,30 +691,37 @@ deliver_headers_block(StreamId, EndStream, HeaderBlock, State = #state{role = Ro
                 server ->
                     case maps:find(StreamId, Streams) of
                         error ->
-                            Chan = skir_rpc_sys_ffi:chan_new(),
-                            if
-                                EndStream ->
-                                    skir_rpc_sys_ffi:chan_push(Chan, end_stream);
+                            case maps:size(Streams) >= State1#state.local_max_concurrent_streams of
                                 true ->
-                                    ok
-                            end,
-                            Stream = #stream{
-                                id = StreamId,
-                                chan = Chan,
-                                send_win = State1#state.peer_initial_window_size,
-                                headers_received = true,
-                                remote_closed = EndStream
-                            },
-                            LastId = max(State1#state.last_peer_stream_id, StreamId),
-                            State2 = State1#state{
-                                last_peer_stream_id = LastId,
-                                streams = maps:put(StreamId, Stream, Streams)
-                            },
-                            ConnPid = self(),
-                            OnStream = State2#state.on_stream,
-                            PeerCert = State2#state.peer_cert,
-                            spawn(fun() -> OnStream(ConnPid, StreamId, Headers, Chan, PeerCert) end),
-                            State2;
+                                    RstFrame = make_frame(?FRAME_RST_STREAM, 0, StreamId, <<?ERR_REFUSED_STREAM:32>>),
+                                    _ = transport_send(State1#state.transport, State1#state.socket, RstFrame),
+                                    State1;
+                                false ->
+                                    Chan = skir_rpc_sys_ffi:chan_new(),
+                                    if
+                                        EndStream ->
+                                            skir_rpc_sys_ffi:chan_push(Chan, end_stream);
+                                        true ->
+                                            ok
+                                    end,
+                                    Stream = #stream{
+                                        id = StreamId,
+                                        chan = Chan,
+                                        send_win = State1#state.peer_initial_window_size,
+                                        headers_received = true,
+                                        remote_closed = EndStream
+                                    },
+                                    LastId = max(State1#state.last_peer_stream_id, StreamId),
+                                    State2 = State1#state{
+                                        last_peer_stream_id = LastId,
+                                        streams = maps:put(StreamId, Stream, Streams)
+                                    },
+                                    ConnPid = self(),
+                                    OnStream = State2#state.on_stream,
+                                    PeerCert = State2#state.peer_cert,
+                                    spawn(fun() -> OnStream(ConnPid, StreamId, Headers, Chan, PeerCert) end),
+                                    State2
+                            end;
                         {ok, Stream = #stream{chan = Chan}} ->
                             %% Trailing headers from client
                             if
@@ -728,6 +813,59 @@ apply_settings(<<Id:16, Val:32, Rest/binary>>, State) ->
         end,
     apply_settings(Rest, State1);
 apply_settings(_, State) ->
+    State.
+
+%% ============================================================================
+%% Rapid Reset & Idle Timeout Helpers
+%% ============================================================================
+
+check_rapid_reset(
+    State = #state{
+        transport = Transport,
+        socket = Socket,
+        last_peer_stream_id = LastId,
+        max_rapid_resets = MaxResets,
+        rst_window_start_ms = WinStart,
+        rst_count = RstCount
+    }
+) ->
+    Now = erlang:monotonic_time(millisecond),
+    {WinStart1, Count1} =
+        if
+            WinStart =:= 0 orelse (Now - WinStart) >= ?RAPID_RESET_WINDOW_MS ->
+                {Now, 1};
+            true ->
+                {WinStart, RstCount + 1}
+        end,
+    if
+        Count1 > MaxResets ->
+            Goaway = make_frame(?FRAME_GOAWAY, 0, 0, <<LastId:32, ?ERR_ENHANCE_YOUR_CALM:32>>),
+            _ = transport_send(Transport, Socket, Goaway),
+            State#state{
+                rst_window_start_ms = WinStart1,
+                rst_count = Count1,
+                draining = true,
+                closed = true
+            };
+        true ->
+            State#state{
+                rst_window_start_ms = WinStart1,
+                rst_count = Count1
+            }
+    end.
+
+refresh_idle_timer(State = #state{closed = true}) ->
+    State;
+refresh_idle_timer(State = #state{role = server, preface_done = true, idle_timeout_ms = IdleMs, streams = Streams}) when IdleMs > 0 ->
+    cancel_timer(State#state.idle_timer),
+    case maps:size(Streams) of
+        0 ->
+            T = erlang:send_after(IdleMs, self(), idle_timeout),
+            State#state{idle_timer = T};
+        _ ->
+            State#state{idle_timer = undefined}
+    end;
+refresh_idle_timer(State) ->
     State.
 
 %% ============================================================================

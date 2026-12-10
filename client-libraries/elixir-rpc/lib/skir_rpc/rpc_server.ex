@@ -75,6 +75,12 @@ defmodule SkirRpc.RpcServer do
             max_nesting_depth: 128,
             max_receive_message_bytes: 4_194_304,
             max_send_message_bytes: 4_194_304,
+            max_concurrent_streams: 256,
+            max_rapid_resets: nil,
+            rapid_reset_window_ms: 10_000,
+            header_read_timeout_ms: 30_000,
+            idle_timeout_ms: 60_000,
+            max_header_bytes: 65_536,
             enable_cors: true,
             enable_health_service: true,
             tls: nil,
@@ -118,6 +124,12 @@ defmodule SkirRpc.RpcServer do
     before recursive parsing occurs. Negative values disable the check. Defaults to `128`.
   - `:max_receive_message_bytes` — maximum inbound message size (default `4_194_304`).
   - `:max_send_message_bytes` — maximum outbound message size (default `4_194_304`).
+  - `:max_concurrent_streams` — HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` limit per connection (default `256`).
+  - `:max_rapid_resets` — maximum client `RST_STREAM` frames allowed per `rapid_reset_window_ms` before sending `GOAWAY(ENHANCE_YOUR_CALM)` and closing (default `max(max_concurrent_streams * 2, 100)`).
+  - `:rapid_reset_window_ms` — window duration in milliseconds for rapid-reset tracking (default `10_000`).
+  - `:header_read_timeout_ms` — timeout in milliseconds for reading the HTTP/1.1 request head or HTTP/2 connection preface (default `30_000`).
+  - `:idle_timeout_ms` — timeout in milliseconds before closing an idle HTTP/2 connection with no active streams (default `60_000`).
+  - `:max_header_bytes` — maximum HTTP/1.1 request header block size in bytes before returning HTTP 431 (default `65_536`).
   - `:enable_cors` — enable CORS headers and `OPTIONS` preflight (default `true`).
   - `:enable_health_service` — enable built-in health `Check`, `Watch`, and `/healthz` (default `true`).
   - `:tls` — optional TLS/mTLS map/keyword (`:certfile`, `:keyfile`, `:cert`, `:key`, `:cacertfile`, `:cacerts`, `:require_client_cert`).
@@ -149,6 +161,12 @@ defmodule SkirRpc.RpcServer do
       max_nesting_depth: Keyword.get(opts, :max_nesting_depth, 128),
       max_receive_message_bytes: Keyword.get(opts, :max_receive_message_bytes, 4_194_304),
       max_send_message_bytes: Keyword.get(opts, :max_send_message_bytes, 4_194_304),
+      max_concurrent_streams: Keyword.get(opts, :max_concurrent_streams, 256),
+      max_rapid_resets: Keyword.get(opts, :max_rapid_resets),
+      rapid_reset_window_ms: Keyword.get(opts, :rapid_reset_window_ms, 10_000),
+      header_read_timeout_ms: Keyword.get(opts, :header_read_timeout_ms, 30_000),
+      idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, 60_000),
+      max_header_bytes: Keyword.get(opts, :max_header_bytes, 65_536),
       enable_cors: Keyword.get(opts, :enable_cors, true),
       enable_health_service: Keyword.get(opts, :enable_health_service, true),
       tls: Keyword.get(opts, :tls),
@@ -491,7 +509,7 @@ defmodule SkirRpc.RpcServer do
   end
 
   defp handle_accepted_socket(server_pid, config, :ssl, socket) do
-    case :ssl.handshake(socket, 10_000) do
+    case :ssl.handshake(socket, config.header_read_timeout_ms) do
       {:ok, ssl_socket} ->
         peer_cert =
           case :ssl.peercert(ssl_socket) do
@@ -504,7 +522,8 @@ defmodule SkirRpc.RpcServer do
             start_h2_session(server_pid, config, :ssl, ssl_socket, <<>>, peer_cert)
 
           _ ->
-            handle_http1_loop(server_pid, config, :ssl, ssl_socket, <<>>, peer_cert)
+            deadline_ms = System.monotonic_time(:millisecond) + config.header_read_timeout_ms
+            handle_http1_loop(server_pid, config, :ssl, ssl_socket, <<>>, peer_cert, deadline_ms)
         end
 
       {:error, _} ->
@@ -513,13 +532,15 @@ defmodule SkirRpc.RpcServer do
   end
 
   defp handle_accepted_socket(server_pid, config, :gen_tcp, socket) do
+    deadline_ms = System.monotonic_time(:millisecond) + config.header_read_timeout_ms
+
     # Peek first 4 bytes to detect HTTP/2 cleartext prior knowledge ("PRI ")
-    case :gen_tcp.recv(socket, 4, 10_000) do
+    case :gen_tcp.recv(socket, 4, config.header_read_timeout_ms) do
       {:ok, "PRI "} ->
         start_h2_session(server_pid, config, :gen_tcp, socket, "PRI ", nil)
 
       {:ok, first4} ->
-        handle_http1_loop(server_pid, config, :gen_tcp, socket, first4, nil)
+        handle_http1_loop(server_pid, config, :gen_tcp, socket, first4, nil, deadline_ms)
 
       {:error, _} ->
         :gen_tcp.close(socket)
@@ -552,7 +573,12 @@ defmodule SkirRpc.RpcServer do
 
     case HTTP2Connection.start_server(socket, transport,
            initial_buffer: initial_buf,
-           on_stream: on_stream
+           on_stream: on_stream,
+           max_concurrent_streams: config.max_concurrent_streams,
+           max_rapid_resets: config.max_rapid_resets,
+           rapid_reset_window_ms: config.rapid_reset_window_ms,
+           header_read_timeout_ms: config.header_read_timeout_ms,
+           idle_timeout_ms: config.idle_timeout_ms
          ) do
       {:ok, conn_pid} ->
         case controlling_process(transport, socket, conn_pid) do
@@ -625,12 +651,21 @@ defmodule SkirRpc.RpcServer do
           if http_method == "GET" do
             URI.decode(query)
           else
-            read_all_h2_body(stream_id, end_stream, config.max_receive_message_bytes)
+            case check_content_length(req_headers, config.max_receive_message_bytes) do
+              :ok ->
+                read_all_h2_body(stream_id, end_stream, config.max_receive_message_bytes)
+
+              {:error, reason} ->
+                {:error, reason}
+            end
           end
 
         case body do
           {:error, :too_large} ->
             send_h2_simple.(413, "text/plain; charset=utf-8", "request body too large", [])
+
+          {:error, :invalid_content_length} ->
+            send_h2_simple.(400, "text/plain; charset=utf-8", "invalid content-length", [])
 
           bin when is_binary(bin) ->
             raw = dispatch_simple_unary(server_pid, config, bin, req_headers, peer_cert)
@@ -644,8 +679,23 @@ defmodule SkirRpc.RpcServer do
 
   # --- HTTP/1.1 Handler ---
 
-  defp handle_http1_loop(server_pid, config, transport, socket, initial_buf, peer_cert) do
-    case read_http1_request(transport, socket, initial_buf, config.max_receive_message_bytes) do
+  defp handle_http1_loop(
+         server_pid,
+         config,
+         transport,
+         socket,
+         initial_buf,
+         peer_cert,
+         header_deadline_ms
+       ) do
+    case read_http1_request(
+           transport,
+           socket,
+           initial_buf,
+           config.max_receive_message_bytes,
+           config.max_header_bytes,
+           header_deadline_ms
+         ) do
       {:ok, req} ->
         GenServer.cast(server_pid, {:call_started, self()})
 
@@ -664,6 +714,36 @@ defmodule SkirRpc.RpcServer do
           413,
           "text/plain; charset=utf-8",
           "request body too large",
+          cors_headers(config)
+        )
+
+        close_client_socket(transport, socket)
+
+      {:error, :headers_too_large} ->
+        send_http1_response(
+          transport,
+          socket,
+          431,
+          "text/plain; charset=utf-8",
+          "request header fields too large",
+          cors_headers(config)
+        )
+
+        close_client_socket(transport, socket)
+
+      {:error, reason}
+      when reason in [
+             :invalid_request_line,
+             :invalid_request,
+             :invalid_content_length,
+             :invalid_chunk
+           ] ->
+        send_http1_response(
+          transport,
+          socket,
+          400,
+          "text/plain; charset=utf-8",
+          "bad request",
           cors_headers(config)
         )
 
@@ -1842,37 +1922,69 @@ defmodule SkirRpc.RpcServer do
 
   defp normalize_unary_result(val), do: {:ok, val}
 
-  defp read_all_h2_body(_stream_id, true, _limit), do: <<>>
+  defp check_content_length(headers, max_bytes) do
+    case Headers.get_first(headers, "content-length") do
+      nil ->
+        :ok
 
-  defp read_all_h2_body(stream_id, false, limit) do
-    do_read_h2_body(stream_id, limit, <<>>)
-  end
-
-  defp do_read_h2_body(stream_id, limit, acc) do
-    receive do
-      {:h2_data, ^stream_id, chunk, end_stream} ->
-        if byte_size(acc) + byte_size(chunk) > limit do
-          {:error, :too_large}
-        else
-          next = acc <> chunk
-          if end_stream, do: next, else: do_read_h2_body(stream_id, limit, next)
+      cl ->
+        case Integer.parse(String.trim(cl)) do
+          {len, ""} when len >= 0 and len <= max_bytes -> :ok
+          {len, ""} when len > max_bytes -> {:error, :too_large}
+          _ -> {:error, :invalid_content_length}
         end
-
-      {:h2_rst_stream, ^stream_id, _} ->
-        acc
-
-      {:h2_closed, ^stream_id, _} ->
-        acc
-    after
-      30_000 -> acc
     end
   end
 
-  defp read_http1_request(transport, socket, initial_buf, max_bytes) do
-    with {:ok, head_bin, rest_buf} <- read_until_crlf2(transport, socket, initial_buf, 16_384),
+  defp read_all_h2_body(_stream_id, true, _limit), do: <<>>
+
+  defp read_all_h2_body(stream_id, false, limit) do
+    do_read_h2_body(stream_id, limit, [], 0)
+  end
+
+  defp do_read_h2_body(stream_id, limit, acc, total) do
+    receive do
+      {:h2_data, ^stream_id, chunk, end_stream} ->
+        new_total = total + byte_size(chunk)
+
+        if new_total > limit do
+          {:error, :too_large}
+        else
+          next = [chunk | acc]
+
+          if end_stream do
+            next |> Enum.reverse() |> IO.iodata_to_binary()
+          else
+            do_read_h2_body(stream_id, limit, next, new_total)
+          end
+        end
+
+      {:h2_rst_stream, ^stream_id, _} ->
+        acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+      {:h2_closed, ^stream_id, _} ->
+        acc |> Enum.reverse() |> IO.iodata_to_binary()
+    after
+      30_000 -> acc |> Enum.reverse() |> IO.iodata_to_binary()
+    end
+  end
+
+  defp read_http1_request(
+         transport,
+         socket,
+         initial_buf,
+         max_bytes,
+         max_header_bytes,
+         header_deadline_ms
+       ) do
+    with {:ok, head_bin, rest_buf} <-
+           read_until_crlf2(transport, socket, initial_buf, max_header_bytes, header_deadline_ms),
          {:ok, method, target, headers} <- parse_http1_head(head_bin) do
+      transfer_encoding = Headers.get_first(headers, "transfer-encoding") || ""
+      chunked? = String.contains?(String.downcase(transfer_encoding), "chunked")
+
       cond do
-        Headers.get_first(headers, "transfer-encoding") == "chunked" ->
+        chunked? ->
           with {:ok, body} <- read_http1_chunked_body(transport, socket, rest_buf, max_bytes) do
             {:ok, %{method: method, target: target, headers: headers, body: body}}
           end
@@ -1897,19 +2009,32 @@ defmodule SkirRpc.RpcServer do
     end
   end
 
-  defp read_until_crlf2(transport, socket, buf, max_head) do
+  defp read_until_crlf2(transport, socket, buf, max_head, deadline_ms) do
     case :binary.match(buf, "\r\n\r\n") do
       {pos, 4} ->
-        <<head::binary-size(^pos), "\r\n\r\n", rest::binary>> = buf
-        {:ok, head, rest}
+        if pos > max_head do
+          {:error, :headers_too_large}
+        else
+          <<head::binary-size(^pos), "\r\n\r\n", rest::binary>> = buf
+          {:ok, head, rest}
+        end
 
       :nomatch ->
         if byte_size(buf) > max_head do
           {:error, :headers_too_large}
         else
-          case raw_socket_recv(transport, socket, 0, 10_000) do
-            {:ok, chunk} -> read_until_crlf2(transport, socket, buf <> chunk, max_head)
-            {:error, reason} -> {:error, reason}
+          remaining = deadline_ms - System.monotonic_time(:millisecond)
+
+          if remaining <= 0 do
+            {:error, :timeout}
+          else
+            case raw_socket_recv(transport, socket, 0, remaining) do
+              {:ok, chunk} ->
+                read_until_crlf2(transport, socket, buf <> chunk, max_head, deadline_ms)
+
+              {:error, reason} ->
+                {:error, reason}
+            end
           end
         end
     end
@@ -1953,27 +2078,38 @@ defmodule SkirRpc.RpcServer do
     end
   end
 
-  defp read_http1_chunked_body(transport, socket, buf, max_bytes, acc \\ <<>>) do
-    with {:ok, line, rest} <- read_line(transport, socket, buf) do
+  defp read_http1_chunked_body(transport, socket, buf, max_bytes, acc \\ [], total \\ 0) do
+    with {:ok, line, rest} <- read_line(transport, socket, buf, 4_096) do
       size_hex = line |> String.split(";", parts: 2) |> hd() |> String.trim()
 
       case Integer.parse(size_hex, 16) do
         {0, ""} ->
-          {:ok, acc}
+          {:ok, acc |> Enum.reverse() |> IO.iodata_to_binary()}
 
         {size, ""} when size > 0 ->
-          if byte_size(acc) + size > max_bytes do
+          if total + size > max_bytes do
             {:error, :too_large}
           else
             with {:ok, chunk_and_crlf} <- read_exact(transport, socket, rest, size + 2) do
-              <<chunk::binary-size(^size), "\r\n">> = chunk_and_crlf
+              case chunk_and_crlf do
+                <<chunk::binary-size(^size), "\r\n">> ->
+                  next_buf =
+                    if byte_size(rest) > size + 2,
+                      do: binary_part(rest, size + 2, byte_size(rest) - size - 2),
+                      else: <<>>
 
-              next_buf =
-                if byte_size(rest) > size + 2,
-                  do: binary_part(rest, size + 2, byte_size(rest) - size - 2),
-                  else: <<>>
+                  read_http1_chunked_body(
+                    transport,
+                    socket,
+                    next_buf,
+                    max_bytes,
+                    [chunk | acc],
+                    total + size
+                  )
 
-              read_http1_chunked_body(transport, socket, next_buf, max_bytes, acc <> chunk)
+                _ ->
+                  {:error, :invalid_chunk}
+              end
             end
           end
 
@@ -1983,16 +2119,24 @@ defmodule SkirRpc.RpcServer do
     end
   end
 
-  defp read_line(transport, socket, buf) do
+  defp read_line(transport, socket, buf, max_line_bytes) do
     case :binary.match(buf, "\r\n") do
       {pos, 2} ->
-        <<line::binary-size(^pos), "\r\n", rest::binary>> = buf
-        {:ok, line, rest}
+        if pos > max_line_bytes do
+          {:error, :invalid_chunk}
+        else
+          <<line::binary-size(^pos), "\r\n", rest::binary>> = buf
+          {:ok, line, rest}
+        end
 
       :nomatch ->
-        case raw_socket_recv(transport, socket, 0, 10_000) do
-          {:ok, chunk} -> read_line(transport, socket, buf <> chunk)
-          {:error, reason} -> {:error, reason}
+        if byte_size(buf) > max_line_bytes do
+          {:error, :invalid_chunk}
+        else
+          case raw_socket_recv(transport, socket, 0, 10_000) do
+            {:ok, chunk} -> read_line(transport, socket, buf <> chunk, max_line_bytes)
+            {:error, reason} -> {:error, reason}
+          end
         end
     end
   end
@@ -2180,8 +2324,9 @@ defmodule SkirRpc.RpcServer do
   defp http_reason(403), do: "Forbidden"
   defp http_reason(404), do: "Not Found"
   defp http_reason(409), do: "Conflict"
-  defp http_reason(413), do: "Content Too Large"
+  defp http_reason(413), do: "Payload Too Large"
   defp http_reason(429), do: "Too Many Requests"
+  defp http_reason(431), do: "Request Header Fields Too Large"
   defp http_reason(500), do: "Internal Server Error"
   defp http_reason(501), do: "Not Implemented"
   defp http_reason(503), do: "Service Unavailable"

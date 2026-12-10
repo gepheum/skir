@@ -502,6 +502,16 @@ pub fn RpcServerOptions(comptime AuthMeta: type) type {
         compression_codecs: []const CompressionCodec = &.{},
         /// HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. Defaults to `256`.
         max_concurrent_streams: u32 = 256,
+        /// Maximum client `RST_STREAM` frames allowed within a 10-second window on an HTTP/2
+        /// connection before sending `GOAWAY(ENHANCE_YOUR_CALM)` and closing. `0` defaults to
+        /// `max(max_concurrent_streams * 2, 100)`.
+        max_rapid_resets: u32 = 0,
+        /// Maximum time in milliseconds to read an HTTP/1.1 request head or HTTP/2 connection
+        /// preface before closing the connection. Defaults to `30_000`.
+        header_read_timeout_ms: u64 = 30_000,
+        /// Maximum time in milliseconds an idle connection (0 active streams) may stay open
+        /// without inbound data before closing cleanly. Defaults to `60_000`.
+        idle_timeout_ms: u64 = 60_000,
         /// Enables built-in Health Check (`skir.health.Check`, `skir.health.Watch`, `GET /healthz`). Defaults to `true`.
         enable_health_service: bool = true,
         /// CORS configuration (enabled by default).
@@ -1529,27 +1539,36 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             } else {
                 tls.configureSocket(accepted.stream.handle);
                 // Peek first 4 bytes to demultiplex HTTP/2 `h2c` ("PRI ") vs HTTP/1.1!
-                var fds = [_]std.posix.pollfd{.{
-                    .fd = accepted.stream.handle,
-                    .events = std.posix.POLL.IN,
-                    .revents = 0,
-                }};
-                const ready = std.posix.poll(&fds, 5000) catch {
-                    accepted.stream.close();
-                    return;
-                };
-                if (ready == 0) {
-                    accepted.stream.close();
-                    return;
-                }
+                const peek_timeout_ms: i64 = if (self.options.header_read_timeout_ms > 0)
+                    @intCast(self.options.header_read_timeout_ms)
+                else
+                    5000;
+                const peek_deadline_ms = std.time.milliTimestamp() + peek_timeout_ms;
 
                 var peek_buf: [4]u8 = undefined;
                 var got: usize = 0;
                 while (got < 4) {
+                    const rem = peek_deadline_ms - std.time.milliTimestamp();
+                    if (rem <= 0) {
+                        accepted.stream.close();
+                        return;
+                    }
+                    var fds = [_]std.posix.pollfd{.{
+                        .fd = accepted.stream.handle,
+                        .events = std.posix.POLL.IN,
+                        .revents = 0,
+                    }};
+                    const poll_ms: i32 = @intCast(@min(rem, 250));
+                    const ready = std.posix.poll(&fds, poll_ms) catch {
+                        accepted.stream.close();
+                        return;
+                    };
+                    if (ready == 0) continue;
+
                     const n = accepted.stream.read(peek_buf[got..]) catch break;
                     if (n == 0) break;
                     got += n;
-                    if (got > 0 and peek_buf[0] != 'P') break;
+                    if (got > 0 and !std.mem.startsWith(u8, "PRI ", peek_buf[0..got])) break;
                 }
                 if (got == 0) {
                     accepted.stream.close();
@@ -1599,7 +1618,12 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 self.allocator,
                 .server,
                 ts,
-                .{ .max_concurrent_streams = self.options.max_concurrent_streams },
+                .{
+                    .max_concurrent_streams = self.options.max_concurrent_streams,
+                    .max_rapid_resets = self.options.max_rapid_resets,
+                    .header_read_timeout_ms = self.options.header_read_timeout_ms,
+                    .idle_timeout_ms = self.options.idle_timeout_ms,
+                },
                 .{
                     .ctx = @ptrCast(&meta),
                     .on_stream_fn = onH2ServerStream,
@@ -1804,6 +1828,21 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                         return;
                     }
                 else if (std.ascii.eqlIgnoreCase(verb, "POST")) blk: {
+                    if (raw_headers.getFirst("content-length")) |cl_str| {
+                        const trimmed_cl = std.mem.trim(u8, cl_str, " \t");
+                        const parsed_cl = std.fmt.parseInt(usize, trimmed_cl, 10) catch |err| {
+                            if (err == error.Overflow) {
+                                self.sendH2SimpleResponse(a, conn, stream, 413, "text/plain; charset=utf-8", "resource_exhausted", "Payload Too Large");
+                                return;
+                            }
+                            self.sendH2SimpleResponse(a, conn, stream, 400, "text/plain; charset=utf-8", null, "bad request: invalid content-length");
+                            return;
+                        };
+                        if (parsed_cl > self.options.max_receive_message_bytes) {
+                            self.sendH2SimpleResponse(a, conn, stream, 413, "text/plain; charset=utf-8", "resource_exhausted", "Payload Too Large");
+                            return;
+                        }
+                    }
                     var body_buf: std.ArrayList(u8) = .empty;
                     while (true) {
                         const out = stream.readChunk(a, null, &stream.peer_cancel_token) catch {
@@ -1813,7 +1852,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                         switch (out) {
                             .data => |chunk| {
                                 if (body_buf.items.len + chunk.len > self.options.max_receive_message_bytes) {
-                                    self.sendH2SimpleResponse(a, conn, stream, 413, "text/plain; charset=utf-8", "resource_exhausted", "request body too large");
+                                    self.sendH2SimpleResponse(a, conn, stream, 413, "text/plain; charset=utf-8", "resource_exhausted", "Payload Too Large");
                                     return;
                                 }
                                 body_buf.appendSlice(a, chunk) catch return;
@@ -1982,8 +2021,10 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             var leftover: std.ArrayList(u8) = .empty;
             defer leftover.deinit(self.allocator);
 
+            var requests_handled: usize = 0;
             while (!self.shutting_down.load(.acquire)) {
-                const keep_open = self.handleSingleHttp1Request(ts, &leftover, peer_str, tls_subj) catch break;
+                const keep_open = self.handleSingleHttp1Request(ts, &leftover, peer_str, tls_subj, requests_handled == 0) catch break;
+                requests_handled += 1;
                 if (!keep_open) break;
             }
         }
@@ -1994,22 +2035,59 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             leftover: *std.ArrayList(u8),
             peer_str: []const u8,
             tls_subj: ?[]const u8,
+            is_first_request: bool,
         ) !bool {
             var call_arena = std.heap.ArenaAllocator.init(self.allocator);
             defer call_arena.deinit();
             const a = call_arena.allocator();
 
             var tmp: [8192]u8 = undefined;
+
+            // On subsequent keep-alive requests with empty buffer, enforce idle timeout waiting for first byte.
+            if (!is_first_request and leftover.items.len == 0) {
+                const idle_ms: i64 = if (self.options.idle_timeout_ms > 0) @intCast(self.options.idle_timeout_ms) else 60_000;
+                const idle_dl = std.time.milliTimestamp() + idle_ms;
+                while (leftover.items.len == 0) {
+                    if (self.shutting_down.load(.acquire)) return false;
+                    const rem = idle_dl - std.time.milliTimestamp();
+                    if (rem <= 0) return false;
+                    const poll_ms: i32 = @intCast(@min(rem, 250));
+                    if (!(try ts.waitReadable(poll_ms))) continue;
+                    const n = try ts.read(&tmp);
+                    if (n == 0) return false;
+                    try leftover.appendSlice(self.allocator, tmp[0..n]);
+                }
+            }
+
+            // Enforce total header-read deadline and 64 KiB header block cap.
+            const head_timeout_ms: i64 = if (self.options.header_read_timeout_ms > 0) @intCast(self.options.header_read_timeout_ms) else 30_000;
+            const head_dl = std.time.milliTimestamp() + head_timeout_ms;
+
             var hdr_end_opt: ?usize = std.mem.indexOf(u8, leftover.items, "\r\n\r\n");
             while (hdr_end_opt == null) {
-                if (!(try ts.waitReadable(5000))) return false;
+                if (leftover.items.len > 65536) {
+                    try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, .{}, "Request Header Fields Too Large", true);
+                    return false;
+                }
+                if (self.shutting_down.load(.acquire)) return false;
+                const rem = head_dl - std.time.milliTimestamp();
+                if (rem <= 0) return false;
+                const poll_ms: i32 = @intCast(@min(rem, 250));
+                if (!(try ts.waitReadable(poll_ms))) continue;
                 const n = try ts.read(&tmp);
                 if (n == 0) return false;
                 try leftover.appendSlice(self.allocator, tmp[0..n]);
-                if (leftover.items.len > 65536) return false;
+                if (leftover.items.len > 65536) {
+                    try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, .{}, "Request Header Fields Too Large", true);
+                    return false;
+                }
                 hdr_end_opt = std.mem.indexOf(u8, leftover.items, "\r\n\r\n");
             }
             const hdr_end = hdr_end_opt.?;
+            if (hdr_end > 65536) {
+                try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, .{}, "Request Header Fields Too Large", true);
+                return false;
+            }
             const head_copy = try a.dupe(u8, leftover.items[0..hdr_end]);
 
             // Remove consumed header block from `leftover`.
@@ -2026,6 +2104,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
 
             var raw_headers: Headers = .{};
             var content_len: ?usize = null;
+            var content_len_overflow = false;
             var is_chunked = false;
             var want_close = std.ascii.eqlIgnoreCase(http_ver, "HTTP/1.0");
 
@@ -2034,7 +2113,11 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 const k = std.mem.trim(u8, line[0..colon], " \t");
                 const v = std.mem.trim(u8, line[colon + 1 ..], " \t");
                 if (std.ascii.eqlIgnoreCase(k, "content-length")) {
-                    content_len = std.fmt.parseInt(usize, v, 10) catch null;
+                    if (std.fmt.parseInt(usize, v, 10)) |parsed| {
+                        content_len = parsed;
+                    } else |err| {
+                        if (err == error.Overflow) content_len_overflow = true;
+                    }
                 } else if (std.ascii.eqlIgnoreCase(k, "transfer-encoding")) {
                     if (std.ascii.indexOfIgnoreCase(v, "chunked") != null) is_chunked = true;
                 } else if (std.ascii.eqlIgnoreCase(k, "connection")) {
@@ -2049,12 +2132,27 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const pathname = if (q_idx) |qi| raw_target[0..qi] else raw_target;
             const raw_query = if (q_idx) |qi| raw_target[qi + 1 ..] else "";
 
+            const is_framed_post = std.ascii.eqlIgnoreCase(verb, "POST") and framing.isFramedContentType(raw_headers.getFirst("content-type"));
+            const max_body_bytes: usize = if (is_framed_post)
+                self.options.max_receive_message_bytes *| 4 +| 65536
+            else
+                self.options.max_receive_message_bytes;
+
             // Read full HTTP/1.1 request body (either fixed Content-Length or chunked)
             const body_bytes: []u8 = if (is_chunked)
-                try self.readHttp1ChunkedRequestBody(a, ts, leftover)
-            else if (content_len) |cl| blk: {
-                if (cl > self.options.max_receive_message_bytes * 2 + 65536) {
-                    try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "request body too large", true);
+                self.readHttp1ChunkedRequestBody(a, ts, leftover, max_body_bytes) catch |err| {
+                    if (err == error.RequestTooLarge) {
+                        try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "Payload Too Large", true);
+                        return false;
+                    }
+                    return err;
+                }
+            else if (content_len_overflow) {
+                try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "Payload Too Large", true);
+                return false;
+            } else if (content_len) |cl| blk: {
+                if (cl > max_body_bytes) {
+                    try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "Payload Too Large", true);
                     return false;
                 }
                 while (leftover.items.len < cl) {
@@ -2257,12 +2355,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             allocator: std.mem.Allocator,
             ts: *tls.TransportStream,
             leftover: *std.ArrayList(u8),
+            max_bytes: usize,
         ) ![]u8 {
             var out: std.ArrayList(u8) = .empty;
             var tmp: [4096]u8 = undefined;
 
             while (true) {
                 while (std.mem.indexOf(u8, leftover.items, "\r\n") == null) {
+                    if (leftover.items.len > 8192) return error.InvalidChunkSize;
                     const n = try ts.read(&tmp);
                     if (n == 0) return error.UnexpectedEof;
                     try leftover.appendSlice(self.allocator, tmp[0..n]);
@@ -2270,7 +2370,17 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 const line_end = std.mem.indexOf(u8, leftover.items, "\r\n").?;
                 const size_line = leftover.items[0..line_end];
                 const semi = std.mem.indexOfScalar(u8, size_line, ';') orelse size_line.len;
-                const chunk_len = try std.fmt.parseInt(usize, std.mem.trim(u8, size_line[0..semi], " \t"), 16);
+                const hex_str = std.mem.trim(u8, size_line[0..semi], " \t");
+                if (hex_str.len == 0) return error.InvalidChunkSize;
+                const chunk_len = std.fmt.parseInt(usize, hex_str, 16) catch |err| {
+                    if (err == error.Overflow) return error.RequestTooLarge;
+                    return err;
+                };
+
+                // Enforce byte cap BEFORE reading or allocating chunk bytes!
+                if (chunk_len > max_bytes or out.items.len > max_bytes - chunk_len) {
+                    return error.RequestTooLarge;
+                }
 
                 const needed = line_end + 2 + chunk_len + 2;
                 while (leftover.items.len < needed) {
@@ -2279,9 +2389,6 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                     try leftover.appendSlice(self.allocator, tmp[0..n]);
                 }
                 if (chunk_len > 0) {
-                    if (out.items.len + chunk_len > self.options.max_receive_message_bytes * 4 + 65536) {
-                        return error.RequestTooLarge;
-                    }
                     try out.appendSlice(allocator, leftover.items[line_end + 2 .. line_end + 2 + chunk_len]);
                 }
                 const rem = leftover.items.len - needed;
@@ -2304,7 +2411,12 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             close_conn: bool,
         ) !void {
             var out: std.ArrayList(u8) = .empty;
-            try out.appendSlice(allocator, skir_client.statusLine(status_code));
+            const status_line = switch (status_code) {
+                413 => "HTTP/1.1 413 Payload Too Large\r\n",
+                431 => "HTTP/1.1 431 Request Header Fields Too Large\r\n",
+                else => skir_client.statusLine(status_code),
+            };
+            try out.appendSlice(allocator, status_line);
             const ct_line = try std.fmt.allocPrint(allocator, "Content-Type: {s}\r\nContent-Length: {d}\r\n", .{
                 content_type,
                 body.len,

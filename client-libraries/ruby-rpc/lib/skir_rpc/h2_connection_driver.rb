@@ -34,14 +34,25 @@ module SkirRpc
         socket: RawSocket,
         conn: HTTP2::Connection,
         initial_inbound_bytes: String,
-        on_disconnect: T.nilable(T.proc.params(arg0: T.nilable(Exception)).void)
+        on_disconnect: T.nilable(T.proc.params(arg0: T.nilable(Exception)).void),
+        header_read_timeout_ms: Integer,
+        idle_timeout_ms: Integer
       ).void
     end
-    def initialize(socket:, conn:, initial_inbound_bytes: "".b, on_disconnect: nil)
+    def initialize(
+      socket:,
+      conn:,
+      initial_inbound_bytes: "".b,
+      on_disconnect: nil,
+      header_read_timeout_ms: 0,
+      idle_timeout_ms: 0
+    )
       @socket = T.let(socket, RawSocket)
       @conn = T.let(conn, HTTP2::Connection)
       @initial_inbound_bytes = T.let(initial_inbound_bytes.b, String)
       @on_disconnect = T.let(on_disconnect, T.nilable(T.proc.params(arg0: T.nilable(Exception)).void))
+      @header_read_timeout_ms = T.let(header_read_timeout_ms, Integer)
+      @idle_timeout_ms = T.let(idle_timeout_ms, Integer)
 
       @mutex = T.let(Mutex.new, Mutex)
       @drain_cv = T.let(ConditionVariable.new, ConditionVariable)
@@ -254,6 +265,8 @@ module SkirRpc
     sig { void }
     def run_io_loop
       disconnect_err = T.let(nil, T.nilable(Exception))
+      connected_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      last_activity_at = connected_at
       begin
         if @conn.is_a?(HTTP2::Client)
           @conn.send_connection_preface
@@ -286,7 +299,10 @@ module SkirRpc
                 break
               end
               chunks_read += 1
+              last_activity_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
               @conn.receive(res)
+              break if closed?
+
               more_readable = true if chunks_read == 16
             when :wait_readable
               break
@@ -301,7 +317,7 @@ module SkirRpc
 
           drain_commands
           post_flush = flush_outbound_nonblock
-          break if eof_reached || post_flush == :eof
+          break if eof_reached || post_flush == :eof || closed?
 
           want_write = true if post_flush == :wait_writable || !@out_buffer.empty?
 
@@ -311,8 +327,33 @@ module SkirRpc
             break
           end
 
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          if @conn.active_stream_count.positive?
+            last_activity_at = now
+          end
+
+          timeout_cap = T.let(0.25, Float)
+          if @header_read_timeout_ms.positive? && @conn.state == :waiting_magic
+            rem_preface = (connected_at + (@header_read_timeout_ms / 1000.0)) - now
+            break if rem_preface <= 0.0
+
+            timeout_cap = rem_preface if rem_preface < timeout_cap
+          elsif @idle_timeout_ms.positive? && @conn.state != :waiting_magic && @conn.active_stream_count.zero?
+            rem_idle = (last_activity_at + (@idle_timeout_ms / 1000.0)) - now
+            if rem_idle <= 0.0
+              begin
+                @conn.goaway(:no_error) unless @conn.closed?
+              rescue StandardError
+                nil
+              end
+              flush_outbound_nonblock
+              break
+            end
+            timeout_cap = rem_idle if rem_idle < timeout_cap
+          end
+
           ssl_has_pending = @socket.is_a?(OpenSSL::SSL::SSLSocket) && @socket.pending.positive?
-          select_timeout = (more_readable || ssl_has_pending) ? 0.0 : 0.25
+          select_timeout = (more_readable || ssl_has_pending) ? 0.0 : timeout_cap
           raw_sock_io = @socket.is_a?(OpenSSL::SSL::SSLSocket) ? @socket.to_io : @socket
           read_ios = T.let([@r_wake, raw_sock_io], T::Array[IO])
           write_ios = want_write ? T.let([raw_sock_io], T::Array[IO]) : nil

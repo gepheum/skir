@@ -546,4 +546,59 @@ public class RpcEndToEndTests
         Assert.Equal(400, await PostSimpleAsync("Deep:71002:dense:[[[1]]]"));
         Assert.Equal(400, await PostSimpleAsync("{\"method\":\"Deep\",\"request\":[[[1]]]}"));
     }
+
+    [Fact]
+    public async Task Http1UnaryPostEnforcesMaxReceiveMessageBytesWith413()
+    {
+        var echoMethod = new Method<string, string>(
+            "Echo", 71010, "", Serializers.String, Serializers.String);
+
+        await using var server = new RpcServer(new RpcServerOptions<object?>
+        {
+            MaxReceiveMessageBytes = 64,
+        });
+        server.AddMethod(echoMethod, (req, _) => Task.FromResult($"echo:{req}"));
+        var addr = await server.ListenAsync();
+
+        using var httpClient = new HttpClient();
+
+        // Payload within limit succeeds with 200
+        using (var okContent = new StringContent("Echo:71010::\"hi\"", Encoding.UTF8, "text/plain"))
+        using (var okResp = await httpClient.PostAsync(addr.Url, okContent))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.OK, okResp.StatusCode);
+            Assert.Equal("\"echo:hi\"", await okResp.Content.ReadAsStringAsync());
+        }
+
+        // Payload exceeding limit with Content-Length returns 413
+        string bigBody = $"Echo:71010::\"{new string('a', 200)}\"";
+        using (var bigContent = new StringContent(bigBody, Encoding.UTF8, "text/plain"))
+        using (var bigResp = await httpClient.PostAsync(addr.Url, bigContent))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, bigResp.StatusCode);
+        }
+
+        // Chunked POST exceeding limit (no Content-Length) returns 413
+        using var tcp = new System.Net.Sockets.TcpClient();
+        await tcp.ConnectAsync("127.0.0.1", addr.Port);
+        await using var stream = tcp.GetStream();
+        string chunk1 = "Echo:71010::\"" + new string('b', 40);
+        string chunk2 = new string('b', 40) + "\"";
+        string rawReq =
+            $"POST / HTTP/1.1\r\n" +
+            $"Host: 127.0.0.1:{addr.Port}\r\n" +
+            $"Transfer-Encoding: chunked\r\n" +
+            $"Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+            $"{chunk1.Length:x}\r\n{chunk1}\r\n" +
+            $"{chunk2.Length:x}\r\n{chunk2}\r\n" +
+            $"0\r\n\r\n";
+        byte[] reqBytes = Encoding.UTF8.GetBytes(rawReq);
+        await stream.WriteAsync(reqBytes);
+        await stream.FlushAsync();
+
+        using var reader = new StreamReader(stream, Encoding.ASCII);
+        string? statusLine = await reader.ReadLineAsync();
+        Assert.NotNull(statusLine);
+        Assert.Contains("413", statusLine);
+    }
 }

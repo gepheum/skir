@@ -289,6 +289,9 @@ func NewRpcServerWithAuth[AuthMeta any](opts RpcServerOptions[AuthMeta]) *RpcSer
 	if opts.KeepaliveTimeout <= 0 {
 		opts.KeepaliveTimeout = 5 * time.Second
 	}
+	if opts.MaxConcurrentStreams <= 0 {
+		opts.MaxConcurrentStreams = 256
+	}
 
 	bp := strings.TrimSpace(opts.BasePath)
 	bp = strings.TrimRight(bp, "/")
@@ -745,10 +748,12 @@ func (s *RpcServer[AuthMeta]) Listen(opts ...ListenOptions) (*ServerAddress, err
 	}
 
 	srv := &http.Server{
-		Handler:   http.HandlerFunc(s.serveHTTP),
-		Protocols: protocols,
-		HTTP2:     h2Cfg,
-		TLSConfig: tlsCfg,
+		Handler:           http.HandlerFunc(s.serveHTTP),
+		Protocols:         protocols,
+		HTTP2:             h2Cfg,
+		TLSConfig:         tlsCfg,
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	tcpAddr := ln.Addr().(*net.TCPAddr)
@@ -1280,6 +1285,12 @@ func (s *RpcServer[AuthMeta]) serveSimpleUnary(w http.ResponseWriter, r *http.Re
 		}
 		body = decoded
 	} else {
+		if r.ContentLength > int64(s.opts.MaxReceiveMessageBytes) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			fmt.Fprint(w, "request body exceeds maximum size")
+			return
+		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, int64(s.opts.MaxReceiveMessageBytes)+1))
 		if err != nil {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")

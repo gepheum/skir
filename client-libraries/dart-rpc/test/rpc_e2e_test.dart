@@ -883,4 +883,62 @@ void main() {
       );
     },
   );
+
+  test(
+    'HTTP/1.1 unary POST enforces maxReceiveMessageBytes with 413',
+    () async {
+      final server = RpcServer.create(
+        maxReceiveMessageBytes: 64,
+        errorLogger: (_) {},
+      );
+      server.addMethod(_echoMethod, (req, _) async => 'echo:$req');
+      final addr = await server.listen();
+      addTearDown(
+        () => server.shutdown(gracePeriod: const Duration(seconds: 2)),
+      );
+
+      final httpClient = HttpClient();
+      addTearDown(() => httpClient.close(force: true));
+
+      // Payload within limit succeeds with 200
+      final okReq = await httpClient.postUrl(Uri.parse(addr.url));
+      okReq.headers.set('content-type', 'text/plain; charset=utf-8');
+      okReq.write('Echo:${_echoMethod.number}::"hi"');
+      final okResp = await okReq.close();
+      expect(okResp.statusCode, equals(200));
+      final okBody = await utf8.decodeStream(okResp);
+      expect(okBody, equals('"echo:hi"'));
+
+      // Payload exceeding limit with Content-Length returns 413
+      final bigBody = 'Echo:${_echoMethod.number}::"${'a' * 200}"';
+      final bigReq = await httpClient.postUrl(Uri.parse(addr.url));
+      bigReq.headers.set('content-type', 'text/plain; charset=utf-8');
+      bigReq.contentLength = utf8.encode(bigBody).length;
+      bigReq.write(bigBody);
+      final bigResp = await bigReq.close();
+      expect(bigResp.statusCode, equals(413));
+      await bigResp.drain<void>();
+
+      // Chunked POST exceeding limit (no Content-Length) returns 413
+      final sock = await Socket.connect('127.0.0.1', addr.port);
+      try {
+        final chunk1 = 'Echo:${_echoMethod.number}::"${'b' * 40}';
+        final chunk2 = '${'b' * 40}"';
+        sock.write(
+          'POST / HTTP/1.1\r\n'
+          'Host: 127.0.0.1:${addr.port}\r\n'
+          'Transfer-Encoding: chunked\r\n'
+          'Content-Type: text/plain; charset=utf-8\r\n\r\n'
+          '${chunk1.length.toRadixString(16)}\r\n$chunk1\r\n'
+          '${chunk2.length.toRadixString(16)}\r\n$chunk2\r\n'
+          '0\r\n\r\n',
+        );
+        await sock.flush();
+        final responseText = await utf8.decoder.bind(sock).join();
+        expect(responseText, startsWith('HTTP/1.1 413 '));
+      } finally {
+        sock.destroy();
+      }
+    },
+  );
 }

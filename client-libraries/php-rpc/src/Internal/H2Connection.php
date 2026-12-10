@@ -21,6 +21,7 @@ final class H2Connection
     private const int LOCAL_INITIAL_WINDOW_SIZE = 1_048_576; // 1 MiB per stream
     private const int LOCAL_CONNECTION_WINDOW_TARGET = 16_777_215; // ~16 MiB connection window
     private const int WRITE_BUFFER_HIGH_WATER = 262_144;
+    private const float RAPID_RESET_WINDOW_SECS = 10.0;
 
     private readonly Hpack $encoder;
     private readonly Hpack $decoder;
@@ -42,6 +43,14 @@ final class H2Connection
 
     private int $localMaxConcurrentStreams;
     private int $localMaxHeaderListSize = 1_048_576;
+    private readonly int $maxRapidResets;
+    private readonly int $headerReadTimeoutMs;
+    private readonly int $idleTimeoutMs;
+
+    private float $rstWindowStart = 0.0;
+    private int $rstCountInWindow = 0;
+    private ?int $prefaceTimerId = null;
+    private ?int $idleTimerId = null;
 
     /** @var array<int, H2Stream> */
     private array $streams = [];
@@ -85,10 +94,16 @@ final class H2Connection
         private readonly ?\Closure $onClose = null,
         private readonly ?\Closure $onGoaway = null,
         private readonly ?\Closure $onSettingsChanged = null,
+        int $maxRapidResets = 0,
+        int $headerReadTimeoutMs = 30_000,
+        int $idleTimeoutMs = 60_000,
     ) {
         $this->encoder = new Hpack(4096);
         $this->decoder = new Hpack(4096);
         $this->localMaxConcurrentStreams = \max(1, $localMaxConcurrentStreams);
+        $this->maxRapidResets = $maxRapidResets > 0 ? $maxRapidResets : \max($this->localMaxConcurrentStreams * 2, 100);
+        $this->headerReadTimeoutMs = $headerReadTimeoutMs;
+        $this->idleTimeoutMs = $idleTimeoutMs;
         $this->readBuffer = $initialReadBytes;
         $this->prefaceReceived = !$isServer;
         /** @var Deferred<null> $rd */
@@ -130,6 +145,17 @@ final class H2Connection
         });
 
         $this->flushWriteBuffer();
+
+        if ($this->isServer && !$this->prefaceReceived && $this->headerReadTimeoutMs > 0) {
+            $this->prefaceTimerId = $loop->addTimer($this->headerReadTimeoutMs / 1000.0, function (): void {
+                $this->prefaceTimerId = null;
+                if (!$this->closed && !$this->prefaceReceived) {
+                    $this->closeWithError(new RpcError(RpcErrorCode::DeadlineExceeded, 'Timed out waiting for HTTP/2 client preface'));
+                }
+            });
+        } elseif ($this->isServer && $this->prefaceReceived) {
+            $this->resetIdleTimer();
+        }
 
         if ($this->readBuffer !== '') {
             $loop->defer(function (): void {
@@ -354,6 +380,9 @@ final class H2Connection
         }
         if (($stream->localEnded && $stream->remoteEnded) || $stream->localReset || $stream->remoteResetCode !== null) {
             unset($this->streams[$streamId]);
+            if ($this->isServer && $this->streams === [] && !$this->closed) {
+                $this->resetIdleTimer();
+            }
             if ($this->onSettingsChanged !== null) {
                 ($this->onSettingsChanged)();
             }
@@ -397,6 +426,9 @@ final class H2Connection
 
         if ($readAny) {
             $this->processReadBuffer();
+            if ($this->isServer && !$this->closed && $this->prefaceReceived && $this->streams === []) {
+                $this->resetIdleTimer();
+            }
         }
 
         if (!$this->closed && (!\is_resource($this->socket) || @\feof($this->socket))) {
@@ -468,6 +500,8 @@ final class H2Connection
             }
             $this->readBuffer = \substr($this->readBuffer, H2Constants::CLIENT_PREFACE_LEN);
             $this->prefaceReceived = true;
+            $this->cancelPrefaceTimer();
+            $this->resetIdleTimer();
         }
 
         while (!$this->closed && \strlen($this->readBuffer) >= 9) {
@@ -738,6 +772,7 @@ final class H2Connection
                 }
                 $stream = new H2Stream($streamId, $this, $this->peerInitialWindowSize);
                 $this->streams[$streamId] = $stream;
+                $this->cancelIdleTimer();
                 $stream->handleInboundHeaders($headers, $endStream);
                 if ($this->onServerStream !== null) {
                     $cb = $this->onServerStream;
@@ -896,6 +931,20 @@ final class H2Connection
             $this->protocolError(H2Constants::FRAME_SIZE_ERROR, 'Invalid RST_STREAM payload length');
             return;
         }
+        if ($this->isServer) {
+            $now = \microtime(true);
+            if ($this->rstWindowStart === 0.0 || ($now - $this->rstWindowStart) >= self::RAPID_RESET_WINDOW_SECS) {
+                $this->rstWindowStart = $now;
+                $this->rstCountInWindow = 0;
+            }
+            $this->rstCountInWindow++;
+            if ($this->rstCountInWindow > $this->maxRapidResets) {
+                $this->sendGoaway(H2Constants::ENHANCE_YOUR_CALM, $this->lastPeerStreamId, 'Rapid reset limit exceeded');
+                $this->flushWriteBuffer();
+                $this->closeWithError(new RpcError(RpcErrorCode::ResourceExhausted, 'HTTP/2 rapid reset limit exceeded'));
+                return;
+            }
+        }
         /** @var array{1: int} $unpacked */
         $unpacked = \unpack('N', $payload);
         $errorCode = $unpacked[1];
@@ -903,6 +952,9 @@ final class H2Connection
         if ($stream !== null) {
             unset($this->streams[$streamId]);
             $stream->handleInboundReset($errorCode);
+            if ($this->isServer && $this->streams === [] && !$this->closed) {
+                $this->resetIdleTimer();
+            }
             if ($this->onSettingsChanged !== null) {
                 ($this->onSettingsChanged)();
             }
@@ -955,6 +1007,8 @@ final class H2Connection
             return;
         }
         $this->closed = true;
+        $this->cancelPrefaceTimer();
+        $this->cancelIdleTimer();
 
         $loop = EventLoop::current();
         if ($this->readWatcherId !== null) {
@@ -995,5 +1049,38 @@ final class H2Connection
         if ($this->onClose !== null) {
             ($this->onClose)($this);
         }
+    }
+
+    private function cancelPrefaceTimer(): void
+    {
+        if ($this->prefaceTimerId !== null) {
+            EventLoop::current()->cancelTimer($this->prefaceTimerId);
+            $this->prefaceTimerId = null;
+        }
+    }
+
+    private function cancelIdleTimer(): void
+    {
+        if ($this->idleTimerId !== null) {
+            EventLoop::current()->cancelTimer($this->idleTimerId);
+            $this->idleTimerId = null;
+        }
+    }
+
+    private function resetIdleTimer(): void
+    {
+        if (!$this->isServer || $this->closed || $this->idleTimeoutMs <= 0) {
+            return;
+        }
+        $this->cancelIdleTimer();
+        if ($this->streams !== []) {
+            return;
+        }
+        $this->idleTimerId = EventLoop::current()->addTimer($this->idleTimeoutMs / 1000.0, function (): void {
+            $this->idleTimerId = null;
+            if (!$this->closed && $this->streams === []) {
+                $this->close(sendGoaway: true, errorCode: H2Constants::NO_ERROR);
+            }
+        });
     }
 }

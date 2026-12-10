@@ -15,7 +15,15 @@ pub fn build_codec_map(Array[CompressionCodec]) -> Map[String, CompressionCodec]
 
 pub fn decode_end_stream_envelope(Bytes) -> EndStreamEnvelope raise @skir-client.RpcError
 
+pub let default_header_read_timeout_ms : Int32
+
+pub let default_idle_timeout_ms : Int32
+
 pub let default_keepalive_timeout_ms : Int32
+
+pub let default_max_concurrent_streams : Int32
+
+pub let default_max_header_bytes : Int32
 
 pub let default_max_message_bytes : Int32
 
@@ -180,8 +188,8 @@ pub fn[Req, Resp, Auth] RpcServer::add_request_streaming_method(Self[Auth], @ski
 pub fn[Req, Resp, Auth] RpcServer::add_response_streaming_method(Self[Auth], @skir-client.ResponseStreamingMethod[Req, Resp], async (Req, StreamWriter[Resp], ServerCallContext[Auth]) -> Unit) -> Unit
 pub fn[Auth] RpcServer::get_health_status(Self[Auth], String) -> ServingStatus?
 pub async fn[Auth, G] RpcServer::listen(Self[Auth], @async.TaskGroup[G], host? : String, port? : Int32) -> ServerAddress
-pub fn[Auth] RpcServer::new(auth_extractor~ : async (@skir-client.Headers) -> Auth, base_path? : String, keep_unrecognized_values? : Bool, max_nesting_depth? : Int32, response_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, codecs? : Array[CompressionCodec], enable_cors? : Bool, enable_health_service? : Bool, studio_app_js_url? : String, can_send_unknown_error_message? : (ServerErrorInfo[Auth]) -> Bool, error_logger? : (ServerErrorInfo[Auth]) -> Unit, interceptors? : Array[ServerInterceptor[Auth]], tls? : TlsServerOptions) -> Self[Auth]
-pub fn RpcServer::new_unauthenticated(base_path? : String, keep_unrecognized_values? : Bool, max_nesting_depth? : Int32, response_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, codecs? : Array[CompressionCodec], enable_cors? : Bool, enable_health_service? : Bool, studio_app_js_url? : String, can_send_unknown_error_message? : (ServerErrorInfo[Unit]) -> Bool, error_logger? : (ServerErrorInfo[Unit]) -> Unit, interceptors? : Array[ServerInterceptor[Unit]], tls? : TlsServerOptions) -> Self[Unit]
+pub fn[Auth] RpcServer::new(auth_extractor~ : async (@skir-client.Headers) -> Auth, base_path? : String, keep_unrecognized_values? : Bool, max_nesting_depth? : Int32, response_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, max_concurrent_streams? : Int32, max_rapid_resets? : Int32, header_read_timeout_ms? : Int32, idle_timeout_ms? : Int32, codecs? : Array[CompressionCodec], enable_cors? : Bool, enable_health_service? : Bool, studio_app_js_url? : String, can_send_unknown_error_message? : (ServerErrorInfo[Auth]) -> Bool, error_logger? : (ServerErrorInfo[Auth]) -> Unit, interceptors? : Array[ServerInterceptor[Auth]], tls? : TlsServerOptions) -> Self[Auth]
+pub fn RpcServer::new_unauthenticated(base_path? : String, keep_unrecognized_values? : Bool, max_nesting_depth? : Int32, response_compression? : String, min_compression_bytes? : Int32, max_receive_message_bytes? : Int32, max_send_message_bytes? : Int32, max_concurrent_streams? : Int32, max_rapid_resets? : Int32, header_read_timeout_ms? : Int32, idle_timeout_ms? : Int32, codecs? : Array[CompressionCodec], enable_cors? : Bool, enable_health_service? : Bool, studio_app_js_url? : String, can_send_unknown_error_message? : (ServerErrorInfo[Unit]) -> Bool, error_logger? : (ServerErrorInfo[Unit]) -> Unit, interceptors? : Array[ServerInterceptor[Unit]], tls? : TlsServerOptions) -> Self[Unit]
 pub fn[Auth] RpcServer::set_health_status(Self[Auth], String, ServingStatus) -> Unit
 pub async fn[Auth] RpcServer::shutdown(Self[Auth], grace_period_ms? : Int32) -> Unit
 

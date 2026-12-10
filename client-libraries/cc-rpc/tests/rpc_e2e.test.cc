@@ -1224,4 +1224,54 @@ TEST(SkirRpcE2ETest, FramedBinaryWireFormatAndMaxNestingDepth) {
   client.Close();
 }
 
+TEST(SkirRpcE2ETest, SimpleHttp1BodySizeLimit) {
+  const Method<std::string, std::string> kEcho{"Echo", 9103, ""};
+  RpcServerOptions<> opts;
+  opts.max_receive_message_bytes = 64;
+  RpcServer<> server(std::move(opts));
+  server.AddMethod(kEcho,
+                   [](const std::string &req,
+                      ServerCallContext<> &) -> RpcResult<std::string> {
+                     return absl::StrCat("ok:", req);
+                   });
+  ASSERT_TRUE(server.Start("127.0.0.1", 0).ok());
+
+  // Within limit succeeds with 200.
+  skir::service::SimpleRpcClient simple(server.url());
+  auto ok_res = simple.InvokeRemote(kEcho, std::string("hi"));
+  ASSERT_TRUE(ok_res.ok()) << ok_res.error();
+  EXPECT_EQ(*ok_res, "ok:hi");
+
+  // Oversized Content-Length POST is rejected with 413.
+  const std::string big_body =
+      absl::StrCat("Echo:9103::\"", std::string(80, 'a'), "\"");
+  const std::string cl_req = absl::StrCat("POST / HTTP/1.1\r\n"
+                                          "Host: 127.0.0.1:",
+                                          server.port(),
+                                          "\r\n"
+                                          "Content-Type: text/plain\r\n"
+                                          "Content-Length: ",
+                                          big_body.size(),
+                                          "\r\n"
+                                          "Connection: close\r\n\r\n",
+                                          big_body);
+  const std::string cl_resp = RawHttp1Exchange(server.port(), cl_req);
+  EXPECT_TRUE(absl::StartsWith(cl_resp, "HTTP/1.1 413")) << cl_resp;
+
+  // Oversized chunked HTTP/1.1 POST is rejected with 413.
+  const std::string chunk_body =
+      absl::StrCat("Echo:9103::\"", std::string(80, 'b'), "\"");
+  const std::string raw_req = absl::StrCat("POST / HTTP/1.1\r\n"
+                                           "Host: 127.0.0.1:",
+                                           server.port(),
+                                           "\r\n"
+                                           "Content-Type: text/plain\r\n"
+                                           "Transfer-Encoding: chunked\r\n"
+                                           "Connection: close\r\n\r\n",
+                                           absl::Hex(chunk_body.size()), "\r\n",
+                                           chunk_body, "\r\n0\r\n\r\n");
+  const std::string resp = RawHttp1Exchange(server.port(), raw_req);
+  EXPECT_TRUE(absl::StartsWith(resp, "HTTP/1.1 413")) << resp;
+}
+
 } // namespace

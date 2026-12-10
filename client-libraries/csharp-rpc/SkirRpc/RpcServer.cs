@@ -50,6 +50,9 @@ public sealed class RpcServerOptions<TAuthMeta>
     /// <summary>Maximum outbound uncompressed message size in bytes. Defaults to 4 MiB.</summary>
     public int MaxSendMessageBytes { get; init; } = WireProtocol.DefaultMaxMessageBytes;
 
+    /// <summary>HTTP/2 <c>SETTINGS_MAX_CONCURRENT_STREAMS</c> per connection. Defaults to 256.</summary>
+    public int MaxConcurrentStreams { get; init; } = 256;
+
     /// <summary>Optional custom compression codecs to register alongside <c>gzip</c>, <c>deflate</c>, and <c>br</c>.</summary>
     public IReadOnlyList<ICompressionCodec>? CompressionCodecs { get; init; }
 
@@ -279,6 +282,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             builder.WebHost.ConfigureKestrel(kestrel =>
             {
                 kestrel.Limits.MaxRequestBodySize = null;
+                kestrel.Limits.Http2.MaxStreamsPerConnection = Math.Max(1, _options.MaxConcurrentStreams);
                 kestrel.Listen(ip, port, listen =>
                 {
                     listen.Protocols = HttpProtocols.Http1AndHttp2;
@@ -314,6 +318,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             builder.WebHost.ConfigureKestrel(kestrel =>
             {
                 kestrel.Limits.MaxRequestBodySize = null;
+                kestrel.Limits.Http2.MaxStreamsPerConnection = Math.Max(1, _options.MaxConcurrentStreams);
                 kestrel.Listen(new MultiplexerEndPoint(isHttp2: false), listen =>
                 {
                     listen.Protocols = HttpProtocols.Http1;
@@ -799,8 +804,29 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         }
         else
         {
-            using var reader = new StreamReader(http.Request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
-            body = await reader.ReadToEndAsync(http.RequestAborted).ConfigureAwait(false);
+            int maxBytes = _options.MaxReceiveMessageBytes;
+            if (http.Request.ContentLength.HasValue && http.Request.ContentLength.Value > maxBytes)
+            {
+                await WritePlainErrorAsync(http, StatusCodes.Status413PayloadTooLarge, "Payload Too Large").ConfigureAwait(false);
+                return;
+            }
+            using var ms = new MemoryStream();
+            byte[] buffer = new byte[Math.Min(16384, Math.Max(1, maxBytes + 1))];
+            long total = 0;
+            while (true)
+            {
+                int read = await http.Request.Body.ReadAsync(buffer, http.RequestAborted).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+                total += read;
+                if (total > maxBytes)
+                {
+                    await WritePlainErrorAsync(http, StatusCodes.Status413PayloadTooLarge, "Payload Too Large").ConfigureAwait(false);
+                    return;
+                }
+                ms.Write(buffer, 0, read);
+            }
+            body = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
         }
 
         if (body == "" || body == "studio")

@@ -312,6 +312,10 @@ type 'auth t = {
   min_compression_bytes : int;
   max_receive_message_bytes : int;
   max_send_message_bytes : int;
+  max_concurrent_streams : int;
+  max_rapid_resets : int;
+  header_read_timeout_ms : int;
+  idle_timeout_ms : int;
   codecs : Compression.Registry.t;
   enable_cors : bool;
   enable_health_service : bool;
@@ -349,6 +353,10 @@ let normalize_base_path bp =
     else s
 
 let default_studio_url = Skir.Service.default_studio_url
+let default_max_concurrent_streams = 256
+let default_header_read_timeout_ms = 30_000
+let default_idle_timeout_ms = 60_000
+let max_http1_header_bytes = 65_536
 
 let register_method (s : 'auth t) (rm : 'auth registered_method) =
   Hashtbl.replace s.by_number rm.meta.number rm;
@@ -380,10 +388,20 @@ let make_server ~auth_extractor ?(base_path = "")
     ?(min_compression_bytes = Compression.default_min_compression_bytes)
     ?(max_receive_message_bytes = Compression.default_max_message_bytes)
     ?(max_send_message_bytes = Compression.default_max_message_bytes)
+    ?(max_concurrent_streams = default_max_concurrent_streams)
+    ?max_rapid_resets
+    ?(header_read_timeout_ms = default_header_read_timeout_ms)
+    ?(idle_timeout_ms = default_idle_timeout_ms)
     ?(custom_codecs = []) ?(enable_cors = true) ?(enable_health_service = true)
     ?(can_send_unknown_error_message = false)
     ?can_send_unknown_error_message_fn ?error_logger ?(interceptors = [])
     ?(studio_app_js_url = default_studio_url) ?tls () : 'auth t =
+  let max_concurrent_streams = max 1 max_concurrent_streams in
+  let max_rapid_resets =
+    match max_rapid_resets with
+    | Some n -> max 1 n
+    | None -> max (max_concurrent_streams * 2) 100
+  in
   let tls_ctx = Option.map Tls_transport.create_server_ctx tls in
   let health_statuses = Hashtbl.create 8 in
   Hashtbl.replace health_statuses "" Health.Serving;
@@ -397,6 +415,10 @@ let make_server ~auth_extractor ?(base_path = "")
       min_compression_bytes;
       max_receive_message_bytes;
       max_send_message_bytes;
+      max_concurrent_streams;
+      max_rapid_resets;
+      header_read_timeout_ms;
+      idle_timeout_ms;
       codecs = Compression.Registry.create ~custom_codecs ();
       enable_cors;
       enable_health_service;
@@ -541,12 +563,15 @@ let make_server ~auth_extractor ?(base_path = "")
       Defaults to [-1]. *)
 let create ?base_path ?keep_unrecognized_values ?max_nesting_depth
     ?response_compression ?min_compression_bytes ?max_receive_message_bytes
-    ?max_send_message_bytes ?custom_codecs ?enable_cors ?enable_health_service
-    ?can_send_unknown_error_message ?can_send_unknown_error_message_fn
-    ?error_logger ?interceptors ?studio_app_js_url ?tls () : unit t =
+    ?max_send_message_bytes ?max_concurrent_streams ?max_rapid_resets
+    ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs ?enable_cors
+    ?enable_health_service ?can_send_unknown_error_message
+    ?can_send_unknown_error_message_fn ?error_logger ?interceptors
+    ?studio_app_js_url ?tls () : unit t =
   make_server ~auth_extractor:(fun _ -> ()) ?base_path ?keep_unrecognized_values
     ?max_nesting_depth ?response_compression ?min_compression_bytes
-    ?max_receive_message_bytes ?max_send_message_bytes ?custom_codecs
+    ?max_receive_message_bytes ?max_send_message_bytes ?max_concurrent_streams
+    ?max_rapid_resets ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs
     ?enable_cors ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
     ?studio_app_js_url ?tls ()
@@ -567,13 +592,15 @@ let create ?base_path ?keep_unrecognized_values ?max_nesting_depth
       Defaults to [-1]. *)
 let create_with_auth ~auth_extractor ?base_path ?keep_unrecognized_values
     ?max_nesting_depth ?response_compression ?min_compression_bytes
-    ?max_receive_message_bytes ?max_send_message_bytes ?custom_codecs
+    ?max_receive_message_bytes ?max_send_message_bytes ?max_concurrent_streams
+    ?max_rapid_resets ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs
     ?enable_cors ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
     ?studio_app_js_url ?tls () : 'auth t =
   make_server ~auth_extractor ?base_path ?keep_unrecognized_values
     ?max_nesting_depth ?response_compression ?min_compression_bytes
-    ?max_receive_message_bytes ?max_send_message_bytes ?custom_codecs
+    ?max_receive_message_bytes ?max_send_message_bytes ?max_concurrent_streams
+    ?max_rapid_resets ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs
     ?enable_cors ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
     ?studio_app_js_url ?tls ()
@@ -1289,21 +1316,86 @@ let handle_healthz (s : 'auth t) (query_opt : string option) :
     (503, "text/plain; charset=utf-8", Health.serving_status_to_string st)
 
 (* ============================================================================
+   Bounded Integer & Hex Parsers (overflow-safe)
+   ============================================================================ *)
+
+let parse_nonneg_int_capped (s : string) ~(cap : int) :
+    [ `Ok of int | `Too_large | `Invalid ] =
+  let s = String.trim s in
+  let len = String.length s in
+  if len = 0 then `Invalid
+  else
+    let rec all_digits j =
+      if j >= len then true
+      else
+        let cj = String.unsafe_get s j in
+        cj >= '0' && cj <= '9' && all_digits (j + 1)
+    in
+    let rec loop i acc =
+      if i >= len then `Ok acc
+      else
+        let c = String.unsafe_get s i in
+        if c < '0' || c > '9' then `Invalid
+        else
+          let d = Char.code c - Char.code '0' in
+          if acc > (cap - d) / 10 then
+            if all_digits (i + 1) then `Too_large else `Invalid
+          else loop (i + 1) ((acc * 10) + d)
+    in
+    loop 0 0
+
+let parse_hex_capped (s : string) ~(cap : int) :
+    [ `Ok of int | `Too_large | `Invalid ] =
+  let s = String.trim s in
+  let len = String.length s in
+  if len = 0 then `Invalid
+  else
+    let hex_val c =
+      if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+      else if c >= 'a' && c <= 'f' then Some (Char.code c - Char.code 'a' + 10)
+      else if c >= 'A' && c <= 'F' then Some (Char.code c - Char.code 'A' + 10)
+      else None
+    in
+    let rec all_hex j =
+      if j >= len then true
+      else hex_val (String.unsafe_get s j) <> None && all_hex (j + 1)
+    in
+    let rec loop i acc =
+      if i >= len then `Ok acc
+      else
+        match hex_val (String.unsafe_get s i) with
+        | None -> `Invalid
+        | Some d ->
+          if acc > (cap - d) / 16 then
+            if all_hex (i + 1) then `Too_large else `Invalid
+          else loop (i + 1) ((acc * 16) + d)
+    in
+    loop 0 0
+
+(* ============================================================================
    HTTP/2 Server Connection Handler
    ============================================================================ *)
 
-let serve_h2_connection (s : 'auth t) (tr : Tls_transport.t) (sess_id : int) :
-    unit =
-  match Tls_transport.read_exact tr (String.length Http2.client_preface) with
+let serve_h2_connection (s : 'auth t) (tr : Tls_transport.t) (sess_id : int)
+    ~(header_deadline : float option) : unit =
+  match
+    Tls_transport.read_exact_with_deadline tr
+      (String.length Http2.client_preface)
+      ~deadline:header_deadline
+  with
   | None -> ()
   | Some pref when pref <> Http2.client_preface -> ()
   | Some _ ->
     let writer = Http2.create_writer tr in
     let hpack_dec = Hpack.create_decoder () in
-    Http2.send_initial_settings writer ();
+    Http2.send_initial_settings writer
+      ~max_concurrent_streams:s.max_concurrent_streams ();
     let streams_mu = Mutex.create () in
     let streams : (int, inbound_channel) Hashtbl.t = Hashtbl.create 16 in
     let last_stream_id = ref 0 in
+    let last_activity = ref (Unix.gettimeofday ()) in
+    let rst_window_s = 10.0 in
+    let rst_timestamps : float Queue.t = Queue.create () in
     let sess =
       {
         h2_id = sess_id;
@@ -1333,202 +1425,359 @@ let serve_h2_connection (s : 'auth t) (tr : Tls_transport.t) (sess_id : int) :
       Hashtbl.remove s.sessions sess_id;
       Mutex.unlock s.state_mu
     in
+    let rec wait_for_next_frame () : bool =
+      if Tls_transport.has_buffered_data tr then true
+      else if Tls_transport.is_closed tr then false
+      else if s.idle_timeout_ms <= 0 then true
+      else (
+        Mutex.lock streams_mu;
+        let active = Hashtbl.length streams in
+        let last_act = !last_activity in
+        Mutex.unlock streams_mu;
+        if active = 0 then (
+          let idle_s = float_of_int s.idle_timeout_ms /. 1000.0 in
+          let rem = idle_s -. (Unix.gettimeofday () -. last_act) in
+          if rem <= 0.0 then (
+            (try
+               Http2.send_raw writer
+                 (Http2.encode_goaway ~last_stream_id:!last_stream_id
+                    ~error_code:Http2.err_no_error ~debug:"Idle timeout" ())
+             with _ -> ());
+            false)
+          else if Tls_transport.wait_readable tr ~timeout_s:(min 0.25 rem) then
+            true
+          else wait_for_next_frame ())
+        else if Tls_transport.wait_readable tr ~timeout_s:0.25 then true
+        else (
+          Mutex.lock streams_mu;
+          last_activity := Unix.gettimeofday ();
+          Mutex.unlock streams_mu;
+          wait_for_next_frame ()))
+    in
     Fun.protect ~finally:cleanup (fun () ->
         let rec read_loop () =
-          match Http2.read_frame tr with
-          | None -> ()
-          | Some f ->
-            if f.ftype = Http2.ft_settings then (
-              if f.flags land Http2.flag_ack = 0 then (
-                let pairs = Http2.parse_settings f.payload in
-                List.iter
-                  (fun (id, v) ->
-                    if id = Http2.setting_max_frame_size && v >= 16384 then
-                      writer.peer_max_frame_size <- v
-                    else if id = Http2.setting_header_table_size then
-                      Hpack.set_decoder_max_table_size hpack_dec v)
-                  pairs;
-                (try Http2.send_raw writer (Http2.encode_settings_ack ())
-                 with _ -> ()));
-              read_loop ())
-            else if f.ftype = Http2.ft_ping then (
-              if f.flags land Http2.flag_ack = 0 then
-                (try
-                   Http2.send_raw writer (Http2.encode_ping ~ack:true f.payload)
-                 with _ -> ());
-              read_loop ())
-            else if f.ftype = Http2.ft_window_update then read_loop ()
-            else if f.ftype = Http2.ft_priority then read_loop ()
-            else if f.ftype = Http2.ft_goaway then ()
-            else if f.ftype = Http2.ft_rst_stream then (
+          if not (wait_for_next_frame ()) then ()
+          else
+            let frame_deadline =
+              if s.header_read_timeout_ms > 0 then
+                Some
+                  (Unix.gettimeofday ()
+                  +. (float_of_int s.header_read_timeout_ms /. 1000.0))
+              else None
+            in
+            match Http2.read_frame_with_deadline tr ~deadline:frame_deadline with
+            | None -> ()
+            | Some f ->
               Mutex.lock streams_mu;
-              let ch_opt = Hashtbl.find_opt streams f.stream_id in
-              Hashtbl.remove streams f.stream_id;
+              last_activity := Unix.gettimeofday ();
               Mutex.unlock streams_mu;
-              (match ch_opt with
-              | Some ch ->
-                inbound_fail ch
-                  (Skir.Rpc_error.create Skir.Cancelled "Client cancelled stream")
-              | None -> ());
-              read_loop ())
-            else if f.ftype = Http2.ft_headers then (
-              let sid = f.stream_id in
-              if sid > !last_stream_id then last_stream_id := sid;
-              let end_stream = f.flags land Http2.flag_end_stream <> 0 in
-              (match Http2.read_header_block tr f with
-              | Error _ -> ()
-              | Ok hblock -> (
-                match Hpack.decode hpack_dec hblock with
-                | Error _ -> ()
-                | Ok raw_hdrs ->
-                  let ch = create_inbound_channel () in
-                  if end_stream then inbound_eof ch;
+              if f.ftype = Http2.ft_settings then (
+                if f.flags land Http2.flag_ack = 0 then (
+                  let pairs = Http2.parse_settings f.payload in
+                  List.iter
+                    (fun (id, v) ->
+                      if id = Http2.setting_max_frame_size && v >= 16384 then
+                        writer.peer_max_frame_size <- v
+                      else if id = Http2.setting_header_table_size then
+                        Hpack.set_decoder_max_table_size hpack_dec v)
+                    pairs;
+                  (try Http2.send_raw writer (Http2.encode_settings_ack ())
+                   with _ -> ()));
+                read_loop ())
+              else if f.ftype = Http2.ft_ping then (
+                if f.flags land Http2.flag_ack = 0 then
+                  (try
+                     Http2.send_raw writer
+                       (Http2.encode_ping ~ack:true f.payload)
+                   with _ -> ());
+                read_loop ())
+              else if f.ftype = Http2.ft_window_update then read_loop ()
+              else if f.ftype = Http2.ft_priority then read_loop ()
+              else if f.ftype = Http2.ft_goaway then ()
+              else if f.ftype = Http2.ft_rst_stream then (
+                let now = Unix.gettimeofday () in
+                while
+                  (not (Queue.is_empty rst_timestamps))
+                  && now -. Queue.peek rst_timestamps > rst_window_s
+                do
+                  ignore (Queue.pop rst_timestamps)
+                done;
+                Queue.push now rst_timestamps;
+                if Queue.length rst_timestamps > s.max_rapid_resets then (
+                  (try
+                     Http2.send_raw writer
+                       (Http2.encode_goaway ~last_stream_id:!last_stream_id
+                          ~error_code:Http2.err_enhance_your_calm
+                          ~debug:"Too many RST_STREAM frames" ())
+                   with _ -> ());
+                  Tls_transport.close tr)
+                else (
                   Mutex.lock streams_mu;
-                  Hashtbl.replace streams sid ch;
+                  let ch_opt = Hashtbl.find_opt streams f.stream_id in
+                  Hashtbl.remove streams f.stream_id;
+                  last_activity := Unix.gettimeofday ();
                   Mutex.unlock streams_mu;
-                  ignore
-                    (Thread.create
-                       (fun () ->
-                         let http_method = ref "POST" in
-                         let raw_path = ref "/" in
-                         let hdr_builder = Skir.Headers.Builder.create () in
-                         List.iter
-                           (fun (k, v) ->
-                             if k = ":method" then http_method := v
-                             else if k = ":path" then raw_path := v
-                             else if String.length k > 0 && k.[0] <> ':' then
-                               Skir.Headers.Builder.append hdr_builder k v)
-                           raw_hdrs;
-                         let req_headers = Skir.Headers.Builder.build hdr_builder in
-                         let path_only, query_opt = split_path_query !raw_path in
-                         let send_h2_headers status extra =
-                           let all =
-                             (":status", Int.to_string status) :: extra
-                           in
-                           try
-                             Http2.send_headers writer ~stream_id:sid
-                               ~end_stream:false all
-                           with _ -> ()
-                         in
-                         let send_h2_data bytes es =
-                           try
-                             Http2.send_data writer ~stream_id:sid
-                               ~end_stream:es bytes
-                           with _ -> ()
-                         in
-                         let send_simple_h2 status ctype extra body =
-                           let hdrs =
-                             (":status", Int.to_string status)
-                             :: ("content-type", ctype)
-                             :: (if s.enable_cors then cors_headers_list else [])
-                             @ extra
-                           in
-                           (try
-                              Http2.send_headers writer ~stream_id:sid
-                                ~end_stream:(body = "") hdrs;
-                              if body <> "" then
-                                Http2.send_data writer ~stream_id:sid
-                                  ~end_stream:true body
-                            with _ -> ())
-                         in
-                         (match strip_base_path s path_only with
-                         | None ->
-                           send_simple_h2 404 "text/plain; charset=utf-8" []
-                             "Not Found"
-                         | Some rel_path ->
-                           if !http_method = "OPTIONS" && s.enable_cors then
-                             send_simple_h2 204 "text/plain; charset=utf-8" [] ""
-                           else if
-                             !http_method = "GET" && s.enable_health_service
-                             && rel_path = "/healthz"
-                           then
-                             let st, ct, body = handle_healthz s query_opt in
-                             send_simple_h2 st ct [] body
-                           else
-                             let ctype =
-                               Option.value ~default:""
-                                 (Skir.Headers.get_first "content-type"
-                                    req_headers)
-                               |> String.lowercase_ascii
-                             in
-                             let is_framed =
-                               String.length ctype >= 16
-                               && String.sub ctype 0 16 = "application/skir"
-                             in
-                             if !http_method = "POST" && is_framed then
-                               execute_framed_call s ~rel_path ~req_headers ~ch
-                                 ~client_cert_subject:
-                                   (Tls_transport.peer_cert_subject tr)
-                                 ~send_headers:send_h2_headers
-                                 ~send_data:send_h2_data
-                             else
-                               (* Simple HTTP/1.1 unary over HTTP/2 *)
-                               let body =
-                                 if !http_method = "GET" then
-                                   match query_opt with
-                                   | Some q -> percent_decode q
-                                   | None -> ""
-                                 else
-                                   let buf = Buffer.create 256 in
-                                   let rec drain () =
-                                     Mutex.lock ch.in_mu;
-                                     while
-                                       Queue.is_empty ch.in_chunks
-                                       && not ch.in_eof
-                                     do
-                                       Condition.wait ch.in_cond ch.in_mu
-                                     done;
-                                     let c_opt =
-                                       if Queue.is_empty ch.in_chunks then None
-                                       else Some (Queue.pop ch.in_chunks)
-                                     in
-                                     let eof = ch.in_eof in
-                                     Mutex.unlock ch.in_mu;
-                                     match c_opt with
-                                     | Some c ->
-                                       Buffer.add_string buf c;
-                                       drain ()
-                                     | None when eof -> Buffer.contents buf
-                                     | None -> drain ()
+                  (match ch_opt with
+                  | Some ch ->
+                    inbound_fail ch
+                      (Skir.Rpc_error.create Skir.Cancelled
+                         "Client cancelled stream")
+                  | None -> ());
+                  read_loop ()))
+              else if f.ftype = Http2.ft_headers then (
+                let sid = f.stream_id in
+                let end_stream = f.flags land Http2.flag_end_stream <> 0 in
+                (match
+                   Http2.read_header_block_with_deadline tr f
+                     ~deadline:frame_deadline
+                 with
+                | Error _ -> ()
+                | Ok hblock -> (
+                  match Hpack.decode hpack_dec hblock with
+                  | Error _ -> ()
+                  | Ok raw_hdrs ->
+                    let refused =
+                      Mutex.lock streams_mu;
+                      let over_limit =
+                        Hashtbl.length streams >= s.max_concurrent_streams
+                        && not (Hashtbl.mem streams sid)
+                      in
+                      if over_limit then (
+                        Mutex.unlock streams_mu;
+                        true)
+                      else (
+                        if sid > !last_stream_id then last_stream_id := sid;
+                        let ch = create_inbound_channel () in
+                        if end_stream then inbound_eof ch;
+                        Hashtbl.replace streams sid ch;
+                        Mutex.unlock streams_mu;
+                        ignore
+                          (Thread.create
+                             (fun () ->
+                               Fun.protect
+                                 ~finally:(fun () ->
+                                   Mutex.lock streams_mu;
+                                   Hashtbl.remove streams sid;
+                                   last_activity := Unix.gettimeofday ();
+                                   Mutex.unlock streams_mu)
+                                 (fun () ->
+                                   let http_method = ref "POST" in
+                                   let raw_path = ref "/" in
+                                   let hdr_builder =
+                                     Skir.Headers.Builder.create ()
                                    in
-                                   drain ()
-                               in
-                               let st, ct, extra, resp_body =
-                                 handle_simple_unary s ~req_body:body
-                                   ~req_headers
-                                   ~client_cert_subject:
-                                     (Tls_transport.peer_cert_subject tr)
-                               in
-                               send_simple_h2 st ct extra resp_body);
-                         Mutex.lock streams_mu;
-                         Hashtbl.remove streams sid;
-                         Mutex.unlock streams_mu)
-                       ())));
-              read_loop ())
-            else if f.ftype = Http2.ft_data then (
-              let sid = f.stream_id in
-              let end_stream = f.flags land Http2.flag_end_stream <> 0 in
-              let raw_len = String.length f.payload in
-              if raw_len > 0 then (
-                try
-                  Http2.send_raw writer
-                    (Http2.encode_window_update ~stream_id:0 ~increment:raw_len
-                    ^ Http2.encode_window_update ~stream_id:sid
-                        ~increment:raw_len)
-                with _ -> ());
-              (match Http2.strip_data_padding f with
-              | Error _ -> ()
-              | Ok data ->
-                Mutex.lock streams_mu;
-                let ch_opt = Hashtbl.find_opt streams sid in
-                Mutex.unlock streams_mu;
-                (match ch_opt with
-                | None -> ()
-                | Some ch ->
-                  if data <> "" then inbound_push ch data;
-                  if end_stream then inbound_eof ch));
-              read_loop ())
-            else read_loop ()
+                                   List.iter
+                                     (fun (k, v) ->
+                                       if k = ":method" then http_method := v
+                                       else if k = ":path" then raw_path := v
+                                       else if
+                                         String.length k > 0 && k.[0] <> ':'
+                                       then
+                                         Skir.Headers.Builder.append hdr_builder
+                                           k v)
+                                     raw_hdrs;
+                                   let req_headers =
+                                     Skir.Headers.Builder.build hdr_builder
+                                   in
+                                   let path_only, query_opt =
+                                     split_path_query !raw_path
+                                   in
+                                   let send_h2_headers status extra =
+                                     let all =
+                                       (":status", Int.to_string status)
+                                       :: extra
+                                     in
+                                     try
+                                       Http2.send_headers writer ~stream_id:sid
+                                         ~end_stream:false all
+                                     with _ -> ()
+                                   in
+                                   let send_h2_data bytes es =
+                                     try
+                                       Http2.send_data writer ~stream_id:sid
+                                         ~end_stream:es bytes
+                                     with _ -> ()
+                                   in
+                                   let send_simple_h2 status ctype extra body =
+                                     let hdrs =
+                                       (":status", Int.to_string status)
+                                       :: ("content-type", ctype)
+                                       :: (if s.enable_cors then
+                                             cors_headers_list
+                                           else [])
+                                       @ extra
+                                     in
+                                     try
+                                       Http2.send_headers writer ~stream_id:sid
+                                         ~end_stream:(body = "") hdrs;
+                                       if body <> "" then
+                                         Http2.send_data writer ~stream_id:sid
+                                           ~end_stream:true body
+                                     with _ -> ()
+                                   in
+                                   match strip_base_path s path_only with
+                                   | None ->
+                                     send_simple_h2 404
+                                       "text/plain; charset=utf-8" []
+                                       "Not Found"
+                                   | Some rel_path ->
+                                     if !http_method = "OPTIONS" && s.enable_cors
+                                     then
+                                       send_simple_h2 204
+                                         "text/plain; charset=utf-8" [] ""
+                                     else if
+                                       !http_method = "GET"
+                                       && s.enable_health_service
+                                       && rel_path = "/healthz"
+                                     then
+                                       let st, ct, body =
+                                         handle_healthz s query_opt
+                                       in
+                                       send_simple_h2 st ct [] body
+                                     else
+                                       let ctype =
+                                         Option.value ~default:""
+                                           (Skir.Headers.get_first
+                                              "content-type" req_headers)
+                                         |> String.lowercase_ascii
+                                       in
+                                       let is_framed =
+                                         String.length ctype >= 16
+                                         && String.sub ctype 0 16
+                                            = "application/skir"
+                                       in
+                                       if !http_method = "POST" && is_framed
+                                       then
+                                         execute_framed_call s ~rel_path
+                                           ~req_headers ~ch
+                                           ~client_cert_subject:
+                                             (Tls_transport.peer_cert_subject tr)
+                                           ~send_headers:send_h2_headers
+                                           ~send_data:send_h2_data
+                                       else
+                                         (* Simple HTTP/1.1 unary over HTTP/2 *)
+                                         let cl_check =
+                                           if !http_method = "GET" then `Ok
+                                           else
+                                             match
+                                               Skir.Headers.get_first
+                                                 "content-length" req_headers
+                                             with
+                                             | None -> `Ok
+                                             | Some raw_cl -> (
+                                               match
+                                                 parse_nonneg_int_capped raw_cl
+                                                   ~cap:
+                                                     s.max_receive_message_bytes
+                                               with
+                                               | `Ok _ -> `Ok
+                                               | `Too_large -> `Too_large
+                                               | `Invalid -> `Invalid)
+                                         in
+                                         match cl_check with
+                                         | `Too_large ->
+                                           send_simple_h2 413
+                                             "text/plain; charset=utf-8" []
+                                             "Payload Too Large"
+                                         | `Invalid ->
+                                           send_simple_h2 400
+                                             "text/plain; charset=utf-8" []
+                                             "Bad Request"
+                                         | `Ok -> (
+                                           let body_res =
+                                             if !http_method = "GET" then
+                                               Ok
+                                                 (match query_opt with
+                                                 | Some q -> percent_decode q
+                                                 | None -> "")
+                                             else
+                                               let buf = Buffer.create 256 in
+                                               let max_bytes =
+                                                 s.max_receive_message_bytes
+                                               in
+                                               let rec drain () =
+                                                 Mutex.lock ch.in_mu;
+                                                 while
+                                                   Queue.is_empty ch.in_chunks
+                                                   && not ch.in_eof
+                                                 do
+                                                   Condition.wait ch.in_cond
+                                                     ch.in_mu
+                                                 done;
+                                                 let c_opt =
+                                                   if Queue.is_empty ch.in_chunks
+                                                   then None
+                                                   else
+                                                     Some
+                                                       (Queue.pop ch.in_chunks)
+                                                 in
+                                                 let eof = ch.in_eof in
+                                                 Mutex.unlock ch.in_mu;
+                                                 match c_opt with
+                                                 | Some c ->
+                                                   if
+                                                     String.length c
+                                                     > max_bytes
+                                                       - Buffer.length buf
+                                                   then Error `Too_large
+                                                   else (
+                                                     Buffer.add_string buf c;
+                                                     drain ())
+                                                 | None when eof ->
+                                                   Ok (Buffer.contents buf)
+                                                 | None -> drain ()
+                                               in
+                                               drain ()
+                                           in
+                                           match body_res with
+                                           | Error `Too_large ->
+                                             send_simple_h2 413
+                                               "text/plain; charset=utf-8" []
+                                               "Payload Too Large"
+                                           | Ok body ->
+                                             let st, ct, extra, resp_body =
+                                               handle_simple_unary s
+                                                 ~req_body:body ~req_headers
+                                                 ~client_cert_subject:
+                                                   (Tls_transport.peer_cert_subject
+                                                      tr)
+                                             in
+                                             send_simple_h2 st ct extra
+                                               resp_body)))
+                             ());
+                        false)
+                    in
+                    if refused then
+                      (try
+                         Http2.send_raw writer
+                           (Http2.encode_rst_stream ~stream_id:sid
+                              ~error_code:Http2.err_refused_stream)
+                       with _ -> ())));
+                read_loop ())
+              else if f.ftype = Http2.ft_data then (
+                let sid = f.stream_id in
+                let end_stream = f.flags land Http2.flag_end_stream <> 0 in
+                let raw_len = String.length f.payload in
+                if raw_len > 0 then (
+                  try
+                    Http2.send_raw writer
+                      (Http2.encode_window_update ~stream_id:0 ~increment:raw_len
+                      ^ Http2.encode_window_update ~stream_id:sid
+                          ~increment:raw_len)
+                  with _ -> ());
+                (match Http2.strip_data_padding f with
+                | Error _ -> ()
+                | Ok data ->
+                  Mutex.lock streams_mu;
+                  let ch_opt = Hashtbl.find_opt streams sid in
+                  Mutex.unlock streams_mu;
+                  (match ch_opt with
+                  | None -> ()
+                  | Some ch ->
+                    if data <> "" then inbound_push ch data;
+                    if end_stream then inbound_eof ch));
+                read_loop ())
+              else read_loop ()
         in
         read_loop ())
 
@@ -1544,7 +1793,9 @@ let http_reason = function
   | 403 -> "Forbidden"
   | 404 -> "Not Found"
   | 409 -> "Conflict"
+  | 413 -> "Payload Too Large"
   | 429 -> "Too Many Requests"
+  | 431 -> "Request Header Fields Too Large"
   | 499 -> "Client Closed Request"
   | 500 -> "Internal Server Error"
   | 501 -> "Not Implemented"
@@ -1573,143 +1824,237 @@ let write_http1_response (tr : Tls_transport.t) ~(status : int)
   Buffer.add_string buf body;
   Tls_transport.write_all tr (Buffer.contents buf)
 
-let read_http1_chunked (tr : Tls_transport.t) : string =
+type body_read_result =
+  | Body_ok of string
+  | Body_too_large
+  | Body_bad_request
+
+let read_http1_exact_bounded (tr : Tls_transport.t) (n : int) : string =
+  if n <= 0 then ""
+  else
+    let buf = Buffer.create (min n 16384) in
+    let rec loop rem =
+      if rem <= 0 then Buffer.contents buf
+      else
+        let step = min rem 16384 in
+        match Tls_transport.read_exact tr step with
+        | None -> Buffer.contents buf
+        | Some chunk ->
+          Buffer.add_string buf chunk;
+          loop (rem - step)
+    in
+    loop n
+
+let read_http1_chunked_bounded (tr : Tls_transport.t) ~(max_bytes : int option)
+    : body_read_result =
   let buf = Buffer.create 1024 in
   let rec loop () =
-    match Tls_transport.read_line tr with
-    | None -> Buffer.contents buf
-    | Some line ->
+    match Tls_transport.read_line_limited tr ~max_bytes:4096 ~deadline:None with
+    | Tls_transport.Eof | Tls_transport.Timeout -> Body_ok (Buffer.contents buf)
+    | Tls_transport.Too_large -> Body_bad_request
+    | Tls_transport.Line line ->
       let size_str =
         match String.index_opt line ';' with
         | Some idx -> String.trim (String.sub line 0 idx)
         | None -> String.trim line
       in
-      let n =
-        match int_of_string_opt ("0x" ^ size_str) with Some v -> v | None -> 0
+      let cap =
+        match max_bytes with
+        | Some mb -> max 0 (mb - Buffer.length buf)
+        | None -> max_int
       in
-      if n <= 0 then (
-        let rec drain_trailers () =
-          match Tls_transport.read_line tr with
-          | None | Some "" -> ()
-          | Some _ -> drain_trailers ()
+      match parse_hex_capped size_str ~cap with
+      | `Invalid -> Body_bad_request
+      | `Too_large -> Body_too_large
+      | `Ok 0 ->
+        let rec drain_trailers n =
+          if n <= 0 then ()
+          else
+            match
+              Tls_transport.read_line_limited tr ~max_bytes:4096 ~deadline:None
+            with
+            | Tls_transport.Eof | Tls_transport.Timeout
+            | Tls_transport.Too_large
+            | Tls_transport.Line "" ->
+              ()
+            | Tls_transport.Line _ -> drain_trailers (n - 1)
         in
-        drain_trailers ();
-        Buffer.contents buf)
-      else (
-        (match Tls_transport.read_exact tr n with
-        | Some chunk -> Buffer.add_string buf chunk
-        | None -> ());
-        ignore (Tls_transport.read_line tr);
-        loop ())
+        drain_trailers 64;
+        Body_ok (Buffer.contents buf)
+      | `Ok n ->
+        let rec read_chunk rem =
+          if rem <= 0 then true
+          else
+            let step = min rem 16384 in
+            match Tls_transport.read_exact tr step with
+            | None -> false
+            | Some chunk ->
+              Buffer.add_string buf chunk;
+              read_chunk (rem - step)
+        in
+        let ok = read_chunk n in
+        if not ok then Body_ok (Buffer.contents buf)
+        else (
+          ignore
+            (Tls_transport.read_line_limited tr ~max_bytes:16 ~deadline:None);
+          loop ())
   in
   loop ()
 
-let serve_http1_connection (s : 'auth t) (tr : Tls_transport.t) : unit =
-  match Tls_transport.read_line tr with
-  | None -> ()
-  | Some req_line -> (
+let serve_http1_connection (s : 'auth t) (tr : Tls_transport.t)
+    ~(header_deadline : float option) : unit =
+  match
+    Tls_transport.read_line_limited tr ~max_bytes:max_http1_header_bytes
+      ~deadline:header_deadline
+  with
+  | Tls_transport.Eof | Tls_transport.Timeout -> ()
+  | Tls_transport.Too_large ->
+    (try
+       write_http1_response tr ~status:431
+         ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
+         ~enable_cors:s.enable_cors ~body:"Request Header Fields Too Large"
+     with _ -> ())
+  | Tls_transport.Line req_line -> (
     match String.split_on_char ' ' (String.trim req_line) with
     | http_method :: target :: _ ->
       let hdr_b = Skir.Headers.Builder.create () in
-      let content_length = ref 0 in
+      let raw_content_length = ref None in
       let is_chunked = ref false in
+      let rem_hdr = ref (max_http1_header_bytes - String.length req_line - 2) in
       let rec read_hdrs () =
-        match Tls_transport.read_line tr with
-        | None | Some "" -> ()
-        | Some line ->
-          (match String.index_opt line ':' with
-          | None -> ()
-          | Some idx ->
-            let k =
-              String.lowercase_ascii (String.trim (String.sub line 0 idx))
-            in
-            let v =
-              String.trim
-                (String.sub line (idx + 1) (String.length line - idx - 1))
-            in
-            Skir.Headers.Builder.append hdr_b k v;
-            if k = "content-length" then
-              content_length := Option.value ~default:0 (int_of_string_opt v)
-            else if k = "transfer-encoding" then
-              if String.length (String.lowercase_ascii v) >= 7 then
-                is_chunked := true);
-          read_hdrs ()
-      in
-      read_hdrs ();
-      let req_headers = Skir.Headers.Builder.build hdr_b in
-      let body =
-        if !is_chunked then read_http1_chunked tr
-        else if !content_length > 0 then
-          Option.value ~default:""
-            (Tls_transport.read_exact tr !content_length)
-        else ""
-      in
-      let path_only, query_opt = split_path_query target in
-      (match strip_base_path s path_only with
-      | None ->
-        write_http1_response tr ~status:404
-          ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
-          ~enable_cors:s.enable_cors ~body:"Not Found"
-      | Some rel_path ->
-        if http_method = "OPTIONS" && s.enable_cors then
-          write_http1_response tr ~status:204
-            ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
-            ~enable_cors:true ~body:""
-        else if
-          http_method = "GET" && s.enable_health_service
-          && rel_path = "/healthz"
-        then
-          let st, ct, b = handle_healthz s query_opt in
-          write_http1_response tr ~status:st ~content_type:ct ~extra_headers:[]
-            ~enable_cors:s.enable_cors ~body:b
+        if !rem_hdr <= 0 then `Too_large
         else
-          let ctype =
-            Option.value ~default:""
-              (Skir.Headers.get_first "content-type" req_headers)
-            |> String.lowercase_ascii
-          in
-          let is_framed =
-            String.length ctype >= 16
-            && String.sub ctype 0 16 = "application/skir"
-          in
-          if http_method = "POST" && is_framed then (
-            let ch = create_inbound_channel () in
-            if body <> "" then inbound_push ch body;
-            inbound_eof ch;
-            let send_headers status hdrs =
-              let buf = Buffer.create 256 in
-              Buffer.add_string buf
-                (Printf.sprintf "HTTP/1.1 %d %s\r\n" status (http_reason status));
-              Buffer.add_string buf "Transfer-Encoding: chunked\r\n";
-              Buffer.add_string buf "Connection: close\r\n";
-              List.iter
-                (fun (k, v) ->
-                  Buffer.add_string buf (Printf.sprintf "%s: %s\r\n" k v))
-                hdrs;
-              Buffer.add_string buf "\r\n";
-              Tls_transport.write_all tr (Buffer.contents buf)
-            in
-            let send_data bytes es =
-              if bytes <> "" then
-                Tls_transport.write_all tr
-                  (Printf.sprintf "%x\r\n%s\r\n" (String.length bytes) bytes);
-              if es then Tls_transport.write_all tr "0\r\n\r\n"
-            in
-            execute_framed_call s ~rel_path ~req_headers ~ch
-              ~client_cert_subject:(Tls_transport.peer_cert_subject tr)
-              ~send_headers ~send_data)
+          match
+            Tls_transport.read_line_limited tr ~max_bytes:!rem_hdr
+              ~deadline:header_deadline
+          with
+          | Tls_transport.Timeout -> `Timeout
+          | Tls_transport.Too_large -> `Too_large
+          | Tls_transport.Eof | Tls_transport.Line "" -> `Ok
+          | Tls_transport.Line line ->
+            rem_hdr := !rem_hdr - String.length line - 2;
+            (match String.index_opt line ':' with
+            | None -> ()
+            | Some idx ->
+              let k =
+                String.lowercase_ascii (String.trim (String.sub line 0 idx))
+              in
+              let v =
+                String.trim
+                  (String.sub line (idx + 1) (String.length line - idx - 1))
+              in
+              Skir.Headers.Builder.append hdr_b k v;
+              if k = "content-length" then raw_content_length := Some v
+              else if k = "transfer-encoding" then
+                if String.length (String.lowercase_ascii v) >= 7 then
+                  is_chunked := true);
+            read_hdrs ()
+      in
+      (match read_hdrs () with
+      | `Timeout -> ()
+      | `Too_large ->
+        (try
+           write_http1_response tr ~status:431
+             ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
+             ~enable_cors:s.enable_cors ~body:"Request Header Fields Too Large"
+         with _ -> ())
+      | `Ok ->
+        let req_headers = Skir.Headers.Builder.build hdr_b in
+        let path_only, query_opt = split_path_query target in
+        let ctype =
+          Option.value ~default:""
+            (Skir.Headers.get_first "content-type" req_headers)
+          |> String.lowercase_ascii
+        in
+        let is_framed =
+          String.length ctype >= 16
+          && String.sub ctype 0 16 = "application/skir"
+        in
+        let read_body_for_request () : body_read_result =
+          if !is_chunked then
+            read_http1_chunked_bounded tr
+              ~max_bytes:
+                (if is_framed then None else Some s.max_receive_message_bytes)
           else
-            let effective_body =
-              if http_method = "GET" then
-                match query_opt with Some q -> percent_decode q | None -> ""
-              else body
-            in
-            let st, ct, extra, resp_body =
-              handle_simple_unary s ~req_body:effective_body ~req_headers
-                ~client_cert_subject:(Tls_transport.peer_cert_subject tr)
-            in
+            match !raw_content_length with
+            | None -> Body_ok ""
+            | Some raw_cl ->
+              let cap =
+                if is_framed then max_int else s.max_receive_message_bytes
+              in
+              (match parse_nonneg_int_capped raw_cl ~cap with
+              | `Too_large -> Body_too_large
+              | `Invalid -> Body_bad_request
+              | `Ok n -> Body_ok (read_http1_exact_bounded tr n))
+        in
+        (match strip_base_path s path_only with
+        | None ->
+          write_http1_response tr ~status:404
+            ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
+            ~enable_cors:s.enable_cors ~body:"Not Found"
+        | Some rel_path ->
+          if http_method = "OPTIONS" && s.enable_cors then
+            write_http1_response tr ~status:204
+              ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
+              ~enable_cors:true ~body:""
+          else if
+            http_method = "GET" && s.enable_health_service
+            && rel_path = "/healthz"
+          then
+            let st, ct, b = handle_healthz s query_opt in
             write_http1_response tr ~status:st ~content_type:ct
-              ~extra_headers:extra ~enable_cors:s.enable_cors ~body:resp_body)
+              ~extra_headers:[] ~enable_cors:s.enable_cors ~body:b
+          else
+            match read_body_for_request () with
+            | Body_too_large ->
+              write_http1_response tr ~status:413
+                ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
+                ~enable_cors:s.enable_cors ~body:"Payload Too Large"
+            | Body_bad_request ->
+              write_http1_response tr ~status:400
+                ~content_type:"text/plain; charset=utf-8" ~extra_headers:[]
+                ~enable_cors:s.enable_cors ~body:"Bad Request"
+            | Body_ok body ->
+              if http_method = "POST" && is_framed then (
+                let ch = create_inbound_channel () in
+                if body <> "" then inbound_push ch body;
+                inbound_eof ch;
+                let send_headers status hdrs =
+                  let buf = Buffer.create 256 in
+                  Buffer.add_string buf
+                    (Printf.sprintf "HTTP/1.1 %d %s\r\n" status
+                       (http_reason status));
+                  Buffer.add_string buf "Transfer-Encoding: chunked\r\n";
+                  Buffer.add_string buf "Connection: close\r\n";
+                  List.iter
+                    (fun (k, v) ->
+                      Buffer.add_string buf (Printf.sprintf "%s: %s\r\n" k v))
+                    hdrs;
+                  Buffer.add_string buf "\r\n";
+                  Tls_transport.write_all tr (Buffer.contents buf)
+                in
+                let send_data bytes es =
+                  if bytes <> "" then
+                    Tls_transport.write_all tr
+                      (Printf.sprintf "%x\r\n%s\r\n" (String.length bytes) bytes);
+                  if es then Tls_transport.write_all tr "0\r\n\r\n"
+                in
+                execute_framed_call s ~rel_path ~req_headers ~ch
+                  ~client_cert_subject:(Tls_transport.peer_cert_subject tr)
+                  ~send_headers ~send_data)
+              else
+                let effective_body =
+                  if http_method = "GET" then
+                    match query_opt with Some q -> percent_decode q | None -> ""
+                  else body
+                in
+                let st, ct, extra, resp_body =
+                  handle_simple_unary s ~req_body:effective_body ~req_headers
+                    ~client_cert_subject:(Tls_transport.peer_cert_subject tr)
+                in
+                write_http1_response tr ~status:st ~content_type:ct
+                  ~extra_headers:extra ~enable_cors:s.enable_cors
+                  ~body:resp_body))
     | _ -> ())
 
 (* ============================================================================
@@ -1721,29 +2066,54 @@ let handle_client_socket (s : 'auth t) (fd : Unix.file_descr) : unit =
   let id = s.next_session_id in
   s.next_session_id <- id + 1;
   Mutex.unlock s.state_mu;
+  let header_deadline =
+    if s.header_read_timeout_ms > 0 then
+      Some
+        (Unix.gettimeofday ()
+        +. (float_of_int s.header_read_timeout_ms /. 1000.0))
+    else None
+  in
   try
-    let tr, is_h2 =
+    let conn_opt =
       match s.tls_ctx with
       | Some ctx ->
+        if s.header_read_timeout_ms > 0 then
+          Tls_transport.set_recv_timeout fd
+            (float_of_int s.header_read_timeout_ms /. 1000.0);
         let tr = Tls_transport.accept_tls ctx fd in
-        (tr, Tls_transport.alpn tr = "h2")
+        Tls_transport.set_recv_timeout fd 0.0;
+        Some (tr, Tls_transport.alpn tr = "h2")
       | None ->
-        let peeked = Tls_transport.tcp_peek4 fd in
-        let tr = Tls_transport.create_plain fd in
-        (tr, peeked = "PRI ")
+        let readable =
+          match header_deadline with
+          | None -> true
+          | Some dl ->
+            let rem = dl -. Unix.gettimeofday () in
+            rem > 0.0 && Tls_transport.wait_readable_fd fd rem
+        in
+        if not readable then None
+        else
+          let peeked = Tls_transport.tcp_peek4 fd in
+          if peeked = "" then None
+          else
+            let tr = Tls_transport.create_plain fd in
+            Some (tr, peeked = "PRI ")
     in
-    Mutex.lock s.state_mu;
-    Hashtbl.replace s.active_fds id tr;
-    Mutex.unlock s.state_mu;
-    Fun.protect
-      ~finally:(fun () ->
-        Mutex.lock s.state_mu;
-        Hashtbl.remove s.active_fds id;
-        Mutex.unlock s.state_mu;
-        Tls_transport.close tr)
-      (fun () ->
-        if is_h2 then serve_h2_connection s tr id
-        else serve_http1_connection s tr)
+    match conn_opt with
+    | None -> (try Unix.close fd with _ -> ())
+    | Some (tr, is_h2) ->
+      Mutex.lock s.state_mu;
+      Hashtbl.replace s.active_fds id tr;
+      Mutex.unlock s.state_mu;
+      Fun.protect
+        ~finally:(fun () ->
+          Mutex.lock s.state_mu;
+          Hashtbl.remove s.active_fds id;
+          Mutex.unlock s.state_mu;
+          Tls_transport.close tr)
+        (fun () ->
+          if is_h2 then serve_h2_connection s tr id ~header_deadline
+          else serve_http1_connection s tr ~header_deadline)
   with _ -> (try Unix.close fd with _ -> ())
 
 (** Bind and start listening on [host:port] (defaults to [127.0.0.1:0]). *)

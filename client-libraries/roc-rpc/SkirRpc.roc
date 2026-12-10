@@ -731,13 +731,27 @@ SkirRpc :: [].{
 					handle_framed_request(srv, path, norm_base, req_headers, Request.body(http_req), req_meta)
 				} else {
 					# 4. Simple HTTP/1.1 unary (?studio, ?list, GET query, POST body)
-					raw_body =
-						if method_str == "GET" {
-							SkirInternal.percent_decode(query)
-						} else {
-							Str.from_utf8_lossy(Request.body(http_req))
+					if method_str == "GET" {
+						raw_body = SkirInternal.percent_decode(query)
+						handle_simple_unary(srv, raw_body, req_headers, req_meta)
+					} else {
+						cl_exceeded = match req_headers.get("content-length") {
+							Some(cl_str) => match U64.from_str(Str.trim(cl_str)) {
+								Ok(cl) => cl > srv.options.max_receive_message_bytes
+								Err(_) => False
+							}
+							None => False
 						}
-					handle_simple_unary(srv, raw_body, req_headers, req_meta)
+						body_bytes = Request.body(http_req)
+						if cl_exceeded or List.len(body_bytes) > srv.options.max_receive_message_bytes {
+							Response.from_status(413)
+								.add_header("content-type", "text/plain; charset=utf-8")
+								.with_body(Str.to_utf8("Payload Too Large"))
+						} else {
+							raw_body = Str.from_utf8_lossy(body_bytes)
+							handle_simple_unary(srv, raw_body, req_headers, req_meta)
+						}
+					}
 				}
 
 			if srv.options.enable_cors {
@@ -2161,4 +2175,47 @@ expect {
 		and h1_err_c
 		and h1_ok_j
 		and h1_err_j
+}
+
+expect {
+	# HTTP/1.1 simple unary POST max_receive_message_bytes cap (413 vs 200)
+	echo_m : Skir.Method(Str, Str)
+	echo_m = {
+		name: "EchoLimit",
+		number: 203,
+		request_serializer: Skir.string_serializer(),
+		response_serializer: Skir.string_serializer(),
+		doc: "",
+	}
+	srv =
+		SkirRpc.RpcServer.with_options({ max_receive_message_bytes: 64 })
+			.add_unary(echo_m, |req, _| Ok("ok:${req}"))
+
+	ok_resp = srv.handle_http_request(
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/")
+			.add_header("content-type", "text/plain")
+			.with_body(Str.to_utf8("EchoLimit:203::\"hi\"")),
+		{},
+	)
+	big_body = "EchoLimit:203::\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
+	big_resp = srv.handle_http_request(
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/")
+			.add_header("content-type", "text/plain")
+			.with_body(Str.to_utf8(big_body)),
+		{},
+	)
+	cl_resp = srv.handle_http_request(
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/")
+			.add_header("content-type", "text/plain")
+			.add_header("content-length", "100")
+			.with_body(Str.to_utf8("EchoLimit:203::\"hi\"")),
+		{},
+	)
+
+	Response.status(ok_resp) == 200
+		and Response.status(big_resp) == 413
+		and Response.status(cl_resp) == 413
 }

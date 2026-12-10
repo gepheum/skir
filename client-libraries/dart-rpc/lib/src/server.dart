@@ -799,7 +799,38 @@ class RpcServer<AuthMeta> {
     // 4. Simple HTTP/1.1 Unary Protocol over HTTP/2
     if (_matchesBasePath(path) &&
         (httpMethod == 'GET' || httpMethod == 'POST')) {
-      final bodyBytes = await _collectBytes(dataController.stream);
+      final Uint8List bodyBytes;
+      if (httpMethod == 'POST') {
+        final contentLengthStr = requestHeaders.getFirst('content-length');
+        final declaredLength =
+            contentLengthStr != null
+                ? int.tryParse(contentLengthStr.trim())
+                : null;
+        if (declaredLength != null &&
+            declaredLength > _maxReceiveMessageBytes) {
+          sendH2Complete(
+            413,
+            Headers.of({'content-type': 'text/plain; charset=utf-8'}),
+            Uint8List.fromList(utf8.encode('Payload Too Large')),
+          );
+          return;
+        }
+        try {
+          bodyBytes = await _collectBytes(
+            dataController.stream,
+            maxBytes: _maxReceiveMessageBytes,
+          );
+        } on _PayloadTooLargeException {
+          sendH2Complete(
+            413,
+            Headers.of({'content-type': 'text/plain; charset=utf-8'}),
+            Uint8List.fromList(utf8.encode('Payload Too Large')),
+          );
+          return;
+        }
+      } else {
+        bodyBytes = Uint8List(0);
+      }
       final resp = await _handleSimpleUnary(
         httpMethod: httpMethod,
         rawQuery: rawQuery,
@@ -835,11 +866,17 @@ class RpcServer<AuthMeta> {
     Future<void> sendCompleteWithCors(
       int statusCode,
       Headers headers,
-      Uint8List body,
-    ) {
+      Uint8List body, {
+      bool closeConnection = false,
+    }) {
       final merged =
           _enableCors ? _applyCorsHeaders(headers, req.headers) : headers;
-      return resp.sendComplete(statusCode, merged, body);
+      return resp.sendComplete(
+        statusCode,
+        merged,
+        body,
+        closeConnection: closeConnection,
+      );
     }
 
     // 1. CORS preflight
@@ -897,7 +934,40 @@ class RpcServer<AuthMeta> {
     // 4. Simple HTTP/1.1 Unary Protocol
     if (_matchesBasePath(req.path) &&
         (req.method == 'GET' || req.method == 'POST')) {
-      final bodyBytes = await _collectBytes(req.bodyStream);
+      final Uint8List bodyBytes;
+      if (req.method == 'POST') {
+        final contentLengthStr = req.headers.getFirst('content-length');
+        final declaredLength =
+            contentLengthStr != null
+                ? int.tryParse(contentLengthStr.trim())
+                : null;
+        if (declaredLength != null &&
+            declaredLength > _maxReceiveMessageBytes) {
+          await sendCompleteWithCors(
+            413,
+            Headers.of({'content-type': 'text/plain; charset=utf-8'}),
+            Uint8List.fromList(utf8.encode('Payload Too Large')),
+            closeConnection: true,
+          );
+          return;
+        }
+        try {
+          bodyBytes = await _collectBytes(
+            req.bodyStream,
+            maxBytes: _maxReceiveMessageBytes,
+          );
+        } on _PayloadTooLargeException {
+          await sendCompleteWithCors(
+            413,
+            Headers.of({'content-type': 'text/plain; charset=utf-8'}),
+            Uint8List.fromList(utf8.encode('Payload Too Large')),
+            closeConnection: true,
+          );
+          return;
+        }
+      } else {
+        bodyBytes = Uint8List(0);
+      }
       final unaryResp = await _handleSimpleUnary(
         httpMethod: req.method,
         rawQuery: req.rawQuery,
@@ -1659,9 +1729,17 @@ class RpcServer<AuthMeta> {
     return list.first as T;
   }
 
-  static Future<Uint8List> _collectBytes(Stream<Uint8List> stream) async {
+  static Future<Uint8List> _collectBytes(
+    Stream<Uint8List> stream, {
+    int? maxBytes,
+  }) async {
     final builder = BytesBuilder(copy: false);
+    var total = 0;
     await for (final chunk in stream) {
+      total += chunk.length;
+      if (maxBytes != null && total > maxBytes) {
+        throw const _PayloadTooLargeException();
+      }
       builder.add(chunk);
     }
     return builder.takeBytes();
@@ -1674,6 +1752,10 @@ class RpcServer<AuthMeta> {
       return null;
     }
   }
+}
+
+final class _PayloadTooLargeException implements Exception {
+  const _PayloadTooLargeException();
 }
 
 final class _RegisteredMethod<AuthMeta> {

@@ -28,6 +28,12 @@ const default_studio_url = "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-s
 
 const default_max_message_bytes = 4_194_304
 
+const default_max_concurrent_streams = 256
+
+const default_header_read_timeout_ms = 30_000
+
+const default_idle_timeout_ms = 60_000
+
 // =============================================================================
 // Public Types
 // =============================================================================
@@ -250,6 +256,20 @@ pub type RpcServerOptions(auth_meta) {
     interceptors: List(ServerInterceptor(auth_meta)),
     /// Optional TLS / mTLS server configuration.
     tls: Option(TlsServerOptions),
+    /// Maximum number of concurrent active HTTP/2 streams permitted per
+    /// connection (`SETTINGS_MAX_CONCURRENT_STREAMS`). Defaults to `256`.
+    max_concurrent_streams: Int,
+    /// Maximum number of client `RST_STREAM` frames allowed per 10-second
+    /// window on a single HTTP/2 connection before closing with
+    /// `GOAWAY(ENHANCE_YOUR_CALM)` (CVE-2023-44487 protection).
+    /// `0` uses `max(max_concurrent_streams * 2, 100)`. Defaults to `0`.
+    max_rapid_resets: Int,
+    /// Maximum time in milliseconds allowed to read an HTTP/1.1 request head
+    /// or HTTP/2 connection preface (Slowloris protection). Defaults to `30_000`.
+    header_read_timeout_ms: Int,
+    /// Maximum time in milliseconds an HTTP/2 connection with no active
+    /// streams may remain idle before being closed cleanly. Defaults to `60_000`.
+    idle_timeout_ms: Int,
   )
 }
 
@@ -279,6 +299,10 @@ pub fn default_options_with_auth(
     codecs: [],
     interceptors: [],
     tls: None,
+    max_concurrent_streams: default_max_concurrent_streams,
+    max_rapid_resets: 0,
+    header_read_timeout_ms: default_header_read_timeout_ms,
+    idle_timeout_ms: default_idle_timeout_ms,
   )
 }
 
@@ -690,8 +714,16 @@ pub fn listen_on(
     )
   }
 
+  let transport_opts = #(
+    server_with_health.options.max_receive_message_bytes,
+    server_with_health.options.max_concurrent_streams,
+    server_with_health.options.max_rapid_resets,
+    server_with_health.options.header_read_timeout_ms,
+    server_with_health.options.idle_timeout_ms,
+  )
+
   use #(mgr_pid, scheme, actual_host, actual_port) <- result.try(
-    ffi_start_server(bind_host, bind_port, tls_arg, on_request),
+    ffi_start_server(bind_host, bind_port, tls_arg, transport_opts, on_request),
   )
   let base = server_with_health.options.base_path
   let full_url =
@@ -1232,6 +1264,16 @@ fn pump_inbound_frames(
       // observe client cancellation immediately!
       watch_for_cancel_loop(handle, cancel_token, done_cell)
     }
+    EvPayloadTooLarge -> {
+      sys.chan_push(
+        chan,
+        InboundErr(rpc_error.new(
+          rpc_error.ResourceExhausted,
+          "Payload too large",
+        )),
+      )
+      sys.chan_close(chan)
+    }
     EvCancelled -> {
       sys.cancel_trigger(cancel_token)
       sys.chan_push(
@@ -1342,6 +1384,12 @@ fn run_interceptors(
 // Internal: Simple HTTP/1.1 Unary Protocol (?studio, ?list, GET/POST unary)
 // =============================================================================
 
+type SimpleBodyError {
+  SimpleMethodNotAllowed
+  SimplePayloadTooLarge
+  SimpleBadBody(String)
+}
+
 fn handle_simple_http_rpc(
   server: RpcServer(auth_meta),
   http_method: String,
@@ -1352,17 +1400,48 @@ fn handle_simple_http_rpc(
   cors_hdrs: List(#(String, String)),
   handle: ServerStreamHandle,
 ) -> Nil {
+  let max_bytes = server.options.max_receive_message_bytes
   let raw_body_res = case http_method {
     "GET" -> Ok(sys.url_decode(query_part))
-    "POST" -> read_full_body(handle, bytes_tree.new())
-    _ -> Error("method not allowed")
+    "POST" -> {
+      let cl_exceeded = case
+        max_bytes > 0,
+        headers.get_first(req_headers, "content-length")
+      {
+        True, Ok(cl_str) ->
+          case int.parse(string.trim(cl_str)) {
+            Ok(cl) -> cl > max_bytes
+            Error(_) -> False
+          }
+        _, _ -> False
+      }
+      case cl_exceeded {
+        True -> Error(SimplePayloadTooLarge)
+        False -> read_full_body(handle, bytes_tree.new(), 0, max_bytes)
+      }
+    }
+    _ -> Error(SimpleMethodNotAllowed)
   }
 
   case raw_body_res {
-    Error(msg) ->
+    Error(SimpleMethodNotAllowed) ->
       ffi_send_simple_response(
         handle,
         405,
+        list.append([#("content-type", "text/plain; charset=utf-8")], cors_hdrs),
+        <<"method not allowed">>,
+      )
+    Error(SimplePayloadTooLarge) ->
+      ffi_send_simple_response(
+        handle,
+        413,
+        list.append([#("content-type", "text/plain; charset=utf-8")], cors_hdrs),
+        <<"Payload Too Large">>,
+      )
+    Error(SimpleBadBody(msg)) ->
+      ffi_send_simple_response(
+        handle,
+        400,
         list.append([#("content-type", "text/plain; charset=utf-8")], cors_hdrs),
         bit_array.from_string(msg),
       )
@@ -1558,16 +1637,31 @@ fn send_simple_rpc_error(
 fn read_full_body(
   handle: ServerStreamHandle,
   acc: bytes_tree.BytesTree,
-) -> Result(String, String) {
+  acc_size: Int,
+  max_bytes: Int,
+) -> Result(String, SimpleBodyError) {
   case ffi_read_event(handle, 10_000) {
-    EvData(chunk) -> read_full_body(handle, bytes_tree.append(acc, chunk))
+    EvData(chunk) -> {
+      let next_size = acc_size + bit_array.byte_size(chunk)
+      case max_bytes > 0 && next_size > max_bytes {
+        True -> Error(SimplePayloadTooLarge)
+        False ->
+          read_full_body(
+            handle,
+            bytes_tree.append(acc, chunk),
+            next_size,
+            max_bytes,
+          )
+      }
+    }
+    EvPayloadTooLarge -> Error(SimplePayloadTooLarge)
     EvEndStream ->
       acc
       |> bytes_tree.to_bit_array()
       |> bit_array.to_string()
-      |> result.replace_error("invalid UTF-8 body")
-    EvCancelled -> Error("connection closed")
-    EvTimeout -> Error("request body timeout")
+      |> result.replace_error(SimpleBadBody("invalid UTF-8 body"))
+    EvCancelled -> Error(SimpleBadBody("connection closed"))
+    EvTimeout -> Error(SimpleBadBody("request body timeout"))
   }
 }
 
@@ -2042,6 +2136,7 @@ type ServerStreamHandle
 type ServerStreamEvent {
   EvData(BitArray)
   EvEndStream
+  EvPayloadTooLarge
   EvCancelled
   EvTimeout
 }
@@ -2051,6 +2146,7 @@ fn ffi_start_server(
   host: String,
   port: Int,
   tls_opt: Option(#(String, String, Option(String), Bool)),
+  transport_opts: #(Int, Int, Int, Int, Int),
   on_request: fn(
     String,
     String,

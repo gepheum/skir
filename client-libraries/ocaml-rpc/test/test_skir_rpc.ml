@@ -166,7 +166,8 @@ let http1_raw_request ~host ~port ~raw_req : int * string =
   Fun.protect
     ~finally:(fun () -> Tls_transport.close tr)
     (fun () ->
-      Tls_transport.write_all tr raw_req;
+      (try Tls_transport.write_all tr raw_req
+       with Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ());
       let status_line = Option.value ~default:"" (Tls_transport.read_line tr) in
       let status =
         match String.split_on_char ' ' status_line with
@@ -867,6 +868,361 @@ let test_framed_binary_and_max_nesting_depth () =
       in
       assert (s_err_j = 400))
 
+(* ============================================================================
+   7. HTTP/1.1 & HTTP/2 Hardening Tests (Body Cap, Max Concurrent Streams,
+      Rapid Reset CVE-2023-44487, Header/Idle Timeouts, Header Size Cap)
+   ============================================================================ *)
+
+let connect_plain_tcp ~(host : string) ~(port : int) : Tls_transport.t =
+  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.connect sock (Unix.ADDR_INET (Unix.inet_addr_of_string host, port));
+  Tls_transport.create_plain sock
+
+let h2_connect_handshake ~(host : string) ~(port : int) :
+    Tls_transport.t * Http2.writer * Hpack.decoder * (int * int) list =
+  let tr = connect_plain_tcp ~host ~port in
+  let writer = Http2.create_writer tr in
+  let hpack_dec = Hpack.create_decoder () in
+  Tls_transport.write_all tr Http2.client_preface;
+  Http2.send_raw writer (Http2.encode_settings []);
+  let settings_pairs = ref None in
+  let rec wait_settings () =
+    match Http2.read_frame tr with
+    | None -> failwith "EOF waiting for server SETTINGS"
+    | Some f ->
+      if f.ftype = Http2.ft_settings && f.flags land Http2.flag_ack = 0 then (
+        settings_pairs := Some (Http2.parse_settings f.payload);
+        Http2.send_raw writer (Http2.encode_settings_ack ()))
+      else wait_settings ()
+  in
+  wait_settings ();
+  (tr, writer, hpack_dec, Option.get !settings_pairs)
+
+let test_http1_and_h2_body_size_caps () =
+  let srv = Rpc_server.create ~max_receive_message_bytes:256 () in
+  Rpc_server.add_method srv echo_method (fun req _ctx -> "ok:" ^ req);
+  let addr = Rpc_server.listen srv in
+  Fun.protect
+    ~finally:(fun () -> Rpc_server.shutdown srv)
+    (fun () ->
+      (* 1. HTTP/1.1 unary POST within max_receive_message_bytes -> 200 *)
+      let small_body = "Echo:1001::\"hello\"" in
+      let req_ok =
+        Printf.sprintf
+          "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+          (String.length small_body) small_body
+      in
+      let st_ok, body_ok =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_ok
+      in
+      assert (st_ok = 200);
+      assert (body_ok = "\"ok:hello\"");
+
+      (* 2. HTTP/1.1 oversized Content-Length -> immediate 413 without sending body *)
+      let req_huge_cl =
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 999999999\r\nConnection: close\r\n\r\n"
+      in
+      let st_413_cl, _ =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_huge_cl
+      in
+      assert (st_413_cl = 413);
+
+      (* 3. HTTP/1.1 chunked POST within limit -> 200 *)
+      let req_chunk_ok =
+        Printf.sprintf
+          "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n%x\r\n%s\r\n0\r\n\r\n"
+          (String.length small_body) small_body
+      in
+      let st_ch_ok, body_ch_ok =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_chunk_ok
+      in
+      assert (st_ch_ok = 200);
+      assert (body_ch_ok = "\"ok:hello\"");
+
+      (* 4. HTTP/1.1 chunked POST with single oversized chunk header (no body sent!) -> immediate 413 *)
+      let req_chunk_huge =
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n100000\r\n"
+      in
+      let st_413_ch1, _ =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_chunk_huge
+      in
+      assert (st_413_ch1 = 413);
+
+      (* 5. HTTP/1.1 chunked POST where multiple chunks exceed limit -> 413 *)
+      let chunk_150 = String.make 150 'a' in
+      let req_chunk_cum =
+        Printf.sprintf
+          "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n%x\r\n%s\r\n%x\r\n%s\r\n0\r\n\r\n"
+          150 chunk_150 150 chunk_150
+      in
+      let st_413_ch2, _ =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_chunk_cum
+      in
+      assert (st_413_ch2 = 413);
+
+      (* 6. HTTP/1.1 oversized header block (> 64 KiB) -> 431 *)
+      let huge_hdr_val = String.make 70000 'x' in
+      let req_huge_hdr =
+        Printf.sprintf
+          "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Big: %s\r\n\r\n" huge_hdr_val
+      in
+      let st_431, _ =
+        http1_raw_request ~host:addr.host ~port:addr.port ~raw_req:req_huge_hdr
+      in
+      assert (st_431 = 431);
+
+      (* 7. HTTP/2 simple unary POST: upfront Content-Length > cap -> 413 & running body cap -> 413 *)
+      let tr, writer, hpack_dec, _ =
+        h2_connect_handshake ~host:addr.host ~port:addr.port
+      in
+      Fun.protect
+        ~finally:(fun () -> Tls_transport.close tr)
+        (fun () ->
+          let read_status_for_stream sid =
+            let rec loop () =
+              match Http2.read_frame tr with
+              | None -> failwith "EOF waiting for H2 response headers"
+              | Some f ->
+                if f.ftype = Http2.ft_headers && f.stream_id = sid then (
+                  let hb =
+                    match Http2.read_header_block tr f with
+                    | Ok b -> b
+                    | Error e -> failwith e
+                  in
+                  let hdrs =
+                    match Hpack.decode hpack_dec hb with
+                    | Ok h -> h
+                    | Error e -> failwith e
+                  in
+                  int_of_string (List.assoc ":status" hdrs))
+                else loop ()
+            in
+            loop ()
+          in
+          (* Upfront Content-Length > 256 *)
+          Http2.send_headers writer ~stream_id:1 ~end_stream:false
+            [
+              (":method", "POST");
+              (":path", "/");
+              (":scheme", "http");
+              ("content-type", "text/plain");
+              ("content-length", "999999");
+            ];
+          assert (read_status_for_stream 1 = 413);
+
+          (* Running body cap > 256 via DATA frames without Content-Length *)
+          Http2.send_headers writer ~stream_id:3 ~end_stream:false
+            [
+              (":method", "POST");
+              (":path", "/");
+              (":scheme", "http");
+              ("content-type", "text/plain");
+            ];
+          Http2.send_data writer ~stream_id:3 ~end_stream:false
+            (String.make 150 'a');
+          Http2.send_data writer ~stream_id:3 ~end_stream:true
+            (String.make 150 'b');
+          assert (read_status_for_stream 3 = 413)))
+
+let test_h2_max_concurrent_streams () =
+  let gate_mu = Mutex.create () in
+  let gate_cond = Condition.create () in
+  let started = ref 0 in
+  let release = ref false in
+  let srv = Rpc_server.create ~max_concurrent_streams:2 () in
+  Rpc_server.add_method srv echo_method (fun req _ctx ->
+      Mutex.lock gate_mu;
+      incr started;
+      Condition.broadcast gate_cond;
+      while not !release do
+        Condition.wait gate_cond gate_mu
+      done;
+      Mutex.unlock gate_mu;
+      "held:" ^ req);
+  let addr = Rpc_server.listen srv in
+  Fun.protect
+    ~finally:(fun () ->
+      Mutex.lock gate_mu;
+      release := true;
+      Condition.broadcast gate_cond;
+      Mutex.unlock gate_mu;
+      Rpc_server.shutdown srv)
+    (fun () ->
+      let tr, writer, hpack_dec, srv_settings =
+        h2_connect_handshake ~host:addr.host ~port:addr.port
+      in
+      Fun.protect
+        ~finally:(fun () -> Tls_transport.close tr)
+        (fun () ->
+          (* Verify server advertised SETTINGS_MAX_CONCURRENT_STREAMS = 2 *)
+          assert (
+            List.assoc_opt Http2.setting_max_concurrent_streams srv_settings
+            = Some 2);
+
+          let send_unary_req sid payload =
+            Http2.send_headers writer ~stream_id:sid ~end_stream:false
+              [
+                (":method", "POST");
+                (":path", "/");
+                (":scheme", "http");
+                ("content-type", "text/plain");
+              ];
+            Http2.send_data writer ~stream_id:sid ~end_stream:true payload
+          in
+          (* Open 2 streams that block in the handler *)
+          send_unary_req 1 "Echo:1001::\"one\"";
+          send_unary_req 3 "Echo:1001::\"two\"";
+          Mutex.lock gate_mu;
+          while !started < 2 do
+            Condition.wait gate_cond gate_mu
+          done;
+          Mutex.unlock gate_mu;
+
+          (* Send a 3rd stream -> must receive RST_STREAM(REFUSED_STREAM = 0x07) *)
+          send_unary_req 5 "Echo:1001::\"three\"";
+          let rec wait_rst () =
+            match Http2.read_frame tr with
+            | None -> failwith "EOF waiting for RST_STREAM(REFUSED_STREAM)"
+            | Some f ->
+              if f.ftype = Http2.ft_rst_stream && f.stream_id = 5 then
+                let code = Http2.decode_u32_be f.payload 0 in
+                assert (code = Http2.err_refused_stream)
+              else wait_rst ()
+          in
+          wait_rst ();
+          (* Handler must not have been spawned for stream 5 *)
+          Mutex.lock gate_mu;
+          assert (!started = 2);
+          release := true;
+          Condition.broadcast gate_cond;
+          Mutex.unlock gate_mu;
+
+          (* Drain responses for streams 1 and 3 *)
+          let finished = Hashtbl.create 4 in
+          let rec drain_two () =
+            if Hashtbl.length finished < 2 then
+              match Http2.read_frame tr with
+              | None -> failwith "EOF draining streams 1 and 3"
+              | Some f ->
+                if
+                  (f.stream_id = 1 || f.stream_id = 3)
+                  && f.flags land Http2.flag_end_stream <> 0
+                then Hashtbl.replace finished f.stream_id true;
+                if f.ftype = Http2.ft_headers then (
+                  match Http2.read_header_block tr f with
+                  | Ok hb -> ignore (Hpack.decode hpack_dec hb)
+                  | Error _ -> ());
+                drain_two ()
+          in
+          drain_two ();
+
+          (* Now a 4th stream (sid = 7) should succeed with 200 *)
+          send_unary_req 7 "Echo:1001::\"four\"";
+          let rec wait_sid7 () =
+            match Http2.read_frame tr with
+            | None -> failwith "EOF waiting for stream 7"
+            | Some f ->
+              if f.ftype = Http2.ft_headers && f.stream_id = 7 then (
+                let hb =
+                  match Http2.read_header_block tr f with
+                  | Ok b -> b
+                  | Error e -> failwith e
+                in
+                let hdrs =
+                  match Hpack.decode hpack_dec hb with
+                  | Ok h -> h
+                  | Error e -> failwith e
+                in
+                assert (List.assoc ":status" hdrs = "200"))
+              else wait_sid7 ()
+          in
+          wait_sid7 ()))
+
+let test_h2_rapid_reset_and_timeouts () =
+  (* Part A: Rapid Reset (RST_STREAM flood -> GOAWAY ENHANCE_YOUR_CALM = 0x0B + close) *)
+  let srv_rr = Rpc_server.create ~max_rapid_resets:5 () in
+  Rpc_server.add_method srv_rr echo_method (fun req _ctx -> req);
+  let addr_rr = Rpc_server.listen srv_rr in
+  Fun.protect
+    ~finally:(fun () -> Rpc_server.shutdown srv_rr)
+    (fun () ->
+      let tr, writer, _, _ =
+        h2_connect_handshake ~host:addr_rr.host ~port:addr_rr.port
+      in
+      Fun.protect
+        ~finally:(fun () -> Tls_transport.close tr)
+        (fun () ->
+          for i = 0 to 5 do
+            let sid = (i * 2) + 1 in
+            Http2.send_headers writer ~stream_id:sid ~end_stream:false
+              [
+                (":method", "POST");
+                (":path", "/");
+                (":scheme", "http");
+                ("content-type", "text/plain");
+              ];
+            Http2.send_raw writer
+              (Http2.encode_rst_stream ~stream_id:sid
+                 ~error_code:Http2.err_cancel)
+          done;
+          let rec wait_goaway () =
+            match Http2.read_frame tr with
+            | None -> failwith "EOF before GOAWAY(ENHANCE_YOUR_CALM)"
+            | Some f ->
+              if f.ftype = Http2.ft_goaway then (
+                assert (String.length f.payload >= 8);
+                let err_code = Http2.decode_u32_be f.payload 4 in
+                assert (err_code = Http2.err_enhance_your_calm))
+              else wait_goaway ()
+          in
+          wait_goaway ();
+          (* Connection must be closed by server after GOAWAY *)
+          assert (
+            not (Tls_transport.wait_readable tr ~timeout_s:1.0)
+            || Http2.read_frame tr = None)));
+
+  (* Part B: Slowloris header-read timeout & HTTP/2 idle timeout *)
+  let srv_to =
+    Rpc_server.create ~header_read_timeout_ms:200 ~idle_timeout_ms:250 ()
+  in
+  Rpc_server.add_method srv_to echo_method (fun req _ctx -> req);
+  let addr_to = Rpc_server.listen srv_to in
+  Fun.protect
+    ~finally:(fun () -> Rpc_server.shutdown srv_to)
+    (fun () ->
+      (* B1: Silent TCP client -> closed by header_read_timeout_ms *)
+      let tr1 = connect_plain_tcp ~host:addr_to.host ~port:addr_to.port in
+      Fun.protect
+        ~finally:(fun () -> Tls_transport.close tr1)
+        (fun () ->
+          assert (Tls_transport.wait_readable tr1 ~timeout_s:1.5);
+          assert (Tls_transport.read_some tr1 16 = None));
+
+      (* B2: HTTP/1.1 Slowloris partial headers -> closed by header_read_timeout_ms *)
+      let tr2 = connect_plain_tcp ~host:addr_to.host ~port:addr_to.port in
+      Fun.protect
+        ~finally:(fun () -> Tls_transport.close tr2)
+        (fun () ->
+          Tls_transport.write_all tr2 "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+          assert (Tls_transport.wait_readable tr2 ~timeout_s:1.5);
+          assert (Tls_transport.read_some tr2 16 = None));
+
+      (* B3: HTTP/2 idle connection (no active streams) -> closed by idle_timeout_ms *)
+      let tr3, _, _, _ =
+        h2_connect_handshake ~host:addr_to.host ~port:addr_to.port
+      in
+      Fun.protect
+        ~finally:(fun () -> Tls_transport.close tr3)
+        (fun () ->
+          let rec wait_close () =
+            assert (Tls_transport.wait_readable tr3 ~timeout_s:1.5);
+            match Http2.read_frame tr3 with
+            | None -> ()
+            | Some f when f.ftype = Http2.ft_goaway -> wait_close ()
+            | Some _ -> wait_close ()
+          in
+          wait_close ()))
+
 let () =
   test_timeout ();
   test_compression_and_zip_bomb ();
@@ -878,4 +1234,7 @@ let () =
   test_health_check_and_watch ();
   test_tls_and_mtls ();
   test_framed_binary_and_max_nesting_depth ();
+  test_http1_and_h2_body_size_caps ();
+  test_h2_max_concurrent_streams ();
+  test_h2_rapid_reset_and_timeouts ();
   print_endline "All OCaml skir_rpc unit and E2E tests passed!"

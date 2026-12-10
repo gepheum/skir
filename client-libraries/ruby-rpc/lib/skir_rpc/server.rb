@@ -45,6 +45,33 @@ module SkirRpc
       String
     )
     H2_PREFACE_PREFIX = T.let("PRI ".b.freeze, String)
+    RAPID_RESET_WINDOW_SECS = T.let(10.0, Float)
+    MAX_H1_HEADER_BYTES = T.let(65_536, Integer)
+
+    # Subclass of `HTTP2::Server` that still advertises our configured
+    # `settings_max_concurrent_streams` in the initial SETTINGS frame, while
+    # deferring enforcement to our stream handler so exceeding streams receive
+    # `RST_STREAM(REFUSED_STREAM = 0x07)` instead of raising `StreamLimitExceeded`.
+    class HardenedH2Server < HTTP2::Server
+      extend T::Sig
+
+      MAX_STREAM_ID = T.let(0x7fffffff, Integer)
+
+      sig do
+        params(
+          id: Integer,
+          max_concurrent_streams: Integer,
+          args: T.untyped
+        ).returns(HTTP2::Stream)
+      end
+      def activate_stream(id:, max_concurrent_streams: MAX_STREAM_ID, **args)
+        T.unsafe(self).method(:activate_stream).super_method.call(
+          id: id,
+          max_concurrent_streams: MAX_STREAM_ID,
+          **args
+        )
+      end
+    end
 
     # Internal registered method wrapper normalizing all 4 cardinalities into
     # `(requests: Enumerable, ctx: ServerCallContext) -> Enumerable`.
@@ -227,6 +254,13 @@ module SkirRpc
     # @param enable_cors [Boolean] Enables permissive CORS headers for browser /
     #   `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`.
     # @param studio_app_js_url [String] Custom URL for the Skir Studio standalone JS bundle.
+    # @param header_read_timeout_ms [Integer] Maximum time in milliseconds to receive an
+    #   HTTP/1.1 request head or HTTP/2 connection preface before closing. Defaults to `30_000`.
+    # @param idle_timeout_ms [Integer] Maximum time in milliseconds an idle connection
+    #   (0 active streams) may remain open without data before closing cleanly. Defaults to `60_000`.
+    # @param max_rapid_resets [Integer] Maximum client `RST_STREAM` frames allowed within
+    #   a 10-second window on an HTTP/2 connection before sending `GOAWAY(ENHANCE_YOUR_CALM)`
+    #   and closing. When `<= 0`, defaults to `[max_concurrent_streams * 2, 100].max`.
     sig do
       params(
         base_path: String,
@@ -253,7 +287,10 @@ module SkirRpc
         max_concurrent_streams: Integer,
         enable_health_service: T::Boolean,
         enable_cors: T::Boolean,
-        studio_app_js_url: String
+        studio_app_js_url: String,
+        header_read_timeout_ms: Integer,
+        idle_timeout_ms: Integer,
+        max_rapid_resets: Integer
       ).void
     end
     def initialize(
@@ -273,7 +310,10 @@ module SkirRpc
       max_concurrent_streams: 256,
       enable_health_service: true,
       enable_cors: true,
-      studio_app_js_url: DEFAULT_STUDIO_URL
+      studio_app_js_url: DEFAULT_STUDIO_URL,
+      header_read_timeout_ms: 30_000,
+      idle_timeout_ms: 60_000,
+      max_rapid_resets: 0
     )
       @base_path = T.let(normalize_base_path(base_path), String)
       @tls = T.let(tls ? TlsServerOptions.coerce(tls) : nil, T.nilable(TlsServerOptions))
@@ -310,6 +350,12 @@ module SkirRpc
       @enable_health_service = T.let(enable_health_service, T::Boolean)
       @enable_cors = T.let(enable_cors, T::Boolean)
       @studio_app_js_url = T.let(studio_app_js_url, String)
+      @header_read_timeout_ms = T.let(header_read_timeout_ms, Integer)
+      @idle_timeout_ms = T.let(idle_timeout_ms, Integer)
+      @max_rapid_resets = T.let(
+        max_rapid_resets.positive? ? max_rapid_resets : [@max_concurrent_streams * 2, 100].max,
+        Integer
+      )
 
       @methods_by_number = T.let({}, T::Hash[Integer, RegisteredMethod])
       @health_registry = T.let(HealthRegistry.new, HealthRegistry)
@@ -663,11 +709,12 @@ module SkirRpc
 
     sig { params(tcp_sock: TCPSocket).void }
     def handle_accepted_socket(tcp_sock)
+      head_timeout = @header_read_timeout_ms.positive? ? (@header_read_timeout_ms / 1000.0) : 10.0
       ssl_ctx = @ssl_context
       if !ssl_ctx.nil?
         ssl_sock = OpenSSL::SSL::SSLSocket.new(tcp_sock, ssl_ctx)
         ssl_sock.sync_close = true
-        unless perform_tls_handshake(ssl_sock, 10.0)
+        unless perform_tls_handshake(ssl_sock, head_timeout)
           close_quietly(ssl_sock)
           return
         end
@@ -678,7 +725,7 @@ module SkirRpc
           serve_http1_connection(ssl_sock, "".b)
         end
       else
-        peeked = read_cleartext_preface_prefix(tcp_sock, 10.0)
+        peeked = read_cleartext_preface_prefix(tcp_sock, head_timeout)
         if peeked.nil? || peeked.empty?
           close_quietly(tcp_sock)
           return
@@ -749,7 +796,7 @@ module SkirRpc
       peer_str = extract_peer_string(socket)
       peer_cert = extract_peer_certificate(socket)
 
-      h2_server = HTTP2::Server.new(
+      h2_server = HardenedH2Server.new(
         settings_max_concurrent_streams: @max_concurrent_streams,
         settings_initial_window_size: 1_048_576
       )
@@ -757,12 +804,16 @@ module SkirRpc
       seen_stream_ids = T.let(Set.new, T::Set[Integer])
       open_stream_cancels = T.let({}, T::Hash[Integer, CancelToken])
       open_stream_queues = T.let({}, T::Hash[Integer, StreamQueue[String]])
+      rst_window_start = T.let(0.0, Float)
+      rst_count_in_window = T.let(0, Integer)
 
       driver = T.let(nil, T.nilable(H2ConnectionDriver))
       driver = H2ConnectionDriver.new(
         socket: socket,
         conn: h2_server,
         initial_inbound_bytes: initial_bytes,
+        header_read_timeout_ms: @header_read_timeout_ms,
+        idle_timeout_ms: @idle_timeout_ms,
         on_disconnect: lambda do |_err|
           d = driver
           @state_mutex.synchronize { @active_h2_drivers.delete(d) } if d
@@ -779,6 +830,27 @@ module SkirRpc
 
       @state_mutex.synchronize { @active_h2_drivers.add(driver) }
 
+      # CVE-2023-44487 Rapid Reset (RST_STREAM flood) guard
+      h2_server.on(:frame_received) do |frame_raw|
+        frame = T.cast(frame_raw, T::Hash[Symbol, T.untyped])
+        next unless frame[:type] == :rst_stream
+
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC).to_f
+        if rst_window_start == 0.0 || (now - rst_window_start) >= RAPID_RESET_WINDOW_SECS
+          rst_window_start = now
+          rst_count_in_window = 0
+        end
+        rst_count_in_window += 1
+        if rst_count_in_window > @max_rapid_resets
+          begin
+            h2_server.goaway(:enhance_your_calm, "Rapid reset limit exceeded") unless h2_server.closed?
+          rescue StandardError
+            nil
+          end
+          driver.close_now
+        end
+      end
+
       h2_server.on(:stream) do |raw_stream|
         stream = T.cast(raw_stream, HTTP2::Stream)
         next if seen_stream_ids.include?(stream.id)
@@ -791,17 +863,29 @@ module SkirRpc
         inbound_chunks = StreamQueue[String].new(high_water_mark: 64)
         peer_cancel = CancelToken.new
         worker_launched = T.let(false, T::Boolean)
+        refused = T.let(false, T::Boolean)
         response_finished_mutex = Mutex.new
         response_finished = T.let(false, T::Boolean)
 
-        open_stream_cancels[stream.id] = peer_cancel
-        open_stream_queues[stream.id] = inbound_chunks
-
         stream.on(:headers) do |hdrs_raw|
+          next if refused
+
           hdr_list = T.cast(hdrs_raw, T::Array[[String, String]])
           hdr_list.each { |pair| req_headers << [pair[0].downcase, pair[1]] }
           unless worker_launched
+            if open_stream_cancels.size >= @max_concurrent_streams
+              refused = true
+              begin
+                stream.refuse
+              rescue StandardError
+                nil
+              end
+              next
+            end
+
             worker_launched = true
+            open_stream_cancels[stream.id] = peer_cancel
+            open_stream_queues[stream.id] = inbound_chunks
             # Note: if initial HEADERS frame carried END_STREAM (e.g. GET),
             # stream.rb transitions through :half_closing AFTER emitting :headers,
             # which triggers :half_close right below!
@@ -824,17 +908,23 @@ module SkirRpc
         end
 
         stream.on(:data) do |chunk_raw|
+          next if refused
+
           chunk = T.cast(chunk_raw, String)
           inbound_chunks.push_nonblock(chunk.b) unless chunk.empty?
         end
 
         stream.on(:half_close) do |_unused|
+          next if refused
+
           inbound_chunks.close if stream.state == :half_closed_remote
         end
 
         stream.on(:close) do |err_sym|
           open_stream_cancels.delete(stream.id)
           open_stream_queues.delete(stream.id)
+          next if refused
+
           done = response_finished_mutex.synchronize { response_finished }
           if !done && (stream.closed == :remote_rst || err_sym == :cancel)
             cancel_err = Skir::RpcError.new("cancelled", "Client cancelled HTTP/2 stream")
@@ -874,12 +964,17 @@ module SkirRpc
     )
       pseudo = T.let({}, T::Hash[String, String])
       content_type = T.let(nil, T.nilable(String))
+      content_length = T.let(nil, T.nilable(Integer))
       host_hdr = T.let("", String)
       raw_headers.each do |k, v|
         if k.start_with?(":")
           pseudo[k] = v
         elsif k == "content-type"
           content_type ||= v
+        elsif k == "content-length"
+          if content_length.nil? && /\A\d+\z/.match?(v.strip)
+            content_length = v.strip.to_i
+          end
         elsif k == "host"
           host_hdr = v if host_hdr.empty?
         end
@@ -970,6 +1065,11 @@ module SkirRpc
               return
             end
           elsif http_method == "POST"
+            if !content_length.nil? && content_length > @max_receive_message_bytes
+              mark_response_finished.call
+              send_h2_plain_response(driver, stream, 413, "Payload Too Large")
+              return
+            end
             begin
               collect_bounded_utf8_body(inbound_chunks)
             rescue Skir::RpcError => e
@@ -1058,13 +1158,23 @@ module SkirRpc
       peer_str = extract_peer_string(socket)
       peer_cert = extract_peer_certificate(socket)
       reader_buf = +initial_bytes.b
+      requests_handled = T.let(0, Integer)
 
       begin
         until @state_mutex.synchronize { @shutting_down }
-          req_head = read_http1_request_head(socket, reader_buf)
+          req_head = read_http1_request_head(socket, reader_buf, is_first_request: requests_handled.zero?)
+          if req_head == :headers_too_large
+            hdrs = [["content-type", "text/plain; charset=utf-8"]] + cors_header_pairs
+            write_http1_simple_response(socket, 431, hdrs, "Request Header Fields Too Large", false)
+            break
+          end
           break if req_head.nil?
 
-          http_method, raw_target, http_version, raw_headers = req_head
+          requests_handled += 1
+          http_method, raw_target, http_version, raw_headers = T.cast(
+            req_head,
+            [String, String, String, T::Array[[String, String]]]
+          )
           pathname, raw_query = split_path_and_query(raw_target)
           hdr_map = Skir::Headers.new(raw_headers)
           conn_hdr = (hdr_map.get("connection") || "").downcase
@@ -1295,20 +1405,36 @@ module SkirRpc
     sig do
       params(
         socket: H2ConnectionDriver::RawSocket,
-        buf: String
-      ).returns(T.nilable([String, String, String, T::Array[[String, String]]]))
+        buf: String,
+        is_first_request: T::Boolean
+      ).returns(T.nilable(T.any(Symbol, [String, String, String, T::Array[[String, String]]])))
     end
-    def read_http1_request_head(socket, buf)
+    def read_http1_request_head(socket, buf, is_first_request: true)
+      if !is_first_request && buf.empty?
+        idle_secs = @idle_timeout_ms.positive? ? (@idle_timeout_ms / 1000.0) : 60.0
+        first_chunk = read_socket_chunk(socket, idle_secs)
+        return nil if first_chunk.nil? || first_chunk.empty?
+
+        buf << first_chunk
+      end
+
+      head_timeout = @header_read_timeout_ms.positive? ? (@header_read_timeout_ms / 1000.0) : 30.0
+      header_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + head_timeout
+
       idx = T.let(buf.index("\r\n\r\n"), T.nilable(Integer))
       while idx.nil?
-        return nil if buf.bytesize > 65_536
+        return :headers_too_large if buf.bytesize > MAX_H1_HEADER_BYTES
 
-        chunk = read_socket_chunk(socket, 30.0)
+        rem = header_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return nil if rem <= 0.0
+
+        chunk = read_socket_chunk(socket, rem)
         return nil if chunk.nil? || chunk.empty?
 
         buf << chunk
         idx = buf.index("\r\n\r\n")
       end
+      return :headers_too_large if idx > MAX_H1_HEADER_BYTES
 
       raw_head = T.must(buf.byteslice(0, idx))
       rest_offset = idx + 4
@@ -1354,6 +1480,8 @@ module SkirRpc
         loop do
           rn_idx = T.let(buf.index("\r\n"), T.nilable(Integer))
           while rn_idx.nil?
+            return nil if buf.bytesize > 8192
+
             chunk = read_socket_chunk(socket, 30.0)
             return nil if chunk.nil?
 
@@ -1362,7 +1490,11 @@ module SkirRpc
           end
           size_line = T.must(buf.byteslice(0, rn_idx))
           buf.replace(T.must(buf.byteslice(rn_idx + 2, buf.bytesize - rn_idx - 2)))
-          chunk_size = (size_line.split(";", 2)[0] || "0").strip.to_i(16)
+          hex_part = (size_line.split(";", 2)[0] || "").strip
+          return nil if hex_part.empty? || !/\A[0-9a-fA-F]+\z/.match?(hex_part)
+          return :too_large if hex_part.bytesize > 15
+
+          chunk_size = hex_part.to_i(16)
           if chunk_size.zero?
             # Consume trailing CRLF / optional trailers up to empty line
             if buf.start_with?("\r\n")
@@ -2295,6 +2427,7 @@ module SkirRpc
       when 409 then "Conflict"
       when 413 then "Payload Too Large"
       when 429 then "Too Many Requests"
+      when 431 then "Request Header Fields Too Large"
       when 500 then "Internal Server Error"
       when 501 then "Not Implemented"
       when 503 then "Service Unavailable"

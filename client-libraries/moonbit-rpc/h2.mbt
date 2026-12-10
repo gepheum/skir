@@ -50,7 +50,16 @@ let h2_flag_priority : Byte = b'\x20'
 let h2_error_no_error : Int32 = 0
 
 ///|
+let h2_error_refused_stream : Int32 = 7
+
+///|
 let h2_error_cancel : Int32 = 8
+
+///|
+let h2_error_enhance_your_calm : Int32 = 11
+
+///|
+let h2_rapid_reset_window_ms : Int64 = 10_000L
 
 ///|
 let h2_initial_window_size : Int32 = 65535
@@ -363,6 +372,12 @@ priv struct H2Connection {
   streams : Map[Int32, H2Stream]
   mut next_client_stream_id : Int32
   mut last_peer_stream_id : Int32
+  local_max_concurrent_streams : Int32
+  max_rapid_resets : Int32
+  header_read_timeout_ms : Int32
+  idle_timeout_ms : Int32
+  mut rapid_reset_window_start_ms : Int64
+  mut rapid_reset_count : Int32
   mut peer_max_concurrent_streams : Int32
   mut peer_max_frame_size : Int32
   mut goaway_received : Bool
@@ -377,6 +392,10 @@ fn H2Connection::new(
   reader : &@io.Reader,
   writer : &@io.Writer,
   close_fn : () -> Unit,
+  local_max_concurrent_streams~ : Int32 = default_max_concurrent_streams,
+  max_rapid_resets~ : Int32 = default_max_concurrent_streams * 2,
+  header_read_timeout_ms~ : Int32 = default_header_read_timeout_ms,
+  idle_timeout_ms~ : Int32 = default_idle_timeout_ms,
 ) -> H2Connection {
   {
     is_server,
@@ -388,6 +407,12 @@ fn H2Connection::new(
     streams: Map([]),
     next_client_stream_id: 1,
     last_peer_stream_id: 0,
+    local_max_concurrent_streams,
+    max_rapid_resets,
+    header_read_timeout_ms,
+    idle_timeout_ms,
+    rapid_reset_window_start_ms: 0L,
+    rapid_reset_count: 0,
     peer_max_concurrent_streams: 100,
     peer_max_frame_size: 16384,
     goaway_received: false,
@@ -435,11 +460,22 @@ async fn H2Connection::write_frame(
 ///|
 /// Sends initial HTTP/2 SETTINGS and connection-level WINDOW_UPDATE.
 async fn H2Connection::send_initial_settings(self : H2Connection) -> Unit {
-  // SETTINGS_MAX_CONCURRENT_STREAMS (3) = 1000
+  // SETTINGS_MAX_CONCURRENT_STREAMS (3) = local_max_concurrent_streams
   // SETTINGS_INITIAL_WINDOW_SIZE (4) = 1 MiB
+  let max_streams = self.local_max_concurrent_streams
   let payload = Bytes::from_array([
-    b'\x00', b'\x03', b'\x00', b'\x00', b'\x03', b'\xE8', b'\x00', b'\x04', b'\x00',
-    b'\x10', b'\x00', b'\x00',
+    b'\x00',
+    b'\x03',
+    ((max_streams >> 24) & 0xFF).to_byte(),
+    ((max_streams >> 16) & 0xFF).to_byte(),
+    ((max_streams >> 8) & 0xFF).to_byte(),
+    (max_streams & 0xFF).to_byte(),
+    b'\x00',
+    b'\x04',
+    b'\x00',
+    b'\x10',
+    b'\x00',
+    b'\x00',
   ])
   if !self.is_server {
     // Client sends 24-byte preface + SETTINGS together
@@ -540,9 +576,21 @@ async fn H2Connection::run_read_loop(
   on_new_stream : (H2Stream, Array[(String, String)], Bool) -> Unit,
 ) -> Unit {
   if self.is_server {
-    // Verify 24-byte HTTP/2 client connection preface
-    let preface = self.reader.read_exactly(24) catch {
-      _ => {
+    // Verify 24-byte HTTP/2 client connection preface within header_read_timeout_ms
+    let preface_opt : Bytes? = if self.header_read_timeout_ms > 0 {
+      @async.with_timeout_opt(self.header_read_timeout_ms, () => {
+        self.reader.read_exactly(24)
+      }) catch {
+        _ => None
+      }
+    } else {
+      Some(self.reader.read_exactly(24)) catch {
+        _ => None
+      }
+    }
+    let preface = match preface_opt {
+      Some(b) => b
+      None => {
         self.close()
         return
       }
@@ -558,7 +606,37 @@ async fn H2Connection::run_read_loop(
   let pending_header_chunks : Array[Byte] = []
 
   while !self.closed {
-    let frame = match read_h2_frame(self.reader) {
+    let frame_opt : H2Frame? = if self.is_server &&
+      pending_header_stream != 0 &&
+      self.header_read_timeout_ms > 0 {
+      match
+        (@async.with_timeout_opt(self.header_read_timeout_ms, () => {
+          read_h2_frame(self.reader)
+        }) catch {
+          _ => None
+        }) {
+        Some(f) => f
+        None => break
+      }
+    } else if self.is_server &&
+      self.idle_timeout_ms > 0 &&
+      self.streams.is_empty() {
+      match
+        (@async.with_timeout_opt(self.idle_timeout_ms, () => {
+          read_h2_frame(self.reader)
+        }) catch {
+          _ => None
+        }) {
+        Some(f) => f
+        None => {
+          self.send_goaway(error_code=h2_error_no_error)
+          break
+        }
+      }
+    } else {
+      read_h2_frame(self.reader)
+    }
+    let frame = match frame_opt {
       Some(f) => f
       None => break
     }
@@ -610,6 +688,20 @@ async fn H2Connection::run_read_loop(
           self.remove_stream(frame.stream_id)
         }
         None => ()
+      }
+      if self.is_server && self.max_rapid_resets > 0 {
+        let now = @async.now()
+        if self.rapid_reset_window_start_ms == 0L ||
+          now - self.rapid_reset_window_start_ms >= h2_rapid_reset_window_ms {
+          self.rapid_reset_window_start_ms = now
+          self.rapid_reset_count = 1
+        } else {
+          self.rapid_reset_count = self.rapid_reset_count + 1
+        }
+        if self.rapid_reset_count > self.max_rapid_resets {
+          self.send_goaway(error_code=h2_error_enhance_your_calm)
+          break
+        }
       }
     } else if frame.frame_type == h2_frame_headers {
       let mut start = 0
@@ -706,7 +798,7 @@ async fn H2Connection::run_read_loop(
 }
 
 ///|
-fn H2Connection::dispatch_headers(
+async fn H2Connection::dispatch_headers(
   self : H2Connection,
   stream_id : Int32,
   headers : Array[(String, String)],
@@ -727,6 +819,18 @@ fn H2Connection::dispatch_headers(
     }
     None =>
       if self.is_server && !self.goaway_sent {
+        if self.local_max_concurrent_streams > 0 &&
+          self.streams.length() >= self.local_max_concurrent_streams {
+          self.write_frame(
+            h2_frame_rst_stream,
+            b'\x00',
+            stream_id,
+            write_be_u32(h2_error_refused_stream),
+          ) catch {
+            _ => ()
+          }
+          return
+        }
         if stream_id > self.last_peer_stream_id {
           self.last_peer_stream_id = stream_id
         }

@@ -27,7 +27,9 @@ defmodule SkirRpc.HTTP2 do
   @error_protocol_error 0x1
   @error_internal_error 0x2
   @error_flow_control_error 0x3
+  @error_refused_stream 0x7
   @error_cancel 0x8
+  @error_enhance_your_calm 0xB
 
   @settings_header_table_size 0x1
   @settings_enable_push 0x2
@@ -58,7 +60,9 @@ defmodule SkirRpc.HTTP2 do
   def error_protocol_error, do: @error_protocol_error
   def error_internal_error, do: @error_internal_error
   def error_flow_control_error, do: @error_flow_control_error
+  def error_refused_stream, do: @error_refused_stream
   def error_cancel, do: @error_cancel
+  def error_enhance_your_calm, do: @error_enhance_your_calm
 
   def settings_header_table_size, do: @settings_header_table_size
   def settings_enable_push, do: @settings_enable_push

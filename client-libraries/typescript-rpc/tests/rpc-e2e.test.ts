@@ -1274,4 +1274,53 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
     assert.equal(http1BadJson.status, 400);
   });
+
+  it("enforces maxReceiveMessageBytes on HTTP/1.1 unary POST requests with 413", async () => {
+    const server = new RpcServer({ maxReceiveMessageBytes: 64 });
+    cleanups.push(() => server.shutdown({ gracePeriodMs: 100 }));
+    server.addMethod(EchoMethod, async (req) => `echo:${req}`);
+    const addr = await server.listen();
+
+    // Payload within limit succeeds with 200
+    const okResp = await fetch(addr.url, {
+      method: "POST",
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: 'Echo:1001::"hi"',
+    });
+    assert.equal(okResp.status, 200);
+    assert.equal(await okResp.text(), '"echo:hi"');
+
+    // Payload exceeding limit with Content-Length returns 413 immediately
+    const bigBody = `Echo:1001::"${"a".repeat(200)}"`;
+    const bigResp = await fetch(addr.url, {
+      method: "POST",
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: bigBody,
+    });
+    assert.equal(bigResp.status, 413);
+
+    // Chunked POST exceeding limit (no Content-Length) also returns 413
+    const chunkedStatus = await new Promise<number>((resolve, reject) => {
+      const sock = net.connect(addr.port, "127.0.0.1", () => {
+        const chunk1 = Buffer.from('Echo:1001::"' + "b".repeat(40), "utf8");
+        const chunk2 = Buffer.from("b".repeat(40) + '"', "utf8");
+        sock.write(
+          `POST / HTTP/1.1\r\nHost: 127.0.0.1:${addr.port}\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n` +
+            `${chunk1.length.toString(16)}\r\n${chunk1.toString("utf8")}\r\n` +
+            `${chunk2.length.toString(16)}\r\n${chunk2.toString("utf8")}\r\n0\r\n\r\n`,
+        );
+      });
+      let data = "";
+      sock.on("data", (d) => {
+        data += d.toString("utf8");
+        const match = data.match(/^HTTP\/1\.1 (\d{3})/);
+        if (match) {
+          sock.destroy();
+          resolve(Number(match[1]));
+        }
+      });
+      sock.on("error", reject);
+    });
+    assert.equal(chunkedStatus, 413);
+  });
 });

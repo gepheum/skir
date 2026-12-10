@@ -57,6 +57,8 @@ import io.netty.handler.ssl.ApplicationProtocolNames
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler
 import io.netty.handler.ssl.SslContext
 import io.netty.handler.ssl.SslHandler
+import io.netty.handler.timeout.IdleStateEvent
+import io.netty.handler.timeout.IdleStateHandler
 import io.netty.util.concurrent.GlobalEventExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -576,6 +578,7 @@ class RpcServer<AuthMeta>(
     }
 
     private fun configureHttp1Pipeline(pipeline: ChannelPipeline) {
+        pipeline.addLast("h1IdleTimeout", IdleStateHandler(60, 0, 0, TimeUnit.SECONDS))
         pipeline.addLast("h1Codec", HttpServerCodec(8192, 32768, 65536))
         pipeline.addLast("h1Handler", H1ServerHandler())
     }
@@ -1416,6 +1419,20 @@ class RpcServer<AuthMeta>(
             simplePeer = peer
             simpleAuthority = authority
             simpleTlsCerts = tlsCerts
+            if (method == "POST") {
+                val declaredLength = lookup["content-length"]?.trim()?.toLongOrNull()
+                if (declaredLength != null && declaredLength > maxReceiveMessageBytes) {
+                    sendH2SimpleResponse(
+                        ctx,
+                        413,
+                        "text/plain; charset=utf-8",
+                        "Payload Too Large".toByteArray(StandardCharsets.UTF_8),
+                        corsHeaderPairs(),
+                    )
+                    closed.set(true)
+                    return
+                }
+            }
             if (frame.isEndStream) {
                 finishSimpleOnH2(ctx)
             }
@@ -1430,12 +1447,13 @@ class RpcServer<AuthMeta>(
             content.readBytes(bytes)
 
             if (simpleMode) {
+                if (closed.get()) return
                 if (simpleBodyBuf.size() + bytes.size > maxReceiveMessageBytes) {
                     sendH2SimpleResponse(
                         ctx,
                         413,
                         "text/plain; charset=utf-8",
-                        "Request entity too large".toByteArray(StandardCharsets.UTF_8),
+                        "Payload Too Large".toByteArray(StandardCharsets.UTF_8),
                         corsHeaderPairs(),
                     )
                     closed.set(true)
@@ -1746,6 +1764,23 @@ class RpcServer<AuthMeta>(
                 currentRequest = msg
                 keepAlive = HttpUtil.isKeepAlive(msg) && !shuttingDown.get()
 
+                val contentType = msg.headers().get(HttpHeaderNames.CONTENT_TYPE)
+                if (msg.method() == HttpMethod.POST && !isFramedContentType(contentType)) {
+                    val declaredLength = HttpUtil.getContentLength(msg, -1L)
+                    if (declaredLength > maxReceiveMessageBytes) {
+                        ignoreRemainingContent = true
+                        keepAlive = false
+                        writeH1SimpleResponse(
+                            ctx,
+                            413,
+                            "text/plain; charset=utf-8",
+                            "Payload Too Large".toByteArray(StandardCharsets.UTF_8),
+                            corsHeaderPairs(),
+                        )
+                        return
+                    }
+                }
+
                 if (HttpUtil.is100ContinueExpected(msg)) {
                     ctx.writeAndFlush(DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.CONTINUE))
                 }
@@ -1785,8 +1820,8 @@ class RpcServer<AuthMeta>(
                     return
                 }
 
-                val contentType = lookup["content-type"]
-                if (msg.method() == HttpMethod.POST && isFramedContentType(contentType)) {
+                val framedContentType = lookup["content-type"]
+                if (msg.method() == HttpMethod.POST && isFramedContentType(framedContentType)) {
                     framedActive = true
                     val peer = ctx.channel().remoteAddress()?.toString() ?: ""
                     val authority = lookup["host"] ?: ""
@@ -2096,6 +2131,17 @@ class RpcServer<AuthMeta>(
                     }
                 }
             }
+
+        override fun userEventTriggered(
+            ctx: ChannelHandlerContext,
+            evt: Any,
+        ) {
+            if (evt is IdleStateEvent && !framedActive) {
+                ctx.close()
+                return
+            }
+            super.userEventTriggered(ctx, evt)
+        }
 
         override fun channelInactive(ctx: ChannelHandlerContext) {
             h1FramedClosed.set(true)

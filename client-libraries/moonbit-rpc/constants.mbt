@@ -20,6 +20,18 @@ pub let default_min_compression_bytes : Int32 = 256
 pub let default_keepalive_timeout_ms : Int32 = 5000
 
 ///|
+pub let default_max_concurrent_streams : Int32 = 256
+
+///|
+pub let default_header_read_timeout_ms : Int32 = 30_000
+
+///|
+pub let default_idle_timeout_ms : Int32 = 60_000
+
+///|
+pub let default_max_header_bytes : Int32 = 65_536
+
+///|
 pub let default_studio_app_js_url : String = "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
 
 ///|

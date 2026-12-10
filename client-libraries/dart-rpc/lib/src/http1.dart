@@ -31,6 +31,7 @@ final class Http1Request {
 final class Http1ResponseWriter {
   final Socket _socket;
   final bool _keepAlive;
+  bool _forceClose = false;
   bool _headersSent = false;
   bool _chunked = false;
   bool _closed = false;
@@ -39,16 +40,22 @@ final class Http1ResponseWriter {
 
   bool get headersSent => _headersSent;
   bool get isClosed => _closed;
+  bool get shouldClose => _forceClose || !_keepAlive;
 
   /// Sends a complete response with a known [body] length.
   Future<void> sendComplete(
     int statusCode,
     Headers headers,
-    Uint8List body,
-  ) async {
+    Uint8List body, {
+    bool closeConnection = false,
+  }) async {
     if (_closed) return;
+    if (closeConnection) {
+      _forceClose = true;
+    }
     _headersSent = true;
     _closed = true;
+    final effectiveKeepAlive = _keepAlive && !_forceClose;
     final sb =
         StringBuffer()
           ..write('HTTP/1.1 $statusCode ${_reasonPhrase(statusCode)}\r\n');
@@ -62,7 +69,7 @@ final class Http1ResponseWriter {
     }
     sb
       ..write('content-length: ${body.length}\r\n')
-      ..write('connection: ${_keepAlive ? 'keep-alive' : 'close'}\r\n')
+      ..write('connection: ${effectiveKeepAlive ? 'keep-alive' : 'close'}\r\n')
       ..write('\r\n');
     _socket.add(utf8.encode(sb.toString()));
     if (body.isNotEmpty) {
@@ -137,7 +144,20 @@ Future<void> serveHttp1Connection({
 
   try {
     while (true) {
-      final headerBytes = await reader.readUntilCrlfCrlf();
+      final Uint8List? headerBytes;
+      try {
+        headerBytes = await reader.readUntilCrlfCrlf();
+      } on TimeoutException {
+        if (reader.hasBufferedBytes) {
+          await Http1ResponseWriter(socket, false).sendComplete(
+            408,
+            Headers.of({'content-type': 'text/plain; charset=utf-8'}),
+            Uint8List.fromList(utf8.encode('Request Timeout')),
+            closeConnection: true,
+          );
+        }
+        break;
+      }
       if (headerBytes == null) {
         break;
       }
@@ -189,19 +209,27 @@ Future<void> serveHttp1Connection({
               ? int.tryParse(contentLengthStr.trim())
               : null;
 
-      final bodyController = StreamController<Uint8List>();
+      var bodyCancelled = false;
+      final bodyController = StreamController<Uint8List>(
+        onCancel: () {
+          bodyCancelled = true;
+        },
+      );
       final bodyDone = Completer<void>();
 
       Future<void>(() async {
         try {
           if (isChunkedReq) {
-            while (true) {
+            while (!bodyCancelled && !bodyController.isClosed) {
               final sizeLine = await reader.readLine();
-              if (sizeLine == null) break;
+              if (sizeLine == null || bodyCancelled) break;
               final semi = sizeLine.indexOf(';');
               final sizeHex =
                   (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
               final chunkSize = int.parse(sizeHex, radix: 16);
+              if (chunkSize < 0) {
+                throw const FormatException('Negative HTTP/1.1 chunk size');
+              }
               if (chunkSize == 0) {
                 // Consume trailing headers until empty line.
                 while (true) {
@@ -210,27 +238,41 @@ Future<void> serveHttp1Connection({
                 }
                 break;
               }
-              final chunk = await reader.readExact(chunkSize);
-              if (chunk == null) break;
-              if (!bodyController.isClosed) {
-                bodyController.add(chunk);
+              var remainingChunk = chunkSize;
+              while (remainingChunk > 0 &&
+                  !bodyCancelled &&
+                  !bodyController.isClosed) {
+                final want = remainingChunk > 65536 ? 65536 : remainingChunk;
+                final slice = await reader.readUpTo(want);
+                if (slice == null) {
+                  remainingChunk = -1;
+                  break;
+                }
+                remainingChunk -= slice.length;
+                if (!bodyCancelled && !bodyController.isClosed) {
+                  bodyController.add(slice);
+                }
               }
+              if (remainingChunk != 0 || bodyCancelled) break;
               // Consume trailing CRLF after chunk data.
               await reader.readExact(2);
             }
           } else if (contentLength != null && contentLength > 0) {
             var remaining = contentLength;
-            while (remaining > 0) {
-              final chunk = await reader.readUpTo(remaining);
+            while (remaining > 0 &&
+                !bodyCancelled &&
+                !bodyController.isClosed) {
+              final want = remaining > 65536 ? 65536 : remaining;
+              final chunk = await reader.readUpTo(want);
               if (chunk == null) break;
               remaining -= chunk.length;
-              if (!bodyController.isClosed) {
+              if (!bodyCancelled && !bodyController.isClosed) {
                 bodyController.add(chunk);
               }
             }
           }
         } catch (e, st) {
-          if (!bodyController.isClosed) {
+          if (!bodyCancelled && !bodyController.isClosed) {
             bodyController.addError(e, st);
           }
         } finally {
@@ -255,13 +297,15 @@ Future<void> serveHttp1Connection({
       final resp = Http1ResponseWriter(socket, keepAlive);
 
       await onRequest(req, resp, disconnectCompleter.future);
+      if (resp.shouldClose) {
+        bodyCancelled = true;
+        break;
+      }
       // Ensure request body is fully drained before reading next keep-alive request.
       if (!bodyDone.isCompleted) {
         await bodyController.stream.drain<void>().catchError((_) {});
         await bodyDone.future;
       }
-
-      if (!keepAlive) break;
     }
   } catch (_) {
     // Connection closed or reset by peer.
@@ -325,7 +369,13 @@ final class _SocketByteReader {
     return false;
   }
 
-  Future<Uint8List?> readUntilCrlfCrlf({int maxBytes = 64 * 1024}) async {
+  bool get hasBufferedBytes => _buf.isNotEmpty;
+
+  Future<Uint8List?> readUntilCrlfCrlf({
+    int maxBytes = 64 * 1024,
+    Duration headerTimeout = const Duration(seconds: 30),
+    Duration keepAliveTimeout = const Duration(seconds: 60),
+  }) async {
     while (true) {
       for (var i = 0; i <= _buf.length - 4; i++) {
         if (_buf[i] == 13 &&
@@ -341,8 +391,9 @@ final class _SocketByteReader {
         throw const FormatException('HTTP/1.1 header section too large');
       }
       if (_done) return null;
+      final timeout = _buf.isEmpty ? keepAliveTimeout : headerTimeout;
       _waiter = Completer<void>();
-      await _waiter!.future;
+      await _waiter!.future.timeout(timeout);
       if (_error != null) throw _error!;
     }
   }
@@ -413,6 +464,8 @@ String _reasonPhrase(int statusCode) {
       return 'Conflict';
     case 412:
       return 'Precondition Failed';
+    case 413:
+      return 'Payload Too Large';
     case 416:
       return 'Range Not Satisfiable';
     case 429:

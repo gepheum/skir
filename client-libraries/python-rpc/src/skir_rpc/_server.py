@@ -87,6 +87,8 @@ _DEFAULT_STUDIO_URL: Final[str] = (
     "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
 )
 _MAX_H1_HEADER_BYTES: Final[int] = 64 * 1024
+_H1_HEADER_TIMEOUT_SECS: Final[float] = 30.0
+_H1_KEEPALIVE_TIMEOUT_SECS: Final[float] = 60.0
 _SIGNED_INT_RE: Final[re.Pattern[str]] = re.compile(r"^-?[0-9]+$")
 
 
@@ -857,7 +859,12 @@ class RpcServer(Generic[AuthMeta]):
 
             buf = bytearray()
             while len(buf) < len(_H2_PREFACE):
-                chunk = await reader.read(65536)
+                try:
+                    chunk = await asyncio.wait_for(
+                        reader.read(65536), timeout=_H1_HEADER_TIMEOUT_SECS
+                    )
+                except asyncio.TimeoutError:
+                    return
                 if not chunk:
                     break
                 buf.extend(chunk)
@@ -925,7 +932,22 @@ class RpcServer(Generic[AuthMeta]):
                         keep_alive=False,
                     )
                     return
-                chunk = await reader.read(65536)
+                timeout = (
+                    _H1_KEEPALIVE_TIMEOUT_SECS if not buf else _H1_HEADER_TIMEOUT_SECS
+                )
+                try:
+                    chunk = await asyncio.wait_for(reader.read(65536), timeout=timeout)
+                except asyncio.TimeoutError:
+                    if buf:
+                        await _write_h1_simple_response(
+                            writer,
+                            408,
+                            "text/plain; charset=utf-8",
+                            b"Request Timeout",
+                            self._cors_header_pairs(),
+                            keep_alive=False,
+                        )
+                    return
                 if not chunk:
                     return
                 buf.extend(chunk)
@@ -2232,6 +2254,18 @@ class _H2ServerSession(Generic[AuthMeta]):
                 )
                 return
         elif http_method == "POST":
+            cl_str = header_lookup.get("content-length")
+            if cl_str is not None:
+                try:
+                    if int(cl_str.strip()) > self._server._max_receive_message_bytes:
+                        await self._send_h2_plain(
+                            st,
+                            413,
+                            f"Request body exceeds maximum size ({self._server._max_receive_message_bytes} bytes)",
+                        )
+                        return
+                except ValueError:
+                    pass
             chunks: list[bytes] = []
             total = 0
             while True:
@@ -2542,11 +2576,17 @@ async def _iter_h1_body_chunks(
     *,
     is_chunked: bool,
     content_length: int | None,
+    max_bytes: int | None = None,
 ) -> AsyncIterator[bytes]:
+    total_yielded = 0
     if is_chunked:
         while True:
             crlf = buf.find(b"\r\n")
             while crlf < 0:
+                if len(buf) > 4096:
+                    raise RpcError(
+                        "invalid_argument", "Malformed chunk size line in HTTP/1.1 body"
+                    )
                 more = await reader.read(65536)
                 if not more:
                     raise RpcError(
@@ -2558,6 +2598,8 @@ async def _iter_h1_body_chunks(
             del buf[: crlf + 2]
             try:
                 chunk_size = int(size_line, 16)
+                if chunk_size < 0:
+                    raise ValueError("negative chunk size")
             except ValueError as exc:
                 raise RpcError(
                     "invalid_argument", "Malformed chunk size in HTTP/1.1 body"
@@ -2578,6 +2620,12 @@ async def _iter_h1_body_chunks(
                         return
                     buf.extend(more)
 
+            if max_bytes is not None and total_yielded + chunk_size > max_bytes:
+                raise RpcError(
+                    "resource_exhausted",
+                    f"Request body exceeds maximum ({max_bytes} bytes)",
+                )
+
             needed = chunk_size + 2
             while len(buf) < needed:
                 more = await reader.read(65536)
@@ -2590,6 +2638,7 @@ async def _iter_h1_body_chunks(
             if buf[chunk_size : chunk_size + 2] != b"\r\n":
                 raise RpcError("invalid_argument", "Missing CRLF after HTTP/1.1 chunk")
             del buf[:needed]
+            total_yielded += chunk_size
             yield payload
         return
 
@@ -2600,12 +2649,14 @@ async def _iter_h1_body_chunks(
             out = bytes(buf[:take])
             del buf[:take]
             remaining -= take
+            total_yielded += take
             yield out
         else:
             more = await reader.read(min(65536, remaining))
             if not more:
                 raise RpcError("invalid_argument", "Truncated HTTP/1.1 request body")
             remaining -= len(more)
+            total_yielded += len(more)
             yield more
 
 
@@ -2625,7 +2676,11 @@ async def _read_full_h1_body(
     parts: list[bytes] = []
     total = 0
     async for chunk in _iter_h1_body_chunks(
-        reader, buf, is_chunked=is_chunked, content_length=content_length
+        reader,
+        buf,
+        is_chunked=is_chunked,
+        content_length=content_length,
+        max_bytes=max_bytes,
     ):
         total += len(chunk)
         if total > max_bytes:

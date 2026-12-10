@@ -1296,3 +1296,425 @@ test "RpcServer framed binary wire format and max_nesting_depth" {
         try std.testing.expectEqual(@as(u16, 400), bad_res.err.status_code);
     }
 }
+
+fn writeRawH2Frame(stream: std.net.Stream, frame_type: u8, flags: u8, stream_id: u32, payload: []const u8) !void {
+    var hdr: [9]u8 = undefined;
+    hdr[0] = @intCast((payload.len >> 16) & 0xFF);
+    hdr[1] = @intCast((payload.len >> 8) & 0xFF);
+    hdr[2] = @intCast(payload.len & 0xFF);
+    hdr[3] = frame_type;
+    hdr[4] = flags;
+    std.mem.writeInt(u32, hdr[5..9], stream_id & 0x7FFF_FFFF, .big);
+    try stream.writeAll(&hdr);
+    if (payload.len > 0) {
+        try stream.writeAll(payload);
+    }
+}
+
+const RawH2Frame = struct {
+    frame_type: u8,
+    flags: u8,
+    stream_id: u32,
+    payload: []u8,
+};
+
+fn readExactPoll(stream: std.net.Stream, buf: []u8, timeout_ms: i64) !bool {
+    const dl = std.time.milliTimestamp() + timeout_ms;
+    var got: usize = 0;
+    while (got < buf.len) {
+        const rem = dl - std.time.milliTimestamp();
+        if (rem <= 0) return false;
+        var fds = [_]std.posix.pollfd{.{
+            .fd = stream.handle,
+            .events = std.posix.POLL.IN,
+            .revents = 0,
+        }};
+        const n_ready = std.posix.poll(&fds, @intCast(@min(rem, 200))) catch return false;
+        if (n_ready == 0) continue;
+        const n = stream.read(buf[got..]) catch return false;
+        if (n == 0) return false;
+        got += n;
+    }
+    return true;
+}
+
+fn readRawH2Frame(allocator: std.mem.Allocator, stream: std.net.Stream, timeout_ms: i64) !?RawH2Frame {
+    var hdr: [9]u8 = undefined;
+    if (!(try readExactPoll(stream, &hdr, timeout_ms))) return null;
+    const len: usize = (@as(usize, hdr[0]) << 16) | (@as(usize, hdr[1]) << 8) | @as(usize, hdr[2]);
+    const ftype = hdr[3];
+    const flags = hdr[4];
+    const sid: u32 = std.mem.readInt(u32, hdr[5..9], .big) & 0x7FFF_FFFF;
+    const payload = try allocator.alloc(u8, len);
+    errdefer allocator.free(payload);
+    if (len > 0) {
+        if (!(try readExactPoll(stream, payload, timeout_ms))) {
+            allocator.free(payload);
+            return null;
+        }
+    }
+    return .{
+        .frame_type = ftype,
+        .flags = flags,
+        .stream_id = sid,
+        .payload = payload,
+    };
+}
+
+fn rawHttp1ExchangeTolerant(allocator: std.mem.Allocator, port: u16, raw_req: []const u8) ![]u8 {
+    const stream = try std.net.tcpConnectToAddress(std.net.Address.initIp4(.{ 127, 0, 0, 1 }, port));
+    defer stream.close();
+    stream.writeAll(raw_req) catch {};
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var buf: [4096]u8 = undefined;
+    const dl = std.time.milliTimestamp() + 2000;
+    while (true) {
+        const rem = dl - std.time.milliTimestamp();
+        if (rem <= 0) break;
+        var fds = [_]std.posix.pollfd{.{
+            .fd = stream.handle,
+            .events = std.posix.POLL.IN,
+            .revents = 0,
+        }};
+        const ready = std.posix.poll(&fds, @intCast(@min(rem, 200))) catch break;
+        if (ready == 0) continue;
+        const n = stream.read(&buf) catch break;
+        if (n == 0) break;
+        try out.appendSlice(allocator, buf[0..n]);
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+test "server hardening: HTTP/1.1 unary body size cap (Content-Length + chunked -> 413) and header block cap (-> 431)" {
+    const alloc = std.testing.allocator;
+    const h2_mod = @import("h2.zig");
+    _ = h2_mod;
+
+    var srv = try RpcServer(void).init(alloc, .{
+        .max_receive_message_bytes = 128,
+    });
+    defer srv.deinit();
+
+    _ = try srv.addMethod(echoMethod(), struct {
+        fn handle(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
+            return .{ .ok = try std.fmt.allocPrint(ctx.allocator, "ok:{s}", .{req}) };
+        }
+    }.handle);
+
+    const port = try srv.start();
+
+    // 1. Within limit -> 200
+    {
+        const body = "Echo:1001:dense:\"hi\"";
+        const req = try std.fmt.allocPrint(
+            alloc,
+            "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+            .{ body.len, body },
+        );
+        defer alloc.free(req);
+        const resp = try rawHttp1ExchangeTolerant(alloc, port, req);
+        defer alloc.free(resp);
+        try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 "));
+        try std.testing.expect(std.mem.indexOf(u8, resp, "\"ok:hi\"") != null);
+    }
+
+    // 2. Oversized Content-Length -> immediate 413 without sending body
+    {
+        const req = "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 999999\r\nConnection: keep-alive\r\n\r\n";
+        const resp = try rawHttp1ExchangeTolerant(alloc, port, req);
+        defer alloc.free(resp);
+        try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 413 Payload Too Large"));
+        try std.testing.expect(std.ascii.indexOfIgnoreCase(resp, "connection: close\r\n") != null);
+    }
+
+    // 3. Oversized chunked POST (declared chunk > 128) -> immediate 413 before reading chunk
+    {
+        const req = "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n100\r\n";
+        const resp = try rawHttp1ExchangeTolerant(alloc, port, req);
+        defer alloc.free(resp);
+        try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 413 Payload Too Large"));
+        try std.testing.expect(std.ascii.indexOfIgnoreCase(resp, "connection: close\r\n") != null);
+    }
+
+    // 4. Multi-chunk cumulative overflow -> 413
+    {
+        var req_buf: std.ArrayList(u8) = .empty;
+        defer req_buf.deinit(alloc);
+        try req_buf.appendSlice(alloc, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+        const c1 = "a" ** 80;
+        const c2 = "b" ** 80;
+        try req_buf.appendSlice(alloc, "50\r\n" ++ c1 ++ "\r\n50\r\n" ++ c2 ++ "\r\n0\r\n\r\n");
+        const resp = try rawHttp1ExchangeTolerant(alloc, port, req_buf.items);
+        defer alloc.free(resp);
+        try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 413 Payload Too Large"));
+    }
+
+    // 5. Oversized HTTP/1.1 header block (> 64 KiB) -> 431
+    {
+        var req_buf: std.ArrayList(u8) = .empty;
+        defer req_buf.deinit(alloc);
+        try req_buf.appendSlice(alloc, "GET / HTTP/1.1\r\nHost: localhost\r\nX-Pad: ");
+        try req_buf.appendNTimes(alloc, 'A', 70_000);
+        try req_buf.appendSlice(alloc, "\r\n\r\n");
+        const resp = try rawHttp1ExchangeTolerant(alloc, port, req_buf.items);
+        defer alloc.free(resp);
+        try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 431 "));
+    }
+}
+
+test "server hardening: HTTP/2 simple unary POST body size cap (Content-Length + DATA -> 413)" {
+    const alloc = std.testing.allocator;
+    const h2_mod = @import("h2.zig");
+    const hpack_mod = @import("hpack.zig");
+
+    var srv = try RpcServer(void).init(alloc, .{
+        .max_receive_message_bytes = 64,
+    });
+    defer srv.deinit();
+    _ = try srv.addMethod(echoMethod(), struct {
+        fn handle(req: []const u8, _: *ServerCallContext(void)) !HandlerResult([]const u8) {
+            return .{ .ok = req };
+        }
+    }.handle);
+
+    const port = try srv.start();
+
+    const stream = try std.net.tcpConnectToAddress(std.net.Address.initIp4(.{ 127, 0, 0, 1 }, port));
+    defer stream.close();
+
+    var enc = hpack_mod.HpackEncoder.init(alloc, 4096);
+    defer enc.deinit();
+    var dec = hpack_mod.HpackDecoder.init(alloc, 4096);
+    defer dec.deinit();
+
+    try stream.writeAll(h2_mod.CLIENT_PREFACE);
+    try writeRawH2Frame(stream, h2_mod.FrameType.SETTINGS, 0, 0, &.{});
+
+    // Stream 1: Content-Length > 64 -> immediate 413
+    {
+        const h1 = try enc.encode(alloc, &.{
+            .{ .name = ":method", .value = "POST" },
+            .{ .name = ":path", .value = "/" },
+            .{ .name = ":scheme", .value = "http" },
+            .{ .name = ":authority", .value = "localhost" },
+            .{ .name = "content-type", .value = "text/plain" },
+            .{ .name = "content-length", .value = "9999" },
+        });
+        defer alloc.free(h1);
+        try writeRawH2Frame(stream, h2_mod.FrameType.HEADERS, h2_mod.FrameFlags.END_HEADERS, 1, h1);
+    }
+
+    // Stream 3: No Content-Length, DATA > 64 -> 413
+    {
+        const h3 = try enc.encode(alloc, &.{
+            .{ .name = ":method", .value = "POST" },
+            .{ .name = ":path", .value = "/" },
+            .{ .name = ":scheme", .value = "http" },
+            .{ .name = ":authority", .value = "localhost" },
+            .{ .name = "content-type", .value = "text/plain" },
+        });
+        defer alloc.free(h3);
+        try writeRawH2Frame(stream, h2_mod.FrameType.HEADERS, h2_mod.FrameFlags.END_HEADERS, 3, h3);
+        const big_data = "x" ** 100;
+        try writeRawH2Frame(stream, h2_mod.FrameType.DATA, h2_mod.FrameFlags.END_STREAM, 3, big_data);
+    }
+
+    var s1_413 = false;
+    var s3_413 = false;
+    var reads: usize = 0;
+    while ((!s1_413 or !s3_413) and reads < 20) : (reads += 1) {
+        const maybe_f = try readRawH2Frame(alloc, stream, 2000);
+        const f = maybe_f orelse break;
+        defer alloc.free(f.payload);
+        if (f.frame_type == h2_mod.FrameType.HEADERS) {
+            const hdrs = try dec.decode(alloc, f.payload);
+            defer {
+                for (hdrs) |h| h.deinit(alloc);
+                alloc.free(hdrs);
+            }
+            for (hdrs) |h| {
+                if (std.mem.eql(u8, h.name, ":status") and std.mem.eql(u8, h.value, "413")) {
+                    if (f.stream_id == 1) s1_413 = true;
+                    if (f.stream_id == 3) s3_413 = true;
+                }
+            }
+        }
+    }
+    try std.testing.expect(s1_413);
+    try std.testing.expect(s3_413);
+}
+
+test "server hardening: HTTP/2 MAX_CONCURRENT_STREAMS (REFUSED_STREAM) and Rapid Reset (GOAWAY ENHANCE_YOUR_CALM)" {
+    const alloc = std.testing.allocator;
+    const h2_mod = @import("h2.zig");
+    const hpack_mod = @import("hpack.zig");
+
+    var srv = try RpcServer(void).init(alloc, .{
+        .max_concurrent_streams = 2,
+        .max_rapid_resets = 5,
+    });
+    defer srv.deinit();
+
+    _ = try srv.addMethod(echoMethod(), struct {
+        fn handle(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
+            var waited: usize = 0;
+            while (!ctx.isCancelled() and waited < 200) : (waited += 1) {
+                std.Thread.sleep(10 * std.time.ns_per_ms);
+            }
+            return .{ .ok = req };
+        }
+    }.handle);
+
+    const port = try srv.start();
+
+    // Part A: MAX_CONCURRENT_STREAMS = 2 -> 3rd stream gets RST_STREAM(REFUSED_STREAM = 0x07)
+    {
+        const stream = try std.net.tcpConnectToAddress(std.net.Address.initIp4(.{ 127, 0, 0, 1 }, port));
+        defer stream.close();
+
+        var enc = hpack_mod.HpackEncoder.init(alloc, 4096);
+        defer enc.deinit();
+
+        try stream.writeAll(h2_mod.CLIENT_PREFACE);
+        try writeRawH2Frame(stream, h2_mod.FrameType.SETTINGS, 0, 0, &.{});
+
+        const sids = [_]u32{ 1, 3, 5 };
+        for (sids) |sid| {
+            const hb = try enc.encode(alloc, &.{
+                .{ .name = ":method", .value = "POST" },
+                .{ .name = ":path", .value = "/Echo:1001" },
+                .{ .name = ":scheme", .value = "http" },
+                .{ .name = ":authority", .value = "localhost" },
+                .{ .name = "content-type", .value = "application/skir" },
+            });
+            defer alloc.free(hb);
+            try writeRawH2Frame(stream, h2_mod.FrameType.HEADERS, h2_mod.FrameFlags.END_HEADERS, sid, hb);
+        }
+
+        var refused_code: ?u32 = null;
+        var i: usize = 0;
+        while (i < 12) : (i += 1) {
+            const maybe_f = try readRawH2Frame(alloc, stream, 2000);
+            const f = maybe_f orelse break;
+            defer alloc.free(f.payload);
+            if (f.frame_type == h2_mod.FrameType.RST_STREAM and f.stream_id == 5 and f.payload.len == 4) {
+                refused_code = std.mem.readInt(u32, f.payload[0..4], .big);
+                break;
+            }
+        }
+        try std.testing.expectEqual(@as(?u32, h2_mod.H2Error.REFUSED_STREAM), refused_code);
+    }
+
+    // Part B: Rapid Reset (6 RST_STREAM frames > threshold 5 -> GOAWAY(ENHANCE_YOUR_CALM = 0x0B) + disconnect)
+    {
+        const stream = try std.net.tcpConnectToAddress(std.net.Address.initIp4(.{ 127, 0, 0, 1 }, port));
+        defer stream.close();
+
+        var enc = hpack_mod.HpackEncoder.init(alloc, 4096);
+        defer enc.deinit();
+
+        try stream.writeAll(h2_mod.CLIENT_PREFACE);
+        try writeRawH2Frame(stream, h2_mod.FrameType.SETTINGS, 0, 0, &.{});
+
+        var rst_payload: [4]u8 = undefined;
+        std.mem.writeInt(u32, &rst_payload, h2_mod.H2Error.CANCEL, .big);
+
+        var idx: u32 = 0;
+        while (idx < 6) : (idx += 1) {
+            const sid: u32 = 1 + (idx * 2);
+            const hb = try enc.encode(alloc, &.{
+                .{ .name = ":method", .value = "POST" },
+                .{ .name = ":path", .value = "/Echo:1001" },
+                .{ .name = ":scheme", .value = "http" },
+                .{ .name = ":authority", .value = "localhost" },
+                .{ .name = "content-type", .value = "application/skir" },
+            });
+            defer alloc.free(hb);
+            try writeRawH2Frame(stream, h2_mod.FrameType.HEADERS, h2_mod.FrameFlags.END_HEADERS, sid, hb);
+            try writeRawH2Frame(stream, h2_mod.FrameType.RST_STREAM, 0, sid, &rst_payload);
+        }
+
+        var goaway_code: ?u32 = null;
+        var i: usize = 0;
+        while (i < 20) : (i += 1) {
+            const maybe_f = try readRawH2Frame(alloc, stream, 2000);
+            const f = maybe_f orelse break;
+            defer alloc.free(f.payload);
+            if (f.frame_type == h2_mod.FrameType.GOAWAY and f.payload.len >= 8) {
+                goaway_code = std.mem.readInt(u32, f.payload[4..8], .big);
+                break;
+            }
+        }
+        try std.testing.expectEqual(@as(?u32, h2_mod.H2Error.ENHANCE_YOUR_CALM), goaway_code);
+        // Connection must be closed by server after GOAWAY
+        var closed_after_goaway = false;
+        var drain: usize = 0;
+        while (drain < 10) : (drain += 1) {
+            const next_f = try readRawH2Frame(alloc, stream, 1000);
+            if (next_f) |nf| {
+                alloc.free(nf.payload);
+            } else {
+                closed_after_goaway = true;
+                break;
+            }
+        }
+        try std.testing.expect(closed_after_goaway);
+    }
+}
+
+test "server hardening: Slowloris header-read timeout and HTTP/2 idle timeout" {
+    const alloc = std.testing.allocator;
+    const h2_mod = @import("h2.zig");
+
+    var srv = try RpcServer(void).init(alloc, .{
+        .header_read_timeout_ms = 150,
+        .idle_timeout_ms = 150,
+    });
+    defer srv.deinit();
+
+    const port = try srv.start();
+
+    // 1. Slowloris HTTP/1.1 partial headers -> server closes cleanly within timeout
+    {
+        const stream = try std.net.tcpConnectToAddress(std.net.Address.initIp4(.{ 127, 0, 0, 1 }, port));
+        defer stream.close();
+        try stream.writeAll("POST / HTTP/1.1\r\nHost: localhost\r\n");
+
+        const t0 = std.time.milliTimestamp();
+        var buf: [64]u8 = undefined;
+        var fds = [_]std.posix.pollfd{.{
+            .fd = stream.handle,
+            .events = std.posix.POLL.IN,
+            .revents = 0,
+        }};
+        const ready = try std.posix.poll(&fds, 1000);
+        const elapsed = std.time.milliTimestamp() - t0;
+        try std.testing.expect(ready > 0);
+        const n = stream.read(&buf) catch 0;
+        try std.testing.expectEqual(@as(usize, 0), n);
+        try std.testing.expect(elapsed < 900);
+    }
+
+    // 2. Idle HTTP/2 connection (0 active streams) -> GOAWAY(NO_ERROR) + clean close
+    {
+        const stream = try std.net.tcpConnectToAddress(std.net.Address.initIp4(.{ 127, 0, 0, 1 }, port));
+        defer stream.close();
+        try stream.writeAll(h2_mod.CLIENT_PREFACE);
+        try writeRawH2Frame(stream, h2_mod.FrameType.SETTINGS, 0, 0, &.{});
+
+        var goaway_code: ?u32 = null;
+        var i: usize = 0;
+        while (i < 10) : (i += 1) {
+            const maybe_f = try readRawH2Frame(alloc, stream, 1000);
+            const f = maybe_f orelse break;
+            defer alloc.free(f.payload);
+            if (f.frame_type == h2_mod.FrameType.GOAWAY and f.payload.len >= 8) {
+                goaway_code = std.mem.readInt(u32, f.payload[4..8], .big);
+                break;
+            }
+        }
+        try std.testing.expectEqual(@as(?u32, h2_mod.H2Error.NO_ERROR), goaway_code);
+    }
+}

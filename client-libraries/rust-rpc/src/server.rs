@@ -38,6 +38,8 @@ use crate::tls::TlsServerOptions;
 
 const DEFAULT_INBOUND_HIGH_WATER_MARK: usize = 16;
 const DEFAULT_MAX_CONCURRENT_STREAMS: u32 = 256;
+const H1_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const H1_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_STUDIO_URL: &str =
     "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
 
@@ -1969,6 +1971,27 @@ async fn handle_h2_stream<AuthMeta>(
                 }
             }
         } else if method == "POST" {
+            if let Some(cl) = parts
+                .headers
+                .get(http::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<usize>().ok())
+            {
+                if cl > shared.options.max_receive_message_bytes {
+                    send_h2_plain(
+                        &shared,
+                        &mut respond,
+                        413,
+                        "text/plain; charset=utf-8",
+                        &format!(
+                            "Request body exceeds maximum size ({} bytes)",
+                            shared.options.max_receive_message_bytes
+                        ),
+                        None,
+                    );
+                    return;
+                }
+            }
             match read_full_h2_body_utf8(&mut recv_body, shared.options.max_receive_message_bytes)
                 .await
             {
@@ -2810,6 +2833,11 @@ async fn read_h1_request_head<S: AsyncRead + Unpin>(
     buf: &mut BytesMut,
 ) -> Option<H1RequestHead> {
     let mut tmp = [0u8; 4096];
+    let mut header_deadline: Option<tokio::time::Instant> = if buf.is_empty() {
+        None
+    } else {
+        Some(tokio::time::Instant::now() + H1_HEADER_READ_TIMEOUT)
+    };
     let header_end = loop {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos;
@@ -2817,9 +2845,20 @@ async fn read_h1_request_head<S: AsyncRead + Unpin>(
         if buf.len() > 65_536 {
             return None;
         }
-        let n = io.read(&mut tmp).await.ok()?;
+        let read_res = match header_deadline {
+            None => tokio::time::timeout(H1_IDLE_TIMEOUT, io.read(&mut tmp))
+                .await
+                .ok()?,
+            Some(deadline) => tokio::time::timeout_at(deadline, io.read(&mut tmp))
+                .await
+                .ok()?,
+        };
+        let n = read_res.ok()?;
         if n == 0 {
             return None;
+        }
+        if header_deadline.is_none() {
+            header_deadline = Some(tokio::time::Instant::now() + H1_HEADER_READ_TIMEOUT);
         }
         buf.extend_from_slice(&tmp[..n]);
     };
@@ -2919,6 +2958,9 @@ async fn read_h1_full_body<S: AsyncRead + Unpin>(
                     if let Some(pos) = buf.windows(2).position(|w| w == b"\r\n") {
                         break pos;
                     }
+                    if buf.len() > 8192 {
+                        return Err(SimpleReadError::BadBody);
+                    }
                     let n = io
                         .read(&mut tmp)
                         .await
@@ -2947,6 +2989,9 @@ async fn read_h1_full_body<S: AsyncRead + Unpin>(
                             }
                             continue;
                         }
+                        if buf.len() > 8192 {
+                            return Err(SimpleReadError::BadBody);
+                        }
                         let n = io
                             .read(&mut tmp)
                             .await
@@ -2958,7 +3003,7 @@ async fn read_h1_full_body<S: AsyncRead + Unpin>(
                     }
                     break;
                 }
-                if out.len() + chunk_len > max_bytes {
+                if out.len().saturating_add(chunk_len) > max_bytes {
                     return Err(SimpleReadError::TooLarge("Payload Too Large".to_owned()));
                 }
                 while buf.len() < chunk_len + 2 {

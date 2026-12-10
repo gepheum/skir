@@ -210,6 +210,10 @@ pub struct RpcServer[Auth] {
   priv min_compression_bytes : Int32
   priv max_receive_message_bytes : Int32
   priv max_send_message_bytes : Int32
+  priv max_concurrent_streams : Int32
+  priv max_rapid_resets : Int32
+  priv header_read_timeout_ms : Int32
+  priv idle_timeout_ms : Int32
   priv codec_map : Map[String, CompressionCodec]
   priv enable_cors : Bool
   priv enable_health_service : Bool
@@ -260,6 +264,10 @@ pub fn[Auth] RpcServer::new(
   min_compression_bytes~ : Int32 = default_min_compression_bytes,
   max_receive_message_bytes~ : Int32 = default_max_message_bytes,
   max_send_message_bytes~ : Int32 = default_max_message_bytes,
+  max_concurrent_streams~ : Int32 = default_max_concurrent_streams,
+  max_rapid_resets? : Int32,
+  header_read_timeout_ms~ : Int32 = default_header_read_timeout_ms,
+  idle_timeout_ms~ : Int32 = default_idle_timeout_ms,
   codecs~ : Array[CompressionCodec] = [],
   enable_cors~ : Bool = false,
   enable_health_service~ : Bool = true,
@@ -272,6 +280,17 @@ pub fn[Auth] RpcServer::new(
   let normalized_base = normalize_base_path(base_path)
   let health_statuses : Map[String, ServingStatus] = Map([])
   health_statuses.set("", ServingStatus::Serving)
+  let resolved_max_rapid_resets = match max_rapid_resets {
+    Some(v) => v
+    None => {
+      let doubled = max_concurrent_streams * 2
+      if doubled > 100 {
+        doubled
+      } else {
+        100
+      }
+    }
+  }
   let server : RpcServer[Auth] = {
     base_path: normalized_base,
     auth_extractor,
@@ -281,6 +300,10 @@ pub fn[Auth] RpcServer::new(
     min_compression_bytes,
     max_receive_message_bytes,
     max_send_message_bytes,
+    max_concurrent_streams,
+    max_rapid_resets: resolved_max_rapid_resets,
+    header_read_timeout_ms,
+    idle_timeout_ms,
     codec_map: build_codec_map(codecs),
     enable_cors,
     enable_health_service,
@@ -317,6 +340,10 @@ pub fn RpcServer::new_unauthenticated(
   min_compression_bytes~ : Int32 = default_min_compression_bytes,
   max_receive_message_bytes~ : Int32 = default_max_message_bytes,
   max_send_message_bytes~ : Int32 = default_max_message_bytes,
+  max_concurrent_streams~ : Int32 = default_max_concurrent_streams,
+  max_rapid_resets? : Int32,
+  header_read_timeout_ms~ : Int32 = default_header_read_timeout_ms,
+  idle_timeout_ms~ : Int32 = default_idle_timeout_ms,
   codecs~ : Array[CompressionCodec] = [],
   enable_cors~ : Bool = false,
   enable_health_service~ : Bool = true,
@@ -335,6 +362,10 @@ pub fn RpcServer::new_unauthenticated(
     min_compression_bytes~,
     max_receive_message_bytes~,
     max_send_message_bytes~,
+    max_concurrent_streams~,
+    max_rapid_resets?,
+    header_read_timeout_ms~,
+    idle_timeout_ms~,
     codecs~,
     enable_cors~,
     enable_health_service~,
@@ -746,15 +777,48 @@ async fn[Auth, G] RpcServer::demux_and_serve(
   close_fn : () -> Unit,
   peer_cert : Bytes?,
 ) -> Unit {
-  let first4 = reader.read_exactly(4) catch {
-    _ => {
+  let start_ms = @async.now()
+  let first4_opt : Bytes? = if self.header_read_timeout_ms > 0 {
+    @async.with_timeout_opt(self.header_read_timeout_ms, () => {
+      reader.read_exactly(4)
+    }) catch {
+      _ => None
+    }
+  } else {
+    Some(reader.read_exactly(4)) catch {
+      _ => None
+    }
+  }
+  let first4 = match first4_opt {
+    Some(b) => b
+    None => {
       close_fn()
       return
     }
   }
+  let remaining_header_ms = if self.header_read_timeout_ms > 0 {
+    let elapsed = (@async.now() - start_ms).to_int()
+    let rem = self.header_read_timeout_ms - elapsed
+    if rem <= 1 {
+      1
+    } else {
+      rem
+    }
+  } else {
+    0
+  }
   let prefixed = PrefixedReader::new(first4, reader)
   if first4 == b"PRI " {
-    let conn = H2Connection::new(is_server=true, prefixed, writer, close_fn)
+    let conn = H2Connection::new(
+      is_server=true,
+      prefixed,
+      writer,
+      close_fn,
+      local_max_concurrent_streams=self.max_concurrent_streams,
+      max_rapid_resets=self.max_rapid_resets,
+      header_read_timeout_ms=remaining_header_ms,
+      idle_timeout_ms=self.idle_timeout_ms,
+    )
     self.active_h2_conns.push(conn)
     conn.send_initial_settings() catch {
       _ => {
@@ -768,7 +832,9 @@ async fn[Auth, G] RpcServer::demux_and_serve(
       })
     })
   } else {
-    self.handle_http1_connection(prefixed, writer, close_fn, peer_cert)
+    self.handle_http1_connection(
+      prefixed, writer, close_fn, peer_cert, remaining_header_ms,
+    )
   }
 }
 
@@ -842,14 +908,75 @@ async fn[Auth] RpcServer::handle_h2_stream(
   }
 
   // Fallback: simple HTTP/1.1 unary protocol over HTTP/2
+  if http_method != "GET" {
+    match req_headers.get_first("content-length") {
+      Some(cl_raw) =>
+        match parse_content_length_i64(cl_raw) {
+          Some(cl) =>
+            if self.max_receive_message_bytes >= 0 &&
+              cl > self.max_receive_message_bytes.to_int64() {
+              let hdrs : Array[(String, String)] = [
+                (":status", "413"),
+                ("content-type", "text/plain; charset=utf-8"),
+              ]
+              self.append_cors_headers(hdrs)
+              stream.send_headers(hdrs, end_stream=false) catch {
+                _ => ()
+              }
+              stream.send_data(
+                @utf8.encode("payload too large"),
+                end_stream=true,
+              ) catch {
+                _ => ()
+              }
+              self.in_flight_calls = self.in_flight_calls - 1
+              return
+            }
+          None => {
+            let hdrs : Array[(String, String)] = [
+              (":status", "400"),
+              ("content-type", "text/plain; charset=utf-8"),
+            ]
+            self.append_cors_headers(hdrs)
+            stream.send_headers(hdrs, end_stream=false) catch {
+              _ => ()
+            }
+            stream.send_data(
+              @utf8.encode("bad request: invalid content-length"),
+              end_stream=true,
+            ) catch {
+              _ => ()
+            }
+            self.in_flight_calls = self.in_flight_calls - 1
+            return
+          }
+        }
+      None => ()
+    }
+  }
   let body_text = if http_method == "GET" {
     percent_decode_query(query_str)
   } else if initial_end_stream {
     ""
   } else {
-    let bytes = read_all_h2_stream_data(stream)
-    @utf8.decode(bytes[:]) catch {
-      _ => ""
+    match
+      read_all_h2_stream_data_bounded(stream, self.max_receive_message_bytes) {
+      Some(bytes) => @utf8.decode(bytes[:]) catch { _ => "" }
+      None => {
+        let hdrs : Array[(String, String)] = [
+          (":status", "413"),
+          ("content-type", "text/plain; charset=utf-8"),
+        ]
+        self.append_cors_headers(hdrs)
+        stream.send_headers(hdrs, end_stream=false) catch {
+          _ => ()
+        }
+        stream.send_data(@utf8.encode("payload too large"), end_stream=true) catch {
+          _ => ()
+        }
+        self.in_flight_calls = self.in_flight_calls - 1
+        return
+      }
     }
   }
   let (status, ct, extra_hdrs, resp_body) = self.dispatch_simple_unary(
@@ -1244,64 +1371,184 @@ async fn[Auth] RpcServer::handle_http1_connection(
   writer : &@io.Writer,
   close_fn : () -> Unit,
   peer_cert : Bytes?,
+  initial_header_timeout_ms : Int32,
 ) -> Unit {
+  let http1_reader = Http1Reader::new(reader)
+  let mut is_first_request = true
   while !self.shutting_down {
-    let req_line = match (reader.read_until("\r\n") catch { _ => None }) {
-      Some(line) => line
-      None => break
-    }
-    let parts = req_line.split(" ").collect()
-    if parts.length() < 2 {
-      break
-    }
-    let http_method = parts[0].to_owned().to_upper()
-    let raw_path = parts[1].to_owned()
-
-    let req_headers = @client.Headers::empty()
-    let mut content_length : Int32 = 0
-    let mut is_chunked = false
-    while true {
-      let line = match (reader.read_until("\r\n") catch { _ => None }) {
-        Some(l) => l
-        None => {
-          close_fn()
-          return
+    if !is_first_request {
+      let has_data = if self.idle_timeout_ms > 0 {
+        match
+          (@async.with_timeout_opt(self.idle_timeout_ms, () => {
+            http1_reader.wait_for_data()
+          }) catch {
+            _ => None
+          }) {
+          Some(ok) => ok
+          None => false
         }
+      } else {
+        http1_reader.wait_for_data()
       }
-      if line == "" {
+      if !has_data {
         break
       }
-      match line.find(":") {
-        Some(colon) => {
-          let k = line[:colon].to_owned().trim().to_owned().to_lower()
-          let v = line[colon + 1:].to_owned().trim().to_owned()
-          req_headers.append(k, v)
-          if k == "content-length" {
-            content_length = @string.parse_int(v) catch { _ => 0 }
-          } else if k == "transfer-encoding" && v.to_lower().contains("chunked") {
-            is_chunked = true
-          }
-        }
-        None => ()
-      }
     }
+    let head_timeout = if is_first_request {
+      initial_header_timeout_ms
+    } else {
+      self.header_read_timeout_ms
+    }
+    is_first_request = false
 
-    let body_bytes = if is_chunked {
-      read_http1_chunked_body(reader) catch {
-        _ => break
-      }
-    } else if content_length > 0 {
-      reader.read_exactly(content_length) catch {
-        _ => break
+    let head_res : Http1HeadResult = if head_timeout > 0 {
+      match
+        (@async.with_timeout_opt(head_timeout, () => {
+          read_http1_request_head(http1_reader, default_max_header_bytes)
+        }) catch {
+          _ => None
+        }) {
+        Some(res) => res
+        None => Http1HeadResult::Timeout
       }
     } else {
-      b""
+      read_http1_request_head(http1_reader, default_max_header_bytes)
+    }
+
+    let (http_method, raw_path, req_headers, content_length, is_chunked) = match
+      head_res {
+      Http1HeadResult::Ok(m, p, h, cl, ch) => (m, p, h, cl, ch)
+      Http1HeadResult::TooLarge => {
+        let hdrs : Array[(String, String)] = [
+          ("Content-Type", "text/plain; charset=utf-8"),
+          ("Connection", "close"),
+        ]
+        self.append_cors_headers(hdrs)
+        write_http1_response(
+          writer,
+          431,
+          http1_reason(431),
+          hdrs,
+          @utf8.encode("request header fields too large"),
+        ) catch {
+          _ => ()
+        }
+        break
+      }
+      Http1HeadResult::BadRequest => {
+        let hdrs : Array[(String, String)] = [
+          ("Content-Type", "text/plain; charset=utf-8"),
+          ("Connection", "close"),
+        ]
+        self.append_cors_headers(hdrs)
+        write_http1_response(
+          writer,
+          400,
+          http1_reason(400),
+          hdrs,
+          @utf8.encode("bad request"),
+        ) catch {
+          _ => ()
+        }
+        break
+      }
+      Http1HeadResult::Timeout | Http1HeadResult::Eof => break
     }
 
     let (path_only, query_str) = split_path_and_query(raw_path)
     let content_type = match req_headers.get_first("content-type") {
       Some(v) => v.to_lower()
       None => ""
+    }
+    let is_framed = http_method == "POST" &&
+      content_type.has_prefix(skir_content_type)
+    let body_cap : Int32 = if is_framed {
+      -1
+    } else {
+      self.max_receive_message_bytes
+    }
+
+    if !is_chunked && body_cap >= 0 && content_length > body_cap.to_int64() {
+      let hdrs : Array[(String, String)] = [
+        ("Content-Type", "text/plain; charset=utf-8"),
+        ("Connection", "close"),
+      ]
+      self.append_cors_headers(hdrs)
+      write_http1_response(
+        writer,
+        413,
+        http1_reason(413),
+        hdrs,
+        @utf8.encode("payload too large"),
+      ) catch {
+        _ => ()
+      }
+      break
+    }
+
+    let body_bytes : Bytes = if is_chunked {
+      match read_http1_chunked_body_bounded(http1_reader, body_cap) {
+        ChunkedReadResult::Ok(b) => b
+        ChunkedReadResult::PayloadTooLarge => {
+          let hdrs : Array[(String, String)] = [
+            ("Content-Type", "text/plain; charset=utf-8"),
+            ("Connection", "close"),
+          ]
+          self.append_cors_headers(hdrs)
+          write_http1_response(
+            writer,
+            413,
+            http1_reason(413),
+            hdrs,
+            @utf8.encode("payload too large"),
+          ) catch {
+            _ => ()
+          }
+          break
+        }
+        ChunkedReadResult::BadRequest => {
+          let hdrs : Array[(String, String)] = [
+            ("Content-Type", "text/plain; charset=utf-8"),
+            ("Connection", "close"),
+          ]
+          self.append_cors_headers(hdrs)
+          write_http1_response(
+            writer,
+            400,
+            http1_reason(400),
+            hdrs,
+            @utf8.encode("bad request"),
+          ) catch {
+            _ => ()
+          }
+          break
+        }
+      }
+    } else if content_length > 0L {
+      if content_length > 2_147_483_647L {
+        let hdrs : Array[(String, String)] = [
+          ("Content-Type", "text/plain; charset=utf-8"),
+          ("Connection", "close"),
+        ]
+        self.append_cors_headers(hdrs)
+        write_http1_response(
+          writer,
+          413,
+          http1_reason(413),
+          hdrs,
+          @utf8.encode("payload too large"),
+        ) catch {
+          _ => ()
+        }
+        break
+      }
+      let buf : Array[Byte] = []
+      if !http1_reader.read_exact_into(content_length.to_int(), buf) {
+        break
+      }
+      Bytes::from_array(buf)
+    } else {
+      b""
     }
 
     self.in_flight_calls = self.in_flight_calls + 1
@@ -2023,12 +2270,18 @@ fn percent_decode_query(s : String) -> String {
 }
 
 ///|
-async fn read_all_h2_stream_data(stream : H2Stream) -> Bytes {
+async fn read_all_h2_stream_data_bounded(
+  stream : H2Stream,
+  max_bytes : Int32,
+) -> Bytes? {
   let out : Array[Byte] = []
   while true {
     let ev = stream.events.get() catch { _ => break }
     match ev {
       Data(chunk, end_stream) => {
+        if max_bytes >= 0 && out.length() + chunk.length() > max_bytes {
+          return None
+        }
         for i in 0..<chunk.length() {
           out.push(chunk[i])
         }
@@ -2040,29 +2293,304 @@ async fn read_all_h2_stream_data(stream : H2Stream) -> Bytes {
       Reset(_) | Eof => break
     }
   }
-  Bytes::from_array(out)
+  Some(Bytes::from_array(out))
 }
 
 ///|
-async fn read_http1_chunked_body(reader : &@io.Reader) -> Bytes {
+priv struct Http1Reader {
+  inner : &@io.Reader
+  mut buf : Bytes
+  mut pos : Int32
+}
+
+///|
+fn Http1Reader::new(inner : &@io.Reader) -> Http1Reader {
+  { inner, buf: b"", pos: 0, }
+}
+
+///|
+async fn Http1Reader::wait_for_data(self : Http1Reader) -> Bool {
+  if self.pos < self.buf.length() {
+    return true
+  }
+  match (self.inner.read_some(max_len=4096) catch { _ => None }) {
+    Some(chunk) =>
+      if chunk.length() > 0 {
+        self.buf = chunk
+        self.pos = 0
+        true
+      } else {
+        false
+      }
+    None => false
+  }
+}
+
+///|
+priv enum ReadLineResult {
+  Line(String, Int32)
+  TooLarge
+  Eof
+}
+
+///|
+async fn Http1Reader::read_line_bounded(
+  self : Http1Reader,
+  max_len : Int32,
+) -> ReadLineResult {
   let out : Array[Byte] = []
   while true {
-    let size_line = match (reader.read_until("\r\n") catch { _ => None }) {
-      Some(l) => l.trim().to_owned()
-      None => break
+    while self.pos < self.buf.length() {
+      let b = self.buf[self.pos]
+      self.pos = self.pos + 1
+      out.push(b)
+      let n = out.length()
+      if n >= 2 && out[n - 2] == b'\r' && out[n - 1] == b'\n' {
+        let line_bytes = FixedArray::make(n - 2, b'\x00')
+        for i in 0..<(n - 2) {
+          line_bytes[i] = out[i]
+        }
+        let s = @utf8.decode(Bytes::from_array(line_bytes)[:]) catch {
+          _ => return ReadLineResult::Eof
+        }
+        return ReadLineResult::Line(s, n)
+      }
+      if n > max_len {
+        return ReadLineResult::TooLarge
+      }
     }
-    let chunk_size = parse_hex_int(size_line)
-    if chunk_size <= 0 {
-      let _ = reader.read_until("\r\n") catch { _ => None }
+    match (self.inner.read_some(max_len=4096) catch { _ => None }) {
+      Some(chunk) =>
+        if chunk.length() > 0 {
+          self.buf = chunk
+          self.pos = 0
+        } else {
+          return ReadLineResult::Eof
+        }
+      None => return ReadLineResult::Eof
+    }
+  }
+  ReadLineResult::Eof
+}
+
+///|
+async fn Http1Reader::read_exact_into(
+  self : Http1Reader,
+  len : Int32,
+  out : Array[Byte],
+) -> Bool {
+  let mut rem = len
+  while rem > 0 {
+    let avail = self.buf.length() - self.pos
+    if avail > 0 {
+      let take = if avail < rem { avail } else { rem }
+      for i in 0..<take {
+        out.push(self.buf[self.pos + i])
+      }
+      self.pos = self.pos + take
+      rem = rem - take
+    } else {
+      let to_read = if rem < 65_536 { rem } else { 65_536 }
+      match (self.inner.read_some(max_len=to_read) catch { _ => None }) {
+        Some(chunk) =>
+          if chunk.length() > 0 {
+            self.buf = chunk
+            self.pos = 0
+          } else {
+            return false
+          }
+        None => return false
+      }
+    }
+  }
+  true
+}
+
+///|
+priv enum Http1HeadResult {
+  Ok(String, String, @client.Headers, Int64, Bool)
+  TooLarge
+  BadRequest
+  Timeout
+  Eof
+}
+
+///|
+async fn read_http1_request_head(
+  reader : Http1Reader,
+  max_header_bytes : Int32,
+) -> Http1HeadResult {
+  let mut remaining = max_header_bytes
+  let req_line = match reader.read_line_bounded(remaining) {
+    ReadLineResult::Line(line, n) => {
+      remaining = remaining - n
+      line
+    }
+    ReadLineResult::TooLarge => return Http1HeadResult::TooLarge
+    ReadLineResult::Eof => return Http1HeadResult::Eof
+  }
+  let parts = req_line.split(" ").collect()
+  if parts.length() < 2 {
+    return Http1HeadResult::BadRequest
+  }
+  let http_method = parts[0].to_owned().to_upper()
+  let raw_path = parts[1].to_owned()
+
+  let req_headers = @client.Headers::empty()
+  let mut content_length : Int64 = 0L
+  let mut has_content_length = false
+  let mut is_chunked = false
+  while true {
+    if remaining <= 0 {
+      return Http1HeadResult::TooLarge
+    }
+    let line = match reader.read_line_bounded(remaining) {
+      ReadLineResult::Line(l, n) => {
+        remaining = remaining - n
+        l
+      }
+      ReadLineResult::TooLarge => return Http1HeadResult::TooLarge
+      ReadLineResult::Eof => return Http1HeadResult::Eof
+    }
+    if line == "" {
       break
     }
-    let chunk = reader.read_exactly(chunk_size) catch { _ => break }
-    for i in 0..<chunk.length() {
-      out.push(chunk[i])
+    match line.find(":") {
+      Some(colon) => {
+        let k = line[:colon].to_owned().trim().to_owned().to_lower()
+        let v = line[colon + 1:].to_owned().trim().to_owned()
+        req_headers.append(k, v)
+        if k == "content-length" {
+          match parse_content_length_i64(v) {
+            Some(cl) => {
+              if has_content_length && cl != content_length {
+                return Http1HeadResult::BadRequest
+              }
+              content_length = cl
+              has_content_length = true
+            }
+            None => return Http1HeadResult::BadRequest
+          }
+        } else if k == "transfer-encoding" && v.to_lower().contains("chunked") {
+          is_chunked = true
+        }
+      }
+      None => return Http1HeadResult::BadRequest
     }
-    let _ = reader.read_until("\r\n") catch { _ => None }
   }
-  Bytes::from_array(out)
+  Http1HeadResult::Ok(
+    http_method, raw_path, req_headers, content_length, is_chunked,
+  )
+}
+
+///|
+priv enum ChunkedReadResult {
+  Ok(Bytes)
+  PayloadTooLarge
+  BadRequest
+}
+
+///|
+async fn read_http1_chunked_body_bounded(
+  reader : Http1Reader,
+  max_bytes : Int32,
+) -> ChunkedReadResult {
+  let out : Array[Byte] = []
+  while true {
+    let size_line = match reader.read_line_bounded(1024) {
+      ReadLineResult::Line(l, _) => l
+      ReadLineResult::TooLarge | ReadLineResult::Eof =>
+        return ChunkedReadResult::BadRequest
+    }
+    let chunk_size = match parse_hex_chunk_size(size_line) {
+      Some(v) => v
+      None => return ChunkedReadResult::BadRequest
+    }
+    if chunk_size == 0L {
+      // Consume optional trailer headers and final CRLF
+      while true {
+        match reader.read_line_bounded(4096) {
+          ReadLineResult::Line(l, _) => if l == "" { break }
+          ReadLineResult::TooLarge | ReadLineResult::Eof => break
+        }
+      }
+      break
+    }
+    if max_bytes >= 0 &&
+      (
+        chunk_size > max_bytes.to_int64() ||
+        out.length().to_int64() + chunk_size > max_bytes.to_int64()
+      ) {
+      return ChunkedReadResult::PayloadTooLarge
+    }
+    if chunk_size > 2_147_483_647L {
+      return ChunkedReadResult::PayloadTooLarge
+    }
+    if !reader.read_exact_into(chunk_size.to_int(), out) {
+      return ChunkedReadResult::BadRequest
+    }
+    match reader.read_line_bounded(16) {
+      ReadLineResult::Line(l, _) =>
+        if l != "" {
+          return ChunkedReadResult::BadRequest
+        }
+      ReadLineResult::TooLarge | ReadLineResult::Eof =>
+        return ChunkedReadResult::BadRequest
+    }
+  }
+  ChunkedReadResult::Ok(Bytes::from_array(out))
+}
+
+///|
+fn parse_content_length_i64(s : String) -> Int64? {
+  let t = s.trim().to_owned()
+  if t.is_empty() {
+    return None
+  }
+  let mut val : Int64 = 0L
+  for i in 0..<t.length() {
+    let c = t[i]
+    if c < '0' || c > '9' {
+      return None
+    }
+    let d = (c.to_int() - '0'.to_int()).to_int64()
+    if val > (9_223_372_036_854_775_807L - d) / 10L {
+      val = 9_223_372_036_854_775_807L
+    } else {
+      val = val * 10L + d
+    }
+  }
+  Some(val)
+}
+
+///|
+fn parse_hex_chunk_size(s : String) -> Int64? {
+  let core = match s.find(";") {
+    Some(idx) => s[:idx].to_owned().trim().to_owned()
+    None => s.trim().to_owned()
+  }
+  if core.is_empty() {
+    return None
+  }
+  let mut val : Int64 = 0L
+  for i in 0..<core.length() {
+    let c = core[i]
+    let d : Int64 = if c >= '0' && c <= '9' {
+      (c.to_int() - '0'.to_int()).to_int64()
+    } else if c >= 'a' && c <= 'f' {
+      (10 + c.to_int() - 'a'.to_int()).to_int64()
+    } else if c >= 'A' && c <= 'F' {
+      (10 + c.to_int() - 'A'.to_int()).to_int64()
+    } else {
+      return None
+    }
+    if val > (9_223_372_036_854_775_807L - d) / 16L {
+      val = 9_223_372_036_854_775_807L
+    } else {
+      val = val * 16L + d
+    }
+  }
+  Some(val)
 }
 
 ///|
@@ -2096,8 +2624,11 @@ fn http1_reason(status : Int32) -> String {
     401 => "Unauthorized"
     403 => "Forbidden"
     404 => "Not Found"
+    408 => "Request Timeout"
     409 => "Conflict"
+    413 => "Payload Too Large"
     429 => "Too Many Requests"
+    431 => "Request Header Fields Too Large"
     499 => "Client Closed Request"
     500 => "Internal Server Error"
     501 => "Not Implemented"
@@ -2120,24 +2651,6 @@ fn studio_html(js_url : String) -> String {
   safe +
   "\"></script></head><body style=\"margin: 0; padding: 0;\">" +
   "<skir-studio-app></skir-studio-app></body></html>"
-}
-
-///|
-fn parse_hex_int(s : String) -> Int32 {
-  let mut val : Int32 = 0
-  for i in 0..<s.length() {
-    let c = s[i]
-    if c >= '0' && c <= '9' {
-      val = (val << 4) | (c.to_int() - '0'.to_int())
-    } else if c >= 'a' && c <= 'f' {
-      val = (val << 4) | (10 + c.to_int() - 'a'.to_int())
-    } else if c >= 'A' && c <= 'F' {
-      val = (val << 4) | (10 + c.to_int() - 'A'.to_int())
-    } else {
-      break
-    }
-  }
-  val
 }
 
 ///|

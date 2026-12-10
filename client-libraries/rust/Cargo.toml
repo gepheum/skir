@@ -1,6 +1,6 @@
 [package]
 name = "skir-client"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2021"
 description = "Runtime library for Skir-generated Rust code"
 license = "MIT"

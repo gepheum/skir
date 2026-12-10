@@ -81,6 +81,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   let minCompressionBytes: Int
   let maxReceiveMessageBytes: Int
   let maxSendMessageBytes: Int
+  let maxConcurrentStreams: Int
   let compressionRegistry: CompressionRegistry
   let keepUnrecognizedValues: Bool
   let maxNestingDepth: Int
@@ -156,6 +157,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     minCompressionBytes: Int = defaultMinCompressionBytes,
     maxReceiveMessageBytes: Int = defaultMaxMessageBytes,
     maxSendMessageBytes: Int = defaultMaxMessageBytes,
+    maxConcurrentStreams: Int = 256,
     compressionCodecs: [any CompressionCodec] = [],
     keepUnrecognizedValues: Bool = false,
     maxNestingDepth: Int = 128,
@@ -177,6 +179,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     self.minCompressionBytes = minCompressionBytes
     self.maxReceiveMessageBytes = maxReceiveMessageBytes
     self.maxSendMessageBytes = maxSendMessageBytes
+    self.maxConcurrentStreams = max(1, maxConcurrentStreams)
     self.compressionRegistry = CompressionRegistry(customCodecs: compressionCodecs)
     self.keepUnrecognizedValues = keepUnrecognizedValues
     self.maxNestingDepth = maxNestingDepth
@@ -200,6 +203,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     minCompressionBytes: Int = defaultMinCompressionBytes,
     maxReceiveMessageBytes: Int = defaultMaxMessageBytes,
     maxSendMessageBytes: Int = defaultMaxMessageBytes,
+    maxConcurrentStreams: Int = 256,
     compressionCodecs: [any CompressionCodec] = [],
     keepUnrecognizedValues: Bool = false,
     maxNestingDepth: Int = 128,
@@ -222,6 +226,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       minCompressionBytes: minCompressionBytes,
       maxReceiveMessageBytes: maxReceiveMessageBytes,
       maxSendMessageBytes: maxSendMessageBytes,
+      maxConcurrentStreams: maxConcurrentStreams,
       compressionCodecs: compressionCodecs,
       keepUnrecognizedValues: keepUnrecognizedValues,
       maxNestingDepth: maxNestingDepth,
@@ -788,8 +793,14 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     let peerAddr = channel.remoteAddress?.description
     let peerCert = extractPeerCertificate(from: sslHandler)
 
+    var localSettings = nioDefaultSettings.filter { $0.parameter != .maxConcurrentStreams }
+    localSettings.append(
+      HTTP2Setting(parameter: .maxConcurrentStreams, value: self.maxConcurrentStreams)
+    )
+
     return channel.configureHTTP2Pipeline(
       mode: .server,
+      initialLocalSettings: localSettings,
       inboundStreamInitializer: { [weak self] streamChannel in
         guard let self else {
           return streamChannel.eventLoop.makeSucceededVoidFuture()
@@ -810,13 +821,14 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   ) -> EventLoopFuture<Void> {
     let peerAddr = channel.remoteAddress?.description
     let peerCert = extractPeerCertificate(from: sslHandler)
-    return channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMap {
+    return channel.pipeline.configureHTTPServerPipeline(withErrorHandling: true).flatMapThrowing {
+      try channel.pipeline.syncOperations.addHandler(IdleStateHandler(readTimeout: .seconds(60)))
       let handler = SkirHttp1ServerHandler(
         server: self,
         peerAddress: peerAddr,
         peerCertificate: peerCert
       )
-      return channel.pipeline.addHandler(handler)
+      try channel.pipeline.syncOperations.addHandler(handler)
     }
   }
 
@@ -1666,6 +1678,7 @@ private final class SkirHttp2ServerStreamHandler<AuthMeta: Sendable>: ChannelInb
   private var simpleUri = "/"
   private var simpleHeaders = Headers()
   private var simpleBody: [UInt8] = []
+  private var simpleBodyTooLarge = false
 
   init(
     server: RpcServer<AuthMeta>,
@@ -1745,6 +1758,15 @@ private final class SkirHttp2ServerStreamHandler<AuthMeta: Sendable>: ChannelInb
         simpleMethod = method
         simpleUri = path
         simpleHeaders = headers
+        if method == "POST",
+          let clStr = headers.getFirst("content-length"),
+          let cl = Int(clStr.trimmingCharacters(in: .whitespaces)),
+          cl > server.maxReceiveMessageBytes
+        {
+          simpleBodyTooLarge = true
+          sendSimpleH2PayloadTooLarge(channel: context.channel)
+          return
+        }
         if headersPayload.endStream {
           dispatchSimpleHttp(channel: context.channel)
         }
@@ -1756,6 +1778,15 @@ private final class SkirHttp2ServerStreamHandler<AuthMeta: Sendable>: ChannelInb
         bytes = bb.readBytes(length: bb.readableBytes) ?? []
       }
       if isSimpleHttp {
+        if simpleBodyTooLarge {
+          return
+        }
+        if simpleBody.count + bytes.count > server.maxReceiveMessageBytes {
+          simpleBodyTooLarge = true
+          simpleBody = []
+          sendSimpleH2PayloadTooLarge(channel: context.channel)
+          return
+        }
         simpleBody.append(contentsOf: bytes)
         if dataPayload.endStream {
           dispatchSimpleHttp(channel: context.channel)
@@ -1779,6 +1810,19 @@ private final class SkirHttp2ServerStreamHandler<AuthMeta: Sendable>: ChannelInb
   func channelInactive(context: ChannelHandlerContext) {
     cancellationToken.cancel(reason: "channel_inactive")
     inboundBuffer.finish()
+  }
+
+  private func sendSimpleH2PayloadTooLarge(channel: Channel) {
+    let body = Array("Payload Too Large".utf8)
+    var hpack = HPACKHeaders()
+    hpack.add(name: ":status", value: "413")
+    hpack.add(name: "content-type", value: "text/plain; charset=utf-8")
+    let headerFrame = HTTP2Frame.FramePayload.headers(.init(headers: hpack, endStream: false))
+    channel.write(headerFrame, promise: nil)
+    var bb = channel.allocator.buffer(capacity: body.count)
+    bb.writeBytes(body)
+    let dataFrame = HTTP2Frame.FramePayload.data(.init(data: .byteBuffer(bb), endStream: true))
+    channel.writeAndFlush(dataFrame, promise: nil)
   }
 
   private func dispatchSimpleHttp(channel: Channel) {
@@ -1843,6 +1887,7 @@ private final class SkirHttp1ServerHandler<AuthMeta: Sendable>: ChannelInboundHa
   private var framedInboundBuffer: SkirInboundBuffer?
   private var framedCancelToken: RpcCancellationToken?
   private var simpleBody: [UInt8] = []
+  private var simpleBodyTooLarge = false
 
   init(
     server: RpcServer<AuthMeta>,
@@ -1860,6 +1905,7 @@ private final class SkirHttp1ServerHandler<AuthMeta: Sendable>: ChannelInboundHa
     case .head(let head):
       currentHead = head
       simpleBody = []
+      simpleBodyTooLarge = false
       var headers = Headers()
       for (k, v) in head.headers {
         headers.append(k, v)
@@ -1918,6 +1964,15 @@ private final class SkirHttp1ServerHandler<AuthMeta: Sendable>: ChannelInboundHa
         }
       } else {
         isFramed = false
+        if head.method == .POST,
+          let clStr = head.headers["content-length"].first,
+          let cl = Int(clStr.trimmingCharacters(in: .whitespaces)),
+          cl > server.maxReceiveMessageBytes
+        {
+          simpleBodyTooLarge = true
+          sendPayloadTooLarge(channel: context.channel, version: head.version)
+          return
+        }
       }
 
     case .body(var bb):
@@ -1925,12 +1980,25 @@ private final class SkirHttp1ServerHandler<AuthMeta: Sendable>: ChannelInboundHa
       if isFramed {
         framedInboundBuffer?.push(bytes)
       } else {
+        if simpleBodyTooLarge {
+          return
+        }
+        if simpleBody.count + bytes.count > server.maxReceiveMessageBytes {
+          simpleBodyTooLarge = true
+          simpleBody = []
+          sendPayloadTooLarge(
+            channel: context.channel, version: currentHead?.version ?? .http1_1)
+          return
+        }
         simpleBody.append(contentsOf: bytes)
       }
 
     case .end:
       if isFramed {
         framedInboundBuffer?.finish()
+      } else if simpleBodyTooLarge {
+        simpleBodyTooLarge = false
+        simpleBody = []
       } else if let head = currentHead {
         var headers = Headers()
         for (k, v) in head.headers {
@@ -1977,6 +2045,34 @@ private final class SkirHttp1ServerHandler<AuthMeta: Sendable>: ChannelInboundHa
           }
         }
       }
+    }
+  }
+
+  func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+    if event is IdleStateHandler.IdleStateEvent {
+      context.close(promise: nil)
+      return
+    }
+    context.fireUserInboundEventTriggered(event)
+  }
+
+  private func sendPayloadTooLarge(channel: Channel, version: HTTPVersion) {
+    let body = Array("Payload Too Large".utf8)
+    var nioHeaders = HTTPHeaders()
+    nioHeaders.add(name: "content-type", value: "text/plain; charset=utf-8")
+    nioHeaders.add(name: "content-length", value: String(body.count))
+    nioHeaders.add(name: "connection", value: "close")
+    let respHead = HTTPResponseHead(
+      version: version,
+      status: .payloadTooLarge,
+      headers: nioHeaders
+    )
+    channel.write(HTTPServerResponsePart.head(respHead), promise: nil)
+    var bb = channel.allocator.buffer(capacity: body.count)
+    bb.writeBytes(body)
+    channel.write(HTTPServerResponsePart.body(.byteBuffer(bb)), promise: nil)
+    channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in
+      channel.close(promise: nil)
     }
   }
 

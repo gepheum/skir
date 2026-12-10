@@ -597,4 +597,59 @@ class RpcEndToEndTest {
                 server.shutdown(Duration.ofMillis(100))
             }
         }
+
+    @Test
+    fun `http1 unary POST enforces maxReceiveMessageBytes with 413`() =
+        runBlocking {
+            val echoMethod = Method("Echo", 71010L, Serializers.string, Serializers.string, "")
+            val server =
+                RpcServer(maxReceiveMessageBytes = 64)
+                    .addMethod(echoMethod) { req, _ -> "echo:$req" }
+            val addr = server.listen(port = 0, host = "127.0.0.1")
+            try {
+                val httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+
+                // Payload within limit succeeds with 200
+                val okReq =
+                    HttpRequest.newBuilder(URI.create(addr.url))
+                        .header("content-type", "text/plain; charset=utf-8")
+                        .POST(HttpRequest.BodyPublishers.ofString("""Echo:71010::"hi""""))
+                        .build()
+                val okResp = httpClient.send(okReq, HttpResponse.BodyHandlers.ofString())
+                assertThat(okResp.statusCode()).isEqualTo(200)
+                assertThat(okResp.body()).isEqualTo(""""echo:hi"""")
+
+                // Payload exceeding limit with Content-Length returns 413
+                val bigBody = """Echo:71010::"${"a".repeat(200)}""""
+                val bigReq =
+                    HttpRequest.newBuilder(URI.create(addr.url))
+                        .header("content-type", "text/plain; charset=utf-8")
+                        .POST(HttpRequest.BodyPublishers.ofString(bigBody))
+                        .build()
+                val bigResp = httpClient.send(bigReq, HttpResponse.BodyHandlers.ofString())
+                assertThat(bigResp.statusCode()).isEqualTo(413)
+
+                // Chunked POST exceeding limit returns 413
+                java.net.Socket("127.0.0.1", addr.port).use { sock ->
+                    sock.soTimeout = 5000
+                    val out = sock.getOutputStream()
+                    val chunk1 = ("""Echo:71010::"""" + "b".repeat(40)).toByteArray(StandardCharsets.UTF_8)
+                    val chunk2 = ("b".repeat(40) + """"""").toByteArray(StandardCharsets.UTF_8)
+                    val reqStr =
+                        "POST / HTTP/1.1\r\n" +
+                            "Host: 127.0.0.1:${addr.port}\r\n" +
+                            "Transfer-Encoding: chunked\r\n" +
+                            "Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+                            "${chunk1.size.toString(16)}\r\n${String(chunk1, StandardCharsets.UTF_8)}\r\n" +
+                            "${chunk2.size.toString(16)}\r\n${String(chunk2, StandardCharsets.UTF_8)}\r\n" +
+                            "0\r\n\r\n"
+                    out.write(reqStr.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                    val statusLine = sock.getInputStream().bufferedReader().readLine()
+                    assertThat(statusLine).contains("413")
+                }
+            } finally {
+                server.shutdown(Duration.ofMillis(100))
+            }
+        }
 }

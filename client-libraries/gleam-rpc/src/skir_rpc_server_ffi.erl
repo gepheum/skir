@@ -1,6 +1,6 @@
 -module(skir_rpc_server_ffi).
 -export([
-    start_server/4,
+    start_server/5,
     shutdown_server/2,
     send_headers/4,
     send_data/3,
@@ -9,24 +9,45 @@
     is_h2/1
 ]).
 
+-define(MAX_H1_HEADER_BYTES, 65536).
+-define(MAX_CHUNK_LINE_BYTES, 1024).
+
 %% ============================================================================
 %% Server Lifecycle
 %% ============================================================================
 
-start_server(HostBin, Port, TlsOpt, OnRequest) ->
+start_server(HostBin, Port, TlsOpt, TransportOpts, OnRequest) ->
     _ = application:ensure_all_started(ssl),
+    OptsMap = normalize_transport_opts(TransportOpts),
     HostStr = binary_to_list(HostBin),
     case inet:parse_address(HostStr) of
         {ok, IpAddr} ->
-            do_listen(IpAddr, HostBin, Port, TlsOpt, OnRequest);
+            do_listen(IpAddr, HostBin, Port, TlsOpt, OptsMap, OnRequest);
         {error, _} ->
             case inet:getaddr(HostStr, inet) of
-                {ok, IpAddr} -> do_listen(IpAddr, HostBin, Port, TlsOpt, OnRequest);
+                {ok, IpAddr} -> do_listen(IpAddr, HostBin, Port, TlsOpt, OptsMap, OnRequest);
                 {error, Reason} -> {error, iolist_to_binary(io_lib:format("invalid host ~s: ~p", [HostBin, Reason]))}
             end
     end.
 
-do_listen(IpAddr, HostBin, Port, TlsOpt, OnRequest) ->
+normalize_transport_opts({MaxReceiveBytes, MaxConcurrentStreams, MaxRapidResets, HeaderReadTimeoutMs, IdleTimeoutMs}) ->
+    #{
+        max_receive_bytes => MaxReceiveBytes,
+        max_concurrent_streams => max(1, MaxConcurrentStreams),
+        max_rapid_resets => MaxRapidResets,
+        header_read_timeout_ms =>
+            case HeaderReadTimeoutMs of
+                N when is_integer(N), N > 0 -> N;
+                _ -> 30000
+            end,
+        idle_timeout_ms =>
+            case IdleTimeoutMs of
+                M when is_integer(M), M > 0 -> M;
+                _ -> 60000
+            end
+    }.
+
+do_listen(IpAddr, HostBin, Port, TlsOpt, OptsMap, OnRequest) ->
     BaseOpts = [
         binary,
         {active, false},
@@ -65,7 +86,7 @@ do_listen(IpAddr, HostBin, Port, TlsOpt, OnRequest) ->
             end),
             _ = Transport:controlling_process(LSock, MgrPid),
             AcceptorPid = spawn(fun() ->
-                accept_loop(Transport, LSock, MgrPid, OnRequest)
+                accept_loop(Transport, LSock, MgrPid, OptsMap, OnRequest)
             end),
             MgrPid ! {set_acceptor, AcceptorPid},
             {ok, {MgrPid, Scheme, HostBin, ActualPort}}
@@ -137,53 +158,57 @@ mgr_loop(Transport, LSock, Conns, InFlight, ShutdownWaiter) ->
 %% Accept Loop + Single-Port HTTP/2 & HTTP/1.1 Demuxing
 %% ============================================================================
 
-accept_loop(gen_tcp, LSock, MgrPid, OnRequest) ->
+accept_loop(gen_tcp, LSock, MgrPid, OptsMap, OnRequest) ->
     case gen_tcp:accept(LSock) of
         {ok, Sock} ->
             Worker = spawn(fun() ->
                 receive
-                    socket_ready -> handle_tcp_conn(Sock, MgrPid, OnRequest)
+                    socket_ready -> handle_tcp_conn(Sock, MgrPid, OptsMap, OnRequest)
                 end
             end),
             _ = gen_tcp:controlling_process(Sock, Worker),
             Worker ! socket_ready,
-            accept_loop(gen_tcp, LSock, MgrPid, OnRequest);
+            accept_loop(gen_tcp, LSock, MgrPid, OptsMap, OnRequest);
         {error, closed} ->
             ok;
         {error, _} ->
-            accept_loop(gen_tcp, LSock, MgrPid, OnRequest)
+            accept_loop(gen_tcp, LSock, MgrPid, OptsMap, OnRequest)
     end;
-accept_loop(ssl, LSock, MgrPid, OnRequest) ->
+accept_loop(ssl, LSock, MgrPid, OptsMap, OnRequest) ->
     case ssl:transport_accept(LSock) of
         {ok, TLSSock} ->
             Worker = spawn(fun() ->
                 receive
-                    socket_ready -> handle_ssl_conn(TLSSock, MgrPid, OnRequest)
+                    socket_ready -> handle_ssl_conn(TLSSock, MgrPid, OptsMap, OnRequest)
                 end
             end),
             _ = ssl:controlling_process(TLSSock, Worker),
             Worker ! socket_ready,
-            accept_loop(ssl, LSock, MgrPid, OnRequest);
+            accept_loop(ssl, LSock, MgrPid, OptsMap, OnRequest);
         {error, closed} ->
             ok;
         {error, _} ->
-            accept_loop(ssl, LSock, MgrPid, OnRequest)
+            accept_loop(ssl, LSock, MgrPid, OptsMap, OnRequest)
     end.
 
-handle_tcp_conn(Sock, MgrPid, OnRequest) ->
-    case gen_tcp:recv(Sock, 4, 5000) of
+handle_tcp_conn(Sock, MgrPid, OptsMap, OnRequest) ->
+    HeaderTimeout = maps:get(header_read_timeout_ms, OptsMap, 30000),
+    DeadlineMs = erlang:monotonic_time(millisecond) + HeaderTimeout,
+    case gen_tcp:recv(Sock, 4, HeaderTimeout) of
         {ok, <<"PRI ">>} ->
-            start_h2_server_conn(gen_tcp, Sock, <<"PRI ">>, none, MgrPid, OnRequest);
+            start_h2_server_conn(gen_tcp, Sock, <<"PRI ">>, none, MgrPid, OptsMap, OnRequest);
         {ok, First4} ->
-            handle_h1_conn(gen_tcp, Sock, First4, none, MgrPid, OnRequest);
+            handle_h1_conn(gen_tcp, Sock, First4, none, MgrPid, OptsMap, DeadlineMs, OnRequest);
         {error, _} ->
             _ = gen_tcp:close(Sock),
             ok
     end.
 
-handle_ssl_conn(TLSSock, MgrPid, OnRequest) ->
-    case ssl:handshake(TLSSock, 5000) of
+handle_ssl_conn(TLSSock, MgrPid, OptsMap, OnRequest) ->
+    HeaderTimeout = maps:get(header_read_timeout_ms, OptsMap, 30000),
+    case ssl:handshake(TLSSock, HeaderTimeout) of
         {ok, Sock} ->
+            DeadlineMs = erlang:monotonic_time(millisecond) + HeaderTimeout,
             PeerCert =
                 case ssl:peercert(Sock) of
                     {ok, Der} -> {some, Der};
@@ -191,16 +216,16 @@ handle_ssl_conn(TLSSock, MgrPid, OnRequest) ->
                 end,
             case ssl:negotiated_protocol(Sock) of
                 {ok, <<"h2">>} ->
-                    start_h2_server_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OnRequest);
+                    start_h2_server_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OptsMap, OnRequest);
                 _ ->
-                    handle_h1_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OnRequest)
+                    handle_h1_conn(ssl, Sock, <<>>, PeerCert, MgrPid, OptsMap, DeadlineMs, OnRequest)
             end;
         {error, _} ->
             _ = ssl:close(TLSSock),
             ok
     end.
 
-start_h2_server_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OnRequest) ->
+start_h2_server_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, OnRequest) ->
     OnStream = fun(ConnPid, StreamId, RawHeaders, Chan, CertOpt) ->
         MgrPid ! {register_call, self()},
         {Method, Path, NormHeaders} = split_h2_headers(RawHeaders),
@@ -208,7 +233,7 @@ start_h2_server_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OnRequest) ->
         OnRequest(Method, Path, NormHeaders, CertOpt, Handle)
     end,
     OnClose = fun() -> ok end,
-    ConnPid = skir_rpc_h2_conn:start_server(Transport, Sock, InitBuf, PeerCert, {OnStream, OnClose}),
+    ConnPid = skir_rpc_h2_conn:start_server(Transport, Sock, InitBuf, PeerCert, OptsMap, {OnStream, OnClose}),
     MgrPid ! {register_conn, ConnPid},
     ok.
 
@@ -231,37 +256,97 @@ split_h2_headers(Headers) ->
 %% HTTP/1.1 Connection Handler
 %% ============================================================================
 
-handle_h1_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OnRequest) ->
-    case read_h1_headers(Transport, Sock, InitBuf) of
+handle_h1_conn(Transport, Sock, InitBuf, PeerCert, MgrPid, OptsMap, DeadlineMs, OnRequest) ->
+    case read_h1_headers(Transport, Sock, InitBuf, DeadlineMs) of
         {ok, Method, Path, Headers, BodyBuf} ->
-            MgrPid ! {register_call, self()},
-            Chan = skir_rpc_sys_ffi:chan_new(),
-            spawn(fun() -> feed_h1_body(Transport, Sock, Headers, BodyBuf, Chan) end),
-            ChunkedCell = skir_rpc_sys_ffi:cell_new(false),
-            Handle = {h1, Transport, Sock, Chan, ChunkedCell},
-            try
-                OnRequest(Method, Path, Headers, PeerCert, Handle)
-            after
-                try Transport:close(Sock) catch _:_ -> ok end
+            MaxReceive = maps:get(max_receive_bytes, OptsMap, 4194304),
+            UpperMethod = string:uppercase(binary_to_list(Method)),
+            IsSimplePost = (UpperMethod =:= "POST") andalso (not is_framed_content_type(Headers)),
+            case IsSimplePost andalso (MaxReceive > 0) andalso content_length_exceeds(Headers, MaxReceive) of
+                true ->
+                    send_h1_error_and_close(Transport, Sock, 413, <<"Payload Too Large">>);
+                false ->
+                    MgrPid ! {register_call, self()},
+                    Chan = skir_rpc_sys_ffi:chan_new(),
+                    MaxBody =
+                        case IsSimplePost andalso (MaxReceive > 0) of
+                            true -> MaxReceive;
+                            false -> infinity
+                        end,
+                    spawn(fun() -> feed_h1_body(Transport, Sock, Headers, BodyBuf, MaxBody, Chan) end),
+                    ChunkedCell = skir_rpc_sys_ffi:cell_new(false),
+                    Handle = {h1, Transport, Sock, Chan, ChunkedCell},
+                    try
+                        OnRequest(Method, Path, Headers, PeerCert, Handle)
+                    after
+                        try Transport:close(Sock) catch _:_ -> ok end
+                    end
             end;
+        {error, headers_too_large} ->
+            send_h1_error_and_close(Transport, Sock, 431, <<"Request Header Fields Too Large">>);
+        {error, bad_request_line} ->
+            send_h1_error_and_close(Transport, Sock, 400, <<"Bad Request">>);
+        {error, bad_request} ->
+            send_h1_error_and_close(Transport, Sock, 400, <<"Bad Request">>);
         {error, _} ->
             try Transport:close(Sock) catch _:_ -> ok end,
             ok
     end.
 
-read_h1_headers(Transport, Sock, Buf) ->
+send_h1_error_and_close(Transport, Sock, Status, Body) ->
+    CL = integer_to_binary(byte_size(Body)),
+    Headers = [
+        {<<"content-type">>, <<"text/plain; charset=utf-8">>},
+        {<<"content-length">>, CL},
+        {<<"connection">>, <<"close">>}
+    ],
+    HeadBin = format_h1_head(Status, Headers),
+    _ = Transport:send(Sock, [HeadBin, Body]),
+    try Transport:close(Sock) catch _:_ -> ok end,
+    ok.
+
+is_framed_content_type(Headers) ->
+    case find_header(<<"content-type">>, Headers) of
+        {ok, CT} ->
+            Lower = string:lowercase(string:trim(binary_to_list(CT))),
+            lists:prefix("application/skir", Lower);
+        error ->
+            false
+    end.
+
+content_length_exceeds(Headers, MaxBytes) ->
+    case find_header(<<"content-length">>, Headers) of
+        {ok, LenBin} ->
+            try
+                binary_to_integer(string:trim(LenBin)) > MaxBytes
+            catch
+                _:_ -> false
+            end;
+        error ->
+            false
+    end.
+
+read_h1_headers(Transport, Sock, Buf, DeadlineMs) ->
     case binary:match(Buf, <<"\r\n\r\n">>) of
+        {Pos, 4} when Pos > ?MAX_H1_HEADER_BYTES ->
+            {error, headers_too_large};
         {Pos, 4} ->
             <<HeaderPart:Pos/binary, "\r\n\r\n", Rest/binary>> = Buf,
             parse_h1_header_part(HeaderPart, Rest);
-        nomatch when byte_size(Buf) > 65536 ->
+        nomatch when byte_size(Buf) > ?MAX_H1_HEADER_BYTES ->
             {error, headers_too_large};
         nomatch ->
-            case Transport:recv(Sock, 0, 5000) of
-                {ok, More} ->
-                    read_h1_headers(Transport, Sock, <<Buf/binary, More/binary>>);
-                {error, Reason} ->
-                    {error, Reason}
+            Rem = DeadlineMs - erlang:monotonic_time(millisecond),
+            if
+                Rem =< 0 ->
+                    {error, timeout};
+                true ->
+                    case Transport:recv(Sock, 0, Rem) of
+                        {ok, More} ->
+                            read_h1_headers(Transport, Sock, <<Buf/binary, More/binary>>, DeadlineMs);
+                        {error, Reason} ->
+                            {error, Reason}
+                    end
             end
     end.
 
@@ -293,7 +378,7 @@ parse_h1_header_lines([Line | Rest], Acc) ->
             parse_h1_header_lines(Rest, Acc)
     end.
 
-feed_h1_body(Transport, Sock, Headers, InitBuf, Chan) ->
+feed_h1_body(Transport, Sock, Headers, InitBuf, MaxBody, Chan) ->
     IsChunked =
         case find_header(<<"transfer-encoding">>, Headers) of
             {ok, TE} ->
@@ -303,26 +388,38 @@ feed_h1_body(Transport, Sock, Headers, InitBuf, Chan) ->
         end,
     case IsChunked of
         true ->
-            feed_h1_chunked(Transport, Sock, InitBuf, Chan);
+            feed_h1_chunked(Transport, Sock, InitBuf, MaxBody, 0, Chan);
         false ->
             case find_header(<<"content-length">>, Headers) of
                 {ok, LenBin} ->
                     Len =
                         try
-                            binary_to_integer(LenBin)
+                            binary_to_integer(string:trim(LenBin))
                         catch
                             _:_ -> 0
                         end,
-                    feed_h1_fixed(Transport, Sock, InitBuf, Len, Chan);
+                    if
+                        MaxBody =/= infinity andalso Len > MaxBody ->
+                            skir_rpc_sys_ffi:chan_push(Chan, payload_too_large),
+                            skir_rpc_sys_ffi:chan_close(Chan);
+                        true ->
+                            feed_h1_fixed(Transport, Sock, InitBuf, Len, Chan)
+                    end;
                 error ->
                     if
-                        byte_size(InitBuf) > 0 ->
-                            skir_rpc_sys_ffi:chan_push(Chan, {data, InitBuf});
+                        MaxBody =/= infinity andalso byte_size(InitBuf) > MaxBody ->
+                            skir_rpc_sys_ffi:chan_push(Chan, payload_too_large),
+                            skir_rpc_sys_ffi:chan_close(Chan);
                         true ->
-                            ok
-                    end,
-                    skir_rpc_sys_ffi:chan_push(Chan, end_stream),
-                    skir_rpc_sys_ffi:chan_close(Chan)
+                            if
+                                byte_size(InitBuf) > 0 ->
+                                    skir_rpc_sys_ffi:chan_push(Chan, {data, InitBuf});
+                                true ->
+                                    ok
+                            end,
+                            skir_rpc_sys_ffi:chan_push(Chan, end_stream),
+                            skir_rpc_sys_ffi:chan_close(Chan)
+                    end
             end
     end.
 
@@ -343,7 +440,7 @@ feed_h1_fixed(Transport, Sock, <<>>, Rem, Chan) ->
             skir_rpc_sys_ffi:chan_close(Chan)
     end.
 
-feed_h1_chunked(Transport, Sock, Buf, Chan) ->
+feed_h1_chunked(Transport, Sock, Buf, MaxBody, TotalRead, Chan) ->
     case binary:match(Buf, <<"\r\n">>) of
         {Pos, 2} ->
             <<SizeLine:Pos/binary, "\r\n", Rest/binary>> = Buf,
@@ -361,19 +458,26 @@ feed_h1_chunked(Transport, Sock, Buf, Chan) ->
                 ChunkSize =:= 0 ->
                     skir_rpc_sys_ffi:chan_push(Chan, end_stream),
                     skir_rpc_sys_ffi:chan_close(Chan);
+                MaxBody =/= infinity andalso (ChunkSize > MaxBody orelse TotalRead + ChunkSize > MaxBody) ->
+                    skir_rpc_sys_ffi:chan_push(Chan, payload_too_large),
+                    skir_rpc_sys_ffi:chan_close(Chan);
                 true ->
                     case read_exact(Transport, Sock, Rest, ChunkSize + 2) of
                         {ok, <<Chunk:ChunkSize/binary, "\r\n">>, Tail} ->
                             skir_rpc_sys_ffi:chan_push(Chan, {data, Chunk}),
-                            feed_h1_chunked(Transport, Sock, Tail, Chan);
+                            feed_h1_chunked(Transport, Sock, Tail, MaxBody, TotalRead + ChunkSize, Chan);
                         _ ->
                             skir_rpc_sys_ffi:chan_push(Chan, {rst, 0}),
                             skir_rpc_sys_ffi:chan_close(Chan)
                     end
             end;
+        nomatch when byte_size(Buf) > ?MAX_CHUNK_LINE_BYTES ->
+            skir_rpc_sys_ffi:chan_push(Chan, {rst, 0}),
+            skir_rpc_sys_ffi:chan_close(Chan);
         nomatch ->
             case Transport:recv(Sock, 0, 30000) of
-                {ok, More} -> feed_h1_chunked(Transport, Sock, <<Buf/binary, More/binary>>, Chan);
+                {ok, More} ->
+                    feed_h1_chunked(Transport, Sock, <<Buf/binary, More/binary>>, MaxBody, TotalRead, Chan);
                 {error, _} ->
                     skir_rpc_sys_ffi:chan_push(Chan, {rst, 0}),
                     skir_rpc_sys_ffi:chan_close(Chan)
@@ -469,6 +573,7 @@ read_event({h1, _Transport, _Sock, Chan, _ChunkedCell}, TimeoutMs) ->
 
 map_chan_ev({chan_item, {data, Bin}}) -> {ev_data, Bin};
 map_chan_ev({chan_item, end_stream}) -> ev_end_stream;
+map_chan_ev({chan_item, payload_too_large}) -> ev_payload_too_large;
 map_chan_ev({chan_item, {rst, _Code}}) -> ev_cancelled;
 map_chan_ev({chan_item, conn_closed}) -> ev_cancelled;
 map_chan_ev(chan_closed) -> ev_end_stream;
@@ -485,8 +590,11 @@ status_reason(400) -> <<"Bad Request">>;
 status_reason(401) -> <<"Unauthorized">>;
 status_reason(403) -> <<"Forbidden">>;
 status_reason(404) -> <<"Not Found">>;
+status_reason(405) -> <<"Method Not Allowed">>;
 status_reason(409) -> <<"Conflict">>;
+status_reason(413) -> <<"Payload Too Large">>;
 status_reason(429) -> <<"Too Many Requests">>;
+status_reason(431) -> <<"Request Header Fields Too Large">>;
 status_reason(500) -> <<"Internal Server Error">>;
 status_reason(501) -> <<"Not Implemented">>;
 status_reason(503) -> <<"Service Unavailable">>;

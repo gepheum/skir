@@ -16,5 +16,5 @@ preferred_target = "native"
 
 import {
   "moonbitlang/async@0.22.10",
-  "gepheum/skir-client@0.1.6",
+  "gepheum/skir-client@0.1.7",
 }

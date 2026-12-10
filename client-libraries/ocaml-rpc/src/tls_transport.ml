@@ -1,6 +1,8 @@
 (** Unified TCP + OpenSSL TLS/mTLS transport layer with thread-safe writes and
     cleartext [h2c] prior-knowledge ["PRI "] peeking. *)
 
+let () = try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with _ -> ()
+
 type ssl_ctx
 type ssl
 
@@ -21,6 +23,7 @@ external tls_alpn : ssl -> string = "skir_tls_alpn"
 external tls_peer_cert_subject : ssl -> string option = "skir_tls_peer_cert_subject"
 external tls_read : ssl -> bytes -> int -> int -> int = "skir_tls_read"
 external tls_write : ssl -> string -> int -> int -> int = "skir_tls_write"
+external tls_pending : ssl -> int = "skir_tls_pending"
 external tls_shutdown : ssl -> unit = "skir_tls_shutdown"
 external tcp_peek4 : Unix.file_descr -> string = "skir_tcp_peek4"
 
@@ -114,6 +117,41 @@ let peer_cert_subject (tr : t) : string option =
 let fd_of (tr : t) : Unix.file_descr =
   match tr.kind with Plain fd -> fd | Tls r -> r.fd
 
+let is_closed (tr : t) : bool =
+  Mutex.lock tr.write_mu;
+  let c = tr.closed in
+  Mutex.unlock tr.write_mu;
+  c
+
+let has_buffered_data (tr : t) : bool =
+  tr.rpos < tr.rlen
+  || match tr.kind with Plain _ -> false | Tls r -> tls_pending r.ssl > 0
+
+let set_recv_timeout (fd : Unix.file_descr) (timeout_s : float) : unit =
+  try Unix.setsockopt_float fd Unix.SO_RCVTIMEO (max 0.0 timeout_s) with _ -> ()
+
+let wait_readable_fd (fd : Unix.file_descr) (timeout_s : float) : bool =
+  if timeout_s <= 0.0 then false
+  else
+    let deadline = Unix.gettimeofday () +. timeout_s in
+    let rec loop () =
+      let rem = deadline -. Unix.gettimeofday () in
+      if rem <= 0.0 then false
+      else
+        try
+          let r, _, _ = Unix.select [ fd ] [] [] rem in
+          r <> []
+        with
+        | Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
+        | _ -> false
+    in
+    loop ()
+
+let wait_readable (tr : t) ~(timeout_s : float) : bool =
+  if has_buffered_data tr then true
+  else if is_closed tr then false
+  else wait_readable_fd (fd_of tr) timeout_s
+
 let raw_read (tr : t) (buf : bytes) (off : int) (len : int) : int =
   match tr.kind with
   | Plain fd ->
@@ -130,7 +168,28 @@ let refill (tr : t) : int =
   tr.rlen <- n;
   n
 
-let read_exact (tr : t) (n : int) : string option =
+let refill_with_deadline (tr : t) ~(deadline : float option) :
+    (int, [ `Timeout ]) result =
+  match deadline with
+  | None -> Ok (try refill tr with _ -> 0)
+  | Some dl ->
+    let rem = dl -. Unix.gettimeofday () in
+    if rem <= 0.0 then Error `Timeout
+    else if not (wait_readable tr ~timeout_s:rem) then Error `Timeout
+    else
+      let fd = fd_of tr in
+      set_recv_timeout fd (max 0.05 rem);
+      let res =
+        try Ok (refill tr) with
+        | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) ->
+          Error `Timeout
+        | _ -> Ok 0
+      in
+      set_recv_timeout fd 0.0;
+      res
+
+let read_exact_with_deadline (tr : t) (n : int) ~(deadline : float option) :
+    string option =
   if n = 0 then Some ""
   else
     let out = Bytes.create n in
@@ -143,10 +202,62 @@ let read_exact (tr : t) (n : int) : string option =
         tr.rpos <- tr.rpos + take;
         loop (filled + take))
       else
-        let got = refill tr in
-        if got <= 0 then None else loop filled
+        match refill_with_deadline tr ~deadline with
+        | Error `Timeout -> None
+        | Ok got -> if got <= 0 then None else loop filled
     in
     loop 0
+
+let read_exact (tr : t) (n : int) : string option =
+  read_exact_with_deadline tr n ~deadline:None
+
+type read_line_result =
+  | Line of string
+  | Eof
+  | Timeout
+  | Too_large
+
+let read_line_limited (tr : t) ~(max_bytes : int) ~(deadline : float option) :
+    read_line_result =
+  if max_bytes <= 0 then Too_large
+  else
+    let buf = Buffer.create 128 in
+    let finish_line () =
+      let s = Buffer.contents buf in
+      let len = String.length s in
+      if len > 0 && String.unsafe_get s (len - 1) = '\r' then
+        Line (String.sub s 0 (len - 1))
+      else Line s
+    in
+    let rec loop () =
+      if tr.rpos < tr.rlen then (
+        let rec scan i =
+          if i >= tr.rlen then (
+            let seg_len = tr.rlen - tr.rpos in
+            if Buffer.length buf + seg_len > max_bytes then Too_large
+            else (
+              Buffer.add_subbytes buf tr.rbuf tr.rpos seg_len;
+              tr.rpos <- tr.rlen;
+              loop ()))
+          else if Bytes.unsafe_get tr.rbuf i = '\n' then (
+            let seg_len = i - tr.rpos in
+            if Buffer.length buf + seg_len > max_bytes then Too_large
+            else (
+              Buffer.add_subbytes buf tr.rbuf tr.rpos seg_len;
+              tr.rpos <- i + 1;
+              finish_line ()))
+          else scan (i + 1)
+        in
+        scan tr.rpos)
+      else
+        match refill_with_deadline tr ~deadline with
+        | Error `Timeout -> Timeout
+        | Ok got ->
+          if got <= 0 then
+            if Buffer.length buf > 0 then finish_line () else Eof
+          else loop ()
+    in
+    loop ()
 
 let read_line (tr : t) : string option =
   let buf = Buffer.create 128 in

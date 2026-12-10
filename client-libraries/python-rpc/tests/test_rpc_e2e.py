@@ -765,6 +765,61 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
         finally:
             await server.shutdown()
 
+    async def test_http1_unary_max_receive_message_bytes(self) -> None:
+        server: RpcServer[None] = RpcServer(max_receive_message_bytes=64)
+        server.add_method(EchoUnary, lambda req: f"echo:{req}")
+        addr = await server.listen(0)
+
+        def do_simple_post(body: str) -> tuple[int, str]:
+            r = urllib.request.Request(
+                addr.url,
+                data=body.encode("utf-8"),
+                headers={"content-type": "text/plain; charset=utf-8"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(r) as resp:
+                    return resp.status, resp.read().decode("utf-8")
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode("utf-8")
+
+        try:
+            # Payload within limit succeeds with 200
+            status_ok, body_ok = await asyncio.to_thread(
+                do_simple_post, 'EchoUnary:101::"hi"'
+            )
+            self.assertEqual(status_ok, 200)
+            self.assertEqual(body_ok, '"echo:hi"')
+
+            # Payload exceeding limit with Content-Length returns 413
+            big_body = f'EchoUnary:101::"{"a" * 200}"'
+            status_big, _ = await asyncio.to_thread(do_simple_post, big_body)
+            self.assertEqual(status_big, 413)
+
+            # Chunked POST exceeding limit returns 413 immediately
+            reader, writer = await asyncio.open_connection("127.0.0.1", addr.port)
+            try:
+                chunk1 = b'EchoUnary:101::"' + (b"b" * 40)
+                chunk2 = (b"b" * 40) + b'"'
+                raw = (
+                    f"POST / HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{addr.port}\r\n"
+                    f"Transfer-Encoding: chunked\r\n"
+                    f"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                ).encode("ascii")
+                raw += f"{len(chunk1):x}\r\n".encode("ascii") + chunk1 + b"\r\n"
+                raw += f"{len(chunk2):x}\r\n".encode("ascii") + chunk2 + b"\r\n"
+                raw += b"0\r\n\r\n"
+                writer.write(raw)
+                await writer.drain()
+                status_line = await asyncio.wait_for(reader.readline(), timeout=5.0)
+                self.assertIn(b"413", status_line)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await server.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

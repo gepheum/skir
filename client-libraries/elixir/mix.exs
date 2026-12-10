@@ -1,7 +1,7 @@
 defmodule Skir.MixProject do
   use Mix.Project
 
-  @version "1.0.2"
+  @version "1.0.3"
 
   def project do
     if String.to_integer(System.otp_release()) < 27 do

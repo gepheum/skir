@@ -287,6 +287,9 @@ pub const H2Config = struct {
     max_concurrent_streams: u32 = 256,
     initial_window_size: u32 = LOCAL_INITIAL_STREAM_WINDOW,
     max_frame_size: u32 = 65536,
+    max_rapid_resets: u32 = 0,
+    header_read_timeout_ms: u64 = 30_000,
+    idle_timeout_ms: u64 = 60_000,
 };
 
 /// Thread-safe multiplexed RFC 9113 HTTP/2 connection supporting both client and server roles.
@@ -326,6 +329,8 @@ pub const H2Connection = struct {
     // Owned exclusively by the dedicated reader loop thread:
     hpack_decoder: hpack.HpackDecoder,
     conn_unreplenished_recv_bytes: u32 = 0,
+    rst_window_start_ms: i64 = 0,
+    rst_count_in_window: u32 = 0,
     reader_thread: ?std.Thread = null,
 
     /// Initializes and performs the HTTP/2 connection preface + initial `SETTINGS`
@@ -360,7 +365,22 @@ pub const H2Connection = struct {
             try transport.writeAll(CLIENT_PREFACE);
         } else {
             var preface_buf: [CLIENT_PREFACE.len]u8 = undefined;
-            try transport.readExact(&preface_buf);
+            var got: usize = 0;
+            const dl_ms: ?i64 = if (config.header_read_timeout_ms > 0)
+                std.time.milliTimestamp() + @as(i64, @intCast(config.header_read_timeout_ms))
+            else
+                null;
+            while (got < preface_buf.len) {
+                if (dl_ms) |dl| {
+                    const rem = dl - std.time.milliTimestamp();
+                    if (rem <= 0) return error.PrefaceTimeout;
+                    const poll_ms: i32 = @intCast(@min(rem, 250));
+                    if (!(try transport.waitReadable(poll_ms))) continue;
+                }
+                const n = try transport.read(preface_buf[got..]);
+                if (n == 0) return error.UnexpectedEof;
+                got += n;
+            }
             if (!std.mem.eql(u8, &preface_buf, CLIENT_PREFACE)) {
                 return error.InvalidHttp2Preface;
             }
@@ -791,9 +811,36 @@ pub const H2Connection = struct {
         var header_block_buf: std.ArrayList(u8) = .empty;
         defer header_block_buf.deinit(self.allocator);
 
+        var last_activity_ms = std.time.milliTimestamp();
+
         while (true) {
+            if (self.role == .server and self.config.idle_timeout_ms > 0) {
+                while (true) {
+                    if (self.isClosed()) return;
+                    const active = self.activeStreamCount();
+                    const now_ms = std.time.milliTimestamp();
+                    if (active > 0) {
+                        last_activity_ms = now_ms;
+                        const ready = self.transport.waitReadable(100) catch return;
+                        if (ready) break;
+                    } else {
+                        const idle_limit: i64 = @intCast(self.config.idle_timeout_ms);
+                        const rem = (last_activity_ms + idle_limit) - now_ms;
+                        if (rem <= 0) {
+                            self.sendGoaway(H2Error.NO_ERROR);
+                            self.shutdownTransport();
+                            return;
+                        }
+                        const poll_ms: i32 = @intCast(@min(rem, 100));
+                        const ready = self.transport.waitReadable(poll_ms) catch return;
+                        if (ready) break;
+                    }
+                }
+            }
+
             var hdr: [9]u8 = undefined;
             self.transport.readExact(&hdr) catch return;
+            last_activity_ms = std.time.milliTimestamp();
 
             const frame_len: usize = (@as(usize, hdr[0]) << 16) | (@as(usize, hdr[1]) << 8) | @as(usize, hdr[2]);
             const frame_type = hdr[3];
@@ -815,7 +862,7 @@ pub const H2Connection = struct {
             switch (frame_type) {
                 FrameType.DATA => try self.handleDataFrame(flags, stream_id, payload),
                 FrameType.HEADERS => try self.handleHeadersFrame(flags, stream_id, payload, &header_block_buf),
-                FrameType.RST_STREAM => self.handleRstStreamFrame(stream_id, payload),
+                FrameType.RST_STREAM => try self.handleRstStreamFrame(stream_id, payload),
                 FrameType.SETTINGS => try self.handleSettingsFrame(flags, stream_id, payload),
                 FrameType.PING => try self.handlePingFrame(flags, stream_id, payload),
                 FrameType.GOAWAY => self.handleGoawayFrame(payload),
@@ -1055,9 +1102,33 @@ pub const H2Connection = struct {
         }
     }
 
-    fn handleRstStreamFrame(self: *H2Connection, stream_id: u32, payload: []const u8) void {
+    fn isClosed(self: *H2Connection) bool {
+        self.state_mutex.lock();
+        defer self.state_mutex.unlock();
+        return self.closed;
+    }
+
+    fn handleRstStreamFrame(self: *H2Connection, stream_id: u32, payload: []const u8) !void {
         if (stream_id == 0 or payload.len != 4) return;
         const err_code = std.mem.readInt(u32, payload[0..4], .big);
+
+        if (self.role == .server) {
+            const max_resets: u32 = if (self.config.max_rapid_resets > 0)
+                self.config.max_rapid_resets
+            else
+                @max(self.config.max_concurrent_streams *| 2, 100);
+            const now_ms = std.time.milliTimestamp();
+            if (self.rst_window_start_ms == 0 or (now_ms - self.rst_window_start_ms) >= 10_000) {
+                self.rst_window_start_ms = now_ms;
+                self.rst_count_in_window = 0;
+            }
+            self.rst_count_in_window +|= 1;
+            if (self.rst_count_in_window > max_resets) {
+                self.sendGoaway(H2Error.ENHANCE_YOUR_CALM);
+                self.shutdownTransport();
+                return error.RapidResetLimitExceeded;
+            }
+        }
 
         var removed: ?*H2Stream = null;
         self.state_mutex.lock();

@@ -1282,3 +1282,48 @@ async fn rpc_server_max_nesting_depth_enforced() {
 
     server.shutdown(Duration::from_millis(100)).await;
 }
+
+#[tokio::test]
+async fn rpc_server_simple_http1_body_size_limit() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    let echo = echo_method();
+    let mut server =
+        RpcServer::with_options(RpcServerOptions::new().with_max_receive_message_bytes(64));
+    server.add_method(&echo, |req, _ctx| async move { Ok(format!("ok:{req}")) });
+
+    let addr = server.listen("127.0.0.1", 0).await.unwrap();
+    let simple = SimpleRpcClient::new(&addr.url).unwrap();
+
+    // Within limit succeeds with 200.
+    let got = simple.invoke_remote(&echo, &"hi".to_owned()).await.unwrap();
+    assert_eq!(got, "ok:hi");
+
+    // Oversized Content-Length POST is rejected with 413.
+    let big = "a".repeat(80);
+    let err = simple.invoke_remote(&echo, &big).await.unwrap_err();
+    assert_eq!(err.status_code, 413);
+
+    // Oversized chunked HTTP/1.1 POST is rejected with 413.
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{}", addr.port))
+        .await
+        .unwrap();
+    let chunk_body = format!("Echo:101::\"{}\"", "b".repeat(80));
+    let raw_req = format!(
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+        addr.port,
+        chunk_body.len(),
+        chunk_body
+    );
+    stream.write_all(raw_req.as_bytes()).await.unwrap();
+    let mut resp_buf = Vec::new();
+    stream.read_to_end(&mut resp_buf).await.unwrap();
+    let resp_str = String::from_utf8_lossy(&resp_buf);
+    assert!(
+        resp_str.starts_with("HTTP/1.1 413"),
+        "expected HTTP/1.1 413, got: {resp_str}"
+    );
+
+    server.shutdown(Duration::from_millis(100)).await;
+}
