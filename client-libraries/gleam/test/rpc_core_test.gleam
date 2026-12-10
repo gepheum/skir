@@ -345,3 +345,54 @@ pub fn service_max_nesting_depth_test() {
   err_json.status_code |> should.equal(400)
   string.contains(err_json.data, "nesting depth") |> should.be_true()
 }
+
+pub fn service_expose_schema_test() {
+  let echo_method =
+    method.Method(
+      name: "Echo",
+      number: 10,
+      doc: "Echoes a string",
+      request_serializer: skir_client.string_serializer(),
+      response_serializer: skir_client.string_serializer(),
+    )
+
+  let default_svc =
+    service.new(empty_message: Nil)
+    |> service.add_rpc_method(echo_method, fn(req, meta, _state) {
+      #(Ok("echo:" <> req), meta, Nil)
+    })
+
+  // Default (expose_schema = True) serves list, studio, and empty query
+  let #(list_ok, _) = service.handle_request(default_svc, "list", Nil, Nil)
+  list_ok.status_code |> should.equal(200)
+  let #(studio_ok, _) = service.handle_request(default_svc, "studio", Nil, Nil)
+  studio_ok.status_code |> should.equal(200)
+  let #(empty_ok, _) = service.handle_request(default_svc, "", Nil, Nil)
+  empty_ok.status_code |> should.equal(200)
+
+  // expose_schema = False returns 404 for list, studio, and empty query
+  let hidden_svc =
+    default_svc
+    |> service.set_expose_schema(False)
+
+  let #(list_404, _) = service.handle_request(hidden_svc, "list", Nil, Nil)
+  list_404.status_code |> should.equal(404)
+  list_404.content_type |> should.equal("text/plain; charset=utf-8")
+  list_404.data |> should.equal("not found")
+
+  let #(studio_404, _) = service.handle_request(hidden_svc, "studio", Nil, Nil)
+  studio_404.status_code |> should.equal(404)
+  studio_404.content_type |> should.equal("text/plain; charset=utf-8")
+  studio_404.data |> should.equal("not found")
+
+  let #(empty_404, _) = service.handle_request(hidden_svc, "", Nil, Nil)
+  empty_404.status_code |> should.equal(404)
+  empty_404.content_type |> should.equal("text/plain; charset=utf-8")
+  empty_404.data |> should.equal("not found")
+
+  // Normal RPC calls still succeed
+  let #(rpc_ok, _) =
+    service.handle_request(hidden_svc, "Echo:10::\"hello\"", Nil, Nil)
+  rpc_ok.status_code |> should.equal(200)
+  rpc_ok.data |> should.equal("\"echo:hello\"")
+}

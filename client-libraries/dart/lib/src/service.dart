@@ -36,6 +36,14 @@ class RawResponse {
     );
   }
 
+  static RawResponse _notFound(String data) {
+    return RawResponse(
+      data: data,
+      statusCode: 404,
+      contentType: 'text/plain; charset=utf-8',
+    );
+  }
+
   static RawResponse _serverError(String data, [int statusCode = 500]) {
     return RawResponse(
       data: data,
@@ -277,8 +285,20 @@ class ServiceOptions<RequestMeta> {
   /// Skir Studio is a web interface for exploring and testing your Skir
   /// service. It is served when the service receives a request at
   /// '${serviceUrl}?studio'.
+  ///
+  /// Only used when [exposeSchema] is `true` (the default).
   String studioAppJsUrl =
       'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js';
+
+  /// Whether to expose the service's method signatures and schema via the
+  /// `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+  ///
+  /// Set to `false` in production if you do not want clients to inspect your
+  /// service's schema or access Skir Studio. When `false`, requests to
+  /// `?list`, `?studio`, or an empty query return HTTP 404.
+  ///
+  /// Defaults to `true`.
+  bool exposeSchema = true;
 
   static void _defaultErrorLogger<RequestMeta>(
       MethodErrorInfo<RequestMeta> errorInfo) {
@@ -371,6 +391,9 @@ class Service<RequestMeta> implements RequestHandler<RequestMeta> {
     RequestMeta requestMeta,
   ) async {
     if (requestBody == 'list') {
+      if (!options.exposeSchema) {
+        return RawResponse._notFound('not found');
+      }
       final methodsData = _methodImpls.values
           .map(
             (methodImpl) => _JsonObjectBuilder()
@@ -394,6 +417,9 @@ class Service<RequestMeta> implements RequestHandler<RequestMeta> {
       final jsonCode = encoder.convert(json);
       return RawResponse._okJson(jsonCode);
     } else if (requestBody.isEmpty || requestBody == 'studio') {
+      if (!options.exposeSchema) {
+        return RawResponse._notFound('not found');
+      }
       final studioHtml = _getStudioHtml(options.studioAppJsUrl);
       return RawResponse._okHtml(studioHtml);
     }

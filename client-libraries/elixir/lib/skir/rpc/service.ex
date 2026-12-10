@@ -38,6 +38,7 @@ defmodule Skir.RPC.Service do
             can_send_unknown_error_message: nil,
             error_logger: nil,
             studio_app_js_url: @default_studio_url,
+            expose_schema: true,
             max_request_bytes: @default_max_request_bytes,
             by_number: %{}
 
@@ -63,7 +64,11 @@ defmodule Skir.RPC.Service do
     the check. Defaults to `128`.
   - `:can_send_unknown_error_message` — boolean or predicate `(ErrorInfo.t() -> boolean())`. Default: `false`.
   - `:error_logger` — callback receiving `Skir.RPC.ErrorInfo`.
-  - `:studio_app_js_url` — JavaScript URL loaded by the RPC Studio page.
+  - `:studio_app_js_url` — JavaScript URL loaded by the RPC Studio page. Only used when `:expose_schema` is `true` (the default).
+  - `:expose_schema` — Whether to expose the service's method signatures and schema via the `?list`
+    endpoint and the `?studio` (or empty query) Skir Studio web UI. Set to `false` in production if
+    you do not want clients to inspect your service's schema or access Skir Studio. When `false`,
+    requests to `?list`, `?studio`, or an empty query return HTTP 404. Defaults to `true`.
   - `:max_request_bytes` — maximum raw request size in bytes (default `4_194_304`).
   """
   @spec new(keyword()) :: t()
@@ -88,6 +93,9 @@ defmodule Skir.RPC.Service do
 
       {:studio_app_js_url, value}, acc ->
         set_studio_app_js_url(acc, value)
+
+      {:expose_schema, value}, acc ->
+        set_expose_schema(acc, value)
 
       {:max_request_bytes, value}, acc ->
         set_max_request_bytes(acc, value)
@@ -147,10 +155,18 @@ defmodule Skir.RPC.Service do
   def set_error_logger(%__MODULE__{} = service, fun) when is_function(fun, 1),
     do: %{service | error_logger: fun}
 
-  @doc "Sets the JavaScript URL loaded by the RPC Studio page."
+  @doc "Sets the JavaScript URL loaded by the RPC Studio page. Only used when `:expose_schema` is `true` (the default)."
   @spec set_studio_app_js_url(t(), String.t()) :: t()
   def set_studio_app_js_url(%__MODULE__{} = service, url) when is_binary(url) and url != "",
     do: %{service | studio_app_js_url: url}
+
+  @doc """
+  Controls whether the service exposes its method signatures and schema via `?list` and `?studio`
+  (or empty query). When `false`, those requests return HTTP 404. Defaults to `true`.
+  """
+  @spec set_expose_schema(t(), boolean()) :: t()
+  def set_expose_schema(%__MODULE__{} = service, value) when is_boolean(value),
+    do: %{service | expose_schema: value}
 
   @doc "Sets the maximum raw request size in bytes. The default is 4,194,304."
   @spec set_max_request_bytes(t(), pos_integer()) :: t()
@@ -170,10 +186,10 @@ defmodule Skir.RPC.Service do
         text(400, "invalid request body")
 
       body == "list" ->
-        serve_list(service)
+        if service.expose_schema, do: serve_list(service), else: text(404, "not found")
 
       body in ["", "studio"] ->
-        serve_studio(service)
+        if service.expose_schema, do: serve_studio(service), else: text(404, "not found")
 
       json_request?(body) ->
         handle_json_request(service, body, request_metadata)

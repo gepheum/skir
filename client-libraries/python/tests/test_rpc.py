@@ -349,6 +349,55 @@ class SkirClientRpcTestCase(unittest.TestCase):
 
         asyncio.run(run_async())
 
+    def test_expose_schema_option(self) -> None:
+        str_ser = skir.primitive_serializer("string")
+        echo_method = skir.Method("Echo", 70101, str_ser, str_ser, "Echoes string")
+
+        # Default (expose_schema=True): list, studio, and empty query return 200
+        default_service = skir.Service[None]()
+        self.assertTrue(default_service.options.expose_schema)
+        default_service.add_method(echo_method, lambda req: req)
+        self.assertEqual(default_service.handle_request("list", None).status_code, 200)
+        self.assertEqual(
+            default_service.handle_request("studio", None).status_code, 200
+        )
+        self.assertEqual(default_service.handle_request("", None).status_code, 200)
+
+        # Disabled (expose_schema=False): list, studio, and empty query return 404
+        private_service = skir.Service[None]()
+        private_service.options.expose_schema = False
+        private_service.add_method(echo_method, lambda req: req)
+
+        for query in ("list", "studio", ""):
+            resp = private_service.handle_request(query, None)
+            self.assertEqual(resp.status_code, 404)
+            self.assertEqual(resp.content_type, "text/plain; charset=utf-8")
+            self.assertEqual(resp.data, "not found")
+
+        # Normal RPC call still succeeds
+        rpc_resp = private_service.handle_request('Echo:70101:dense:"hi"', None)
+        self.assertEqual(rpc_resp.status_code, 200)
+        self.assertEqual(rpc_resp.data, '"hi"')
+
+        # Also verify ServiceAsync
+        async_service = skir.ServiceAsync[None]()
+        async_service.options.expose_schema = False
+        async_service.add_method(echo_method, lambda req: req)
+
+        async def run_async() -> None:
+            for query in ("list", "studio", ""):
+                resp = await async_service.handle_request(query, None)
+                self.assertEqual(resp.status_code, 404)
+                self.assertEqual(resp.content_type, "text/plain; charset=utf-8")
+                self.assertEqual(resp.data, "not found")
+            rpc_resp_async = await async_service.handle_request(
+                'Echo:70101:dense:"hi"', None
+            )
+            self.assertEqual(rpc_resp_async.status_code, 200)
+            self.assertEqual(rpc_resp_async.data, '"hi"')
+
+        asyncio.run(run_async())
+
 
 if __name__ == "__main__":
     unittest.main()

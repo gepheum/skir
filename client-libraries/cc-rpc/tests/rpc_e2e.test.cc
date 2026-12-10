@@ -1274,4 +1274,54 @@ TEST(SkirRpcE2ETest, SimpleHttp1BodySizeLimit) {
   EXPECT_TRUE(absl::StartsWith(resp, "HTTP/1.1 413")) << resp;
 }
 
+TEST(SkirRpcE2ETest, ExposeSchemaOption) {
+  const Method<std::string, std::string> kEcho{"Echo", 9104, ""};
+
+  // Default (true): ?list, ?studio, and empty query return 200.
+  RpcServer<> default_server;
+  default_server.AddMethod(kEcho,
+                           [](const std::string &req,
+                              ServerCallContext<> &) -> RpcResult<std::string> {
+                             return absl::StrCat("ok:", req);
+                           });
+  ASSERT_TRUE(default_server.Start("127.0.0.1", 0).ok());
+
+  for (absl::string_view path : {"/?list", "/?studio", "/"}) {
+    const std::string req = absl::StrCat(
+        "GET ", path, " HTTP/1.1\r\nHost: 127.0.0.1:", default_server.port(),
+        "\r\nConnection: close\r\n\r\n");
+    const std::string resp = RawHttp1Exchange(default_server.port(), req);
+    EXPECT_TRUE(absl::StartsWith(resp, "HTTP/1.1 200"))
+        << "default path=" << path << " resp=" << resp;
+  }
+
+  // expose_schema = false: ?list, ?studio, and empty query return 404; RPC
+  // calls still return 200.
+  RpcServerOptions<> opts;
+  opts.expose_schema = false;
+  RpcServer<> hidden_server(std::move(opts));
+  hidden_server.AddMethod(kEcho,
+                          [](const std::string &req,
+                             ServerCallContext<> &) -> RpcResult<std::string> {
+                            return absl::StrCat("ok:", req);
+                          });
+  ASSERT_TRUE(hidden_server.Start("127.0.0.1", 0).ok());
+
+  for (absl::string_view path : {"/?list", "/?studio", "/"}) {
+    const std::string req = absl::StrCat(
+        "GET ", path, " HTTP/1.1\r\nHost: 127.0.0.1:", hidden_server.port(),
+        "\r\nConnection: close\r\n\r\n");
+    const std::string resp = RawHttp1Exchange(hidden_server.port(), req);
+    EXPECT_TRUE(absl::StartsWith(resp, "HTTP/1.1 404"))
+        << "hidden path=" << path << " resp=" << resp;
+    EXPECT_TRUE(absl::StrContains(resp, "text/plain; charset=utf-8")) << resp;
+    EXPECT_TRUE(absl::EndsWith(resp, "\r\n\r\nnot found")) << resp;
+  }
+
+  skir::service::SimpleRpcClient simple(hidden_server.url());
+  auto ok_res = simple.InvokeRemote(kEcho, std::string("hello"));
+  ASSERT_TRUE(ok_res.ok()) << ok_res.error();
+  EXPECT_EQ(*ok_res, "ok:hello");
+}
+
 } // namespace

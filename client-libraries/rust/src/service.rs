@@ -49,6 +49,14 @@ impl RawResponse {
         }
     }
 
+    fn not_found(msg: impl Into<String>) -> Self {
+        Self {
+            data: msg.into(),
+            status_code: 404,
+            content_type: "text/plain; charset=utf-8",
+        }
+    }
+
     fn server_error(msg: impl Into<String>, status_code: u16) -> Self {
         Self {
             data: msg.into(),
@@ -284,6 +292,7 @@ pub struct Service<Meta> {
         Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) -> bool + Send + Sync>,
     error_logger: Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync>,
     studio_app_js_url: String,
+    expose_schema: bool,
     by_num: HashMap<i64, MethodEntry<Meta>>,
     by_name: HashMap<String, Vec<i64>>,
 }
@@ -299,8 +308,18 @@ where
     /// pass the raw UTF-8 request body.
     pub async fn handle_request(&self, body: &str, meta: Meta) -> RawResponse {
         match body {
-            "" | "studio" => return serve_studio(&self.studio_app_js_url),
-            "list" => return self.serve_list(),
+            "" | "studio" => {
+                if !self.expose_schema {
+                    return RawResponse::not_found("not found");
+                }
+                return serve_studio(&self.studio_app_js_url);
+            }
+            "list" => {
+                if !self.expose_schema {
+                    return RawResponse::not_found("not found");
+                }
+                return self.serve_list();
+            }
             _ => {}
         }
         let first = body.chars().next().unwrap_or(' ');
@@ -537,6 +556,7 @@ pub struct ServiceBuilder<Meta> {
         Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) -> bool + Send + Sync>,
     error_logger: Box<dyn for<'a> Fn(&MethodErrorInfo<'a, Meta>) + Send + Sync>,
     studio_app_js_url: String,
+    expose_schema: bool,
     by_num: HashMap<i64, MethodEntry<Meta>>,
     by_name: HashMap<String, Vec<i64>>,
 }
@@ -567,6 +587,7 @@ where
                 );
             }),
             studio_app_js_url: DEFAULT_STUDIO_APP_JS_URL.to_owned(),
+            expose_schema: true,
             by_num: HashMap::new(),
             by_name: HashMap::new(),
         }
@@ -733,9 +754,23 @@ where
     /// your SkirRPC service. It is served when the request body is `""` or
     /// `"studio"` (e.g. `GET ${service_url}?studio`).
     ///
-    /// Defaults to the jsDelivr CDN-hosted bundle.
+    /// Only used when [`set_expose_schema`][Self::set_expose_schema] is `true`
+    /// (the default). Defaults to the jsDelivr CDN-hosted bundle.
     pub fn set_studio_app_js_url(mut self, url: impl Into<String>) -> Self {
         self.studio_app_js_url = url.into();
+        self
+    }
+
+    /// Whether to expose the service's method signatures and schema via the
+    /// `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+    ///
+    /// Set to `false` in production if you do not want clients to inspect your
+    /// service's schema or access Skir Studio. When `false`, requests to
+    /// `?list`, `?studio`, or an empty query return HTTP `404` (`"not found"`).
+    ///
+    /// Defaults to `true`.
+    pub fn set_expose_schema(mut self, expose: bool) -> Self {
+        self.expose_schema = expose;
         self
     }
 
@@ -747,6 +782,7 @@ where
             can_send_unknown_error_message: self.can_send_unknown_error_message,
             error_logger: self.error_logger,
             studio_app_js_url: self.studio_app_js_url,
+            expose_schema: self.expose_schema,
             by_num: self.by_num,
             by_name: self.by_name,
         }
@@ -1010,5 +1046,35 @@ mod tests {
         let bad_json =
             block_on(service.handle_request(r#"{"method":"Nested","request":[[["a"]]]}"#, ()));
         assert_eq!(bad_json.status_code, 400);
+    }
+
+    #[test]
+    fn expose_schema_option_controls_list_studio_and_empty_query() {
+        // Default (true): list, studio, and empty query return 200.
+        let default_service = ServiceBuilder::<()>::new()
+            .add_method(&echo_method(), |req, _| async move { Ok(req) })
+            .unwrap()
+            .build();
+        for body in ["list", "studio", ""] {
+            let resp = block_on(default_service.handle_request(body, ()));
+            assert_eq!(resp.status_code, 200, "body={body:?}");
+        }
+
+        // expose_schema = false: list, studio, and empty query return 404; RPC calls still work.
+        let hidden_service = ServiceBuilder::<()>::new()
+            .set_expose_schema(false)
+            .add_method(&echo_method(), |req, _| async move { Ok(req) })
+            .unwrap()
+            .build();
+        for body in ["list", "studio", ""] {
+            let resp = block_on(hidden_service.handle_request(body, ()));
+            assert_eq!(resp.status_code, 404, "body={body:?}");
+            assert_eq!(resp.content_type, "text/plain; charset=utf-8");
+            assert_eq!(resp.data, "not found");
+        }
+
+        let rpc_resp = block_on(hidden_service.handle_request("Echo:1::42", ()));
+        assert_eq!(rpc_resp.status_code, 200);
+        assert_eq!(rpc_resp.data, "42");
     }
 }

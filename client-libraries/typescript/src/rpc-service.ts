@@ -109,6 +109,8 @@ export class Service<
       studioAppJsUrl: new URL(
         options?.studioAppJsUrl ?? DEFAULT_SERVICE_OPTIONS.studioAppJsUrl,
       ).toString(),
+      exposeSchema:
+        options?.exposeSchema ?? DEFAULT_SERVICE_OPTIONS.exposeSchema,
     };
   }
 
@@ -144,6 +146,9 @@ export class Service<
     ) => RequestMeta | Promise<RequestMeta>,
   ): Promise<RawResponse> {
     if (reqBody === "list") {
+      if (!this.options.exposeSchema) {
+        return makeNotFoundResponse("not found");
+      }
       const json = {
         methods: Object.values(this.methodImpls).map((methodImpl) => ({
           method: methodImpl.method.name,
@@ -157,6 +162,9 @@ export class Service<
       const jsonCode = JSON.stringify(json, undefined, "  ");
       return makeOkJsonResponse(jsonCode);
     } else if (reqBody === "" || reqBody === "studio") {
+      if (!this.options.exposeSchema) {
+        return makeNotFoundResponse("not found");
+      }
       const studioHtml = getStudioHtml(this.options.studioAppJsUrl);
       return makeOkHtmlResponse(studioHtml);
     }
@@ -683,8 +691,22 @@ export interface ServiceOptions<RequestMeta = ExpressRequest> {
    *
    * Skir Studio is a web interface for exploring and testing your SkirRPC service.
    * It is served when the service receives a request at '${serviceUrl}?studio'.
+   *
+   * Only used when {@link exposeSchema} is `true` (the default).
    */
   studioAppJsUrl: string;
+
+  /**
+   * Whether to expose the service's method signatures and schema via the
+   * `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+   *
+   * Set to `false` in production if you do not want clients to inspect your
+   * service's schema or access Skir Studio. When `false`, requests to `?list`,
+   * `?studio`, or an empty query return HTTP 404.
+   *
+   * Defaults to `true`.
+   */
+  exposeSchema: boolean;
 }
 
 export interface RequestHandler<RequestMeta = ExpressRequest> {
@@ -732,6 +754,14 @@ function makeBadRequestResponse(data: string): RawResponse {
   return {
     data: data,
     statusCode: 400,
+    contentType: "text/plain; charset=utf-8",
+  };
+}
+
+function makeNotFoundResponse(data: string): RawResponse {
+  return {
+    data: data,
+    statusCode: 404,
     contentType: "text/plain; charset=utf-8",
   };
 }
@@ -792,6 +822,7 @@ const DEFAULT_SERVICE_OPTIONS: ServiceOptions<unknown> = {
   },
   studioAppJsUrl:
     "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+  exposeSchema: true,
 };
 
 interface MethodImpl<Request, Response, RequestMeta> {

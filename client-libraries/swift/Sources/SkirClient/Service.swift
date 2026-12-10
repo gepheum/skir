@@ -75,8 +75,13 @@ public final class Service<Meta>: @unchecked Sendable {
   ///   - errorLogger: Callback invoked on every method error. Defaults to
   ///     printing the method name and error to stderr.
   ///   - studioAppJsUrl: URL to the Skir Studio JavaScript bundle served
-  ///     when the request body is `""` or `"studio"`. Defaults to the
-  ///     CDN-hosted version.
+  ///     when the request body is `""` or `"studio"`. Only used when
+  ///     `exposeSchema` is `true` (the default). Defaults to the CDN-hosted version.
+  ///   - exposeSchema: Whether to expose the service's method signatures and schema
+  ///     via the `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+  ///     Set to `false` in production if you do not want clients to inspect your
+  ///     service's schema or access Skir Studio. When `false`, requests to `?list`,
+  ///     `?studio`, or an empty query return HTTP 404. Defaults to `true`.
   public init(
     methods: [MethodImpl],
     keepUnrecognizedValues: Bool = false,
@@ -86,13 +91,15 @@ public final class Service<Meta>: @unchecked Sendable {
       fputs("skir: error in method \(String(reflecting: info.methodName)): \(info.error)\n", stderr)
     },
     studioAppJsUrl: String =
-      "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
+      "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+    exposeSchema: Bool = true
   ) throws {
     self.keepUnrecognizedValues = keepUnrecognizedValues
     self.maxNestingDepth = maxNestingDepth
     self.canSendUnknownErrorMessage = canSendUnknownErrorMessage
     self.errorLogger = errorLogger
     self.studioAppJsUrl = studioAppJsUrl
+    self.exposeSchema = exposeSchema
 
     var byNum: [Int64: MethodEntry] = [:]
     var byName: [String: [Int64]] = [:]
@@ -122,8 +129,14 @@ public final class Service<Meta>: @unchecked Sendable {
   public func handleRequest(_ body: String, meta: Meta) async -> ServiceRawResponse {
     switch body {
     case "", "studio":
+      if !exposeSchema {
+        return ServiceRawResponse.notFound("not found")
+      }
       return serveStudio(studioAppJsUrl)
     case "list":
+      if !exposeSchema {
+        return ServiceRawResponse.notFound("not found")
+      }
       return serveList()
     default:
       break
@@ -223,6 +236,7 @@ public final class Service<Meta>: @unchecked Sendable {
   private let canSendUnknownErrorMessage: (MethodErrorInfo) -> Bool
   private let errorLogger: (MethodErrorInfo) -> Void
   private let studioAppJsUrl: String
+  private let exposeSchema: Bool
   private let byNum: [Int64: MethodEntry]
   private let byName: [String: [Int64]]
 
@@ -523,6 +537,10 @@ public struct ServiceRawResponse: Sendable {
 
   static func badRequest(_ msg: String) -> ServiceRawResponse {
     ServiceRawResponse(data: msg, statusCode: 400, contentType: "text/plain; charset=utf-8")
+  }
+
+  static func notFound(_ msg: String) -> ServiceRawResponse {
+    ServiceRawResponse(data: msg, statusCode: 404, contentType: "text/plain; charset=utf-8")
   }
 
   static func serverError(_ msg: String, statusCode: Int, headers: Headers = .empty)

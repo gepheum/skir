@@ -190,8 +190,21 @@ module Skir
     # Skir Studio is an interactive web interface for exploring and testing your
     # SkirRPC service, served when the service receives a request at
     # `"{service_url}?studio"`.
+    #
+    # Only used when {#expose_schema} is `true` (the default).
     sig { returns(String) }
     attr_accessor :studio_app_js_url
+
+    # Whether to expose the service's method signatures and schema via the
+    # `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+    #
+    # Set to `false` in production if you do not want clients to inspect your
+    # service's schema or access Skir Studio. When `false`, requests to `?list`,
+    # `?studio`, or an empty query return HTTP 404.
+    #
+    # Defaults to `true`.
+    sig { returns(T::Boolean) }
+    attr_accessor :expose_schema
 
     sig { void }
     def initialize
@@ -212,6 +225,7 @@ module Skir
         "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
         String
       )
+      @expose_schema = T.let(true, T::Boolean)
     end
 
     sig { params(error_info: MethodErrorInfo[RequestMeta]).returns(T::Boolean) }
@@ -379,8 +393,12 @@ module Skir
     sig { params(req_body: String, req_meta: RequestMeta).returns(RawServiceResponse) }
     def handle_request(req_body, req_meta = T.unsafe(nil))
       if req_body == "list"
+        return make_not_found_response("not found") unless @options.expose_schema
+
         return handle_list
       elsif req_body == "" || req_body == "studio"
+        return make_not_found_response("not found") unless @options.expose_schema
+
         return handle_studio
       end
 
@@ -579,6 +597,15 @@ module Skir
       RawServiceResponse.new(
         data: data,
         status_code: 400,
+        content_type: "text/plain; charset=utf-8"
+      )
+    end
+
+    sig { params(data: String).returns(RawServiceResponse) }
+    def make_not_found_response(data)
+      RawServiceResponse.new(
+        data: data,
+        status_code: 404,
         content_type: "text/plain; charset=utf-8"
       )
     end

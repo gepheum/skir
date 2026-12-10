@@ -84,7 +84,7 @@ pub struct Service[Meta] {
   // private fields
 }
 pub async fn[Meta] Service::handle_request(Self[Meta], String, Meta) -> RawResponse
-pub fn[Meta] Service::new(Array[MethodEntry[Meta]], keep_unrecognized_values? : Bool, unrecognized_values? : @skir-client.UnrecognizedValues, max_nesting_depth? : Int32, can_send_unknown_error_message? : (MethodErrorInfo[Meta]) -> Bool, error_logger? : (MethodErrorInfo[Meta]) -> Unit, studio_app_js_url? : String) -> Result[Self[Meta], String]
+pub fn[Meta] Service::new(Array[MethodEntry[Meta]], keep_unrecognized_values? : Bool, unrecognized_values? : @skir-client.UnrecognizedValues, max_nesting_depth? : Int32, can_send_unknown_error_message? : (MethodErrorInfo[Meta]) -> Bool, error_logger? : (MethodErrorInfo[Meta]) -> Unit, studio_app_js_url? : String, expose_schema? : Bool) -> Result[Self[Meta], String]
 
 #deprecated
 pub(all) struct ServiceError {

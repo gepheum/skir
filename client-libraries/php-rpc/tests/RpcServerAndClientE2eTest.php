@@ -815,6 +815,115 @@ final class RpcServerAndClientE2eTest extends TestCase
         }
     }
 
+    public function testExposeSchema(): void
+    {
+        $runServer = static function (string $exposeArg): array {
+            $serverScript = <<<'PHP'
+            <?php
+            declare(strict_types=1);
+            require $argv[1];
+
+            use SkirClient\Method;
+            use SkirClient\Serializers;
+            use SkirRpc\RpcServer;
+
+            $echo = new Method('Echo', 603, Serializers::string(), Serializers::string());
+            $expose = $argv[2] === 'true';
+            $server = $expose ? new RpcServer(basePath: '/rpc') : new RpcServer(basePath: '/rpc', exposeSchema: false);
+            $server->addMethod($echo, static fn(string $req): string => "echo:{$req}");
+
+            $addr = $server->listen(0, '127.0.0.1');
+            fwrite(STDOUT, "READY {$addr->url}\n");
+            fflush(STDOUT);
+            $server->serve();
+            PHP;
+
+            $tmpFile = \tempnam(\sys_get_temp_dir(), 'skir_rpc_schema_');
+            \assert(\is_string($tmpFile));
+            \file_put_contents($tmpFile, $serverScript);
+            $autoload = \dirname(__DIR__) . '/vendor/autoload.php';
+
+            $pipes = [];
+            $proc = \proc_open(
+                [\PHP_BINARY, $tmpFile, $autoload, $exposeArg],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes,
+            );
+            \assert(\is_resource($proc));
+            $ready = \fgets($pipes[1]);
+            \assert(\is_string($ready) && \str_starts_with($ready, 'READY '));
+            $url = \trim(\substr($ready, 6));
+            return [$proc, $pipes, $tmpFile, $url];
+        };
+
+        $cleanup = static function (mixed $proc, array $pipes, string $tmpFile): void {
+            if (\is_resource($proc)) {
+                @\proc_terminate($proc);
+            }
+            foreach ($pipes as $p) {
+                if (\is_resource($p)) {
+                    @\fclose($p);
+                }
+            }
+            if (\is_resource($proc)) {
+                @\proc_close($proc);
+            }
+            @\unlink($tmpFile);
+        };
+
+        $httpGet = static function (string $targetUrl): array {
+            $ctx = \stream_context_create([
+                'http' => [
+                    'method' => 'GET',
+                    'protocol_version' => 1.1,
+                    'header' => "Connection: close",
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $body = \file_get_contents($targetUrl, false, $ctx);
+            $headers = \http_get_last_response_headers() ?? [];
+            $statusLine = $headers[0] ?? '';
+            \preg_match('/\s(\d{3})\s/', $statusLine, $m);
+            $status = isset($m[1]) ? (int) $m[1] : 0;
+            $contentType = '';
+            foreach ($headers as $h) {
+                if (\stripos($h, 'content-type:') === 0) {
+                    $contentType = \trim(\substr($h, 13));
+                }
+            }
+            return [$status, $contentType, \is_string($body) ? $body : ''];
+        };
+
+        // Default (exposeSchema: true)
+        [$proc1, $pipes1, $tmp1, $url1] = $runServer('true');
+        try {
+            foreach (['?list', '?studio', ''] as $suffix) {
+                [$status] = $httpGet($url1 . $suffix);
+                self::assertSame(200, $status);
+            }
+        } finally {
+            $cleanup($proc1, $pipes1, $tmp1);
+        }
+
+        // exposeSchema: false
+        [$proc2, $pipes2, $tmp2, $url2] = $runServer('false');
+        try {
+            foreach (['?list', '?studio', ''] as $suffix) {
+                [$status, $contentType, $body] = $httpGet($url2 . $suffix);
+                self::assertSame(404, $status);
+                self::assertSame('text/plain; charset=utf-8', $contentType);
+                self::assertSame('not found', $body);
+            }
+
+            // Normal RPC still succeeds
+            $echo = new Method('Echo', 603, Serializers::string(), Serializers::string());
+            $simple = new SimpleRpcClient($url2);
+            self::assertSame('echo:hello', $simple->invokeRemote($echo, 'hello'));
+        } finally {
+            $cleanup($proc2, $pipes2, $tmp2);
+        }
+    }
+
     /**
      * @return array{0: string, 1: \OpenSSLAsymmetricKey}
      */

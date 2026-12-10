@@ -941,4 +941,69 @@ void main() {
       }
     },
   );
+
+  test('exposeSchema option controls list and studio endpoints', () async {
+    final httpClient = HttpClient();
+    addTearDown(() => httpClient.close(force: true));
+
+    // Default (exposeSchema = true): ?list, ?studio, and empty query return 200
+    final defaultServer = RpcServer.create(
+      basePath: '/api',
+      errorLogger: (_) {},
+    );
+    defaultServer.addMethod(_echoMethod, (req, _) async => req);
+    final defaultAddr = await defaultServer.listen();
+    addTearDown(
+      () => defaultServer.shutdown(gracePeriod: const Duration(seconds: 2)),
+    );
+
+    for (final suffix in ['?list', '?studio', '']) {
+      final req = await httpClient.getUrl(
+        Uri.parse('${defaultAddr.url}$suffix'),
+      );
+      final resp = await req.close();
+      expect(resp.statusCode, equals(200));
+      await resp.drain<void>();
+    }
+
+    // Disabled (exposeSchema = false): ?list, ?studio, and empty query return 404
+    final privateServer = RpcServer.create(
+      basePath: '/api',
+      exposeSchema: false,
+      errorLogger: (_) {},
+    );
+    privateServer.addMethod(_echoMethod, (req, _) async => req);
+    final privateAddr = await privateServer.listen();
+    addTearDown(
+      () => privateServer.shutdown(gracePeriod: const Duration(seconds: 2)),
+    );
+
+    for (final suffix in ['?list', '?studio', '']) {
+      final req = await httpClient.getUrl(
+        Uri.parse('${privateAddr.url}$suffix'),
+      );
+      final resp = await req.close();
+      expect(resp.statusCode, equals(404));
+      expect(
+        resp.headers.value('content-type'),
+        equals('text/plain; charset=utf-8'),
+      );
+      expect(await utf8.decodeStream(resp), equals('not found'));
+    }
+
+    // Normal RPC calls still succeed (HTTP/1.1 simple and HTTP/2 streaming client)
+    final simpleClient = SimpleRpcClient(privateAddr.url);
+    addTearDown(simpleClient.close);
+    expect(
+      await simpleClient.invokeRemote(_echoMethod, 'hello'),
+      equals('hello'),
+    );
+
+    final streamingClient = StreamingRpcClient(privateAddr.url);
+    addTearDown(streamingClient.close);
+    expect(
+      await streamingClient.invokeRemote(_echoMethod, 'world'),
+      equals('world'),
+    );
+  });
 }

@@ -164,7 +164,20 @@ type RpcServerOptions[AuthMeta any] struct {
 	ErrorLogger func(ServerErrorInfo[AuthMeta])
 
 	// StudioAppJsUrl overrides the Skir Studio standalone JS URL served at ?studio.
+	//
+	// Only used when ExposeSchema is true (the default).
 	StudioAppJsUrl string
+
+	// ExposeSchema controls whether to expose the service's method signatures
+	// and schema via the ?list reflection endpoint and the ?studio (or empty
+	// query) Skir Studio web UI.
+	//
+	// Set to false in production if you do not want clients to inspect your
+	// service's schema or access Skir Studio. When false, requests to ?list,
+	// ?studio, or an empty query return HTTP 404.
+	//
+	// Defaults to true (when nil).
+	ExposeSchema *bool
 
 	// EnableCors enables permissive CORS preflight (OPTIONS -> 204) and
 	// response headers for browser clients (e.g. WebStreamingRpcClient).
@@ -238,6 +251,7 @@ func buildDeserializeOpts(keepUnrecognized bool, maxNestingDepth int) []skir.Des
 //     built-in health checking (skir.health.Check, skir.health.Watch, /healthz).
 type RpcServer[AuthMeta any] struct {
 	opts         RpcServerOptions[AuthMeta]
+	exposeSchema bool
 	basePath     string
 	codecs       *codecRegistry
 	methodsMu    sync.RWMutex
@@ -299,8 +313,14 @@ func NewRpcServerWithAuth[AuthMeta any](opts RpcServerOptions[AuthMeta]) *RpcSer
 		bp = "/" + bp
 	}
 
+	exposeSchema := true
+	if opts.ExposeSchema != nil {
+		exposeSchema = *opts.ExposeSchema
+	}
+
 	s := &RpcServer[AuthMeta]{
 		opts:           opts,
+		exposeSchema:   exposeSchema,
 		basePath:       bp,
 		codecs:         newCodecRegistry(opts.CompressionCodecs),
 		byNumber:       make(map[int64]*registeredMethod[AuthMeta]),
@@ -1309,9 +1329,21 @@ func (s *RpcServer[AuthMeta]) serveSimpleUnary(w http.ResponseWriter, r *http.Re
 
 	switch body {
 	case "", "studio":
+		if !s.exposeSchema {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, "not found")
+			return
+		}
 		s.serveStudio(w)
 		return
 	case "list":
+		if !s.exposeSchema {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, "not found")
+			return
+		}
 		s.serveList(w)
 		return
 	}

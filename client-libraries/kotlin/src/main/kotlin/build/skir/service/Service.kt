@@ -130,6 +130,8 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
 
             internal fun badRequest(data: String) = RawResponse(data, 400, "text/plain; charset=utf-8")
 
+            internal fun notFound(data: String) = RawResponse(data, 404, "text/plain; charset=utf-8")
+
             internal fun serverError(
                 data: String,
                 statusCode: Int = 500,
@@ -143,6 +145,7 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
         val canSendUnknownErrorMessage: (MethodErrorInfo<RequestMeta, *>) -> Boolean,
         val errorLogger: (MethodErrorInfo<RequestMeta, *>) -> Unit,
         val studioAppJsUrl: String,
+        val exposeSchema: Boolean,
     )
 
     private data class MethodImpl<Request, Response, in RequestMeta>(
@@ -165,6 +168,7 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
             System.err.println("Error in method ${errorContext.method.name}: ${errorContext.error}")
         }
         private var studioAppJsUrl = "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"
+        private var exposeSchema = true
 
         /**
          * Registers the implementation of a method.
@@ -278,10 +282,29 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
          * service. It is served when the service receives a request at
          * '${serviceUrl}?studio'.
          *
+         * Only used when [setExposeSchema] is `true` (the default).
+         *
          * @return `this` builder
          */
         fun setStudioAppJsUrl(studioAppJsUrl: String): Builder<RequestMeta> {
             this.studioAppJsUrl = URI(studioAppJsUrl).toString()
+            return this
+        }
+
+        /**
+         * Whether to expose the service's method signatures and schema via the
+         * `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+         *
+         * Set to `false` in production if you do not want clients to inspect your
+         * service's schema or access Skir Studio. When `false`, requests to
+         * `?list`, `?studio`, or an empty query return HTTP 404.
+         *
+         * Defaults to `true`.
+         *
+         * @return `this` builder
+         */
+        fun setExposeSchema(exposeSchema: Boolean): Builder<RequestMeta> {
+            this.exposeSchema = exposeSchema
             return this
         }
 
@@ -296,6 +319,7 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
                         canSendUnknownErrorMessage,
                         errorLogger,
                         studioAppJsUrl,
+                        exposeSchema,
                     ),
                 ),
             )
@@ -319,6 +343,9 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
             requestMeta: RequestMeta,
         ): RawResponse {
             if (requestBody == "list") {
+                if (!options.exposeSchema) {
+                    return RawResponse.notFound("not found")
+                }
                 val methodsData =
                     JsonArray(
                         methodImpls.values.map { methodImpl ->
@@ -336,6 +363,9 @@ class Service<in RequestMeta> private constructor(private val impl: Impl<Request
                     formatReadableJson(json)
                 return RawResponse.okJson(jsonCode)
             } else if (requestBody.isEmpty() || requestBody == "studio") {
+                if (!options.exposeSchema) {
+                    return RawResponse.notFound("not found")
+                }
                 return RawResponse.okHtml(getStudioHtml(options.studioAppJsUrl))
             }
 

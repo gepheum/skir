@@ -90,6 +90,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   let canSendUnknownErrorMessage: @Sendable (ServerErrorInfo) -> Bool
   let errorLogger: @Sendable (ServerErrorInfo) -> Void
   let studioAppJsUrl: String
+  let exposeSchema: Bool
   let tls: TlsServerOptions?
 
   private let stateLock = NSLock()
@@ -148,6 +149,12 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
   ///     non-``RpcError`` errors are forwarded to clients. Defaults to always `false`.
   ///   - errorLogger: Callback invoked when a handler or interceptor throws an error.
   ///   - studioAppJsUrl: URL to the Skir Studio standalone JS bundle served on `?studio`.
+  ///     Only used when `exposeSchema` is `true` (the default).
+  ///   - exposeSchema: Whether to expose the service's method signatures and schema via the
+  ///     `?list` reflection endpoint and the `?studio` (or empty query) Skir Studio web UI.
+  ///     Set to `false` in production if you do not want clients to inspect your service's
+  ///     schema or access Skir Studio. When `false`, requests to `?list`, `?studio`, or an
+  ///     empty query return HTTP 404. Defaults to `true`.
   ///   - tls: Optional TLS / mTLS server configuration. When `nil`, serves cleartext `h2c` + HTTP/1.1.
   ///   - interceptors: Initial list of ``ServerInterceptor``s.
   public init(
@@ -170,6 +177,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     },
     studioAppJsUrl: String =
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+    exposeSchema: Bool = true,
     tls: TlsServerOptions? = nil,
     interceptors: [ServerInterceptor<AuthMeta>] = []
   ) {
@@ -188,6 +196,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     self.canSendUnknownErrorMessage = canSendUnknownErrorMessage
     self.errorLogger = errorLogger
     self.studioAppJsUrl = studioAppJsUrl
+    self.exposeSchema = exposeSchema
     self.tls = tls
     self.interceptors = interceptors
 
@@ -216,6 +225,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     },
     studioAppJsUrl: String =
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+    exposeSchema: Bool = true,
     tls: TlsServerOptions? = nil,
     interceptors: [ServerInterceptor<AuthMeta>] = []
   ) where AuthMeta == Void {
@@ -235,6 +245,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       canSendUnknownErrorMessage: canSendUnknownErrorMessage,
       errorLogger: errorLogger,
       studioAppJsUrl: studioAppJsUrl,
+      exposeSchema: exposeSchema,
       tls: tls,
       interceptors: interceptors
     )
@@ -1294,8 +1305,14 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
 
     switch bodyStr {
     case "", "studio":
+      if !exposeSchema {
+        return (404, "text/plain; charset=utf-8", cors, Array("not found".utf8))
+      }
       return (200, "text/html; charset=utf-8", cors, Array(buildStudioHtml().utf8))
     case "list":
+      if !exposeSchema {
+        return (404, "text/plain; charset=utf-8", cors, Array("not found".utf8))
+      }
       return (200, "application/json", cors, Array(buildListJson().utf8))
     default:
       break

@@ -707,6 +707,44 @@ class RpcE2ETest < Minitest::Test
     end
   end
 
+  def test_expose_schema
+    # Default (expose_schema: true)
+    default_srv = SkirRpc::RpcServer.new(base_path: "/rpc", error_logger: ->(_info) {})
+    default_srv.add_method(EchoMethod) { |req, _ctx| "echo:#{req}" }
+    default_addr = default_srv.listen(port: 0, host: "127.0.0.1")
+    begin
+      ["?list", "?studio", ""].each do |suffix|
+        res = Net::HTTP.get_response(URI.parse("#{default_addr.url}#{suffix}"))
+        assert_equal 200, res.code.to_i
+      end
+    ensure
+      default_srv.shutdown(grace_period_secs: 0.5)
+    end
+
+    # expose_schema: false
+    hidden_srv = SkirRpc::RpcServer.new(
+      base_path: "/rpc",
+      expose_schema: false,
+      error_logger: ->(_info) {}
+    )
+    hidden_srv.add_method(EchoMethod) { |req, _ctx| "echo:#{req}" }
+    hidden_addr = hidden_srv.listen(port: 0, host: "127.0.0.1")
+    begin
+      ["?list", "?studio", ""].each do |suffix|
+        res = Net::HTTP.get_response(URI.parse("#{hidden_addr.url}#{suffix}"))
+        assert_equal 404, res.code.to_i
+        assert_equal "text/plain; charset=utf-8", res["content-type"]
+        assert_equal "not found", res.body
+      end
+
+      # Normal RPC still succeeds
+      simple = Skir::SimpleRpcClient.new(hidden_addr.url)
+      assert_equal "echo:hello", simple.invoke_remote(EchoMethod, "hello")
+    ensure
+      hidden_srv.shutdown(grace_period_secs: 0.5)
+    end
+  end
+
   private
 
   def generate_ca_cert(cn)

@@ -3559,6 +3559,7 @@ module Service = struct
       ('meta method_error_info -> bool) option;
     mutable error_logger : ('meta method_error_info -> unit) option;
     mutable studio_app_js_url : string;
+    mutable expose_schema : bool;
     by_number : (int64, 'meta erased_method) Hashtbl.t;
     by_name : (string, 'meta erased_method) Hashtbl.t;
     mutable method_list : 'meta erased_method list;
@@ -3578,11 +3579,18 @@ module Service = struct
         @param max_nesting_depth Maximum allowed container nesting depth when
         deserializing incoming request payloads. Setting a non-negative limit
         protects against denial-of-service attacks caused by deeply nested JSON
-        payloads. Negative values disable the check. Defaults to [-1]. *)
+        payloads. Negative values disable the check. Defaults to [128].
+        @param studio_app_js_url URL to the JavaScript file for the Skir Studio
+        app. Only used when [expose_schema] is [true] (the default).
+        @param expose_schema Whether to expose the service's method signatures
+        and schema via the [?list] endpoint and the [?studio] (or empty query)
+        Skir Studio web UI. When [false], requests to [?list], [?studio], or an
+        empty query return HTTP 404 (["not found"]), while normal RPC calls
+        continue to work. Defaults to [true]. *)
   let create ?(keep_unrecognized_values = false) ?(max_nesting_depth = 128)
       ?(can_send_unknown_error_message = false)
       ?can_send_unknown_error_message_fn ?error_logger
-      ?(studio_app_js_url = default_studio_url) () =
+      ?(studio_app_js_url = default_studio_url) ?(expose_schema = true) () =
     {
       keep_unrecognized_values;
       max_nesting_depth;
@@ -3590,6 +3598,7 @@ module Service = struct
       can_send_unknown_error_message_fn;
       error_logger;
       studio_app_js_url;
+      expose_schema;
       by_number = Hashtbl.create 16;
       by_name = Hashtbl.create 16;
       method_list = [];
@@ -3728,8 +3737,22 @@ module Service = struct
   let handle_request (svc : 'meta t) (req_body : string) (req_meta : 'meta) :
       raw_response =
     let trimmed = String.trim req_body in
-    if trimmed = "" || trimmed = "studio" then serve_studio svc
-    else if trimmed = "list" then serve_list svc
+    if trimmed = "" || trimmed = "studio" then
+      if svc.expose_schema then serve_studio svc
+      else
+        {
+          status_code = 404;
+          content_type = "text/plain; charset=utf-8";
+          data = "not found";
+        }
+    else if trimmed = "list" then
+      if svc.expose_schema then serve_list svc
+      else
+        {
+          status_code = 404;
+          content_type = "text/plain; charset=utf-8";
+          data = "not found";
+        }
     else
       let parsed_req =
         if String.unsafe_get trimmed 0 = '{' then

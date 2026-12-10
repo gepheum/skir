@@ -324,6 +324,7 @@ type 'auth t = {
   error_logger : (server_error_info -> unit) option;
   interceptors : 'auth server_interceptor list;
   studio_app_js_url : string;
+  expose_schema : bool;
   tls_ctx : Tls_transport.ssl_ctx option;
   by_number : (int64, 'auth registered_method) Hashtbl.t;
   by_name : (string, 'auth registered_method list) Hashtbl.t;
@@ -395,7 +396,8 @@ let make_server ~auth_extractor ?(base_path = "")
     ?(custom_codecs = []) ?(enable_cors = true) ?(enable_health_service = true)
     ?(can_send_unknown_error_message = false)
     ?can_send_unknown_error_message_fn ?error_logger ?(interceptors = [])
-    ?(studio_app_js_url = default_studio_url) ?tls () : 'auth t =
+    ?(studio_app_js_url = default_studio_url) ?(expose_schema = true) ?tls () :
+    'auth t =
   let max_concurrent_streams = max 1 max_concurrent_streams in
   let max_rapid_resets =
     match max_rapid_resets with
@@ -427,6 +429,7 @@ let make_server ~auth_extractor ?(base_path = "")
       error_logger;
       interceptors;
       studio_app_js_url;
+      expose_schema;
       tls_ctx;
       by_number = Hashtbl.create 16;
       by_name = Hashtbl.create 16;
@@ -560,21 +563,28 @@ let make_server ~auth_extractor ?(base_path = "")
       deserializing incoming request payloads (both Skir binary and JSON).
       Setting a non-negative limit protects against denial-of-service attacks
       caused by deeply nested payloads. Negative values disable the check.
-      Defaults to [-1]. *)
+      Defaults to [128].
+    @param studio_app_js_url URL to the JavaScript file for the Skir Studio
+      app. Only used when [expose_schema] is [true] (the default).
+    @param expose_schema Whether to expose the service's method signatures and
+      schema via the [?list] reflection endpoint and the [?studio] (or empty
+      query) Skir Studio web UI. When [false], requests to [?list], [?studio],
+      or an empty query return HTTP 404 (["not found"]), while normal RPC calls
+      continue to work. Defaults to [true]. *)
 let create ?base_path ?keep_unrecognized_values ?max_nesting_depth
     ?response_compression ?min_compression_bytes ?max_receive_message_bytes
     ?max_send_message_bytes ?max_concurrent_streams ?max_rapid_resets
     ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs ?enable_cors
     ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
-    ?studio_app_js_url ?tls () : unit t =
+    ?studio_app_js_url ?expose_schema ?tls () : unit t =
   make_server ~auth_extractor:(fun _ -> ()) ?base_path ?keep_unrecognized_values
     ?max_nesting_depth ?response_compression ?min_compression_bytes
     ?max_receive_message_bytes ?max_send_message_bytes ?max_concurrent_streams
     ?max_rapid_resets ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs
     ?enable_cors ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
-    ?studio_app_js_url ?tls ()
+    ?studio_app_js_url ?expose_schema ?tls ()
 
 (** Create a standalone {!Rpc_server.t} with a custom [~auth_extractor].
 
@@ -589,21 +599,28 @@ let create ?base_path ?keep_unrecognized_values ?max_nesting_depth
       deserializing incoming request payloads (both Skir binary and JSON).
       Setting a non-negative limit protects against denial-of-service attacks
       caused by deeply nested payloads. Negative values disable the check.
-      Defaults to [-1]. *)
+      Defaults to [128].
+    @param studio_app_js_url URL to the JavaScript file for the Skir Studio
+      app. Only used when [expose_schema] is [true] (the default).
+    @param expose_schema Whether to expose the service's method signatures and
+      schema via the [?list] reflection endpoint and the [?studio] (or empty
+      query) Skir Studio web UI. When [false], requests to [?list], [?studio],
+      or an empty query return HTTP 404 (["not found"]), while normal RPC calls
+      continue to work. Defaults to [true]. *)
 let create_with_auth ~auth_extractor ?base_path ?keep_unrecognized_values
     ?max_nesting_depth ?response_compression ?min_compression_bytes
     ?max_receive_message_bytes ?max_send_message_bytes ?max_concurrent_streams
     ?max_rapid_resets ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs
     ?enable_cors ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
-    ?studio_app_js_url ?tls () : 'auth t =
+    ?studio_app_js_url ?expose_schema ?tls () : 'auth t =
   make_server ~auth_extractor ?base_path ?keep_unrecognized_values
     ?max_nesting_depth ?response_compression ?min_compression_bytes
     ?max_receive_message_bytes ?max_send_message_bytes ?max_concurrent_streams
     ?max_rapid_resets ?header_read_timeout_ms ?idle_timeout_ms ?custom_codecs
     ?enable_cors ?enable_health_service ?can_send_unknown_error_message
     ?can_send_unknown_error_message_fn ?error_logger ?interceptors
-    ?studio_app_js_url ?tls ()
+    ?studio_app_js_url ?expose_schema ?tls ()
 
 let run_with_interceptors (s : 'auth t) (meta : Skir.Any_method.t)
     (ctx : 'auth server_call_context) (core : unit -> unit) : unit =
@@ -1144,9 +1161,12 @@ let handle_simple_unary (s : 'auth t) ~(req_body : string)
     int * string * (string * string) list * string =
   let trimmed = String.trim req_body in
   if trimmed = "" || trimmed = "studio" then
-    (200, "text/html; charset=utf-8", [], serve_studio_html s)
+    if s.expose_schema then
+      (200, "text/html; charset=utf-8", [], serve_studio_html s)
+    else (404, "text/plain; charset=utf-8", [], "not found")
   else if trimmed = "list" then
-    (200, "application/json", [], serve_list_json s)
+    if s.expose_schema then (200, "application/json", [], serve_list_json s)
+    else (404, "text/plain; charset=utf-8", [], "not found")
   else
     let split_colon4 str =
       match String.index_opt str ':' with

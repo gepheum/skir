@@ -254,6 +254,12 @@ module SkirRpc
     # @param enable_cors [Boolean] Enables permissive CORS headers for browser /
     #   `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`.
     # @param studio_app_js_url [String] Custom URL for the Skir Studio standalone JS bundle.
+    #   Only used when `expose_schema` is `true` (the default).
+    # @param expose_schema [Boolean] Whether to expose the service's method signatures and
+    #   schema via the `?list` reflection endpoint and the `?studio` (or empty query) Skir
+    #   Studio web UI. Set to `false` in production if you do not want clients to inspect your
+    #   service's schema or access Skir Studio. When `false`, requests to `?list`, `?studio`,
+    #   or an empty query return HTTP 404. Defaults to `true`.
     # @param header_read_timeout_ms [Integer] Maximum time in milliseconds to receive an
     #   HTTP/1.1 request head or HTTP/2 connection preface before closing. Defaults to `30_000`.
     # @param idle_timeout_ms [Integer] Maximum time in milliseconds an idle connection
@@ -288,6 +294,7 @@ module SkirRpc
         enable_health_service: T::Boolean,
         enable_cors: T::Boolean,
         studio_app_js_url: String,
+        expose_schema: T::Boolean,
         header_read_timeout_ms: Integer,
         idle_timeout_ms: Integer,
         max_rapid_resets: Integer
@@ -311,6 +318,7 @@ module SkirRpc
       enable_health_service: true,
       enable_cors: true,
       studio_app_js_url: DEFAULT_STUDIO_URL,
+      expose_schema: true,
       header_read_timeout_ms: 30_000,
       idle_timeout_ms: 60_000,
       max_rapid_resets: 0
@@ -350,6 +358,7 @@ module SkirRpc
       @enable_health_service = T.let(enable_health_service, T::Boolean)
       @enable_cors = T.let(enable_cors, T::Boolean)
       @studio_app_js_url = T.let(studio_app_js_url, String)
+      @expose_schema = T.let(expose_schema, T::Boolean)
       @header_read_timeout_ms = T.let(header_read_timeout_ms, Integer)
       @idle_timeout_ms = T.let(idle_timeout_ms, Integer)
       @max_rapid_resets = T.let(
@@ -1948,11 +1957,15 @@ module SkirRpc
     end
     def execute_simple_request(req_body:, raw_headers:, peer:, authority:, tls_peer_certificate:)
       if req_body == "list"
+        return [404, "text/plain; charset=utf-8", "not found", []] unless @expose_schema
+
         json_code = JSON.pretty_generate(reflected_methods_payload)
         return [200, "application/json", json_code, []]
       end
 
       if req_body.empty? || req_body == "studio"
+        return [404, "text/plain; charset=utf-8", "not found", []] unless @expose_schema
+
         return [200, "text/html; charset=utf-8", studio_html(@studio_app_js_url), []]
       end
 

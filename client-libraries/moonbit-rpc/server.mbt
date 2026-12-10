@@ -218,6 +218,7 @@ pub struct RpcServer[Auth] {
   priv enable_cors : Bool
   priv enable_health_service : Bool
   priv studio_app_js_url : String
+  priv expose_schema : Bool
   priv can_send_unknown_error_message : (ServerErrorInfo[Auth]) -> Bool
   priv error_logger : (ServerErrorInfo[Auth]) -> Unit
   priv interceptors : Array[ServerInterceptor[Auth]]
@@ -255,6 +256,13 @@ pub struct RpcServer[Auth] {
 ///   (defaults to `"identity"`).
 /// - `min_compression_bytes`: Minimum uncompressed payload size in bytes
 ///   before compressing outbound frames (defaults to `256`).
+/// - `studio_app_js_url`: Custom URL for the Skir Studio standalone JS bundle.
+///   Only used when `expose_schema` is `true` (the default).
+/// - `expose_schema`: Whether to expose the service's method signatures and
+///   schema via the `?list` reflection endpoint and the `?studio` (or empty
+///   query) Skir Studio web UI. When `false`, requests to `?list`, `?studio`,
+///   or an empty query return HTTP 404 (`"not found"`), while normal RPC calls
+///   continue to work. Defaults to `true`.
 pub fn[Auth] RpcServer::new(
   auth_extractor~ : async (@client.Headers) -> Auth,
   base_path~ : String = "/",
@@ -272,6 +280,7 @@ pub fn[Auth] RpcServer::new(
   enable_cors~ : Bool = false,
   enable_health_service~ : Bool = true,
   studio_app_js_url~ : String = default_studio_app_js_url,
+  expose_schema~ : Bool = true,
   can_send_unknown_error_message~ : (ServerErrorInfo[Auth]) -> Bool = _ => false,
   error_logger~ : (ServerErrorInfo[Auth]) -> Unit = _ => (),
   interceptors~ : Array[ServerInterceptor[Auth]] = [],
@@ -308,6 +317,7 @@ pub fn[Auth] RpcServer::new(
     enable_cors,
     enable_health_service,
     studio_app_js_url,
+    expose_schema,
     can_send_unknown_error_message,
     error_logger,
     interceptors: interceptors.copy(),
@@ -348,6 +358,7 @@ pub fn RpcServer::new_unauthenticated(
   enable_cors~ : Bool = false,
   enable_health_service~ : Bool = true,
   studio_app_js_url~ : String = default_studio_app_js_url,
+  expose_schema~ : Bool = true,
   can_send_unknown_error_message~ : (ServerErrorInfo[Unit]) -> Bool = _ => false,
   error_logger~ : (ServerErrorInfo[Unit]) -> Unit = _ => (),
   interceptors~ : Array[ServerInterceptor[Unit]] = [],
@@ -370,6 +381,7 @@ pub fn RpcServer::new_unauthenticated(
     enable_cors~,
     enable_health_service~,
     studio_app_js_url~,
+    expose_schema~,
     can_send_unknown_error_message~,
     error_logger~,
     interceptors~,
@@ -1889,20 +1901,38 @@ async fn[Auth] RpcServer::dispatch_simple_unary(
   peer_cert : Bytes?,
 ) -> (Int32, String, @client.Headers, String) {
   match body {
-    "" | "studio" =>
+    "" | "studio" => {
+      if !self.expose_schema {
+        return (
+          404,
+          "text/plain; charset=utf-8",
+          @client.Headers::empty(),
+          "not found",
+        )
+      }
       return (
         200,
         "text/html; charset=utf-8",
         @client.Headers::empty(),
         studio_html(self.studio_app_js_url),
       )
-    "list" =>
+    }
+    "list" => {
+      if !self.expose_schema {
+        return (
+          404,
+          "text/plain; charset=utf-8",
+          @client.Headers::empty(),
+          "not found",
+        )
+      }
       return (
         200,
         "application/json",
         @client.Headers::empty(),
         self.list_json(),
       )
+    }
     _ => ()
   }
 

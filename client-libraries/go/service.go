@@ -208,7 +208,20 @@ type ServiceBuilder[RequestMeta any] struct {
 
 	// StudioAppJsUrl is the URL of the Skir Studio JavaScript bundle that is
 	// served when the request body is empty or "studio".
+	//
+	// Only used when ExposeSchema is true (the default).
 	StudioAppJsUrl string
+
+	// ExposeSchema controls whether to expose the service's method signatures
+	// and schema via the ?list endpoint and the ?studio (or empty query) Skir
+	// Studio web UI.
+	//
+	// Set to false in production if you do not want clients to inspect your
+	// service's schema or access Skir Studio. When false, requests to ?list,
+	// ?studio, or an empty query return HTTP 404.
+	//
+	// Defaults to true.
+	ExposeSchema bool
 
 	byNum  map[int64]*serviceMethodEntry[RequestMeta]
 	byName map[string]*serviceMethodEntry[RequestMeta]
@@ -218,6 +231,7 @@ type ServiceBuilder[RequestMeta any] struct {
 func NewServiceBuilder[RequestMeta any]() *ServiceBuilder[RequestMeta] {
 	return &ServiceBuilder[RequestMeta]{
 		StudioAppJsUrl: defaultStudioAppJsUrl,
+		ExposeSchema:   true,
 		ErrorLogger: func(info MethodErrorInfo[RequestMeta]) {
 			fmt.Fprintf(os.Stderr, "skir: error in method %q: %v\n", info.MethodName, info.Err)
 		},
@@ -274,6 +288,7 @@ type Service[RequestMeta any] struct {
 	canSendUnknownErrorMessage func(MethodErrorInfo[RequestMeta]) bool
 	errorLogger                func(MethodErrorInfo[RequestMeta])
 	studioAppJsUrl             string
+	exposeSchema               bool
 	byNum                      map[int64]*serviceMethodEntry[RequestMeta]
 	byName                     map[string]*serviceMethodEntry[RequestMeta]
 }
@@ -370,6 +385,7 @@ func (b *ServiceBuilder[RequestMeta]) Build() *Service[RequestMeta] {
 		canSendUnknownErrorMessage: b.CanSendUnknownErrorMessage,
 		errorLogger:                b.ErrorLogger,
 		studioAppJsUrl:             b.StudioAppJsUrl,
+		exposeSchema:               b.ExposeSchema,
 		byNum:                      b.byNum,
 		byName:                     b.byName,
 	}
@@ -393,8 +409,14 @@ func (b *ServiceBuilder[RequestMeta]) Build() *Service[RequestMeta] {
 func (s *Service[RequestMeta]) HandleRequest(ctx context.Context, body string, meta RequestMeta) RawResponse {
 	switch body {
 	case "", "studio":
+		if !s.exposeSchema {
+			return rawNotFound("not found")
+		}
 		return s.serveStudio()
 	case "list":
+		if !s.exposeSchema {
+			return rawNotFound("not found")
+		}
 		return s.serveList()
 	}
 	if strings.HasPrefix(body, "{") {
@@ -666,6 +688,14 @@ func rawBadRequest(msg string) RawResponse {
 	return RawResponse{
 		Data:        msg,
 		StatusCode:  http.StatusBadRequest,
+		ContentType: "text/plain; charset=utf-8",
+	}
+}
+
+func rawNotFound(msg string) RawResponse {
+	return RawResponse{
+		Data:        msg,
+		StatusCode:  http.StatusNotFound,
 		ContentType: "text/plain; charset=utf-8",
 	}
 }

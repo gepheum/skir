@@ -45,6 +45,13 @@ public sealed class RawResponse
         ContentType = "text/plain; charset=utf-8",
     };
 
+    internal static RawResponse NotFound(string msg) => new()
+    {
+        Data = msg,
+        StatusCode = 404,
+        ContentType = "text/plain; charset=utf-8",
+    };
+
     internal static RawResponse ServerError(string msg, ushort statusCode, Headers? headers = null) => new()
     {
         Data = msg,
@@ -184,6 +191,7 @@ public sealed class Service<TMeta>
     private readonly Func<MethodErrorInfo<TMeta>, bool> _canSendUnknownErrorMessage;
     private readonly Action<MethodErrorInfo<TMeta>> _errorLogger;
     private readonly string _studioAppJsUrl;
+    private readonly bool _exposeSchema;
     private readonly Dictionary<long, MethodEntry<TMeta>> _byNum;
     private readonly Dictionary<string, long> _byName;
 
@@ -193,6 +201,7 @@ public sealed class Service<TMeta>
         Func<MethodErrorInfo<TMeta>, bool> canSendUnknownErrorMessage,
         Action<MethodErrorInfo<TMeta>> errorLogger,
         string studioAppJsUrl,
+        bool exposeSchema,
         Dictionary<long, MethodEntry<TMeta>> byNum,
         Dictionary<string, long> byName)
     {
@@ -201,6 +210,7 @@ public sealed class Service<TMeta>
         _canSendUnknownErrorMessage = canSendUnknownErrorMessage;
         _errorLogger = errorLogger;
         _studioAppJsUrl = studioAppJsUrl;
+        _exposeSchema = exposeSchema;
         _byNum = byNum;
         _byName = byName;
     }
@@ -222,9 +232,9 @@ public sealed class Service<TMeta>
         {
             case "":
             case "studio":
-                return ServeStudio(_studioAppJsUrl);
+                return _exposeSchema ? ServeStudio(_studioAppJsUrl) : RawResponse.NotFound("not found");
             case "list":
-                return ServeList();
+                return _exposeSchema ? ServeList() : RawResponse.NotFound("not found");
         }
 
         char first = body.Length == 0 ? ' ' : body[0];
@@ -479,6 +489,7 @@ public sealed class ServiceBuilder<TMeta>
     private Action<MethodErrorInfo<TMeta>> _errorLogger =
         info => Console.Error.WriteLine($"skir: error in method \"{info.MethodName}\": {info.Error.Message}");
     private string _studioAppJsUrl = Service<TMeta>.DefaultStudioUrl;
+    private bool _exposeSchema = true;
     private readonly Dictionary<long, MethodEntry<TMeta>> _byNum = [];
     private readonly Dictionary<string, long> _byName = [];
 
@@ -598,11 +609,31 @@ public sealed class ServiceBuilder<TMeta>
 
     /// <summary>
     /// Overrides the JavaScript URL used by the built-in <c>studio</c> page.
+    /// Only used when <see cref="SetExposeSchema"/> is <see langword="true"/> (the default).
     /// </summary>
     /// <returns>The same builder for fluent chaining.</returns>
     public ServiceBuilder<TMeta> SetStudioAppJsUrl(string url)
     {
         _studioAppJsUrl = url;
+        return this;
+    }
+
+    /// <summary>
+    /// Controls whether to expose the service's method signatures and schema via the
+    /// <c>?list</c> endpoint and the <c>?studio</c> (or empty query) Skir Studio web UI.
+    /// <para>
+    /// Set to <see langword="false"/> in production if you do not want clients to inspect
+    /// your service's schema or access Skir Studio. When <see langword="false"/>, requests
+    /// to <c>?list</c>, <c>?studio</c>, or an empty query return HTTP 404.
+    /// </para>
+    /// <para>
+    /// Defaults to <see langword="true"/>.
+    /// </para>
+    /// </summary>
+    /// <returns>The same builder for fluent chaining.</returns>
+    public ServiceBuilder<TMeta> SetExposeSchema(bool exposeSchema)
+    {
+        _exposeSchema = exposeSchema;
         return this;
     }
 
@@ -616,6 +647,7 @@ public sealed class ServiceBuilder<TMeta>
             _canSendUnknownErrorMessage,
             _errorLogger,
             _studioAppJsUrl,
+            _exposeSchema,
             _byNum,
             _byName);
 }

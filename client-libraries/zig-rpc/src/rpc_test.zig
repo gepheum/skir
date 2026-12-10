@@ -1718,3 +1718,68 @@ test "server hardening: Slowloris header-read timeout and HTTP/2 idle timeout" {
         try std.testing.expectEqual(@as(?u32, h2_mod.H2Error.NO_ERROR), goaway_code);
     }
 }
+
+test "RpcServer expose_schema option controls ?list, ?studio, and empty query" {
+    const alloc = std.testing.allocator;
+    const echo = echoMethod();
+
+    // Default (true): ?list, ?studio, and empty query return 200.
+    {
+        var srv = try RpcServer(void).init(alloc, .{});
+        defer srv.deinit();
+        _ = try srv.addMethod(echo, struct {
+            fn handle(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
+                return .{ .ok = try ctx.allocator.dupe(u8, req) };
+            }
+        }.handle);
+        const port = try srv.start();
+
+        for ([_][]const u8{
+            "GET /?list HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            "GET /?studio HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        }) |raw_req| {
+            const resp = try rawHttp1Exchange(alloc, port, raw_req);
+            defer alloc.free(resp);
+            try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200"));
+        }
+    }
+
+    // expose_schema = false: ?list, ?studio, and empty query return 404; RPC calls still work.
+    {
+        var srv = try RpcServer(void).init(alloc, .{
+            .expose_schema = false,
+        });
+        defer srv.deinit();
+        _ = try srv.addMethod(echo, struct {
+            fn handle(req: []const u8, ctx: *ServerCallContext(void)) !HandlerResult([]const u8) {
+                return .{ .ok = try ctx.allocator.dupe(u8, req) };
+            }
+        }.handle);
+        const port = try srv.start();
+
+        for ([_][]const u8{
+            "GET /?list HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            "GET /?studio HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        }) |raw_req| {
+            const resp = try rawHttp1Exchange(alloc, port, raw_req);
+            defer alloc.free(resp);
+            try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 404"));
+            try std.testing.expect(std.mem.indexOf(u8, resp, "text/plain; charset=utf-8") != null);
+            try std.testing.expect(std.mem.endsWith(u8, resp, "\r\n\r\nnot found"));
+        }
+
+        const base_url = try srv.boundUrl(alloc);
+        defer alloc.free(base_url);
+        var simple = try SimpleRpcClient.init(alloc, base_url, .{});
+        defer simple.deinit();
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const res = try simple.invokeRemote(arena.allocator(), echo, "hello", .{});
+        switch (res) {
+            .ok => |val| try std.testing.expectEqualStrings("hello", val),
+            .err => return error.TestUnexpectedResult,
+        }
+    }
+}

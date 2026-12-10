@@ -754,3 +754,41 @@ func TestService_MaxNestingDepth(t *testing.T) {
 		t.Fatalf("json above limit: status = %d, want 400; data = %q", resp.StatusCode, resp.Data)
 	}
 }
+
+func TestService_ExposeSchema(t *testing.T) {
+	// Default (true): list, studio, and empty query return 200.
+	defaultSvc := newTestService()
+	for _, body := range []string{"list", "studio", ""} {
+		resp := defaultSvc.HandleRequest(context.Background(), body, struct{}{})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("default ExposeSchema body=%q: status = %d, want 200", body, resp.StatusCode)
+		}
+	}
+
+	// ExposeSchema = false: list, studio, and empty query return 404; RPC calls still return 200.
+	b := NewServiceBuilder[struct{}]()
+	b.ExposeSchema = false
+	_ = AddMethod(b, echoMethod, func(_ context.Context, req string, _ struct{}) (string, error) {
+		return req, nil
+	})
+	hiddenSvc := b.Build()
+
+	for _, body := range []string{"list", "studio", ""} {
+		resp := hiddenSvc.HandleRequest(context.Background(), body, struct{}{})
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("ExposeSchema=false body=%q: status = %d, want 404", body, resp.StatusCode)
+		}
+		if resp.ContentType != "text/plain; charset=utf-8" {
+			t.Errorf("ExposeSchema=false body=%q: content-type = %q, want %q", body, resp.ContentType, "text/plain; charset=utf-8")
+		}
+		if resp.Data != "not found" {
+			t.Errorf("ExposeSchema=false body=%q: data = %q, want %q", body, resp.Data, "not found")
+		}
+	}
+
+	// Normal RPC call still succeeds.
+	resp := hiddenSvc.HandleRequest(context.Background(), `Echo:1001::"hello"`, struct{}{})
+	if resp.StatusCode != http.StatusOK || resp.Data != `"hello"` {
+		t.Fatalf("ExposeSchema=false RPC: status=%d data=%q, want 200 \"hello\"", resp.StatusCode, resp.Data)
+	}
+}

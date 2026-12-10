@@ -199,6 +199,19 @@ class ServiceOptions(Generic[RequestMeta]):
 
     Skir Studio is a web interface for exploring and testing your SkirRPC service.
     It is served when the service receives a request at '{serviceUrl}?studio'.
+
+    Only used when :attr:`expose_schema` is ``True`` (the default).
+    """
+
+    expose_schema: bool = True
+    """Whether to expose the service's method signatures and schema via the
+    ``?list`` endpoint and the ``?studio`` (or empty query) Skir Studio web UI.
+
+    Set to ``False`` in production if you do not want clients to inspect your
+    service's schema or access Skir Studio. When ``False``, requests to
+    ``?list``, ``?studio``, or an empty query return HTTP 404.
+
+    Defaults to ``True``.
     """
 
     def __init__(self):
@@ -496,6 +509,14 @@ def _make_bad_request_response(data: str) -> RawServiceResponse:
     return RawServiceResponse(
         data=data,
         status_code=400,
+        content_type="text/plain; charset=utf-8",
+    )
+
+
+def _make_not_found_response(data: str) -> RawServiceResponse:
+    return RawServiceResponse(
+        data=data,
+        status_code=404,
         content_type="text/plain; charset=utf-8",
     )
 
@@ -818,6 +839,9 @@ class _HandleRequestFlow(Generic[Request, Response, RequestMeta]):
         return (req, method_impl)
 
     def _handle_list(self) -> RawServiceResponse:
+        if not self.options.expose_schema:
+            return _make_not_found_response("not found")
+
         def method_to_json(method: Method) -> Any:
             return {
                 "method": method.name,
@@ -839,6 +863,8 @@ class _HandleRequestFlow(Generic[Request, Response, RequestMeta]):
         return _make_ok_json_response(json_code)
 
     def _handle_studio(self) -> RawServiceResponse:
+        if not self.options.expose_schema:
+            return _make_not_found_response("not found")
         return _make_ok_html_response(_get_studio_html(self.options.studio_app_js_url))
 
     def _response_to_json(

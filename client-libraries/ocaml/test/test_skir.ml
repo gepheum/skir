@@ -170,6 +170,35 @@ let test_service () =
   let studio_resp = Skir.Service.handle_request svc "studio" "" in
   assert (studio_resp.status_code = 200);
 
+  let empty_resp = Skir.Service.handle_request svc "" "" in
+  assert (empty_resp.status_code = 200);
+
+  (* expose_schema = false returns 404 for list, studio, and empty query,
+     while normal RPC calls continue to succeed *)
+  let hidden_svc = Skir.Service.create ~expose_schema:false () in
+  Skir.Service.add_method hidden_svc echo_method (fun req meta ->
+      req ^ ":" ^ meta);
+  let hidden_list = Skir.Service.handle_request hidden_svc "list" "" in
+  assert (hidden_list.status_code = 404);
+  assert (hidden_list.content_type = "text/plain; charset=utf-8");
+  assert (hidden_list.data = "not found");
+
+  let hidden_studio = Skir.Service.handle_request hidden_svc "studio" "" in
+  assert (hidden_studio.status_code = 404);
+  assert (hidden_studio.content_type = "text/plain; charset=utf-8");
+  assert (hidden_studio.data = "not found");
+
+  let hidden_empty = Skir.Service.handle_request hidden_svc "" "" in
+  assert (hidden_empty.status_code = 404);
+  assert (hidden_empty.content_type = "text/plain; charset=utf-8");
+  assert (hidden_empty.data = "not found");
+
+  let hidden_rpc =
+    Skir.Service.handle_request hidden_svc "Echo:101::\"hello\"" "world"
+  in
+  assert (hidden_rpc.status_code = 200);
+  assert (hidden_rpc.data = "\"hello:world\"");
+
   (* End-to-end TCP loopback test for Service_client.invoke_remote *)
   let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;

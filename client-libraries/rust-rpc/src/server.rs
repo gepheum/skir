@@ -717,7 +717,20 @@ pub struct RpcServerOptions<AuthMeta = ()> {
     pub enable_cors: bool,
 
     /// Custom URL for the Skir Studio standalone JS bundle.
+    ///
+    /// Only used when `expose_schema` is `true` (the default).
     pub studio_app_js_url: String,
+
+    /// Whether to expose the service's method signatures and schema via the
+    /// `?list` reflection endpoint and the `?studio` (or empty query) Skir
+    /// Studio web UI.
+    ///
+    /// Set to `false` in production if you do not want clients to inspect your
+    /// service's schema or access Skir Studio. When `false`, requests to
+    /// `?list`, `?studio`, or an empty query return HTTP `404` (`"not found"`).
+    ///
+    /// Defaults to `true`.
+    pub expose_schema: bool,
 }
 
 impl<AuthMeta> Default for RpcServerOptions<AuthMeta> {
@@ -753,6 +766,7 @@ impl<AuthMeta> RpcServerOptions<AuthMeta> {
             enable_health_service: true,
             enable_cors: true,
             studio_app_js_url: DEFAULT_STUDIO_URL.to_owned(),
+            expose_schema: true,
         }
     }
 
@@ -906,8 +920,21 @@ impl<AuthMeta> RpcServerOptions<AuthMeta> {
     }
 
     /// Sets a custom URL for the Skir Studio standalone JavaScript bundle.
+    ///
+    /// Only used when `expose_schema` is `true` (the default).
     pub fn with_studio_app_js_url(mut self, url: impl Into<String>) -> Self {
         self.studio_app_js_url = url.into();
+        self
+    }
+
+    /// Sets whether to expose the service's method signatures and schema via
+    /// `?list` and `?studio` (or empty query).
+    ///
+    /// When `false`, requests to `?list`, `?studio`, or an empty query return
+    /// HTTP `404` (`"not found"`) while normal RPC calls continue to work.
+    /// Defaults to `true`.
+    pub fn with_expose_schema(mut self, expose: bool) -> Self {
+        self.expose_schema = expose;
         self
     }
 }
@@ -1539,6 +1566,7 @@ impl<AuthMeta: Send + Sync + 'static> RpcServer<AuthMeta> {
             enable_health_service: self.options.enable_health_service,
             enable_cors: self.options.enable_cors,
             studio_app_js_url: self.options.studio_app_js_url.clone(),
+            expose_schema: self.options.expose_schema,
         };
 
         let shared = Arc::new(ServerSharedState {
@@ -3769,6 +3797,14 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
         authority: String,
     ) -> SimpleResponsePayload {
         if req_body == "list" {
+            if !self.options.expose_schema {
+                return SimpleResponsePayload {
+                    status_code: 404,
+                    content_type: "text/plain; charset=utf-8",
+                    data: "not found".to_owned(),
+                    extra_headers: Headers::new(),
+                };
+            }
             return SimpleResponsePayload {
                 status_code: 200,
                 content_type: "application/json",
@@ -3777,6 +3813,14 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
             };
         }
         if req_body.is_empty() || req_body == "studio" {
+            if !self.options.expose_schema {
+                return SimpleResponsePayload {
+                    status_code: 404,
+                    content_type: "text/plain; charset=utf-8",
+                    data: "not found".to_owned(),
+                    extra_headers: Headers::new(),
+                };
+            }
             return SimpleResponsePayload {
                 status_code: 200,
                 content_type: "text/html; charset=utf-8",

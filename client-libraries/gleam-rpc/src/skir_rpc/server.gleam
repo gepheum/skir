@@ -244,7 +244,20 @@ pub type RpcServerOptions(auth_meta) {
     /// `skir.health.Watch`, and `GET {base_path}/healthz`). Defaults to `True`.
     enable_health_service: Bool,
     /// JavaScript bundle URL for the built-in Skir Studio UI (`?studio`).
+    ///
+    /// Only used when `expose_schema` is `True` (the default).
     studio_app_js_url: String,
+    /// Whether to expose the service's method signatures and schema via the
+    /// `?list` reflection endpoint and the `?studio` (or empty query) Skir
+    /// Studio web UI.
+    ///
+    /// Set to `False` in production if you do not want clients to inspect your
+    /// service's schema or access Skir Studio. When `False`, requests to
+    /// `?list`, `?studio`, or an empty query return HTTP 404 (`"not found"`),
+    /// while normal RPC calls continue to work.
+    ///
+    /// Defaults to `True`.
+    expose_schema: Bool,
     /// Predicate controlling whether internal/unknown error messages may be
     /// forwarded to clients. Defaults to always returning `False`.
     can_send_unknown_error_message: fn(ServerErrorInfo(auth_meta)) -> Bool,
@@ -294,6 +307,7 @@ pub fn default_options_with_auth(
     enable_cors: True,
     enable_health_service: True,
     studio_app_js_url: default_studio_url,
+    expose_schema: True,
     can_send_unknown_error_message: fn(_info) { False },
     error_logger: fn(_info) { Nil },
     codecs: [],
@@ -1448,30 +1462,56 @@ fn handle_simple_http_rpc(
     Ok(raw_body) -> {
       let trimmed = string.trim(raw_body)
       case trimmed {
-        "" | "studio" -> {
-          let html = build_studio_html(server.options.studio_app_js_url)
-          ffi_send_simple_response(
-            handle,
-            200,
-            list.append(
-              [#("content-type", "text/html; charset=utf-8")],
-              cors_hdrs,
-            ),
-            bit_array.from_string(html),
-          )
-        }
-        "list" -> {
-          let list_json = build_list_json(server)
-          ffi_send_simple_response(
-            handle,
-            200,
-            list.append(
-              [#("content-type", "application/json; charset=utf-8")],
-              cors_hdrs,
-            ),
-            bit_array.from_string(list_json),
-          )
-        }
+        "" | "studio" ->
+          case server.options.expose_schema {
+            True -> {
+              let html = build_studio_html(server.options.studio_app_js_url)
+              ffi_send_simple_response(
+                handle,
+                200,
+                list.append(
+                  [#("content-type", "text/html; charset=utf-8")],
+                  cors_hdrs,
+                ),
+                bit_array.from_string(html),
+              )
+            }
+            False ->
+              ffi_send_simple_response(
+                handle,
+                404,
+                list.append(
+                  [#("content-type", "text/plain; charset=utf-8")],
+                  cors_hdrs,
+                ),
+                <<"not found">>,
+              )
+          }
+        "list" ->
+          case server.options.expose_schema {
+            True -> {
+              let list_json = build_list_json(server)
+              ffi_send_simple_response(
+                handle,
+                200,
+                list.append(
+                  [#("content-type", "application/json; charset=utf-8")],
+                  cors_hdrs,
+                ),
+                bit_array.from_string(list_json),
+              )
+            }
+            False ->
+              ffi_send_simple_response(
+                handle,
+                404,
+                list.append(
+                  [#("content-type", "text/plain; charset=utf-8")],
+                  cors_hdrs,
+                ),
+                <<"not found">>,
+              )
+          }
         _ ->
           handle_simple_unary_invoke(
             server,

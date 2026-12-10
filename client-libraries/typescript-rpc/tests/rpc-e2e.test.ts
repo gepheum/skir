@@ -1323,4 +1323,33 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     });
     assert.equal(chunkedStatus, 413);
   });
+
+  it("hides ?list, ?studio, and empty query behind HTTP 404 when exposeSchema is false", async () => {
+    const server = new RpcServer({ exposeSchema: false });
+    cleanups.push(() => server.shutdown({ gracePeriodMs: 100 }));
+    server.addMethod(EchoMethod, async (req) => `echo:${req}`);
+    const addr = await server.listen();
+
+    for (const url of [addr.url, `${addr.url}?list`, `${addr.url}?studio`]) {
+      const resp = await fetch(url);
+      assert.equal(resp.status, 404);
+      assert.equal(await resp.text(), "not found");
+    }
+
+    // Normal HTTP/1.1 unary and HTTP/2 framed RPC calls still succeed.
+    const simpleResp = await fetch(addr.url, {
+      method: "POST",
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: 'Echo:1001::"hi"',
+    });
+    assert.equal(simpleResp.status, 200);
+    assert.equal(await simpleResp.text(), '"echo:hi"');
+
+    const client = new StreamingRpcClient(addr.url);
+    cleanups.push(() => client.close());
+    assert.equal(
+      await client.invokeRemote(EchoMethod, "framed"),
+      "echo:framed",
+    );
+  });
 });

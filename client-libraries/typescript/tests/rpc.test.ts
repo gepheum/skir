@@ -212,4 +212,47 @@ describe("RPC module integration", () => {
 
     await client.close();
   });
+
+  it("supports exposeSchema option on Service (defaults to true, returns 404 when false)", async () => {
+    const defaultService = new skir.Service<void>().addMethod(
+      echo,
+      async (req) => `echo:${req}`,
+    );
+    assert.equal(
+      (await defaultService.handleRequest("list", undefined)).statusCode,
+      200,
+    );
+    assert.equal(
+      (await defaultService.handleRequest("studio", undefined)).statusCode,
+      200,
+    );
+    assert.equal(
+      (await defaultService.handleRequest("", undefined)).statusCode,
+      200,
+    );
+
+    const hiddenService = new skir.Service<void>({
+      exposeSchema: false,
+    }).addMethod(echo, async (req) => `echo:${req}`);
+
+    const listResp = await hiddenService.handleRequest("list", undefined);
+    assert.equal(listResp.statusCode, 404);
+    assert.equal(listResp.data, "not found");
+
+    const studioResp = await hiddenService.handleRequest("studio", undefined);
+    assert.equal(studioResp.statusCode, 404);
+    assert.equal(studioResp.data, "not found");
+
+    const emptyResp = await hiddenService.handleRequest("", undefined);
+    assert.equal(emptyResp.statusCode, 404);
+    assert.equal(emptyResp.data, "not found");
+
+    // Normal RPC calls still succeed when exposeSchema is false.
+    const rpcResp = await hiddenService.handleRequest(
+      'Echo:7::"hello"',
+      undefined,
+    );
+    assert.equal(rpcResp.statusCode, 200);
+    assert.equal(rpcResp.data, '"echo:hello"');
+  });
 });

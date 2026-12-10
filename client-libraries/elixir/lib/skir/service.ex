@@ -14,6 +14,7 @@ defmodule Skir.Service do
   defdelegate set_can_send_unknown_error_message(service, value), to: Skir.RPC.Service
   defdelegate set_error_logger(service, fun), to: Skir.RPC.Service
   defdelegate set_studio_app_js_url(service, url), to: Skir.RPC.Service
+  defdelegate set_expose_schema(service, value), to: Skir.RPC.Service
   defdelegate set_max_request_bytes(service, value), to: Skir.RPC.Service
   defdelegate handle_request(service, body, request_metadata \\ nil), to: Skir.RPC.Service
 end

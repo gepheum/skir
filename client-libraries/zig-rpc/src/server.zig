@@ -517,7 +517,19 @@ pub fn RpcServerOptions(comptime AuthMeta: type) type {
         /// CORS configuration (enabled by default).
         cors: CorsConfig = .{},
         /// URL for the Skir Studio standalone JS bundle served at `?studio`.
+        ///
+        /// Only used when `expose_schema` is `true` (the default).
         studio_app_js_url: []const u8 = DEFAULT_STUDIO_APP_JS_URL,
+        /// Whether to expose the service's method signatures and schema via the
+        /// `?list` reflection endpoint and the `?studio` (or empty query) Skir
+        /// Studio web UI.
+        ///
+        /// Set to `false` in production if you do not want clients to inspect your
+        /// service's schema or access Skir Studio. When `false`, requests to
+        /// `?list`, `?studio`, or an empty query return HTTP 404 (`"not found"`).
+        ///
+        /// Defaults to `true`.
+        expose_schema: bool = true,
     };
 }
 
@@ -2757,6 +2769,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             out_rpc_code: *?[]const u8,
         ) !skir_client.RawResponse {
             if (std.mem.eql(u8, body, "") or std.mem.eql(u8, body, "studio")) {
+                if (!self.options.expose_schema) {
+                    return .{
+                        .data = "not found",
+                        .status_code = 404,
+                        .status_line = skir_client.statusLine(404),
+                        .content_type = "text/plain; charset=utf-8",
+                    };
+                }
                 const html = try skir_client.studioHtml(allocator, self.studio_app_js_url);
                 return .{
                     .data = html,
@@ -2766,6 +2786,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 };
             }
             if (std.mem.eql(u8, body, "list")) {
+                if (!self.options.expose_schema) {
+                    return .{
+                        .data = "not found",
+                        .status_code = 404,
+                        .status_line = skir_client.statusLine(404),
+                        .content_type = "text/plain; charset=utf-8",
+                    };
+                }
                 return self.serveReflectedList(allocator);
             }
 

@@ -443,6 +443,13 @@ let test_all_four_modes_compression_headers_errors_interceptors () =
           assert (st_studio = 200);
           assert (String.length body_studio > 50);
 
+          let st_empty, body_empty =
+            http1_raw_request ~host:addr.host ~port:addr.port
+              ~raw_req:"GET /rpc HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+          in
+          assert (st_empty = 200);
+          assert (String.length body_empty > 50);
+
           let st_opt, _ =
             http1_raw_request ~host:addr.host ~port:addr.port
               ~raw_req:"OPTIONS /rpc HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
@@ -1223,6 +1230,53 @@ let test_h2_rapid_reset_and_timeouts () =
           in
           wait_close ()))
 
+let test_expose_schema_false () =
+  let srv = Rpc_server.create ~base_path:"/rpc" ~expose_schema:false () in
+  Rpc_server.add_method srv echo_method (fun req _ctx -> "echo:" ^ req);
+  let addr = Rpc_server.listen srv in
+  Fun.protect
+    ~finally:(fun () -> Rpc_server.shutdown srv)
+    (fun () ->
+      let st_list, body_list =
+        http1_raw_request ~host:addr.host ~port:addr.port
+          ~raw_req:"GET /rpc?list HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+      in
+      assert (st_list = 404);
+      assert (body_list = "not found");
+
+      let st_studio, body_studio =
+        http1_raw_request ~host:addr.host ~port:addr.port
+          ~raw_req:"GET /rpc?studio HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+      in
+      assert (st_studio = 404);
+      assert (body_studio = "not found");
+
+      let st_empty, body_empty =
+        http1_raw_request ~host:addr.host ~port:addr.port
+          ~raw_req:"GET /rpc HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+      in
+      assert (st_empty = 404);
+      assert (body_empty = "not found");
+
+      let st_get, body_get =
+        http1_raw_request ~host:addr.host ~port:addr.port
+          ~raw_req:
+            "GET /rpc?Echo%3A1001%3A%3A%22hello%22 HTTP/1.1\r\nHost: \
+             localhost\r\nConnection: close\r\n\r\n"
+      in
+      assert (st_get = 200);
+      assert (body_get = "\"echo:hello\"");
+
+      let client = Streaming_rpc_client.create [ addr.url ] in
+      Fun.protect
+        ~finally:(fun () -> Streaming_rpc_client.close client)
+        (fun () ->
+          let res =
+            assert_ok
+              (Streaming_rpc_client.invoke_remote client echo_method "world")
+          in
+          assert (res = "echo:world")))
+
 let () =
   test_timeout ();
   test_compression_and_zip_bomb ();
@@ -1237,4 +1291,5 @@ let () =
   test_http1_and_h2_body_size_caps ();
   test_h2_max_concurrent_streams ();
   test_h2_rapid_reset_and_timeouts ();
+  test_expose_schema_false ();
   print_endline "All OCaml skir_rpc unit and E2E tests passed!"

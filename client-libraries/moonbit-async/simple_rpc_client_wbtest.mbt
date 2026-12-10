@@ -209,3 +209,50 @@ async test "Service enforces max_nesting_depth" {
   )
   assert_eq(r_err_json.status_code, 400)
 }
+
+///|
+async test "Service expose_schema option" {
+  let echo_method : @client.Method[String, String] = {
+    name: "Echo",
+    number: 112,
+    request_serializer: @client.string_serializer(),
+    response_serializer: @client.string_serializer(),
+    doc: "Echoes a string",
+  }
+  let entry = MethodEntry::rpc(echo_method, (req, _meta : Unit) => "echo:" + req)
+
+  // Default (expose_schema = true) serves list, studio, and empty query
+  let default_svc = match Service::new([entry], error_logger=_ => ()) {
+    Ok(s) => s
+    Err(e) => fail("Service::new failed: " + e)
+  }
+  assert_eq(default_svc.handle_request("list", ()).status_code, 200)
+  assert_eq(default_svc.handle_request("studio", ()).status_code, 200)
+  assert_eq(default_svc.handle_request("", ()).status_code, 200)
+
+  // expose_schema = false returns 404 for list, studio, and empty query
+  let hidden_svc = match
+    Service::new([entry], expose_schema=false, error_logger=_ => ()) {
+    Ok(s) => s
+    Err(e) => fail("Service::new failed: " + e)
+  }
+  let list_404 = hidden_svc.handle_request("list", ())
+  assert_eq(list_404.status_code, 404)
+  assert_eq(list_404.content_type, "text/plain; charset=utf-8")
+  assert_eq(list_404.data, "not found")
+
+  let studio_404 = hidden_svc.handle_request("studio", ())
+  assert_eq(studio_404.status_code, 404)
+  assert_eq(studio_404.content_type, "text/plain; charset=utf-8")
+  assert_eq(studio_404.data, "not found")
+
+  let empty_404 = hidden_svc.handle_request("", ())
+  assert_eq(empty_404.status_code, 404)
+  assert_eq(empty_404.content_type, "text/plain; charset=utf-8")
+  assert_eq(empty_404.data, "not found")
+
+  // Normal RPC calls still succeed
+  let rpc_ok = hidden_svc.handle_request("Echo:112::\"hello\"", ())
+  assert_eq(rpc_ok.status_code, 200)
+  assert_eq(rpc_ok.data, "\"echo:hello\"")
+}

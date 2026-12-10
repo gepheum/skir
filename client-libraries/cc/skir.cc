@@ -1102,6 +1102,14 @@ skir::service::RawResponse MakeBadRequestResponse(std::string data) {
   };
 }
 
+skir::service::RawResponse MakeNotFoundResponse(std::string data) {
+  return {
+      .data = std::move(data),
+      .status_code = 404,
+      .content_type = "text/plain; charset=utf-8",
+  };
+}
+
 skir::service::RawResponse MakeServerErrorResponse(std::string data,
                                                    int status_code) {
   return {

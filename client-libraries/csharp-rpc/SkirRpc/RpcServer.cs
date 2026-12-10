@@ -93,9 +93,27 @@ public sealed class RpcServerOptions<TAuthMeta>
     /// <summary>Value for <c>Access-Control-Allow-Origin</c> when <see cref="EnableCors"/> is enabled. Defaults to <c>"*"</c>.</summary>
     public string CorsAllowOrigin { get; init; } = "*";
 
-    /// <summary>URL for the standalone Skir Studio JS bundle served at <c>?studio</c>.</summary>
+    /// <summary>
+    /// URL for the standalone Skir Studio JS bundle served at <c>?studio</c>.
+    /// Only used when <see cref="ExposeSchema"/> is <see langword="true"/> (the default).
+    /// </summary>
     public string StudioAppJsUrl { get; init; } =
         "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
+
+    /// <summary>
+    /// Whether to expose the service's method signatures and schema via the
+    /// <c>?list</c> reflection endpoint and the <c>?studio</c> (or empty query)
+    /// Skir Studio web UI.
+    /// <para>
+    /// Set to <see langword="false"/> in production if you do not want clients to inspect
+    /// your service's schema or access Skir Studio. When <see langword="false"/>, requests
+    /// to <c>?list</c>, <c>?studio</c>, or an empty query return HTTP 404.
+    /// </para>
+    /// <para>
+    /// Defaults to <see langword="true"/>.
+    /// </para>
+    /// </summary>
+    public bool ExposeSchema { get; init; } = true;
 
     /// <summary>
     /// Optional predicate controlling whether unexpected (non-<see cref="RpcException"/>) exception
@@ -831,6 +849,11 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
 
         if (body == "" || body == "studio")
         {
+            if (!_options.ExposeSchema)
+            {
+                await WritePlainErrorAsync(http, StatusCodes.Status404NotFound, "not found").ConfigureAwait(false);
+                return;
+            }
             http.Response.StatusCode = StatusCodes.Status200OK;
             http.Response.ContentType = "text/html; charset=utf-8";
             await http.Response.WriteAsync(BuildStudioHtml(_options.StudioAppJsUrl)).ConfigureAwait(false);
@@ -839,6 +862,11 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
 
         if (body == "list")
         {
+            if (!_options.ExposeSchema)
+            {
+                await WritePlainErrorAsync(http, StatusCodes.Status404NotFound, "not found").ConfigureAwait(false);
+                return;
+            }
             http.Response.StatusCode = StatusCodes.Status200OK;
             http.Response.ContentType = "application/json";
             await http.Response.WriteAsync(BuildListJson()).ConfigureAwait(false);

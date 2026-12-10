@@ -700,6 +700,56 @@ defmodule SkirRpc.RpcE2ETest do
       )
   end
 
+  test "expose_schema defaults to true and returns 404 for list, studio, and empty query when false" do
+    # Default (expose_schema: true)
+    default_srv =
+      RpcServer.new(base_path: "/rpc")
+      |> RpcServer.add_method(@m_echo, fn req, _ctx -> {:ok, "echo:" <> req} end)
+
+    {:ok, default_srv, default_addr} = RpcServer.listen(default_srv)
+    on_exit(fn -> RpcServer.shutdown(default_srv, grace_period_ms: 500) end)
+
+    for suffix <- ["?list", "?studio", ""] do
+      {:ok, {{_, 200, _}, _, _}} =
+        :httpc.request(
+          :get,
+          {String.to_charlist("#{default_addr.url}#{suffix}"), []},
+          [],
+          body_format: :binary
+        )
+    end
+
+    # expose_schema: false
+    hidden_srv =
+      RpcServer.new(base_path: "/rpc", expose_schema: false)
+      |> RpcServer.add_method(@m_echo, fn req, _ctx -> {:ok, "echo:" <> req} end)
+
+    {:ok, hidden_srv, hidden_addr} = RpcServer.listen(hidden_srv)
+    on_exit(fn -> RpcServer.shutdown(hidden_srv, grace_period_ms: 500) end)
+
+    for suffix <- ["?list", "?studio", ""] do
+      {:ok, {{_, 404, _}, resp_headers, resp_body}} =
+        :httpc.request(
+          :get,
+          {String.to_charlist("#{hidden_addr.url}#{suffix}"), []},
+          [],
+          body_format: :binary
+        )
+
+      content_type =
+        Enum.find_value(resp_headers, fn {k, v} ->
+          if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+        end)
+
+      assert content_type == "text/plain; charset=utf-8"
+      assert resp_body == "not found"
+    end
+
+    # Normal RPC still succeeds
+    simple = Skir.SimpleRpcClient.new!(hidden_addr.url)
+    assert {:ok, "echo:hello"} = Skir.SimpleRpcClient.invoke_remote(simple, @m_echo, "hello")
+  end
+
   defp run_openssl!(args) do
     {_, 0} = System.cmd("openssl", args, stderr_to_stdout: true)
     :ok

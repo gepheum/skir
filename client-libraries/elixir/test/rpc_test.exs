@@ -588,4 +588,27 @@ defmodule Skir.RPCTest do
     assert {:error, %RpcError{message: "HTTP status 500"}} =
              ServiceClient.invoke(client, method(), 1)
   end
+
+  test "expose_schema defaults to true and returns 404 for list, studio, and empty query when false" do
+    # Default (expose_schema: true)
+    default_svc = service()
+
+    for query <- ["list", "studio", ""] do
+      assert %{status_code: 200} = Service.handle_request(default_svc, query)
+    end
+
+    # expose_schema: false
+    hidden_svc =
+      Service.new(expose_schema: false)
+      |> Service.add_method(method(), fn id, _ -> {:ok, %User{id: id, name: "Alice"}} end)
+
+    for query <- ["list", "studio", ""] do
+      assert %{status_code: 404, content_type: "text/plain; charset=utf-8", data: "not found"} =
+               Service.handle_request(hidden_svc, query)
+    end
+
+    # Normal RPC still succeeds
+    assert %{status_code: 200, data: "[7,0,\"Alice\"]"} =
+             Service.handle_request(hidden_svc, "GetUser:12345::7")
+  end
 end

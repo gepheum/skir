@@ -606,6 +606,12 @@ pub fn health_discovery_studio_cors_and_http1_get_test() {
   let assert Ok(studio_str) = bit_array.to_string(studio_bytes)
   string.contains(studio_str, "skir-studio-app") |> should.be_true()
 
+  // HTTP empty query (default expose_schema = True)
+  let assert Ok(#(200, _, empty_bytes)) =
+    ffi_http_request("GET", base_url, [], <<>>)
+  let assert Ok(empty_str) = bit_array.to_string(empty_bytes)
+  string.contains(empty_str, "skir-studio-app") |> should.be_true()
+
   // HTTP OPTIONS CORS
   let assert Ok(#(204, cors_hdrs, _)) =
     ffi_http_request("OPTIONS", base_url, [], <<>>)
@@ -635,6 +641,47 @@ pub fn health_discovery_studio_cors_and_http1_get_test() {
   server.set_running_health_status(running, "payments", health.NotServing)
   stream.next_response(watch_call) |> should.equal(Ok(Some(health.NotServing)))
   stream.cancel_server_stream(watch_call)
+
+  client.close(c)
+  server.shutdown(running, 2000)
+}
+
+pub fn expose_schema_false_test() {
+  let srv =
+    server.new_with_options(
+      server.RpcServerOptions(
+        ..server.default_options(),
+        base_path: "/rpc",
+        expose_schema: False,
+      ),
+    )
+    |> server.add_method(echo_method(), fn(req, _ctx) { Ok("hi:" <> req) })
+
+  let assert Ok(running) = server.listen(srv)
+  let base_url = server.url(running)
+
+  // ?list, ?studio, and empty query return 404 "not found"
+  let assert Ok(#(404, _, <<"not found">>)) =
+    ffi_http_request("GET", base_url <> "?list", [], <<>>)
+  let assert Ok(#(404, _, <<"not found">>)) =
+    ffi_http_request("GET", base_url <> "?studio", [], <<>>)
+  let assert Ok(#(404, _, <<"not found">>)) =
+    ffi_http_request("GET", base_url, [], <<>>)
+
+  // Normal HTTP GET query-string unary RPC still returns 200
+  let assert Ok(#(200, _, get_body)) =
+    ffi_http_request(
+      "GET",
+      base_url <> "?" <> sys.url_encode("Echo:101::\"browser\""),
+      [],
+      <<>>,
+    )
+  bit_array.to_string(get_body) |> should.equal(Ok("\"hi:browser\""))
+
+  // Normal framed RPC call still succeeds
+  let assert Ok(c) = client.new(base_url)
+  client.invoke_remote(c, echo_method(), "world")
+  |> should.equal(Ok("hi:world"))
 
   client.close(c)
   server.shutdown(running, 2000)

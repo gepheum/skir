@@ -1387,8 +1387,22 @@ struct ServiceOptions {
   // Negative values disable the check. Defaults to `128`.
   int max_nesting_depth = 128;
 
+  // URL to the JavaScript bundle for the interactive Skir Studio web UI served
+  // at `${service_url}?studio`.
+  //
+  // Only used when `expose_schema` is `true` (the default).
   std::string studio_app_js_url =
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
+
+  // Whether to expose the service's method signatures and schema via the
+  // `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+  //
+  // Set to `false` in production if you do not want clients to inspect your
+  // service's schema or access Skir Studio. When `false`, requests to `?list`,
+  // `?studio`, or an empty query return HTTP 404 (`"not found"`).
+  //
+  // Defaults to `true`.
+  bool expose_schema = true;
 };
 
 // Sends RPCs to a SkirRPC service.
@@ -1412,6 +1426,7 @@ namespace skir_internal {
 skir::service::RawResponse MakeOkJsonResponse(std::string data);
 skir::service::RawResponse MakeOkHtmlResponse(std::string data);
 skir::service::RawResponse MakeBadRequestResponse(std::string data);
+skir::service::RawResponse MakeNotFoundResponse(std::string data);
 skir::service::RawResponse MakeServerErrorResponse(std::string data,
                                                    int status_code);
 
@@ -3444,6 +3459,9 @@ public:
 
   skir::service::RawResponse Run() {
     if (request_body_ == "list") {
+      if (!options_.expose_schema) {
+        return skir_internal::MakeNotFoundResponse("not found");
+      }
       MethodList method_list;
       std::apply(
           [&](auto... method) {
@@ -3454,6 +3472,9 @@ public:
       MethodListAdapter::Append(method_list, json);
       return skir_internal::MakeOkJsonResponse(json.out);
     } else if (request_body_ == "" || request_body_ == "studio") {
+      if (!options_.expose_schema) {
+        return skir_internal::MakeNotFoundResponse("not found");
+      }
       return skir_internal::MakeOkHtmlResponse(
           GetStudioHtml(options_.studio_app_js_url));
     }
@@ -3761,8 +3782,20 @@ public:
 
     // URL to the JavaScript bundle for the interactive Skir Studio web UI
     // served at `${service_url}?studio`.
+    //
+    // Only used when `expose_schema` is `true` (the default).
     std::string studio_app_js_url = "https://cdn.jsdelivr.net/npm/skir-studio/"
                                     "dist/skir-studio-standalone.js";
+
+    // Whether to expose the service's method signatures and schema via the
+    // `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+    //
+    // Set to `false` in production if you do not want clients to inspect your
+    // service's schema or access Skir Studio. When `false`, requests to
+    // `?list`, `?studio`, or an empty query return HTTP 404 (`"not found"`).
+    //
+    // Defaults to `true`.
+    bool expose_schema = true;
   };
 
   Service() : Service(Options{}) {}
@@ -3880,19 +3913,9 @@ public:
 
   RawResponse HandleRequest(absl::string_view request_body,
                             const RequestMeta &request_meta) const override {
-    if (request_body == "list") {
-      skir_internal::MethodList method_list;
-      method_list.methods.reserve(methods_in_order_.size());
-      for (const RegisteredMethod &m : methods_in_order_) {
-        method_list.methods.push_back(m.descriptor);
-      }
-      skir_internal::ReadableJson json;
-      skir_internal::MethodListAdapter::Append(method_list, json);
-      return skir_internal::MakeOkJsonResponse(std::move(json.out));
-    }
-    if (request_body.empty() || request_body == "studio") {
-      return skir_internal::MakeOkHtmlResponse(
-          skir_internal::GetStudioHtml(options_.studio_app_js_url));
+    if (request_body == "list" || request_body.empty() ||
+        request_body == "studio") {
+      return HandleListOrStudio(request_body);
     }
 
     skir_internal::RequestBody parsed;
@@ -4005,6 +4028,9 @@ private:
   };
 
   RawResponse HandleListOrStudio(absl::string_view request_body) const {
+    if (!options_.expose_schema) {
+      return skir_internal::MakeNotFoundResponse("not found");
+    }
     if (request_body == "list") {
       skir_internal::MethodList method_list;
       method_list.methods.reserve(methods_in_order_.size());

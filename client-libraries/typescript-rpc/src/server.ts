@@ -289,8 +289,25 @@ export interface RpcServerOptions<AuthMeta = undefined> {
   /** Enables permissive CORS headers for browser / `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`. */
   readonly enableCors?: boolean;
 
-  /** Custom URL for the Skir Studio standalone JS bundle. */
+  /**
+   * Custom URL for the Skir Studio standalone JS bundle.
+   *
+   * Only used when {@link exposeSchema} is `true` (the default).
+   */
   readonly studioAppJsUrl?: string;
+
+  /**
+   * Whether to expose the service's method signatures and schema via the
+   * `?list` reflection endpoint and the `?studio` (or empty query) Skir Studio
+   * web UI.
+   *
+   * Set to `false` in production if you do not want clients to inspect your
+   * service's schema or access Skir Studio. When `false`, requests to `?list`,
+   * `?studio`, or an empty query return HTTP 404.
+   *
+   * Defaults to `true`.
+   */
+  readonly exposeSchema?: boolean;
 }
 
 /** Bound address returned by {@link RpcServer.listen}. */
@@ -1699,6 +1716,13 @@ export class RpcServer<AuthMeta = undefined> {
     extraHeaders?: OutgoingHeaderMap;
   }> {
     if (reqBody === "list") {
+      if (this.options.exposeSchema === false) {
+        return {
+          statusCode: 404,
+          contentType: "text/plain; charset=utf-8",
+          data: "not found",
+        };
+      }
       const jsonCode = JSON.stringify(
         this.getReflectedMethodsPayload(),
         undefined,
@@ -1712,6 +1736,13 @@ export class RpcServer<AuthMeta = undefined> {
     }
 
     if (reqBody === "" || reqBody === "studio") {
+      if (this.options.exposeSchema === false) {
+        return {
+          statusCode: 404,
+          contentType: "text/plain; charset=utf-8",
+          data: "not found",
+        };
+      }
       const html = getStudioHtml(
         this.options.studioAppJsUrl ?? DEFAULT_STUDIO_URL,
       );

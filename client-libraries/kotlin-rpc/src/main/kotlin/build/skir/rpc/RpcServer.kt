@@ -171,6 +171,13 @@ private const val DEFAULT_INBOUND_HIGH_WATER_MARK = 16
  * @param enableCors Enables permissive CORS headers for browser /
  *     `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`.
  * @param studioAppJsUrl Custom URL for the Skir Studio standalone JS bundle.
+ *     Only used when [exposeSchema] is `true` (the default).
+ * @param exposeSchema Whether to expose the service's method signatures and
+ *     schema via the `?list` reflection endpoint and the `?studio` (or empty
+ *     query) Skir Studio web UI. Set to `false` in production if you do not
+ *     want clients to inspect your service's schema or access Skir Studio.
+ *     When `false`, requests to `?list`, `?studio`, or an empty query return
+ *     HTTP 404. Defaults to `true`.
  */
 class RpcServer<AuthMeta>(
     basePath: String = "/",
@@ -190,6 +197,7 @@ class RpcServer<AuthMeta>(
     private val enableHealthService: Boolean = true,
     private val enableCors: Boolean = true,
     studioAppJsUrl: String = DEFAULT_STUDIO_JS_URL,
+    private val exposeSchema: Boolean = true,
 ) {
     private data class RegisteredMethod<AuthMeta>(
         val method: AnyMethod<Any?, Any?>,
@@ -1131,9 +1139,15 @@ class RpcServer<AuthMeta>(
         tlsCerts: List<Certificate>?,
     ): SimpleHttpResult {
         if (reqBody == "list") {
+            if (!exposeSchema) {
+                return SimpleHttpResult(404, "text/plain; charset=utf-8", "not found")
+            }
             return SimpleHttpResult(200, "application/json", getReflectedMethodsJson())
         }
         if (reqBody.isEmpty() || reqBody == "studio") {
+            if (!exposeSchema) {
+                return SimpleHttpResult(404, "text/plain; charset=utf-8", "not found")
+            }
             return SimpleHttpResult(200, "text/html; charset=utf-8", getStudioHtml())
         }
 

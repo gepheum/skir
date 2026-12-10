@@ -85,6 +85,7 @@ defmodule SkirRpc.RpcServer do
             enable_health_service: true,
             tls: nil,
             studio_app_js_url: @default_studio_url,
+            expose_schema: true,
             can_send_unknown_error_message: nil,
             error_logger: nil,
             methods: %{},
@@ -133,7 +134,11 @@ defmodule SkirRpc.RpcServer do
   - `:enable_cors` — enable CORS headers and `OPTIONS` preflight (default `true`).
   - `:enable_health_service` — enable built-in health `Check`, `Watch`, and `/healthz` (default `true`).
   - `:tls` — optional TLS/mTLS map/keyword (`:certfile`, `:keyfile`, `:cert`, `:key`, `:cacertfile`, `:cacerts`, `:require_client_cert`).
-  - `:studio_app_js_url` — Skir Studio JS bundle URL.
+  - `:studio_app_js_url` — Skir Studio JS bundle URL. Only used when `:expose_schema` is `true` (the default).
+  - `:expose_schema` — Whether to expose the service's method signatures and schema via the `?list`
+    reflection endpoint and the `?studio` (or empty query) Skir Studio web UI. Set to `false` in
+    production if you do not want clients to inspect your service's schema or access Skir Studio.
+    When `false`, requests to `?list`, `?studio`, or an empty query return HTTP 404. Defaults to `true`.
   - `:can_send_unknown_error_message` — boolean or predicate `(ServerErrorInfo.t() -> boolean())` (default `false`).
   - `:error_logger` — callback `(ServerErrorInfo.t() -> term())`.
   """
@@ -171,6 +176,7 @@ defmodule SkirRpc.RpcServer do
       enable_health_service: Keyword.get(opts, :enable_health_service, true),
       tls: Keyword.get(opts, :tls),
       studio_app_js_url: Keyword.get(opts, :studio_app_js_url, @default_studio_url),
+      expose_schema: Keyword.get(opts, :expose_schema, true),
       can_send_unknown_error_message: can_send,
       error_logger: Keyword.get(opts, :error_logger, fn _ -> :ok end)
     }
@@ -1779,36 +1785,44 @@ defmodule SkirRpc.RpcServer do
   # --- Simple HTTP/1.1 Unary Dispatch (?list, ?studio, POST colon/JSON, GET query) ---
 
   defp dispatch_simple_unary(_server_pid, config, "list", _req_headers, _peer_cert) do
-    methods =
-      config.methods
-      |> Map.values()
-      |> Enum.map(& &1.method)
-      |> Enum.reject(fn m -> m.number < 0 end)
-      |> Enum.sort_by(& &1.number)
-      |> Enum.map(fn method ->
-        pairs = [
-          {"method", method.name},
-          {"number", method.number},
-          {"request", TypeDescriptor.ordered_from_type(method.request)},
-          {"response", TypeDescriptor.ordered_from_type(method.response)},
-          {"requestStream", AnyMethod.request_stream?(method)},
-          {"responseStream", AnyMethod.response_stream?(method)}
-        ]
+    if not config.expose_schema do
+      %Skir.RPC.RawResponse{
+        status_code: 404,
+        content_type: "text/plain; charset=utf-8",
+        data: "not found"
+      }
+    else
+      methods =
+        config.methods
+        |> Map.values()
+        |> Enum.map(& &1.method)
+        |> Enum.reject(fn m -> m.number < 0 end)
+        |> Enum.sort_by(& &1.number)
+        |> Enum.map(fn method ->
+          pairs = [
+            {"method", method.name},
+            {"number", method.number},
+            {"request", TypeDescriptor.ordered_from_type(method.request)},
+            {"response", TypeDescriptor.ordered_from_type(method.response)},
+            {"requestStream", AnyMethod.request_stream?(method)},
+            {"responseStream", AnyMethod.response_stream?(method)}
+          ]
 
-        pairs =
-          case method.doc do
-            doc when is_binary(doc) and doc != "" -> pairs ++ [{"doc", doc}]
-            _ -> pairs
-          end
+          pairs =
+            case method.doc do
+              doc when is_binary(doc) and doc != "" -> pairs ++ [{"doc", doc}]
+              _ -> pairs
+            end
 
-        {:__skir_object__, pairs}
-      end)
+          {:__skir_object__, pairs}
+        end)
 
-    %Skir.RPC.RawResponse{
-      status_code: 200,
-      content_type: "application/json",
-      data: JsonWriter.encode({:__skir_object__, [{"methods", methods}]}, :readable)
-    }
+      %Skir.RPC.RawResponse{
+        status_code: 200,
+        content_type: "application/json",
+        data: JsonWriter.encode({:__skir_object__, [{"methods", methods}]}, :readable)
+      }
+    end
   end
 
   defp dispatch_simple_unary(_server_pid, config, body, req_headers, peer_cert) do
@@ -1818,6 +1832,7 @@ defmodule SkirRpc.RpcServer do
         keep_unrecognized_values: config.keep_unrecognized_values,
         max_nesting_depth: config.max_nesting_depth,
         studio_app_js_url: config.studio_app_js_url,
+        expose_schema: config.expose_schema,
         max_request_bytes: config.max_receive_message_bytes,
         can_send_unknown_error_message: fn info ->
           server_info = %ServerErrorInfo{

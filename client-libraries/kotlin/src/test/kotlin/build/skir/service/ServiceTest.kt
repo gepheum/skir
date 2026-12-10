@@ -412,4 +412,38 @@ class ServiceTest {
             assertThat(response.statusCode).isEqualTo(400)
             assertThat(response.data).contains("invalid JSON")
         }
+
+    @Test
+    fun `test exposeSchema option`() =
+        runBlocking {
+            val echoMethod = Method("echo", 70101L, Serializers.string, Serializers.string, "Echoes string")
+
+            // Default (exposeSchema = true): list, studio, and empty query return 200
+            val defaultService =
+                Service.Builder<Meta>()
+                    .addMethod(echoMethod) { req, _ -> req }
+                    .build()
+            assertThat(defaultService.handleRequest("list", defaultMeta).statusCode).isEqualTo(200)
+            assertThat(defaultService.handleRequest("studio", defaultMeta).statusCode).isEqualTo(200)
+            assertThat(defaultService.handleRequest("", defaultMeta).statusCode).isEqualTo(200)
+
+            // Disabled (exposeSchema = false): list, studio, and empty query return 404
+            val privateService =
+                Service.Builder<Meta>()
+                    .addMethod(echoMethod) { req, _ -> req }
+                    .setExposeSchema(false)
+                    .build()
+
+            for (query in listOf("list", "studio", "")) {
+                val resp = privateService.handleRequest(query, defaultMeta)
+                assertThat(resp.statusCode).isEqualTo(404)
+                assertThat(resp.contentType).isEqualTo("text/plain; charset=utf-8")
+                assertThat(resp.data).isEqualTo("not found")
+            }
+
+            // Normal RPC call still succeeds
+            val rpcResp = privateService.handleRequest("""echo:70101:dense:"hi"""", defaultMeta)
+            assertThat(rpcResp.statusCode).isEqualTo(200)
+            assertThat(rpcResp.data).isEqualTo(""""hi"""")
+        }
 }

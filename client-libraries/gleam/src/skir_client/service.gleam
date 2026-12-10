@@ -356,6 +356,7 @@ pub opaque type Service(req_meta, state, message) {
     error_logger: fn(ServiceErrorInfo(req_meta, state)) -> Nil,
     empty_message: message,
     studio_url: String,
+    expose_schema: Bool,
     by_number: Dict(Int, ErasedMethod(req_meta, state, message)),
     by_name: Dict(String, ErasedMethod(req_meta, state, message)),
   )
@@ -385,6 +386,7 @@ pub fn new(
     error_logger: noop_error_logger,
     empty_message: empty_message,
     studio_url: default_studio_url,
+    expose_schema: True,
     by_number: dict.new(),
     by_name: dict.new(),
   )
@@ -488,11 +490,29 @@ pub fn set_error_logger(
 }
 
 /// Sets the JavaScript URL used by the built-in `"studio"` endpoint.
+///
+/// Only used when `expose_schema` is `True` (the default).
 pub fn set_studio_app_js_url(
   service: Service(req_meta, state, message),
   url: String,
 ) -> Service(req_meta, state, message) {
   Service(..service, studio_url: url)
+}
+
+/// Controls whether to expose the service's method signatures and schema via
+/// the `"list"` endpoint and the `"studio"` (or empty query) Skir Studio web UI.
+///
+/// Set to `False` in production if you do not want clients to inspect your
+/// service's schema or access Skir Studio. When `False`, requests to `"list"`,
+/// `"studio"`, or an empty query return HTTP 404 (`"not found"`), while normal
+/// RPC calls continue to work.
+///
+/// Defaults to `True`.
+pub fn set_expose_schema(
+  service: Service(req_meta, state, message),
+  expose_schema: Bool,
+) -> Service(req_meta, state, message) {
+  Service(..service, expose_schema: expose_schema)
 }
 
 // =============================================================================
@@ -523,8 +543,30 @@ pub fn handle_request(
 ) -> #(RawResponse, message) {
   let trimmed = string.trim(body)
   case trimmed {
-    "" | "studio" -> #(serve_studio(service), service.empty_message)
-    "list" -> #(serve_list(service), service.empty_message)
+    "" | "studio" ->
+      case service.expose_schema {
+        True -> #(serve_studio(service), service.empty_message)
+        False -> #(
+          RawResponse(
+            status_code: 404,
+            content_type: "text/plain; charset=utf-8",
+            data: "not found",
+          ),
+          service.empty_message,
+        )
+      }
+    "list" ->
+      case service.expose_schema {
+        True -> #(serve_list(service), service.empty_message)
+        False -> #(
+          RawResponse(
+            status_code: 404,
+            content_type: "text/plain; charset=utf-8",
+            data: "not found",
+          ),
+          service.empty_message,
+        )
+      }
     _ -> {
       case string.first(trimmed) {
         Ok("{") -> handle_json_request(service, trimmed, req_meta, state)

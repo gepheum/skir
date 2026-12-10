@@ -235,6 +235,41 @@ final class RpcCoreTests: XCTestCase {
     XCTAssertTrue(deepJson.data.contains("Maximum JSON nesting depth"))
   }
 
+  func testServiceExposeSchema() async throws {
+    let echoMethod = Method(
+      name: "Echo",
+      number: 30,
+      requestSerializer: Serializers.string,
+      responseSerializer: Serializers.string
+    )
+
+    // Default (exposeSchema: true)
+    let defaultService = try Service<Void>(
+      methods: [.init(echoMethod) { req, _ in "echo:\(req)" }],
+      errorLogger: { _ in }
+    )
+    for query in ["list", "studio", ""] {
+      let resp = await defaultService.handleRequest(query, meta: ())
+      XCTAssertEqual(resp.statusCode, 200)
+    }
+
+    // exposeSchema: false
+    let hiddenService = try Service<Void>(
+      methods: [.init(echoMethod) { req, _ in "echo:\(req)" }],
+      errorLogger: { _ in },
+      exposeSchema: false
+    )
+    for query in ["list", "studio", ""] {
+      let resp = await hiddenService.handleRequest(query, meta: ())
+      XCTAssertEqual(resp.statusCode, 404)
+      XCTAssertEqual(resp.contentType, "text/plain; charset=utf-8")
+      XCTAssertEqual(resp.data, "not found")
+    }
+    let rpcResp = await hiddenService.handleRequest("Echo:30::\"hi\"", meta: ())
+    XCTAssertEqual(rpcResp.statusCode, 200)
+    XCTAssertEqual(rpcResp.data, "\"echo:hi\"")
+  }
+
   // MARK: - SimpleRpcClient validation
 
   func testSimpleRpcClientValidation() async throws {

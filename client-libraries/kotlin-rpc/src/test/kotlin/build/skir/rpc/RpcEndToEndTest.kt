@@ -652,4 +652,53 @@ class RpcEndToEndTest {
                 server.shutdown(Duration.ofMillis(100))
             }
         }
+
+    @Test
+    fun `exposeSchema option controls list and studio endpoints`() =
+        runBlocking {
+            val echoMethod = Method("Echo", 71020L, Serializers.string, Serializers.string, "Echoes string")
+            val httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+
+            // Default (exposeSchema = true): ?list, ?studio, and empty query return 200
+            val defaultServer =
+                RpcServer<Unit>(basePath = "/api")
+                    .addMethod(echoMethod) { req, _ -> req }
+            val defaultAddr = defaultServer.listen(port = 0, host = "127.0.0.1")
+            try {
+                for (suffix in listOf("?list", "?studio", "")) {
+                    val req = HttpRequest.newBuilder(URI.create("${defaultAddr.url}$suffix")).GET().build()
+                    val resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString())
+                    assertThat(resp.statusCode()).isEqualTo(200)
+                }
+            } finally {
+                defaultServer.shutdown(Duration.ofMillis(100))
+            }
+
+            // Disabled (exposeSchema = false): ?list, ?studio, and empty query return 404
+            val privateServer =
+                RpcServer<Unit>(basePath = "/api", exposeSchema = false)
+                    .addMethod(echoMethod) { req, _ -> req }
+            val privateAddr = privateServer.listen(port = 0, host = "127.0.0.1")
+            try {
+                for (suffix in listOf("?list", "?studio", "")) {
+                    val req = HttpRequest.newBuilder(URI.create("${privateAddr.url}$suffix")).GET().build()
+                    val resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString())
+                    assertThat(resp.statusCode()).isEqualTo(404)
+                    assertThat(
+                        resp.headers().firstValue("content-type").orElse(""),
+                    ).isEqualTo("text/plain; charset=utf-8")
+                    assertThat(resp.body()).isEqualTo("not found")
+                }
+
+                // Normal RPC calls still succeed (HTTP/1.1 unary and HTTP/2 streaming client)
+                val simpleClient = SimpleRpcClient(privateAddr.url)
+                assertThat(simpleClient.invokeRemote(echoMethod, "hello")).isEqualTo("hello")
+
+                StreamingRpcClient(privateAddr.url).use { client ->
+                    assertThat(client.invokeRemote(echoMethod, "world")).isEqualTo("world")
+                }
+            } finally {
+                privateServer.shutdown(Duration.ofMillis(100))
+            }
+        }
 }

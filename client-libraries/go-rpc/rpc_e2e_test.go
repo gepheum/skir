@@ -924,6 +924,58 @@ func TestSimpleUnaryBodySizeLimit(t *testing.T) {
 	}
 }
 
+func TestRpcServer_ExposeSchema(t *testing.T) {
+	// Default (nil -> true): ?list, ?studio, and empty query return 200.
+	defaultSrv, defaultAddr := startFullTestServer(t, RpcServerOptions[struct{}]{})
+	defer defaultSrv.Shutdown(context.Background())
+
+	for _, suffix := range []string{"?list", "?studio", ""} {
+		resp, err := http.Get(defaultAddr.URL + suffix)
+		if err != nil {
+			t.Fatalf("default GET %q: %v", suffix, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("default GET %q: status = %d, want 200", suffix, resp.StatusCode)
+		}
+	}
+
+	// ExposeSchema = false: ?list, ?studio, and empty query return 404; RPC calls still return 200.
+	exposeFalse := false
+	hiddenSrv, hiddenAddr := startFullTestServer(t, RpcServerOptions[struct{}]{
+		ExposeSchema: &exposeFalse,
+	})
+	defer hiddenSrv.Shutdown(context.Background())
+
+	for _, suffix := range []string{"?list", "?studio", ""} {
+		resp, err := http.Get(hiddenAddr.URL + suffix)
+		if err != nil {
+			t.Fatalf("hidden GET %q: %v", suffix, err)
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("hidden GET %q: status = %d, want 404", suffix, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+			t.Errorf("hidden GET %q: content-type = %q, want %q", suffix, ct, "text/plain; charset=utf-8")
+		}
+		if string(bodyBytes) != "not found" {
+			t.Errorf("hidden GET %q: body = %q, want %q", suffix, string(bodyBytes), "not found")
+		}
+	}
+
+	// Normal RPC call still succeeds.
+	simpleClient, err := skir.NewSimpleRpcClient(hiddenAddr.URL)
+	if err != nil {
+		t.Fatalf("NewSimpleRpcClient: %v", err)
+	}
+	got, err := skir.InvokeSimple(context.Background(), simpleClient, mUnary, "hello")
+	if err != nil || got != "echo:hello" {
+		t.Fatalf("simple RPC with ExposeSchema=false: got=%q err=%v", got, err)
+	}
+}
+
 func generateSelfSignedCA(t *testing.T) ([]byte, *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

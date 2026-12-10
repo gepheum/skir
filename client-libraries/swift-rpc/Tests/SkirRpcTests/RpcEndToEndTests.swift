@@ -691,6 +691,48 @@ final class RpcEndToEndTests: XCTestCase {
     let (_, chunkedResp) = try await URLSession.shared.data(for: chunkedReq)
     XCTAssertEqual((chunkedResp as? HTTPURLResponse)?.statusCode, 413)
   }
+
+  func testExposeSchema() async throws {
+    let echoMethod = SkirClient.Method(
+      name: "Echo",
+      number: 52,
+      requestSerializer: Serializers.string,
+      responseSerializer: Serializers.string
+    )
+
+    // Default (exposeSchema: true)
+    let defaultServer = RpcServer<Void>(errorLogger: { _ in })
+    defaultServer.addMethod(echoMethod) { req, _ in "echo:\(req)" }
+    let defaultAddr = try await defaultServer.listen(host: "127.0.0.1")
+    defer { Task { await defaultServer.shutdown(gracePeriod: 1.0) } }
+
+    for suffix in ["?list", "?studio", ""] {
+      let (_, resp) = try await URLSession.shared.data(
+        from: URL(string: "\(defaultAddr.url)\(suffix)")!)
+      XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    // exposeSchema: false
+    let hiddenServer = RpcServer<Void>(errorLogger: { _ in }, exposeSchema: false)
+    hiddenServer.addMethod(echoMethod) { req, _ in "echo:\(req)" }
+    let hiddenAddr = try await hiddenServer.listen(host: "127.0.0.1")
+    defer { Task { await hiddenServer.shutdown(gracePeriod: 1.0) } }
+
+    for suffix in ["?list", "?studio", ""] {
+      let (data, resp) = try await URLSession.shared.data(
+        from: URL(string: "\(hiddenAddr.url)\(suffix)")!)
+      let httpResp = resp as? HTTPURLResponse
+      XCTAssertEqual(httpResp?.statusCode, 404)
+      XCTAssertEqual(
+        httpResp?.value(forHTTPHeaderField: "content-type"), "text/plain; charset=utf-8")
+      XCTAssertEqual(String(data: data, encoding: .utf8), "not found")
+    }
+
+    // Normal RPC call still succeeds
+    let simple = try SimpleRpcClient(serviceUrl: hiddenAddr.url)
+    let echoRes = try await simple.invokeRemote(echoMethod, request: "hello")
+    XCTAssertEqual(echoRes, "echo:hello")
+  }
 }
 
 private final class Box<T>: @unchecked Sendable {

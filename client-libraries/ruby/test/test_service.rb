@@ -145,4 +145,30 @@ class ServiceTest < Minitest::Test
     assert_equal 400, res_json_deep.status_code
     assert_includes res_json_deep.data, "Maximum JSON nesting depth"
   end
+
+  def test_service_expose_schema
+    service = Skir::Service.new
+    service.add_method(@echo_method) { |req| "echo:#{req}" }
+
+    # Default (expose_schema = true)
+    assert_equal true, service.options.expose_schema
+    ["list", "studio", ""].each do |query|
+      res = service.handle_request(query, nil)
+      assert_equal 200, res.status_code
+    end
+
+    # expose_schema = false
+    service.options.expose_schema = false
+    ["list", "studio", ""].each do |query|
+      res = service.handle_request(query, nil)
+      assert_equal 404, res.status_code
+      assert_equal "text/plain; charset=utf-8", res.content_type
+      assert_equal "not found", res.data
+    end
+
+    # Normal RPC still succeeds
+    rpc_res = service.handle_request('Echo:1001::"hi"', nil)
+    assert_equal 200, rpc_res.status_code
+    assert_equal '"echo:hi"', rpc_res.data
+  end
 end

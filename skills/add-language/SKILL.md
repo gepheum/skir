@@ -503,9 +503,10 @@ Supported by `Service` (in `skir-client`) **and** unconditionally on the same po
 1. **Request Transport:**
    - `POST {serviceUrl}` with UTF-8 body (always `POST` in non-browser `SimpleRpcClient` implementations; browser-capable TypeScript `SimpleRpcClient` also supports `GET {serviceUrl}?{encodeURIComponent(body)}` via `{ httpMethod: "GET" }`, and servers in **all** languages accept both `POST` bodies and `GET` query strings).
    - `serviceUrl` passed to `SimpleRpcClient` must be a valid `http://` or `https://` URL with **no query string or fragment**.
-2. **Built-in Discovery & Studio Bodies:**
-   - `rawBody == ""` or `rawBody == "studio"` $\rightarrow$ HTTP `200`, `text/html; charset=utf-8`, HTML page loading Skir Studio standalone JS from `studioAppJsUrl` (default `"https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"`).
-   - `rawBody == "list"` $\rightarrow$ HTTP `200`, `application/json`, pretty-printed JSON `{"methods": [ { "method": "...", "number": 123, "request": <TypeDescriptor>, "response": <TypeDescriptor>, "doc"?: "..." } ]}` (in `RpcServer`, each entry also includes `"requestStream": boolean` and `"responseStream": boolean`, excluding built-in health methods `-1`/`-2`).
+2. **Built-in Discovery & Studio Bodies (gated by `exposeSchema` / `expose_schema`, default `true`):**
+   - Both `Service` and `RpcServer` accept an `exposeSchema` / `expose_schema` boolean option defaulting to `true` (in Go `RpcServerOptions`, `*bool` where `nil` defaults to `true`). When set to `false`, requests with `rawBody == "list"`, `rawBody == "studio"`, or `rawBody == ""` return HTTP `404` (`text/plain; charset=utf-8`, body `"not found"`) while normal RPC calls continue to work.
+   - `rawBody == ""` or `rawBody == "studio"` (when `exposeSchema` is `true`) $\rightarrow$ HTTP `200`, `text/html; charset=utf-8`, HTML page loading Skir Studio standalone JS from `studioAppJsUrl` (default `"https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js"`). Document on `studioAppJsUrl` that it is only used when `exposeSchema` is `true` (the default).
+   - `rawBody == "list"` (when `exposeSchema` is `true`) $\rightarrow$ HTTP `200`, `application/json`, pretty-printed JSON `{"methods": [ { "method": "...", "number": 123, "request": <TypeDescriptor>, "response": <TypeDescriptor>, "doc"?: "..." } ]}` (in `RpcServer`, each entry also includes `"requestStream": boolean` and `"responseStream": boolean`, excluding built-in health methods `-1`/`-2`).
 3. **Two Unary Invocation Body Formats:**
    - **Colon-separated format (`<methodName>:<methodNumber>:<format>:<requestJson>`):**
      - Split on `:` into at most **4** parts so colons inside `<requestJson>` are preserved!

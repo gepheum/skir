@@ -271,6 +271,40 @@ public class RpcCoreTests
         Assert.Equal(400, badJson.StatusCode);
     }
 
+    [Fact]
+    public async Task ServiceExposeSchemaOptionControlsListAndStudio()
+    {
+        var echoMethod = new Method<string, string>(
+            "Echo", 70101, "Echoes string", Serializers.String, Serializers.String);
+
+        // Default (ExposeSchema = true): list, studio, and empty query return 200
+        var defaultService = Service<object?>.Builder()
+            .AddMethod(echoMethod, (req, _) => Task.FromResult(req))
+            .Build();
+        Assert.Equal(200, (await defaultService.HandleRequest("list", null)).StatusCode);
+        Assert.Equal(200, (await defaultService.HandleRequest("studio", null)).StatusCode);
+        Assert.Equal(200, (await defaultService.HandleRequest("", null)).StatusCode);
+
+        // Disabled (ExposeSchema = false): list, studio, and empty query return 404
+        var privateService = Service<object?>.Builder()
+            .AddMethod(echoMethod, (req, _) => Task.FromResult(req))
+            .SetExposeSchema(false)
+            .Build();
+
+        foreach (string query in new[] { "list", "studio", "" })
+        {
+            var resp = await privateService.HandleRequest(query, null);
+            Assert.Equal(404, resp.StatusCode);
+            Assert.Equal("text/plain; charset=utf-8", resp.ContentType);
+            Assert.Equal("not found", resp.Data);
+        }
+
+        // Normal RPC call still succeeds
+        var rpcResp = await privateService.HandleRequest("Echo:70101:dense:\"hi\"", null);
+        Assert.Equal(200, rpcResp.StatusCode);
+        Assert.Equal("\"hi\"", rpcResp.Data);
+    }
+
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

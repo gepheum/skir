@@ -290,7 +290,21 @@ Skir :: [].{
 
 		## URL of the standalone Skir Studio bundle loaded when clients request
 		## `""` or `"studio"`.
+		##
+		## Only used when `expose_schema` is `True` (the default).
 		studio_app_js_url : Str ?? "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+
+		## Whether to expose the service's method signatures and schema via the
+		## `"list"` endpoint and the `"studio"` (or empty query) Skir Studio web
+		## UI.
+		##
+		## Set to `False` in production if you do not want clients to inspect
+		## your service's schema or access Skir Studio. When `False`, requests
+		## to `"list"`, `"studio"`, or an empty query return HTTP 404
+		## (`"not found"`), while normal RPC calls continue to work.
+		##
+		## Defaults to `True`.
+		expose_schema : Bool ?? True,
 	}
 
 	## Framework-agnostic SkirRPC dispatcher for embedding unary JSON RPCs into
@@ -429,9 +443,29 @@ Skir :: [].{
 		handle_request : Service(meta, state), Str, meta, state -> (RawResponse, state)
 		handle_request = |svc, raw_body, req_meta, st| {
 			if Str.is_empty(raw_body) or raw_body == "studio" {
+				if !svc.options.expose_schema {
+					return (
+						{
+							data: "not found",
+							status_code: 404,
+							content_type: "text/plain; charset=utf-8",
+						},
+						st,
+					)
+				}
 				return (render_studio_html(svc.options.studio_app_js_url), st)
 			}
 			if raw_body == "list" {
+				if !svc.options.expose_schema {
+					return (
+						{
+							data: "not found",
+							status_code: 404,
+							content_type: "text/plain; charset=utf-8",
+						},
+						st,
+					)
+				}
 				metas = List.map(svc.entries, |e| e.meta_info)
 				return (render_list_json(metas), st)
 			}
@@ -640,9 +674,23 @@ Skir :: [].{
 		handle_request! : EffectfulService(meta), Str, meta => RawResponse
 		handle_request! = |svc, raw_body, req_meta| {
 			if Str.is_empty(raw_body) or raw_body == "studio" {
+				if !svc.options.expose_schema {
+					return {
+						data: "not found",
+						status_code: 404,
+						content_type: "text/plain; charset=utf-8",
+					}
+				}
 				return render_studio_html(svc.options.studio_app_js_url)
 			}
 			if raw_body == "list" {
+				if !svc.options.expose_schema {
+					return {
+						data: "not found",
+						status_code: 404,
+						content_type: "text/plain; charset=utf-8",
+					}
+				}
 				metas = List.map(svc.entries, |e| e.meta_info)
 				return render_list_json(metas)
 			}
@@ -1426,4 +1474,46 @@ expect {
 		and r_err_colon.status_code == 400
 		and r_ok_json.status_code == 200
 		and r_err_json.status_code == 400
+}
+
+expect {
+	# Service expose_schema option (default True vs False)
+	echo_method : Skir.Method(Str, Str)
+	echo_method = {
+		name: "Echo",
+		number: 112,
+		request_serializer: Skir.string_serializer(),
+		response_serializer: Skir.string_serializer(),
+		doc: "",
+	}
+	default_svc =
+		Skir.Service.empty()
+			.add_stateless_rpc_method(echo_method, |req, _| Ok("echo:${req}"))
+	hidden_svc =
+		Skir.Service.with_options({ expose_schema: False })
+			.add_stateless_rpc_method(echo_method, |req, _| Ok("echo:${req}"))
+
+	def_list = default_svc.handle_stateless_request("list", {})
+	def_studio = default_svc.handle_stateless_request("studio", {})
+	def_empty = default_svc.handle_stateless_request("", {})
+
+	hid_list = hidden_svc.handle_stateless_request("list", {})
+	hid_studio = hidden_svc.handle_stateless_request("studio", {})
+	hid_empty = hidden_svc.handle_stateless_request("", {})
+	hid_rpc = hidden_svc.handle_stateless_request("Echo:112::\"hello\"", {})
+
+	def_list.status_code == 200
+		and def_studio.status_code == 200
+		and def_empty.status_code == 200
+		and hid_list.status_code == 404
+		and hid_list.content_type == "text/plain; charset=utf-8"
+		and hid_list.data == "not found"
+		and hid_studio.status_code == 404
+		and hid_studio.content_type == "text/plain; charset=utf-8"
+		and hid_studio.data == "not found"
+		and hid_empty.status_code == 404
+		and hid_empty.content_type == "text/plain; charset=utf-8"
+		and hid_empty.data == "not found"
+		and hid_rpc.status_code == 200
+		and hid_rpc.data == "\"echo:hello\""
 }

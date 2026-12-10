@@ -1327,3 +1327,54 @@ async fn rpc_server_simple_http1_body_size_limit() {
 
     server.shutdown(Duration::from_millis(100)).await;
 }
+
+#[tokio::test]
+async fn expose_schema_option_controls_list_studio_and_empty_query() {
+    let echo = echo_method();
+    let http = reqwest::Client::new();
+
+    // Default (true): ?list, ?studio, and empty query return 200.
+    let mut default_server = RpcServer::new();
+    default_server.add_method(&echo, |req, _ctx| async move { Ok(format!("ok:{req}")) });
+    let default_addr = default_server.listen("127.0.0.1", 0).await.unwrap();
+    for suffix in ["?list", "?studio", ""] {
+        let resp = http
+            .get(format!("{}{suffix}", default_addr.url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "default suffix={suffix:?}");
+    }
+    default_server.shutdown(Duration::from_millis(50)).await;
+
+    // expose_schema = false: ?list, ?studio, and empty query return 404; RPC calls still work.
+    let mut hidden_server =
+        RpcServer::with_options(RpcServerOptions::new().with_expose_schema(false));
+    hidden_server.add_method(&echo, |req, _ctx| async move { Ok(format!("ok:{req}")) });
+    let hidden_addr = hidden_server.listen("127.0.0.1", 0).await.unwrap();
+
+    for suffix in ["?list", "?studio", ""] {
+        let resp = http
+            .get(format!("{}{suffix}", hidden_addr.url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 404, "hidden suffix={suffix:?}");
+        assert_eq!(
+            resp.headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(resp.text().await.unwrap(), "not found");
+    }
+
+    let simple = SimpleRpcClient::new(&hidden_addr.url).unwrap();
+    let got = simple
+        .invoke_remote(&echo, &"hello".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(got, "ok:hello");
+
+    hidden_server.shutdown(Duration::from_millis(50)).await;
+}

@@ -294,5 +294,52 @@ void main() {
       );
       expect(badJson.statusCode, equals(400));
     });
+
+    test('exposeSchema option controls list and studio endpoints', () async {
+      final echoMethod = Method<String, String>(
+        'Echo',
+        70101,
+        Serializers.string,
+        Serializers.string,
+        'Echoes string',
+      );
+
+      // Default (exposeSchema = true): list, studio, and empty query return 200
+      final defaultService = Service<void>();
+      expect(defaultService.options.exposeSchema, isTrue);
+      defaultService.addMethod(echoMethod, (req, _) async => req);
+      expect(
+        (await defaultService.handleRequest('list', null)).statusCode,
+        equals(200),
+      );
+      expect(
+        (await defaultService.handleRequest('studio', null)).statusCode,
+        equals(200),
+      );
+      expect(
+        (await defaultService.handleRequest('', null)).statusCode,
+        equals(200),
+      );
+
+      // Disabled (exposeSchema = false): list, studio, and empty query return 404
+      final privateService = Service<void>();
+      privateService.options.exposeSchema = false;
+      privateService.addMethod(echoMethod, (req, _) async => req);
+
+      for (final query in ['list', 'studio', '']) {
+        final resp = await privateService.handleRequest(query, null);
+        expect(resp.statusCode, equals(404));
+        expect(resp.contentType, equals('text/plain; charset=utf-8'));
+        expect(resp.data, equals('not found'));
+      }
+
+      // Normal RPC call still succeeds
+      final rpcResp = await privateService.handleRequest(
+        'Echo:70101:dense:"hi"',
+        null,
+      );
+      expect(rpcResp.statusCode, equals(200));
+      expect(rpcResp.data, equals('"hi"'));
+    });
   });
 }

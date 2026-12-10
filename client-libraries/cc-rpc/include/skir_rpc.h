@@ -364,6 +364,7 @@ struct RawServerConfig {
   CorsConfig cors;
   std::string studio_app_js_url =
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
+  bool expose_schema = true;
 };
 
 class RpcServerEngine {
@@ -752,8 +753,21 @@ template <typename AuthMeta = Headers> struct RpcServerOptions {
   CorsConfig cors;
 
   // Custom URL for the Skir Studio standalone JS bundle.
+  //
+  // Only used when `expose_schema` is `true` (the default).
   std::string studio_app_js_url =
       "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js";
+
+  // Whether to expose the service's method signatures and schema via the
+  // `?list` reflection endpoint and the `?studio` (or empty query) Skir Studio
+  // web UI.
+  //
+  // Set to `false` in production if you do not want clients to inspect your
+  // service's schema or access Skir Studio. When `false`, requests to `?list`,
+  // `?studio`, or an empty query return HTTP 404 (`"not found"`).
+  //
+  // Defaults to `true`.
+  bool expose_schema = true;
 };
 
 // Standalone single-port HTTP/2 + HTTP/1.1 SkirRPC server built on `libnghttp2`
@@ -1180,6 +1194,7 @@ private:
     raw.enable_health_service = opts.enable_health_service;
     raw.cors = std::move(opts.cors);
     raw.studio_app_js_url = std::move(opts.studio_app_js_url);
+    raw.expose_schema = opts.expose_schema;
 
     if (opts.auth_extractor_with_context) {
       auto extractor = std::move(opts.auth_extractor_with_context);

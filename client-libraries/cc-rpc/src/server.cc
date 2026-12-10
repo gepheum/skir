@@ -741,9 +741,15 @@ struct RpcServerEngine::Impl {
                             absl::string_view authority,
                             absl::string_view tls_peer_subject) {
     if (req_body == "list") {
+      if (!config.expose_schema) {
+        return skir_internal::MakeNotFoundResponse("not found");
+      }
       return skir_internal::MakeOkJsonResponse(BuildListJson());
     }
     if (req_body.empty() || req_body == "studio") {
+      if (!config.expose_schema) {
+        return skir_internal::MakeNotFoundResponse("not found");
+      }
       return skir_internal::MakeOkHtmlResponse(
           skir_internal::GetStudioHtml(config.studio_app_js_url));
     }

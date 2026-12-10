@@ -262,4 +262,34 @@ final class SkirClientTest extends TestCase
         self::assertSame('err', $decodedErr->kind);
         self::assertSame('boom', $decodedErr->value);
     }
+
+    public function testServiceExposeSchema(): void
+    {
+        $echo = new Method('Echo', 101, Serializers::string(), Serializers::string());
+
+        // Default (exposeSchema: true)
+        /** @var Service<null> $defaultSvc */
+        $defaultSvc = new Service();
+        $defaultSvc->addMethod($echo, static fn(string $req): string => "echo:{$req}");
+        foreach (['list', 'studio', ''] as $query) {
+            $resp = $defaultSvc->handleRequest($query, null);
+            self::assertSame(200, $resp->statusCode);
+        }
+
+        // exposeSchema: false
+        /** @var Service<null> $hiddenSvc */
+        $hiddenSvc = new Service(exposeSchema: false);
+        $hiddenSvc->addMethod($echo, static fn(string $req): string => "echo:{$req}");
+        foreach (['list', 'studio', ''] as $query) {
+            $resp = $hiddenSvc->handleRequest($query, null);
+            self::assertSame(404, $resp->statusCode);
+            self::assertSame('text/plain; charset=utf-8', $resp->contentType);
+            self::assertSame('not found', $resp->data);
+        }
+
+        // Normal RPC still succeeds
+        $rpcResp = $hiddenSvc->handleRequest('Echo:101::"hi"', null);
+        self::assertSame(200, $rpcResp->statusCode);
+        self::assertSame('"echo:hi"', $rpcResp->data);
+    }
 }

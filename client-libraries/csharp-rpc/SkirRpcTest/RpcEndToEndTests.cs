@@ -601,4 +601,51 @@ public class RpcEndToEndTests
         Assert.NotNull(statusLine);
         Assert.Contains("413", statusLine);
     }
+
+    [Fact]
+    public async Task ExposeSchemaOptionControlsListAndStudioEndpoints()
+    {
+        var echoMethod = new Method<string, string>(
+            "Echo", 71020, "Echoes string", Serializers.String, Serializers.String);
+        using var httpClient = new HttpClient();
+
+        // Default (ExposeSchema = true): ?list, ?studio, and empty query return 200
+        await using (var defaultServer = new RpcServer(new RpcServerOptions<object?> { BasePath = "/api" }))
+        {
+            defaultServer.AddMethod(echoMethod, (req, _) => Task.FromResult(req));
+            var addr = await defaultServer.ListenAsync();
+
+            foreach (string suffix in new[] { "?list", "?studio", "" })
+            {
+                using var resp = await httpClient.GetAsync($"{addr.Url}{suffix}");
+                Assert.Equal(System.Net.HttpStatusCode.OK, resp.StatusCode);
+            }
+        }
+
+        // Disabled (ExposeSchema = false): ?list, ?studio, and empty query return 404
+        await using (var privateServer = new RpcServer(new RpcServerOptions<object?>
+        {
+            BasePath = "/api",
+            ExposeSchema = false,
+        }))
+        {
+            privateServer.AddMethod(echoMethod, (req, _) => Task.FromResult(req));
+            var addr = await privateServer.ListenAsync();
+
+            foreach (string suffix in new[] { "?list", "?studio", "" })
+            {
+                using var resp = await httpClient.GetAsync($"{addr.Url}{suffix}");
+                Assert.Equal(System.Net.HttpStatusCode.NotFound, resp.StatusCode);
+                Assert.Equal("text/plain; charset=utf-8", resp.Content.Headers.ContentType?.ToString());
+                Assert.Equal("not found", await resp.Content.ReadAsStringAsync());
+            }
+
+            // Normal RPC calls still succeed (HTTP/1.1 simple and HTTP/2 streaming client)
+            using var simpleClient = new SimpleRpcClient(addr.Url);
+            Assert.Equal("hello", await simpleClient.InvokeRemoteAsync(echoMethod, "hello"));
+
+            using var streamingClient = new StreamingRpcClient(addr.Url);
+            Assert.Equal("world", await streamingClient.InvokeRemoteAsync(echoMethod, "world"));
+        }
+    }
 }

@@ -490,6 +490,12 @@ SkirRpc :: [].{
 	## - `enable_cors`: Enables CORS `OPTIONS` preflight responses and headers.
 	##   Defaults to `False`.
 	## - `studio_app_js_url`: URL of the Skir Studio standalone JS bundle.
+	##   Only used when `expose_schema` is `True` (the default).
+	## - `expose_schema`: Whether to expose the service's method signatures and
+	##   schema via the `?list` reflection endpoint and the `?studio` (or empty
+	##   query) Skir Studio web UI. When `False`, requests to `?list`, `?studio`,
+	##   or an empty query return HTTP 404 (`"not found"`), while normal RPC calls
+	##   continue to work. Defaults to `True`.
 	## - `interceptors`: Ordered list of `ServerInterceptor` functions executed
 	##   before every framed SkirRPC handler.
 	RpcServerOptions(meta) := {
@@ -512,6 +518,7 @@ SkirRpc :: [].{
 		enable_health_service : Bool ?? True,
 		enable_cors : Bool ?? False,
 		studio_app_js_url : Str ?? "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+		expose_schema : Bool ?? True,
 		interceptors : List(ServerInterceptor(meta)) ?? [],
 	}
 
@@ -1470,6 +1477,11 @@ encode_framed_success_response = |resp_payloads, trailers, max_send_bytes| {
 handle_simple_unary : SkirRpc.RpcServer(meta), Str, Skir.Headers, meta -> Response
 handle_simple_unary = |srv, raw_body, req_headers, req_meta| {
 	if Str.is_empty(raw_body) or raw_body == "studio" {
+		if !srv.options.expose_schema {
+			return Response.from_status(404)
+				.add_header("content-type", "text/plain; charset=utf-8")
+				.with_body(Str.to_utf8("not found"))
+		}
 		html =
 			"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Skir Studio</title><link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐙</text></svg>\"><script src=\"${srv.options.studio_app_js_url}\"></script></head><body><skir-studio-app></skir-studio-app></body></html>"
 		return Response.from_status(200)
@@ -1477,6 +1489,11 @@ handle_simple_unary = |srv, raw_body, req_headers, req_meta| {
 			.with_body(Str.to_utf8(html))
 	}
 	if raw_body == "list" {
+		if !srv.options.expose_schema {
+			return Response.from_status(404)
+				.add_header("content-type", "text/plain; charset=utf-8")
+				.with_body(Str.to_utf8("not found"))
+		}
 		# Exclude reserved health methods (-1, -2), include requestStream & responseStream
 		visible = List.keep_if(srv.entries, |e| e.meta_info.number != -1 and e.meta_info.number != -2)
 		method_objs = List.map(
@@ -2218,4 +2235,49 @@ expect {
 	Response.status(ok_resp) == 200
 		and Response.status(big_resp) == 413
 		and Response.status(cl_resp) == 413
+}
+
+expect {
+	# RpcServer expose_schema option (default True vs False)
+	echo_m : Skir.Method(Str, Str)
+	echo_m = {
+		name: "Echo",
+		number: 204,
+		request_serializer: Skir.string_serializer(),
+		response_serializer: Skir.string_serializer(),
+		doc: "",
+	}
+	default_srv =
+		SkirRpc.RpcServer.with_options({ base_path: "/rpc" })
+			.add_unary(echo_m, |req, _| Ok("echo:${req}"))
+	hidden_srv =
+		SkirRpc.RpcServer.with_options({ base_path: "/rpc", expose_schema: False })
+			.add_unary(echo_m, |req, _| Ok("echo:${req}"))
+
+	def_list = default_srv.handle_http_request(Request.from_method(HttpMethod.GET).with_uri("http://localhost:8787/rpc?list"), {})
+	def_studio = default_srv.handle_http_request(Request.from_method(HttpMethod.GET).with_uri("http://localhost:8787/rpc?studio"), {})
+	def_empty = default_srv.handle_http_request(Request.from_method(HttpMethod.GET).with_uri("http://localhost:8787/rpc"), {})
+
+	hid_list = hidden_srv.handle_http_request(Request.from_method(HttpMethod.GET).with_uri("http://localhost:8787/rpc?list"), {})
+	hid_studio = hidden_srv.handle_http_request(Request.from_method(HttpMethod.GET).with_uri("http://localhost:8787/rpc?studio"), {})
+	hid_empty = hidden_srv.handle_http_request(Request.from_method(HttpMethod.GET).with_uri("http://localhost:8787/rpc"), {})
+	hid_rpc = hidden_srv.handle_http_request(
+		Request.from_method(HttpMethod.POST)
+			.with_uri("http://localhost:8787/rpc")
+			.add_header("content-type", "text/plain")
+			.with_body(Str.to_utf8("Echo:204::\"hello\"")),
+		{},
+	)
+
+	Response.status(def_list) == 200
+		and Response.status(def_studio) == 200
+		and Response.status(def_empty) == 200
+		and Response.status(hid_list) == 404
+		and Str.from_utf8_lossy(Response.body(hid_list)) == "not found"
+		and Response.status(hid_studio) == 404
+		and Str.from_utf8_lossy(Response.body(hid_studio)) == "not found"
+		and Response.status(hid_empty) == 404
+		and Str.from_utf8_lossy(Response.body(hid_empty)) == "not found"
+		and Response.status(hid_rpc) == 200
+		and Str.from_utf8_lossy(Response.body(hid_rpc)) == "\"echo:hello\""
 }

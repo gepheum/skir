@@ -150,8 +150,22 @@ final class Service implements RequestHandler
 
     /**
      * URL to the JavaScript bundle for the Skir Studio web UI served at `?studio`.
+     *
+     * Only used when {@see $exposeSchema} is `true` (the default).
      */
     public string $studioAppJsUrl = 'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js';
+
+    /**
+     * Whether to expose the service's method signatures and schema via the
+     * `?list` endpoint and the `?studio` (or empty query) Skir Studio web UI.
+     *
+     * Set to `false` in production if you do not want clients to inspect your
+     * service's schema or access Skir Studio. When `false`, requests to `?list`,
+     * `?studio`, or an empty query return HTTP 404.
+     *
+     * Defaults to `true`.
+     */
+    public bool $exposeSchema = true;
 
     /**
      * @var list<array{
@@ -166,7 +180,8 @@ final class Service implements RequestHandler
      * @param int $maxNestingDepth Maximum allowed container nesting depth when deserializing incoming request payloads. Negative values disable the check. Defaults to `128`.
      * @param bool|\Closure(MethodErrorInfo<RequestMeta, mixed>): bool $canSendUnknownErrorMessage Whether unexpected error messages may be sent to clients. Defaults to `false`.
      * @param ?\Closure(MethodErrorInfo<RequestMeta, mixed>): void $errorLogger Callback invoked when an error is thrown during method execution.
-     * @param string $studioAppJsUrl URL to the Skir Studio JavaScript bundle.
+     * @param string $studioAppJsUrl URL to the Skir Studio JavaScript bundle. Only used when `$exposeSchema` is `true` (the default).
+     * @param bool $exposeSchema Whether to expose the service's method signatures and schema via `?list` and `?studio` (or empty query). When `false`, those requests return HTTP 404. Defaults to `true`.
      */
     public function __construct(
         bool $keepUnrecognizedValues = false,
@@ -174,12 +189,14 @@ final class Service implements RequestHandler
         ?\Closure $errorLogger = null,
         string $studioAppJsUrl = 'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js',
         int $maxNestingDepth = 128,
+        bool $exposeSchema = true,
     ) {
         $this->keepUnrecognizedValues = $keepUnrecognizedValues;
         $this->maxNestingDepth = $maxNestingDepth;
         $this->canSendUnknownErrorMessage = $canSendUnknownErrorMessage;
         $this->errorLogger = $errorLogger;
         $this->studioAppJsUrl = $studioAppJsUrl;
+        $this->exposeSchema = $exposeSchema;
     }
 
     /**
@@ -259,9 +276,15 @@ final class Service implements RequestHandler
     {
         $trimmed = \trim($requestBody);
         if ($trimmed === '' || $trimmed === 'studio') {
+            if (!$this->exposeSchema) {
+                return self::notFound('not found');
+            }
             return $this->serveStudio();
         }
         if ($trimmed === 'list') {
+            if (!$this->exposeSchema) {
+                return self::notFound('not found');
+            }
             return $this->serveList();
         }
 
@@ -457,6 +480,11 @@ final class Service implements RequestHandler
     private static function badRequest(string $data): RawResponse
     {
         return new RawResponse($data, 400, 'text/plain; charset=utf-8');
+    }
+
+    private static function notFound(string $data): RawResponse
+    {
+        return new RawResponse($data, 404, 'text/plain; charset=utf-8');
     }
 
     private static function serverError(string $data, int $statusCode = 500): RawResponse

@@ -57,6 +57,7 @@ class RpcServer<AuthMeta> {
   final bool Function(ServerErrorInfo<AuthMeta>) _canSendUnknownErrorMessage;
   final void Function(ServerErrorInfo<AuthMeta>) _errorLogger;
   final String _studioAppJsUrl;
+  final bool _exposeSchema;
   final int _maxConcurrentStreams;
 
   final Map<int, _RegisteredMethod<AuthMeta>> _methods =
@@ -104,6 +105,16 @@ class RpcServer<AuthMeta> {
   /// [RpcErrorCode.invalidArgument] (framed) or HTTP 400 (HTTP/1.1 unary)
   /// before recursive parsing occurs. Negative values disable the check.
   /// Defaults to `128`.
+  ///
+  /// [studioAppJsUrl] overrides the JavaScript URL for the Skir Studio web UI.
+  /// Only used when [exposeSchema] is `true` (the default).
+  ///
+  /// [exposeSchema] controls whether to expose the service's method signatures
+  /// and schema via the `?list` reflection endpoint and the `?studio` (or empty
+  /// query) Skir Studio web UI. Set to `false` in production if you do not want
+  /// clients to inspect your service's schema or access Skir Studio. When
+  /// `false`, requests to `?list`, `?studio`, or an empty query return HTTP
+  /// 404. Defaults to `true`.
   RpcServer({
     String basePath = '',
     AuthExtractor<AuthMeta>? authExtractor,
@@ -121,6 +132,7 @@ class RpcServer<AuthMeta> {
     void Function(ServerErrorInfo<AuthMeta>)? errorLogger,
     String studioAppJsUrl =
         'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js',
+    bool exposeSchema = true,
     int maxConcurrentStreams = defaultMaxConcurrentStreams,
   }) : _basePath = _normalizeBasePath(basePath),
        _authExtractor = authExtractor,
@@ -138,6 +150,7 @@ class RpcServer<AuthMeta> {
            canSendUnknownErrorMessage ?? ((_) => false),
        _errorLogger = errorLogger ?? _defaultErrorLogger<AuthMeta>,
        _studioAppJsUrl = studioAppJsUrl,
+       _exposeSchema = exposeSchema,
        _maxConcurrentStreams = maxConcurrentStreams {
     if (_enableHealthService) {
       _registerBuiltInHealthMethods();
@@ -162,6 +175,7 @@ class RpcServer<AuthMeta> {
     void Function(ServerErrorInfo<void>)? errorLogger,
     String studioAppJsUrl =
         'https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js',
+    bool exposeSchema = true,
     int maxConcurrentStreams = defaultMaxConcurrentStreams,
   }) {
     return RpcServer<void>(
@@ -179,6 +193,7 @@ class RpcServer<AuthMeta> {
       canSendUnknownErrorMessage: canSendUnknownErrorMessage,
       errorLogger: errorLogger,
       studioAppJsUrl: studioAppJsUrl,
+      exposeSchema: exposeSchema,
       maxConcurrentStreams: maxConcurrentStreams,
     );
   }
@@ -1319,6 +1334,9 @@ class RpcServer<AuthMeta> {
     }
 
     if (requestBody.isEmpty || requestBody == 'studio') {
+      if (!_exposeSchema) {
+        return _SimpleResponse.plain(404, 'not found');
+      }
       return _SimpleResponse(
         statusCode: 200,
         headers: Headers.of({'content-type': 'text/html; charset=utf-8'}),
@@ -1329,6 +1347,9 @@ class RpcServer<AuthMeta> {
     }
 
     if (requestBody == 'list') {
+      if (!_exposeSchema) {
+        return _SimpleResponse.plain(404, 'not found');
+      }
       final methodsList = <Map<String, dynamic>>[];
       for (final reg in _methods.values) {
         if (reg.isInternal) continue;

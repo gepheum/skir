@@ -267,6 +267,7 @@ class RpcServer(Generic[AuthMeta]):
         enable_health_service: bool = True,
         enable_cors: bool = True,
         studio_app_js_url: str = _DEFAULT_STUDIO_URL,
+        expose_schema: bool = True,
     ) -> None:
         """Initializes an :class:`RpcServer`.
 
@@ -323,7 +324,15 @@ class RpcServer(Generic[AuthMeta]):
                 ``WebStreamingRpcClient`` / Skir Studio clients. Defaults to
                 ``True``.
             studio_app_js_url: Custom URL for the Skir Studio standalone JS
-                bundle.
+                bundle. Only used when ``expose_schema`` is ``True`` (the
+                default).
+            expose_schema: Whether to expose the service's method signatures and
+                schema via the ``?list`` reflection endpoint and the ``?studio``
+                (or empty query) Skir Studio web UI. Set to ``False`` in
+                production if you do not want clients to inspect your service's
+                schema or access Skir Studio. When ``False``, requests to
+                ``?list``, ``?studio``, or an empty query return HTTP 404.
+                Defaults to ``True``.
         """
         self._base_path = _normalize_base_path(base_path)
         self._auth_extractor = auth_extractor
@@ -342,6 +351,7 @@ class RpcServer(Generic[AuthMeta]):
         self._enable_health_service = enable_health_service
         self._enable_cors = enable_cors
         self._studio_app_js_url = studio_app_js_url
+        self._expose_schema = expose_schema
 
         self._methods_by_number: dict[int, _RegisteredMethod[AuthMeta]] = {}
         self._health_registry = HealthRegistry()
@@ -1701,10 +1711,14 @@ class RpcServer(Generic[AuthMeta]):
         tls_cert: dict[str, Any] | bytes | None,
     ) -> tuple[int, str, str, list[tuple[str, str]]]:
         if req_body == "list":
+            if not self._expose_schema:
+                return (404, "text/plain; charset=utf-8", "not found", [])
             data = json.dumps(self._get_reflected_methods_payload(), indent=2)
             return (200, "application/json", data, [])
 
         if req_body in ("", "studio"):
+            if not self._expose_schema:
+                return (404, "text/plain; charset=utf-8", "not found", [])
             return (
                 200,
                 "text/html; charset=utf-8",

@@ -274,6 +274,10 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
     assert_eq(studio_resp.code, 200)
     assert_true(studio_body.text().contains("<skir-studio-app>"))
 
+    let (empty_resp, empty_body) = @http.get(addr.url)
+    assert_eq(empty_resp.code, 200)
+    assert_true(empty_body.text().contains("<skir-studio-app>"))
+
     let (post_resp, post_body) = @http.post(addr.url, "Echo:1001::\"hi-http1\"")
     assert_eq(post_resp.code, 200)
     assert_eq(post_body.text(), "\"echo:hi-http1\"")
@@ -423,6 +427,51 @@ async test "Framed Skir binary serialization, JSON compat, and RpcServer max_nes
       "{\"method\":\"Nested\",\"request\":[[[1]]]}",
     )
     assert_eq(r_err_j.code, 400)
+
+    client.close()
+    server.shutdown(grace_period_ms=500)
+  })
+}
+
+///|
+async test "RpcServer expose_schema=false hides ?list, ?studio, and empty query" {
+  let echo_m : @client.Method[String, String] = {
+    name: "Echo",
+    number: 3010,
+    request_serializer: @client.string_serializer(),
+    response_serializer: @client.string_serializer(),
+    doc: "Echoes input",
+  }
+  let server = RpcServer::new_unauthenticated(
+    base_path="/rpc",
+    expose_schema=false,
+  )
+  server.add_method(echo_m, (req, _ctx) => "echo:" + req)
+
+  @async.with_task_group(group => {
+    let addr = server.listen(group)
+
+    let (list_resp, list_body) = @http.get(addr.url + "?list")
+    assert_eq(list_resp.code, 404)
+    assert_eq(list_body.text(), "not found")
+
+    let (studio_resp, studio_body) = @http.get(addr.url + "?studio")
+    assert_eq(studio_resp.code, 404)
+    assert_eq(studio_body.text(), "not found")
+
+    let (empty_resp, empty_body) = @http.get(addr.url)
+    assert_eq(empty_resp.code, 404)
+    assert_eq(empty_body.text(), "not found")
+
+    // Normal HTTP/1.1 unary RPC still succeeds
+    let (post_resp, post_body) = @http.post(addr.url, "Echo:3010::\"hi\"")
+    assert_eq(post_resp.code, 200)
+    assert_eq(post_body.text(), "\"echo:hi\"")
+
+    // Normal framed RPC call still succeeds
+    let client = StreamingRpcClient::new(addr.url)
+    let res = client.invoke_remote(group, echo_m, "world")
+    assert_eq(res, "echo:world")
 
     client.close()
     server.shutdown(grace_period_ms=500)

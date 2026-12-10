@@ -35,6 +35,7 @@ pub struct Service[Meta] {
   priv can_send_unknown_error_message : (MethodErrorInfo[Meta]) -> Bool
   priv error_logger : (MethodErrorInfo[Meta]) -> Unit
   priv studio_app_js_url : String
+  priv expose_schema : Bool
   priv by_num : @hashmap.HashMap[Int32, MethodEntry[Meta]]
   priv by_name : @hashmap.HashMap[String, Int32]
 }
@@ -56,8 +57,18 @@ pub async fn[Meta] Service::handle_request(
   meta : Meta,
 ) -> RawResponse {
   match body {
-    "" | "studio" => return serve_studio(self.studio_app_js_url)
-    "list" => return self.serve_list()
+    "" | "studio" => {
+      if !self.expose_schema {
+        return raw_not_found("not found")
+      }
+      return serve_studio(self.studio_app_js_url)
+    }
+    "list" => {
+      if !self.expose_schema {
+        return raw_not_found("not found")
+      }
+      return self.serve_list()
+    }
     _ => ()
   }
 
@@ -369,7 +380,12 @@ pub fn[Req, Resp, Meta] MethodEntry::new(
 ///   explicit `@client.RpcError` values.
 /// - `error_logger`: receives method error context for logging/observability.
 /// - `studio_app_js_url`: JS bundle URL used by the built-in `"studio"`
-///   endpoint.
+///   endpoint. Only used when `expose_schema` is `true` (the default).
+/// - `expose_schema`: Whether to expose the service's method signatures and
+///   schema via the `"list"` endpoint and the `"studio"` (or empty query) Skir
+///   Studio web UI. When `false`, requests to `"list"`, `"studio"`, or an empty
+///   query return HTTP 404 (`"not found"`), while normal RPC calls continue to
+///   work. Defaults to `true`.
 pub fn[Meta] Service::new(
   methods : Array[MethodEntry[Meta]],
   keep_unrecognized_values~ : Bool = false,
@@ -385,6 +401,7 @@ pub fn[Meta] Service::new(
     )
   },
   studio_app_js_url~ : String = "https://cdn.jsdelivr.net/npm/skir-studio/dist/skir-studio-standalone.js",
+  expose_schema~ : Bool = true,
 ) -> Result[Service[Meta], String] {
   let effective_unrecognized = if keep_unrecognized_values {
     @client.UnrecognizedValues::Keep
@@ -411,6 +428,7 @@ pub fn[Meta] Service::new(
     can_send_unknown_error_message,
     error_logger,
     studio_app_js_url,
+    expose_schema,
     by_num,
     by_name,
   })
@@ -705,6 +723,17 @@ fn raw_bad_request(msg : String) -> RawResponse {
     data: msg,
     status_code: 400,
     status_text: "Bad Request",
+    content_type: "text/plain; charset=utf-8",
+    headers: @client.Headers::empty(),
+  }
+}
+
+///|
+fn raw_not_found(msg : String) -> RawResponse {
+  {
+    data: msg,
+    status_code: 404,
+    status_text: "Not Found",
     content_type: "text/plain; charset=utf-8",
     headers: @client.Headers::empty(),
   }

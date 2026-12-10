@@ -820,6 +820,61 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
         finally:
             await server.shutdown()
 
+    async def test_expose_schema_option(self) -> None:
+        loop = asyncio.get_running_loop()
+
+        def fetch_url(url: str) -> tuple[int, str, str]:
+            try:
+                with urllib.request.urlopen(url) as resp:
+                    return (
+                        resp.status,
+                        resp.headers.get("Content-Type", ""),
+                        resp.read().decode("utf-8"),
+                    )
+            except urllib.error.HTTPError as e:
+                return (
+                    e.code,
+                    e.headers.get("Content-Type", ""),
+                    e.read().decode("utf-8"),
+                )
+
+        # Default (expose_schema=True): ?list, ?studio, and empty query return 200
+        default_server = RpcServer(base_path="/api")
+        default_server.add_method(EchoUnary, lambda req: req)
+        default_addr = await default_server.listen(port=0)
+        try:
+            for suffix in ("?list", "?studio", ""):
+                st, _, _ = await loop.run_in_executor(
+                    None, lambda s=suffix: fetch_url(f"{default_addr.url}{s}")
+                )
+                self.assertEqual(st, 200)
+        finally:
+            await default_server.shutdown()
+
+        # Disabled (expose_schema=False): ?list, ?studio, and empty query return 404
+        private_server = RpcServer(base_path="/api", expose_schema=False)
+        private_server.add_method(EchoUnary, lambda req: req)
+        private_addr = await private_server.listen(port=0)
+        try:
+            for suffix in ("?list", "?studio", ""):
+                st, ct, body = await loop.run_in_executor(
+                    None, lambda s=suffix: fetch_url(f"{private_addr.url}{s}")
+                )
+                self.assertEqual(st, 404)
+                self.assertEqual(ct, "text/plain; charset=utf-8")
+                self.assertEqual(body, "not found")
+
+            # Normal RPC calls still succeed (both HTTP/1.1 simple and HTTP/2 framed)
+            simple = SimpleRpcClient(private_addr.url)
+            res_simple = await simple.invoke_remote_async(EchoUnary, "hello")
+            self.assertEqual(res_simple, "hello")
+
+            async with StreamingRpcClient(private_addr.url) as client:
+                res_framed = await client.invoke_remote(EchoUnary, "world")
+                self.assertEqual(res_framed, "world")
+        finally:
+            await private_server.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -104,6 +104,7 @@ final class RpcServer
      * @param bool $enableHealthService Enables built-in Health Check (`skir.health.Check`, `skir.health.Watch`, `GET /healthz`). Defaults to `true`.
      * @param bool $enableCors Enables permissive CORS headers for browser / `WebStreamingRpcClient` / Skir Studio clients. Defaults to `true`.
      * @param string $studioAppJsUrl Custom URL for the Skir Studio standalone JS bundle.
+     *   Only used when `$exposeSchema` is `true` (the default).
      * @param int $maxNestingDepth Maximum allowed container nesting depth when deserializing incoming
      *   request payloads (both Skir binary and JSON). Setting a non-negative limit protects the server
      *   from denial-of-service attacks caused by maliciously crafted, deeply nested payloads. Requests
@@ -116,6 +117,10 @@ final class RpcServer
      * @param int $maxRapidResets Maximum number of client `RST_STREAM` frames allowed within a 10-second
      *   window on an HTTP/2 connection before sending `GOAWAY(ENHANCE_YOUR_CALM)` and closing. When `<= 0`,
      *   defaults to `max($maxConcurrentStreams * 2, 100)`.
+     * @param bool $exposeSchema Whether to expose the service's method signatures and schema via the
+     *   `?list` reflection endpoint and the `?studio` (or empty query) Skir Studio web UI. Set to `false`
+     *   in production if you do not want clients to inspect your service's schema or access Skir Studio.
+     *   When `false`, requests to `?list`, `?studio`, or an empty query return HTTP 404. Defaults to `true`.
      */
     public function __construct(
         string $basePath = '/',
@@ -138,6 +143,7 @@ final class RpcServer
         private readonly int $headerReadTimeoutMs = 30_000,
         private readonly int $idleTimeoutMs = 60_000,
         private readonly int $maxRapidResets = 0,
+        private readonly bool $exposeSchema = true,
     ) {
         $this->basePath = self::normalizeBasePath($basePath);
         $this->compressionRegistry = new CompressionRegistry($compressionCodecs);
@@ -1437,9 +1443,15 @@ final class RpcServer
     ): array {
         $trimmed = \trim($requestBody);
         if ($trimmed === '' || $trimmed === 'studio') {
+            if (!$this->exposeSchema) {
+                return [404, 'text/plain; charset=utf-8', 'not found', new Headers()];
+            }
             return [200, 'text/html; charset=utf-8', $this->renderStudioHtml(), new Headers()];
         }
         if ($trimmed === 'list') {
+            if (!$this->exposeSchema) {
+                return [404, 'text/plain; charset=utf-8', 'not found', new Headers()];
+            }
             return [200, 'application/json', $this->renderMethodListJson(), new Headers()];
         }
 

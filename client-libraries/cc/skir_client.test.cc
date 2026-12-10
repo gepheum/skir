@@ -961,4 +961,35 @@ TEST(DepthLimitTest, ServiceEnforcesMaxNestingDepth) {
   EXPECT_EQ(bad_json.status_code, 400);
 }
 
+TEST(ServiceTest, ExposeSchemaOption) {
+  const skir::service::Method<std::string, std::string> kEcho{"Echo", 9002, ""};
+
+  // Default (true): list, studio, and empty query return 200.
+  skir::service::Service<int> default_svc;
+  default_svc.AddMethod(
+      kEcho, [](const std::string &req, int) -> std::string { return req; });
+  for (absl::string_view body : {"list", "studio", ""}) {
+    auto resp = default_svc.HandleRequest(body, 0);
+    EXPECT_EQ(resp.status_code, 200) << "body=" << body;
+  }
+
+  // expose_schema = false: list, studio, and empty query return 404; RPC calls
+  // still return 200.
+  skir::service::Service<int>::Options opts;
+  opts.expose_schema = false;
+  skir::service::Service<int> hidden_svc(std::move(opts));
+  hidden_svc.AddMethod(
+      kEcho, [](const std::string &req, int) -> std::string { return req; });
+  for (absl::string_view body : {"list", "studio", ""}) {
+    auto resp = hidden_svc.HandleRequest(body, 0);
+    EXPECT_EQ(resp.status_code, 404) << "body=" << body;
+    EXPECT_EQ(resp.content_type, "text/plain; charset=utf-8");
+    EXPECT_EQ(resp.data, "not found");
+  }
+
+  auto rpc_resp = hidden_svc.HandleRequest(R"(Echo:9002::"hello")", 0);
+  EXPECT_EQ(rpc_resp.status_code, 200);
+  EXPECT_EQ(rpc_resp.data, R"("hello")");
+}
+
 } // namespace

@@ -50,6 +50,15 @@ pub const RawResponse = struct {
         };
     }
 
+    fn notFound(msg: []const u8) RawResponse {
+        return .{
+            .data = msg,
+            .status_code = 404,
+            .status_line = statusLine(404),
+            .content_type = "text/plain; charset=utf-8",
+        };
+    }
+
     fn serverError(msg: []const u8, status_code: u16) RawResponse {
         return .{
             .data = msg,
@@ -283,6 +292,7 @@ pub fn Service(comptime Meta: type) type {
         can_send_unknown_error_message_fn: *const fn (*const ErrorInfo) bool,
         error_logger_fn: *const fn (*const ErrorInfo) void,
         studio_app_js_url: []const u8,
+        expose_schema: bool,
         by_num: std.AutoHashMap(i64, Entry),
 
         /// Creates a service instance with safe defaults.
@@ -299,6 +309,7 @@ pub fn Service(comptime Meta: type) type {
                 .can_send_unknown_error_message_fn = defaultCanSendUnknownErrorMessage(Meta),
                 .error_logger_fn = defaultErrorLogger(Meta),
                 .studio_app_js_url = try allocator.dupe(u8, DEFAULT_STUDIO_APP_JS_URL),
+                .expose_schema = true,
                 .by_num = std.AutoHashMap(i64, Entry).init(allocator),
             };
         }
@@ -365,11 +376,26 @@ pub fn Service(comptime Meta: type) type {
         /// Overrides the JavaScript URL used by the built-in `?studio` endpoint.
         ///
         /// Skir Studio is a browser UI for exploring and testing your SkirRPC service.
-        /// The default value points to the CDN-hosted standalone bundle.
+        /// Only used when `expose_schema` is `true` (the default). The default value
+        /// points to the CDN-hosted standalone bundle.
         pub fn setStudioAppJsUrl(self: *Self, url: []const u8) !*Self {
             const duped = try self.allocator.dupe(u8, url);
             self.allocator.free(self.studio_app_js_url);
             self.studio_app_js_url = duped;
+            return self;
+        }
+
+        /// Controls whether to expose the service's method signatures and schema
+        /// via the `?list` endpoint and the `?studio` (or empty query) Skir Studio
+        /// web UI.
+        ///
+        /// Set to `false` in production if you do not want clients to inspect your
+        /// service's schema or access Skir Studio. When `false`, requests to
+        /// `?list`, `?studio`, or an empty query return HTTP 404 (`"not found"`).
+        ///
+        /// Defaults to `true`.
+        pub fn setExposeSchema(self: *Self, expose: bool) *Self {
+            self.expose_schema = expose;
             return self;
         }
 
@@ -536,9 +562,15 @@ pub fn Service(comptime Meta: type) type {
             meta: Meta,
         ) !RawResponse {
             if (std.mem.eql(u8, body, "") or std.mem.eql(u8, body, "studio")) {
+                if (!self.expose_schema) {
+                    return RawResponse.notFound("not found");
+                }
                 return serveStudio(allocator, self.studio_app_js_url);
             }
             if (std.mem.eql(u8, body, "list")) {
+                if (!self.expose_schema) {
+                    return RawResponse.notFound("not found");
+                }
                 return self.serveList(allocator);
             }
 
@@ -1273,5 +1305,62 @@ test "Service enforces max_nesting_depth" {
         try std.testing.expectEqual(@as(u16, 400), r3.status_code);
         const r4 = try svc.handleRequest(arena.allocator(), "{\"method\":\"Nested\",\"request\":[[[\"a\"]]]}", {});
         try std.testing.expectEqual(@as(u16, 400), r4.status_code);
+    }
+}
+
+test "Service expose_schema option controls list, studio, and empty query" {
+    const serializers = @import("serializers.zig");
+    const alloc = std.testing.allocator;
+    const echo_method: Method([]const u8, []const u8) = .{
+        .name = "Echo",
+        .number = 9002,
+        .request_serializer = serializers.stringSerializer(),
+        .response_serializer = serializers.stringSerializer(),
+        .doc = "",
+    };
+
+    // Default (true): list, studio, and empty query return 200.
+    {
+        var svc = try Service(void).init(alloc);
+        defer svc.deinit();
+        _ = try svc.addMethod(echo_method, struct {
+            fn handle(_: std.mem.Allocator, req: []const u8, _: void) MethodResult([]const u8) {
+                return .{ .ok = req };
+            }
+        }.handle);
+
+        for ([_][]const u8{ "list", "studio", "" }) |body| {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            const resp = try svc.handleRequest(arena.allocator(), body, {});
+            try std.testing.expectEqual(@as(u16, 200), resp.status_code);
+        }
+    }
+
+    // expose_schema = false: list, studio, and empty query return 404; RPC calls still return 200.
+    {
+        var svc = try Service(void).init(alloc);
+        defer svc.deinit();
+        _ = svc.setExposeSchema(false);
+        _ = try svc.addMethod(echo_method, struct {
+            fn handle(_: std.mem.Allocator, req: []const u8, _: void) MethodResult([]const u8) {
+                return .{ .ok = req };
+            }
+        }.handle);
+
+        for ([_][]const u8{ "list", "studio", "" }) |body| {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            const resp = try svc.handleRequest(arena.allocator(), body, {});
+            try std.testing.expectEqual(@as(u16, 404), resp.status_code);
+            try std.testing.expectEqualStrings("text/plain; charset=utf-8", resp.content_type);
+            try std.testing.expectEqualStrings("not found", resp.data);
+        }
+
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        defer arena.deinit();
+        const rpc_resp = try svc.handleRequest(arena.allocator(), "Echo:9002::\"hello\"", {});
+        try std.testing.expectEqual(@as(u16, 200), rpc_resp.status_code);
+        try std.testing.expectEqualStrings("\"hello\"", rpc_resp.data);
     }
 }
