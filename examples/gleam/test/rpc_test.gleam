@@ -48,21 +48,23 @@ pub fn standalone_rpc_server_end_to_end_test() {
   let assert Ok(running) = server.listen_on(srv, "127.0.0.1", 0)
   let base_url = server.url(running)
 
+  let seeded = make_user(101, "Tarzan")
+
   // 1. Backward-compatible HTTP/1.1 SimpleRpcClient against RpcServer
   let assert Ok(simple) = simple_rpc_client.new(base_url)
   let assert Ok(_) =
     simple_rpc_client.invoke_remote(
       simple,
       service.add_user_method(),
-      service.add_user_request_new(user: user.tarzan_const),
+      service.add_user_request_new(user: seeded),
     )
   let assert Ok(simple_got) =
     simple_rpc_client.invoke_remote(
       simple,
       service.get_user_method(),
-      service.get_user_request_new(user_id: user.tarzan_const.user_id),
+      service.get_user_request_new(user_id: seeded.user_id),
     )
-  simple_got.user |> should.equal(Some(user.tarzan_const))
+  simple_got.user |> should.equal(Some(seeded))
 
   // 2. Full HTTP/2 StreamingRpcClient
   let opts =
@@ -90,10 +92,10 @@ pub fn standalone_rpc_server_end_to_end_test() {
     client.invoke_remote_with_options(
       c,
       service.get_user_method(),
-      service.get_user_request_new(user_id: user.tarzan_const.user_id),
+      service.get_user_request_new(user_id: seeded.user_id),
       call_opts,
     )
-  got.user |> should.equal(Some(user.tarzan_const))
+  got.user |> should.equal(Some(seeded))
   process.receive(header_subject, 1000)
   |> should.equal(Ok(Ok("gleam-rpc-server")))
 
