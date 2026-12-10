@@ -1,6 +1,6 @@
 [package]
 name = "skir-rpc"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir"
 license = "MIT"
