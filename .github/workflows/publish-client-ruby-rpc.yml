@@ -26,6 +26,8 @@ jobs:
           bundle exec srb tc
       - name: Configure RubyGems Credentials (Trusted Publishing)
         uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          owner: "256974"
       - name: Build and publish gem to RubyGems
         run: |
           gem build skir-rpc.gemspec
