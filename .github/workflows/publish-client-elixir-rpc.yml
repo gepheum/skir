@@ -19,6 +19,11 @@ jobs:
         run: |
           mix local.hex --force
           mix local.rebar --force
+      - name: Switch local skir_elixir path dep to published Hex version
+        run: |
+          SKIR_VER="$(python3 -c 'import re; m=re.search(r"@version\s+\"([^\"]+)\"", open("../elixir/mix.exs").read()); print(m.group(1))')"
+          python3 -c "p='mix.exs'; s=open(p).read().replace('{:skir_elixir, path: \"../elixir\"}', '{:skir_elixir, \"~> ${SKIR_VER}\"}'); open(p,'w').write(s)"
+          mix deps.get
       - name: Verify formatting and compilation
         run: |
           mix format --check-formatted

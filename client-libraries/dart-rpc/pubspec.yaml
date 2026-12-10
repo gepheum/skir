@@ -11,10 +11,6 @@ dependencies:
   skir_client: ^1.0.16
   http2: ^3.2.0
 
-dependency_overrides:
-  skir_client:
-    path: ../dart
-
 dev_dependencies:
   test: ^1.25.0
   lints: ^5.0.0

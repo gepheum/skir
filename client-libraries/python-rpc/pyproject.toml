@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skir-rpc"
-version = "0.1.2"
+version = "0.1.3"
 description = "High-performance HTTP/2 SkirRPC server and streaming client for Python with unary, response-streaming, request-streaming, and bidirectional-streaming support."
 readme = "README.md"
 authors = [{ name = "Tyler Fibonacci", email = "gepheum@gmail.com" }]

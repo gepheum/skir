@@ -21,8 +21,9 @@ jobs:
         run: |
           set -euo pipefail
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-ocaml-rpc.git" /tmp/mirror
-          rsync -a --delete --exclude='.git' --exclude='_build' --exclude='.DS_Store' client-libraries/ocaml-rpc/ /tmp/mirror/
+          rsync -a --delete --exclude='.git' --exclude='_build' --exclude='vendor' --exclude='.DS_Store' client-libraries/ocaml-rpc/ /tmp/mirror/
           cd /tmp/mirror
+          rm -f dune
           if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
             LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
             if [[ -z "${LATEST_TAG}" ]]; then

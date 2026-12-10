@@ -16,6 +16,11 @@ jobs:
           otp-version: "27"
           rebar3-version: "3"
           gleam-version: "1.15.0"
+      - name: Switch local skir_client path dep to published Hex version
+        run: |
+          SKIR_VER="$(python3 -c 'import re; m=re.search(r"^version\s*=\s*\"([^\"]+)\"", open("../gleam/gleam.toml").read(), re.M); print(m.group(1))')"
+          python3 -c "p='gleam.toml'; s=open(p).read().replace('skir_client = { path = \"../gleam\" }', 'skir_client = \">= ${SKIR_VER} and < 2.0.0\"'); open(p,'w').write(s)"
+          rm -f manifest.toml
       - name: Download dependencies
         run: gleam deps download
       - name: Publish to Hex.pm

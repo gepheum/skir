@@ -29,14 +29,16 @@ jobs:
         run: |
           set -euo pipefail
           (cd client-libraries/roc-rpc && ./pre_commit.sh)
-          rm -rf /tmp/roc-bundle && mkdir -p /tmp/roc-bundle
-          roc bundle --output-dir /tmp/roc-bundle client-libraries/roc-rpc/main.roc
-          BUNDLE_FILE="$(ls /tmp/roc-bundle/*.tar.zst)"
-          BUNDLE_NAME="$(basename "${BUNDLE_FILE}")"
-
+          SKIR_ROC_URL="$(gh release view --repo gepheum/skir-roc-client --json assets --jq '.assets[0].url')"
+          echo "Using published skir-roc-client bundle: ${SKIR_ROC_URL}"
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/gepheum/skir-roc-rpc.git" /tmp/mirror
           rsync -a --delete --exclude='.git' --exclude='*.tar.zst' --exclude='.DS_Store' client-libraries/roc-rpc/ /tmp/mirror/
           cd /tmp/mirror
+          python3 -c "p='main.roc'; s=open(p).read().replace('skir: \"../roc/main.roc\"', 'skir: \"${SKIR_ROC_URL}\"'); open(p,'w').write(s)"
+          rm -rf /tmp/roc-bundle && mkdir -p /tmp/roc-bundle
+          roc bundle --output-dir /tmp/roc-bundle main.roc
+          BUNDLE_FILE="$(ls /tmp/roc-bundle/*.tar.zst)"
+          BUNDLE_NAME="$(basename "${BUNDLE_FILE}")"
           if [[ -z "${RELEASE_VERSION}" || "${RELEASE_VERSION}" == "patch" ]]; then
             LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)"
             if [[ -z "${LATEST_TAG}" ]]; then
