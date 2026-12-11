@@ -262,17 +262,46 @@ const footerLinks = {
       <div class="skir-container">
         <div class="skir-max-5xl skir-text-center">
           <h2 class="skir-section-title">End-to-end typesafety with SkirRPC</h2>
-          <p class="skir-section-subtitle skir-mb-8">
-            SkirRPC is a lightweight HTTP protocol for typesafe cross-service or frontend↔backend
-            communication. It integrates with your existing web framework. Your client and server
-            use the same generated method definitions, so contract mismatches are caught before
-            runtime.
+          <p class="skir-section-subtitle">
+            Define your RPC signatures once in <code>.skir</code> files to keep clients and servers
+            in lockstep across 20 languages. Run a standalone SkirRPC server or embed a service into
+            your existing web framework. Send RPCs from anywhere: microservice, app, or browser.
           </p>
+          <div class="skir-rpc-tags">
+            <span class="skir-rpc-tag">Request &amp; response streaming</span>
+            <span class="skir-rpc-tag">Works with curl</span>
+            <span class="skir-rpc-tag">Typed errors</span>
+            <span class="skir-rpc-tag">Cascading deadlines</span>
+            <span class="skir-rpc-tag">Retries</span>
+            <span class="skir-rpc-tag">Compression</span>
+            <span class="skir-rpc-tag">Health checks</span>
+            <span class="skir-rpc-tag">TLS / mTLS</span>
+          </div>
+
           <HoverVideo src="/rpc-studio.mp4" maxWidth="900px" />
           <p class="skir-video-caption">
-            Every SkirRPC service ships with a built-in Studio app for browsing and testing its
+            Every SkirRPC service ships with a built-in RPC Studio app for browsing and testing its
             methods.
           </p>
+          <div class="skir-rpc-cta">
+            <a href="/docs/skirrpc" class="skir-btn-outline">
+              <span>Explore SkirRPC</span>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12h14" />
+                <path d="m12 5 7 7-7 7" />
+              </svg>
+            </a>
+          </div>
         </div>
       </div>
     </section>
@@ -1015,6 +1044,15 @@ const footerLinks = {
   color: var(--vp-c-text-2);
 }
 
+.skir-section-subtitle code {
+  font-family: var(--vp-font-family-mono);
+  font-size: 15.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background-color: var(--vp-c-default-soft);
+  color: var(--vp-c-text-1);
+}
+
 .skir-underline-link {
   color: inherit;
   text-decoration: underline;
@@ -1031,6 +1069,32 @@ const footerLinks = {
   text-align: center;
   font-size: 14px;
   color: var(--vp-c-text-2);
+}
+
+.skir-rpc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 740px;
+  margin: 20px auto 32px;
+}
+
+.skir-rpc-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background-color: var(--vp-c-default-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--vp-c-text-2);
+  user-select: default;
+}
+
+.skir-rpc-cta {
+  margin-top: 24px;
 }
 
 /* Feature Cards Grid */
