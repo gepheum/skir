@@ -2,7 +2,7 @@
   "name": "skir-lang",
   "displayName": "Skir",
   "description": "IDE support for Skir - define data types and APIs once, generate idiomatic code across 12 languages",
-  "version": "0.2.28",
+  "version": "0.2.29",
   "publisher": "gepheum",
   "engines": {
     "vscode": "^1.60.0"
@@ -112,7 +112,7 @@
     "package": "vsce package --no-dependencies"
   },
   "dependencies": {
-    "skir-language-server": "^0.1.2",
+    "skir-language-server": "^0.1.3",
     "vscode-languageclient": "^9.0.1"
   },
   "devDependencies": {
