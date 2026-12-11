@@ -85,7 +85,7 @@ npx skir snapshot --ci
 npx skills add gepheum/skir
 ```
 
-## Language reference
+## Schema reference
 
 ### struct
 

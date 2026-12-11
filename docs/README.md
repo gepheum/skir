@@ -8,7 +8,7 @@ Skir is a declarative language for representing data types, constants, and APIs.
 | --- | --- |
 | **[Quickstart: Setup & Workflow](./setup.md)** | Set up Skir in your project and learn the basic workflow. |
 | **[Project Examples](./examples.md)** | Explore real-world repositories and starter projects across languages. |
-| **[Language Reference](./language-reference.md)** | Complete guide to the Skir schema language syntax and features. |
+| **[Schema Reference](./schema-reference.md)** | Complete guide to the Skir schema language syntax and features. |
 | **[Serialization](./serialization.md)** | Learn about dense JSON, readable JSON, and binary serialization formats. |
 | **[Schema Evolution](./schema-evolution.md)** | Guidelines for evolving your schema without breaking compatibility. |
 | **[SkirRPC](./skirrpc.md)** | Build typesafe APIs with SkirRPC services and Studio. |

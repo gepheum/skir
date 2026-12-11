@@ -74,7 +74,7 @@ assert move_origin.union.kind == "move"
 ## Documentation
 
 - [Getting started: setup & workflow](https://skir.build/docs/setup)
-- [Language reference](https://skir.build/docs/language-reference)
+- [Schema reference](https://skir.build/docs/schema-reference)
 - [Serialization](https://skir.build/docs/serialization)
 - [Schema evolution](https://skir.build/docs/schema-evolution)
 - [SkirRPC](https://skir.build/docs/skirrpc)

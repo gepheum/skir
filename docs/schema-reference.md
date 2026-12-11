@@ -1,4 +1,4 @@
-# Language reference
+# Schema reference
 
 This page serves as a reference for the syntax and features of the Skir language.
 

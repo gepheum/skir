@@ -192,9 +192,9 @@ Complete applications and specialized projects showing Skir in real usage.
 
 ---
 
-<!-- Source: https://skir.build/docs/language-reference.md -->
+<!-- Source: https://skir.build/docs/schema-reference.md -->
 
-# Language reference
+# Schema reference
 
 This page serves as a reference for the syntax and features of the Skir language.
 

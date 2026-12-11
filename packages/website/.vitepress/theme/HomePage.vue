@@ -129,7 +129,7 @@ const footerLinks = {
   documentation: [
     { name: 'Quickstart', href: '/docs/setup' },
     { name: 'Project Examples', href: '/docs/examples' },
-    { name: 'Language Reference', href: '/docs/language-reference' },
+    { name: 'Schema Reference', href: '/docs/schema-reference' },
     { name: 'Serialization', href: '/docs/serialization' },
     { name: 'Schema Evolution', href: '/docs/schema-evolution' },
     { name: 'SkirRPC', href: '/docs/skirrpc' },

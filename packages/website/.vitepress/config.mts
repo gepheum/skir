@@ -9,7 +9,7 @@ const SITE_URL = 'https://skir.build'
 const docsPagesForLlms = [
   'setup.md',
   'examples.md',
-  'language-reference.md',
+  'schema-reference.md',
   'serialization.md',
   'schema-evolution.md',
   'skirrpc.md',
@@ -292,10 +292,10 @@ export default defineConfig({
     nav: [
       { text: 'Docs', link: '/docs' },
       { text: 'Quickstart', link: '/docs/setup' },
-      { text: 'Language reference', link: '/docs/language-reference' },
+      { text: 'Schema reference', link: '/docs/schema-reference' },
       { text: 'SkirRPC', link: '/docs/skirrpc' },
       {
-        text: 'Generated code',
+        text: 'Languages',
         items: [
           { text: 'C++', link: '/docs/cpp' },
           { text: 'C#', link: '/docs/csharp' },
@@ -332,7 +332,7 @@ export default defineConfig({
       {
         text: 'Core concepts',
         items: [
-          { text: 'Language reference', link: '/docs/language-reference' },
+          { text: 'Schema reference', link: '/docs/schema-reference' },
           { text: 'Serialization', link: '/docs/serialization' },
           { text: 'Schema evolution', link: '/docs/schema-evolution' },
           { text: 'SkirRPC', link: '/docs/skirrpc' },
@@ -349,7 +349,7 @@ export default defineConfig({
         items: [{ text: 'Skir vs Protobuf', link: '/docs/protobuf' }],
       },
       {
-        text: 'Generated code',
+        text: 'Languages',
         items: [
           { text: 'C++', link: '/docs/cpp' },
           { text: 'C#', link: '/docs/csharp' },
