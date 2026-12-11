@@ -1,141 +1,190 @@
 # Typesafe APIs with SkirRPC
 
-A **SkirRPC service** is a typesafe HTTP API: a server and a client communicate using shared Skir data types. Your schema defines each method’s signature (request type and response type), and both the server code and the client code refer to those same schema-defined signatures—so you get a compile-time guarantee that both sides agree on the contract.
+SkirRPC is a schema-first RPC protocol for HTTP/2 and HTTP/1.1, supporting unary calls, response streaming, request streaming, and full-duplex bidirectional streaming across 20 languages.
 
-SkirRPC services work equally well for communication between microservices, or between a frontend (browser/mobile app) and a backend. The protocol is lightweight and easy to integrate: you can attach a SkirRPC service handler to almost any HTTP server framework.
+If you have used gRPC, the mental model will feel immediately familiar: compact binary framing over multiplexed HTTP/2, deadlines, cascading cancellation, compression, TLS/mTLS, load balancing, health checks, and structured error details. The difference is how much friction disappears—you can run a standalone HTTP/2 server just like gRPC, or embed your service directly inside an existing HTTP framework without changing how clients call it. Browsers connect directly with `fetch()` (no Envoy or gRPC-Web proxy), `curl` works out of the box with plain JSON, and every server ships with a built-in web UI.
 
-## Core concepts
+## Why SkirRPC?
 
-Building a SkirRPC service involves three main steps: defining the API schema, implementing the server logic, and calling the service.
+| Feature | REST / OpenAPI | gRPC | SkirRPC |
+| --- | --- | --- | --- |
+| Streaming | SSE / WebSockets bolted on | Unary, server, client, bidi | Unary, server, client, bidi |
+| Browser support | Native `fetch()` | Needs Envoy / gRPC-Web proxy | Direct `fetch()` via `WebStreamingRpcClient` |
+| Wire debugging | `curl` + Swagger UI | Requires `grpcurl` + reflection | Plain JSON `curl` + built-in `?studio` UI |
+| Wire format | JSON | Protobuf binary | Skir binary on HTTP/2, JSON on HTTP/1.1 |
+| Typed error details | Ad-hoc JSON | `google.protobuf.Any` packing | Any Skir type directly (`withDetail` / `getDetail`) |
+| Server hosting | Any HTTP framework | Dedicated gRPC server | Standalone HTTP/2 server (like gRPC) or embedded into any existing HTTP framework |
+| Schema evolution | Manual | Guidelines (`buf` for breaking checks) | Built-in rename-safe `skir snapshot` |
 
-### API definition
+## Defining an API
 
-Everything starts in your `.skir` schema. You define methods using the `method` keyword.
+Start in your `.skir` schema with the `method` keyword and add `stream` before the request type, response type, or both:
 
 ```skir
-// calculator.skir
+import { User } from "user.skir";
 
-method Square(float32): float32 = 1001;
-method SquareRoot(float32): float32 = 1002;
+struct GetUserRequest { user_id: int32; }
+struct GetUserResponse { user: User?; }
+struct InvalidUserDetail { field: string; reason: string; }
+
+method GetUser(GetUserRequest): GetUserResponse = 12345;
+method WatchUsers(WatchUsersRequest): stream UserAddedEvent = 34567;
+method BatchAddUsers(stream User): BatchAddUsersSummary = 45678;
+method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 ```
 
-A method definition specifies the request type (input), the response type (output), and a stable numeric identifier.
+Unlike Protobuf/gRPC, Skir schemas have no `service` blocks—methods are standalone definitions that you compose freely onto whichever server or gateway owns them.
 
-Methods are defined globally in your schema. Skir does not group methods into _service_ blocks in the `.skir` file like Protocol Buffer does. You decide how to group and implement methods in your application code.
+## Running a server
 
-### Implement the service
+Unlike gRPC, which requires running a dedicated server process, SkirRPC lets you choose the hosting model that fits your architecture—and clients call both identically:
 
-The Skir runtime library provides a `Service` class that handles all the heavy lifting: deserializing requests, routing to your code, serializing responses.
+### Option A: Standalone `RpcServer`
+
+Use `RpcServer` (from each language's `-rpc` package) when you want a dedicated HTTP/2 (`h2` TLS/mTLS or cleartext `h2c`) and HTTP/1.1 server—just like gRPC, with all four streaming modes, compact Skir binary framing, automatic JSON compatibility for HTTP/1.1 clients and `curl`, compression, interceptors, health checks, graceful `GOAWAY` draining, and RPC Studio.
+
+```typescript
+import { RpcError } from "skir-client";
+import { RpcServer, usingStreamWriter } from "skir-rpc";
+import {
+  ChatMessage,
+  GetUser,
+  GetUserResponse,
+  InvalidUserDetail,
+  SupportChat,
+  WatchUsers,
+} from "../skirout/service";
+
+const server = new RpcServer({ basePath: "/myapi", responseCompression: "gzip" });
+
+// 1. Unary RPC with typed error details
+server.addMethod(GetUser, async (req) => {
+  if (req.userId <= 0) {
+    throw new RpcError("invalid_argument", "Invalid user_id").withDetail(
+      InvalidUserDetail.serializer,
+      InvalidUserDetail.create({ field: "user_id", reason: "must be positive" }),
+    );
+  }
+  return GetUserResponse.create({ user: users.get(req.userId) ?? null });
+});
+
+// 2. Response streaming (push-writer style)
+server.addMethod(
+  WatchUsers,
+  usingStreamWriter(async (req, writer, ctx) => {
+    ctx.flushResponseHeaders();
+    await watchEvents(req, (ev) => writer.write(ev), ctx.signal);
+  }),
+);
+
+// 3. Full-duplex bidirectional streaming
+server.addMethod(SupportChat, async function* (requests) {
+  for await (const msg of requests) {
+    yield ChatMessage.create({ sender: "bot", text: `Echo: ${msg.text}` });
+  }
+});
+
+await server.listen({ port: 8787 });
+```
+
+### Option B: Embedded `Service`
+
+Use `Service` (from the core client package, with zero extra transport dependencies) when you already run an HTTP framework—Express, FastAPI, Spring Boot, Ktor, Axum, `net/http`, Shelf, Vapor, or serverless handlers—and want to mount unary RPC endpoints right alongside your existing routes and middleware:
+
+```typescript
+import express from "express";
+import { Service, installServiceOnExpressApp } from "skir-client";
+import { GetUser, GetUserResponse } from "../skirout/service";
+
+const app = express();
+const service = new Service().addMethod(GetUser, async (req) =>
+  GetUserResponse.create({ user: users.get(req.userId) ?? null }),
+);
+
+installServiceOnExpressApp(app, "/myapi", service);
+```
+
+In frameworks without a dedicated mount helper, pass incoming request bodies straight through `service.handleRequest(body, reqMeta)`. If you later migrate from embedded `Service` to standalone `RpcServer` for streaming or HTTP/2 multiplexing, client code does not have to change.
 
 > [!NOTE]
-> The examples below use Python, but the concepts apply identically to all supported languages.
+> The examples above use TypeScript, but the same abstractions—`RpcServer`, `Service`, `StreamingRpcClient`, `SimpleRpcClient`, and `RpcError`—exist with idiomatic APIs across all 20 languages. See the code examples table below for standalone and framework-embedded integrations in every language.
 
-#### Registering methods
+## Calling a service
 
-You simply link the abstract method definitions from your schema to your Python functions (method implementations) using `add_method`.
+Every language offers a consistent client ladder sharing `invokeRemote` and immutable `Headers`:
 
-```python
-from skirout.calc import Square, SquareRoot
-import math
+| Client | Package | Capabilities | Compatible servers |
+| --- | --- | --- | --- |
+| `SimpleRpcClient` | Core client | Zero-dependency HTTP/1.1 unary client | Embedded `Service` and standalone `RpcServer` |
+| `StreamingRpcClient` | `-rpc` | Multiplexed HTTP/2, all 4 modes, `dns:///` LB, retries, keepalives, mTLS | Standalone `RpcServer` |
+| `WebStreamingRpcClient` | `skir-rpc/web` | Direct browser/edge `fetch()` unary + response streaming | Standalone `RpcServer` |
 
-async def square_impl(val: float, meta: RequestMeta) -> float:
-    return val * val
+```typescript
+import { RpcError, StreamingRpcClient } from "skir-rpc";
+import { GetUser, GetUserRequest, InvalidUserDetail, WatchUsers, WatchUsersRequest } from "../skirout/service";
 
-async def sqrt_impl(val: float, meta: RequestMeta) -> float:
-    if val < 0:
-        raise ValueError("Cannot calculate square root of negative number")
-    return math.sqrt(val)
+const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", {
+  requestCompression: "gzip",
+  defaultTimeoutMs: 5_000,
+});
 
-service = skir.ServiceAsync[RequestMeta]
-service.add_method(Square, square_impl)
-service.add_method(SquareRoot, sqrt_impl)
+// Unary call + typed error handling
+try {
+  const res = await client.invokeRemote(GetUser, GetUserRequest.create({ userId: 42 }));
+  console.log(res.user?.name);
+} catch (err) {
+  if (err instanceof RpcError) {
+    const detail = err.getDetail(InvalidUserDetail.serializer);
+    console.error(err.code, detail?.field, detail?.reason);
+  }
+}
+
+// Response streaming — breaking out of the loop automatically cancels the stream
+for await (const event of client.invokeRemote(WatchUsers, WatchUsersRequest.create({ includeExisting: true }))) {
+  console.log(event.user.name);
+  break;
+}
 ```
 
-#### Request context
+## Built for production
 
-`RequestMeta` is a custom type you define to pass context (like auth tokens or user IDs) from the HTTP layer into your method logic. This context object is passed to every method implementation.
+- **Canonical errors & typed details**: 16 standard status codes (`invalid_argument`, `not_found`, `permission_denied`, `unavailable`, …) with strongly-typed Skir error payloads that decode identically across languages. Unexpected server exceptions are masked by default (`canSendUnknownErrorMessage`).
+- **Deadlines & cascading cancellation**: Set per-call timeouts or deadlines, and pass `parentContext` on downstream calls so tighter deadlines propagate automatically and client cancellations abort downstream HTTP/2 streams.
+- **Right format for each transport**: Framed HTTP/2 calls serialize in compact Skir binary while HTTP/1.1 unary endpoints accept and emit JSON on the same port—fast service-to-service, human-readable from `curl`.
+- **Safe defaults out of the box**: Inbound payloads enforce `maxNestingDepth` (default `128`) and `maxReceiveMessageBytes` (default `4 MiB`) with decompression-bomb protection, custom HTTP/2 servers cap concurrent streams and Rapid Reset floods, and `exposeSchema: false` hides `?list` and `?studio` behind HTTP `404` when desired.
+- **Health checks & graceful draining**: `RpcServer` serves `skir.health.Check`, streaming `skir.health.Watch`, and HTTP `GET /healthz`, and drains in-flight calls with HTTP/2 `GOAWAY` on shutdown.
 
-If you do not need to extract any context from the request, you can simply define an empty class.
+## Built-in tooling
 
-```python
-from dataclasses import dataclass
-import skir
+### RPC Studio
 
-@dataclass
-class RequestMeta:
-    auth_token: str
-    client_ip: str
+Every SkirRPC service includes a built-in interactive documentation and testing UI called RPC Studio.
 
-# Create an async service typed with our metadata class
-service = skir.ServiceAsync[RequestMeta]
+Visit your endpoint with `?studio` (for example, `http://localhost:8787/myapi?studio`) to inspect every method, browse request/response schemas, and execute unary or streaming calls straight from the browser—enabled by default, or disabled in production with `exposeSchema: false`.
+
+<HoverVideo src="/rpc-studio.mp4" />
+
+You can try out a live demo locally:
+
+```bash
+npx skir-studio-demo
 ```
 
-### Running the service
+> [!TIP]
+> If you are familiar with Swagger UI, RPC Studio fills the same role without external OpenAPI generators.
+> RPC Studio also lets you download an agent-ready instruction file describing your API methods and schemas so AI assistants can call your service accurately.
 
-Skir does not start its own HTTP server. Instead, it provides a `handle_request` method that you call from your existing framework's request handler (FastAPI, Flask, Express, etc.).
+![RPC Studio agent-ready instruction file](https://skir.build/studio-llms.png)
 
-This allows you to leverage your framework's existing middleware for logging, auth, and rate limiting.
+### Calling with cURL
 
-```python [FastAPI example]
-from fastapi import FastAPI, Request
-from fastapi.responses import Response
-from .my_skir_service import service, RequestMeta
+Because `RpcServer` and `Service` both speak HTTP/1.1 JSON on the same endpoint, inspecting a unary method never requires special CLI plugins:
 
-app = FastAPI()
-
-# Mount the SkirRPC service into this FastAPI app
-@app.api_route("/myapi", methods=["GET", "POST"])
-async def myapi(request: Request):
-    # 1. Read body
-    if request.method == "POST":
-        req_body = (await request.body()).decode("utf-8")
-    else:
-        req_body = urllib.parse.unquote(
-            request.url.query.encode("utf-8").decode("utf-8")
-        )
-
-    # 2. Build metadata from framework-specific request object
-    req_meta = extract_meta_from_request(request)
-
-    # 3. Delegate to Skir
-    raw_response = await service.handle_request(req_body, req_meta)
-
-    # 4. Map back to framework response
-    return Response(
-        content=raw_response.data,
-        status_code=raw_response.status_code,
-        media_type=raw_response.content_type,
-    )
-
-def extract_meta_from_request(request: Request) -> RequestMeta:
-    ...
-```
-
-### Call the service
-
-Here is how you call a SkirRPC service directly from your application code.
-
-The Skir runtime library provides a `ServiceClient` class. You point it at your server URL, and use it to invoke your generated API methods.
-
-```python
-from skir import ServiceClient
-import aiohttp
-from skirout.calc import Square
-
-# Initialize the client with your service URL
-client = ServiceClient("http://localhost:8000/api")
-
-async def main():
-    async with aiohttp.ClientSession() as session:
-        # Call methods directly using the generated definitions
-        response = await client.invoke_remote_async(
-            session,
-            Square,
-            5.0,
-            headers={"Authorization": "Bearer token"}
-        )
-
-        print(response) # 25.0
+```bash
+curl -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"method": "GetUser", "request": {"user_id": 42}}' \
+  http://localhost:8787/myapi
 ```
 
 ## Code examples
@@ -143,69 +192,22 @@ async def main():
 | Language | Server side | Client side |
 | --- | --- | --- |
 | TypeScript | [Express (`Service`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/embedded-service.ts), [Standalone (`RpcServer`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/standalone-server.ts) | [Simple](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple-client.ts), [Streaming](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming-client.ts), [WebStreaming](https://github.com/gepheum/skir-typescript-example/blob/main/src/web-streaming-client.ts) |
-| Python | [Flask (`Service`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [FastAPI (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Litestar (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py), [Standalone (`RpcServer`)](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py) | [Simple](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py), [Streaming](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py) |
-| C++ | [cpp-httplib](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc) | [Client](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc) |
-| Java | [Spring Boot](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java) | [Client](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/CallService.java) |
-| C# | [ASP.NET Core](https://github.com/gepheum/skir-csharp-example/blob/main/StartService.cs) | [Client](https://github.com/gepheum/skir-csharp-example/blob/main/CallService.cs) |
-| Kotlin | [Ktor](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt) | [Client](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/callservice/CallService.kt) |
-| MoonBit | [moonbit/http](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt) | [Client](https://github.com/gepheum/skir-moonbit-example/blob/main/src/call_service.mbt) |
-| Dart | [Shelf](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart) | [Client](https://github.com/gepheum/skir-dart-example/blob/main/bin/call_service.dart) |
-| Go | [net/http](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go) | [Client](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go) |
-| Zig | [std.http.Server](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig) | [Client](https://github.com/gepheum/skir-zig-example/blob/main/src/call_service.zig) |
-| Swift | [Vapor](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift) | [Client](https://github.com/gepheum/skir-swift-example/blob/main/Sources/CallService/main.swift) |
-| Rust | [Axum](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs) | [Client](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs) |
-| Gleam | [Wisp](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam) | [Client](https://github.com/gepheum/skir-gleam-example/blob/main/src/call_service.gleam) |
-| Roc | [basic-webserver](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc) | [Client](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc) |
-| Elixir | [Plug + Bandit](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex) | [Client](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/call_service.exs) |
-
-## Why use SkirRPC services?
-
-In a traditional REST API, the contract between client and server is implicit and fragile. If the server changes an endpoint but the client isn't updated, things break at runtime.
-
-Skir enforces this contract at compile time. Both your server implementation and your client calls are generated from the same source of truth. You cannot call a method that doesn't exist or pass wrong arguments without the compiler alerting you.
-
-### Versus traditional REST APIs
-
-| Feature | Traditional API (REST) | SkirRPC service (RPC) |
-| --- | --- | --- |
-| Endpoint | Resource-based (e.g. `/users/123`) | Single URL (e.g. `/api`) |
-| Operations | Endpoint + HTTP verb (e.g. `GET /users/123`) | Methods defined in the `.skir` file (e.g. `GetUser`) |
-| Input | Path params, query params, JSON body | Strongly-typed request |
-| Output | JSON with implicit structure | Strongly-typed response |
-| Client | Manual fetch/axios calls | Typesafe, handles serialization and transport |
-
-> [!NOTE]
-> Skir solves the same problem as [**tRPC**](https://trpc.io), but it is **language-agnostic**. While tRPC is excellent for full-stack TypeScript applications, Skir brings that same level of developer experience and safety to polyglot environments (e.g., a TypeScript frontend talking to a Kotlin or Python backend).
-
-## Tooling
-
-### RPC Studio
-
-Every SkirRPC service comes with a built-in interactive documentation and testing tool called RPC Studio.
-
-To access it, simply visit your API endpoint in a browser with the `?studio` query parameter (e.g., `http://localhost:8000/api?studio`). Skir serves a lightweight HTML page that inspects your service, lists all available methods, and allows you to quickly send requests and view responses.
-
-<HoverVideo src="/rpc-studio.mp4" />
-
-You can try out a demo:
-
-```bash
-npx skir-studio-demo
-```
-
-> [!TIP]
-> If you are familiar with **Swagger UI** (common in the FastAPI ecosystem), RPC Studio fills the same role. It provides a dedicated, auto-generated web interface to explore your API schema and execute requests interactively.
-> RPC Studio also lets you download a lightweight instruction file that you can pass to an AI agent. It teaches the agent how to call your API, what each method does, and the input/output schema for each method.
-
-![RPC Studio agent-ready instruction file](https://skir.build/studio-llms.png)
-
-### Sending requests with cURL
-
-Since Skir runs over standard HTTP, you can also inspect or call it manually. Requests are just POSTs with a JSON body specifying the method name and arguments.
-
-```bash
-curl -X POST \
-  -H "Content-Type: application/json" \
-  -d '{"method": "Square", "request": 5.0}' \
-  http://localhost:8000/api
-```
+| Python | [Flask](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [FastAPI](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Litestar](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py), [Standalone](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py) | [Simple](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py), [Streaming](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py) |
+| Kotlin | [Ktor](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt), [Standalone](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StandaloneServer.kt) | [Simple](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/SimpleClient.kt), [Streaming](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StreamingClient.kt) |
+| Java | [Spring Boot](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java), [Standalone](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StandaloneServer.java) | [Simple](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/SimpleClient.java), [Streaming](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StreamingClient.java) |
+| Scala | [Embedded](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala), [Standalone](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StandaloneServer.scala) | [Simple](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/SimpleClient.scala), [Streaming](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StreamingClient.scala) |
+| Go | [net/http](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go), [Standalone](https://github.com/gepheum/skir-go-example/blob/main/cmd/standalone-server/main.go) | [Simple](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go), [Streaming](https://github.com/gepheum/skir-go-example/blob/main/cmd/streaming-client/main.go) |
+| Rust | [Axum](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs), [Standalone](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/standalone_server.rs) | [Simple](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs), [Streaming](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/streaming_client.rs) |
+| C++ | [cpp-httplib](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc), [Standalone](https://github.com/gepheum/skir-cc-example/blob/main/standalone_server.cc) | [Simple](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc), [Streaming](https://github.com/gepheum/skir-cc-example/blob/main/streaming_client.cc) |
+| C# | [ASP.NET Core](https://github.com/gepheum/skir-csharp-example/blob/main/StartService.cs), [Standalone](https://github.com/gepheum/skir-csharp-example/blob/main/StandaloneServer.cs) | [Simple](https://github.com/gepheum/skir-csharp-example/blob/main/SimpleClient.cs), [Streaming](https://github.com/gepheum/skir-csharp-example/blob/main/StreamingClient.cs) |
+| F# | [ASP.NET Core](https://github.com/gepheum/skir-fsharp-example/blob/main/StartService.fs), [Standalone](https://github.com/gepheum/skir-fsharp-example/blob/main/StandaloneServer.fs) | [Simple](https://github.com/gepheum/skir-fsharp-example/blob/main/SimpleClient.fs), [Streaming](https://github.com/gepheum/skir-fsharp-example/blob/main/StreamingClient.fs) |
+| Dart | [Shelf](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart), [Standalone](https://github.com/gepheum/skir-dart-example/blob/main/bin/standalone_server.dart) | [Simple](https://github.com/gepheum/skir-dart-example/blob/main/bin/simple_client.dart), [Streaming](https://github.com/gepheum/skir-dart-example/blob/main/bin/streaming_client.dart) |
+| Swift | [Vapor](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift), [Standalone](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StandaloneServer/main.swift) | [Simple](https://github.com/gepheum/skir-swift-example/blob/main/Sources/SimpleClient/main.swift), [Streaming](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StreamingClient/main.swift) |
+| Zig | [std.http.Server](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig), [Standalone](https://github.com/gepheum/skir-zig-example/blob/main/src/standalone_server.zig) | [Simple](https://github.com/gepheum/skir-zig-example/blob/main/src/simple_client.zig), [Streaming](https://github.com/gepheum/skir-zig-example/blob/main/src/streaming_client.zig) |
+| Ruby | [WEBrick](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb), [Standalone](https://github.com/gepheum/skir-ruby-example/blob/main/standalone_server.rb) | [Simple](https://github.com/gepheum/skir-ruby-example/blob/main/simple_client.rb), [Streaming](https://github.com/gepheum/skir-ruby-example/blob/main/streaming_client.rb) |
+| PHP | [Built-in server](https://github.com/gepheum/skir-php-example/blob/main/start_service.php), [Standalone](https://github.com/gepheum/skir-php-example/blob/main/standalone_server.php) | [Simple](https://github.com/gepheum/skir-php-example/blob/main/simple_client.php), [Streaming](https://github.com/gepheum/skir-php-example/blob/main/streaming_client.php) |
+| Elixir | [Plug + Bandit](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex), [Standalone](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/standalone_server.exs) | [Simple](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/simple_client.exs), [Streaming](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/streaming_client.exs) |
+| Gleam | [Mist](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam), [Standalone](https://github.com/gepheum/skir-gleam-example/blob/main/src/standalone_server.gleam) | [Simple](https://github.com/gepheum/skir-gleam-example/blob/main/src/simple_client.gleam), [Streaming](https://github.com/gepheum/skir-gleam-example/blob/main/src/streaming_client.gleam) |
+| OCaml | [Embedded](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml), [Standalone](https://github.com/gepheum/skir-ocaml-example/blob/main/src/standalone_server.ml) | [Simple](https://github.com/gepheum/skir-ocaml-example/blob/main/src/simple_client.ml), [Streaming](https://github.com/gepheum/skir-ocaml-example/blob/main/src/streaming_client.ml) |
+| MoonBit | [moonbit/async](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt), [Standalone](https://github.com/gepheum/skir-moonbit-example/blob/main/src/standalone_server/main.mbt) | [Simple](https://github.com/gepheum/skir-moonbit-example/blob/main/src/simple_client/main.mbt), [Streaming](https://github.com/gepheum/skir-moonbit-example/blob/main/src/streaming_client/main.mbt) |
+| Roc | [basic-webserver](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc), [Standalone](https://github.com/gepheum/skir-roc-example/blob/main/standalone_server.roc) | [Simple](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc), [Streaming](https://github.com/gepheum/skir-roc-example/blob/main/streaming_client.roc) |
