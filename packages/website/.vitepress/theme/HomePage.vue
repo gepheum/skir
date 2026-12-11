@@ -243,13 +243,13 @@ const footerLinks = {
           </p>
           <div class="skir-rpc-tags">
             <span class="skir-rpc-tag">Request &amp; response streaming</span>
-            <span class="skir-rpc-tag">Works with curl</span>
             <span class="skir-rpc-tag">Typed errors</span>
             <span class="skir-rpc-tag">Cascading deadlines</span>
             <span class="skir-rpc-tag">Retries</span>
             <span class="skir-rpc-tag">Compression</span>
             <span class="skir-rpc-tag">Health checks</span>
             <span class="skir-rpc-tag">TLS / mTLS</span>
+            <span class="skir-rpc-tag">Works with curl</span>
           </div>
 
           <HoverVideo src="/rpc-studio.mp4" maxWidth="900px" />
@@ -327,13 +327,18 @@ const footerLinks = {
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                <path d="M16.5 9.4 7.55 4.24" />
+                <path
+                  d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
+                />
+                <polyline points="3.29 7 12 12 20.71 7" />
+                <line x1="12" x2="12" y1="22" y2="12" />
               </svg>
             </div>
-            <h3 class="skir-feature-title">Serialization to JSON or binary</h3>
+            <h3 class="skir-feature-title">GitHub imports</h3>
             <p class="skir-feature-desc">
-              Choose between dense JSON for web APIs and databases, readable JSON for debugging, or
-              binary for raw performance.
+              Don't copy files. Import types directly from any GitHub repository. Share common data
+              structures across projects.
             </p>
           </div>
 
@@ -350,18 +355,13 @@ const footerLinks = {
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <path d="M16.5 9.4 7.55 4.24" />
-                <path
-                  d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
-                />
-                <polyline points="3.29 7 12 12 20.71 7" />
-                <line x1="12" x2="12" y1="22" y2="12" />
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
             </div>
-            <h3 class="skir-feature-title">GitHub imports</h3>
+            <h3 class="skir-feature-title">Serialization to JSON or binary</h3>
             <p class="skir-feature-desc">
-              Don't copy files. Import types directly from any GitHub repository. Share common data
-              structures across projects.
+              Choose between dense JSON for databases, readable JSON for debugging, or binary for
+              disk storage.
             </p>
           </div>
 
@@ -455,58 +455,6 @@ const footerLinks = {
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-              </svg>
-            </div>
-            <h3 class="skir-feature-title">Serializable schemas</h3>
-            <p class="skir-feature-desc">
-              Skir schemas can be serialized and deserialized as JSON. This enables generic tools,
-              like the Studio app, to understand schema structure.
-            </p>
-          </div>
-
-          <div class="skir-feature-card">
-            <div class="skir-feature-icon">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M16.5 9.4 7.55 4.24" />
-                <path
-                  d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"
-                />
-                <polyline points="3.29 7 12 12 20.71 7" />
-                <line x1="12" x2="12" y1="22" y2="12" />
-              </svg>
-            </div>
-            <h3 class="skir-feature-title">Key-indexed arrays</h3>
-            <p class="skir-feature-desc">
-              The array type allows you to specify a key field, e.g. <code>[User|user_id]</code>. On
-              the wire, this is just like an array, but the generated code will give you fast
-              key-based lookups.
-            </p>
-          </div>
-
-          <div class="skir-feature-card">
-            <div class="skir-feature-icon">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
                 <polyline points="4 17 10 11 4 5" />
                 <line x1="12" x2="20" y1="19" y2="19" />
               </svg>
@@ -538,30 +486,6 @@ const footerLinks = {
               >
               with all the features you need. Real-time validation, code completion, automatic code
               formatting and more.
-            </p>
-          </div>
-
-          <div class="skir-feature-card">
-            <div class="skir-feature-icon">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <polyline points="4 17 10 11 4 5" />
-                <line x1="12" x2="20" y1="19" y2="19" />
-              </svg>
-            </div>
-            <h3 class="skir-feature-title">Easy to extend</h3>
-            <p class="skir-feature-desc">
-              Code generators are regular NPM modules, so you can add custom ones without hacking
-              the compiler.
             </p>
           </div>
         </div>
