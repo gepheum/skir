@@ -685,9 +685,7 @@ One of the primary advantages of doc comments is that they are copied directly i
 
 ### RPC visibility and security
 
-When documenting types used as a request or response for an RPC method, be aware that these comments may be visible to any user or client with access to that interface.
-
-For this reason, it is critical not to include business-confidential information, internal server paths, or sensitive security logic in doc comments for types that will be exposed via public-facing services.
+When documenting types used as a request or response for an RPC method, be aware that these comments are visible to any user with access to that endpoint unless you opt out of exposing schemas in your service (for example, by setting `exposeSchema: false`). For this reason, avoid including business-confidential information, internal server paths, or sensitive security logic in doc comments for types that will be exposed via public-facing services.
 
 ---
 
