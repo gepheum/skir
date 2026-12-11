@@ -319,7 +319,6 @@ export default defineConfig({
           { text: 'Zig', link: '/docs/zig' },
         ],
       },
-      { text: 'Converter', link: '/converter.html', target: '_blank' },
     ],
 
     sidebar: [

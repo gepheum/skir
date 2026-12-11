@@ -849,7 +849,7 @@ With the exception of optional types (`T?`), all types will decode a _zero_ valu
 
 ## Converter web app
 
-Skir provides a hosted converter at [skir.build/converter](/converter.html) to convert values across dense JSON, readable JSON, and binary. You can also reach it at any time by clicking **Converter** in the header of this website. All processing happens locally in your browser — no data ever leaves your machine.
+Skir provides a hosted converter at [skir.build/converter](https://skir.build/converter.html) to convert values across dense JSON, readable JSON, and binary. All processing happens locally in your browser — no data ever leaves your machine.
 
 ### Provide a schema
 
@@ -1127,7 +1127,7 @@ assert(result.subscriptionStatus.union.kind === "trial"); // Preserved!
 
 <!-- Source: https://skir.build/docs/skirrpc.md -->
 
-# Typesafe APIs with SkirRPC
+# SkirRPC
 
 SkirRPC is a schema-first RPC protocol for HTTP/2 and HTTP/1.1, supporting unary calls, response streaming, request streaming, and full-duplex bidirectional streaming across 20 languages.
 

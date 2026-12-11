@@ -1,4 +1,4 @@
-# Typesafe APIs with SkirRPC
+# SkirRPC
 
 SkirRPC is a schema-first RPC protocol for HTTP/2 and HTTP/1.1, supporting unary calls, response streaming, request streaming, and full-duplex bidirectional streaming across 20 languages.
 

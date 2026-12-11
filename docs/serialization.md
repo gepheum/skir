@@ -154,7 +154,7 @@ With the exception of optional types (`T?`), all types will decode a _zero_ valu
 
 ## Converter web app
 
-Skir provides a hosted converter at [skir.build/converter](/converter.html) to convert values across dense JSON, readable JSON, and binary. You can also reach it at any time by clicking **Converter** in the header of this website. All processing happens locally in your browser — no data ever leaves your machine.
+Skir provides a hosted converter at [skir.build/converter](https://skir.build/converter.html) to convert values across dense JSON, readable JSON, and binary. All processing happens locally in your browser — no data ever leaves your machine.
 
 ### Provide a schema
 
