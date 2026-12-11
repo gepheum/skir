@@ -1,8 +1,8 @@
 app [main!] {
 	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.4/FkSHBRfa7RTGSmmh2MYSk8NZZgoSVxiLMqx7GfWkR9Hx.tar.zst",
-	skir_rpc: "https://github.com/gepheum/skir-roc-rpc/releases/download/v0.1.1/xuTYaqfCse5YprVM7Qde22gJu1xxPQzc4cafU2RqWKd.tar.zst",
+	skir: "https://github.com/gepheum/skir-roc-client/releases/download/v0.1.6/BiMbsGRPyim8WhDfyiwhmDGxt4kqisY8x1ZwDC5eb7Po.tar.zst",
+	skir_rpc: "https://github.com/gepheum/skir-roc-rpc/releases/download/v0.1.2/H3zPcuEuUGsWkupAC8TcgsGpYVrYeVePmVXrppoirBiG.tar.zst",
 }
 
 # Self-contained end-to-end SkirRPC example and `expect` test suite for Roc 0.1.0.

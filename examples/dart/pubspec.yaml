@@ -6,8 +6,8 @@ environment:
   sdk: ^3.7.0
 
 dependencies:
-  skir_client: ^1.0.17
-  skir_rpc: ^0.1.1
+  skir_client: ^1.0.19
+  skir_rpc: ^0.1.2
   shelf: ^1.4.0
 
 dev_dependencies:

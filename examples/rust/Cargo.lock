@@ -1123,9 +1123,9 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "skir-client"
-version = "0.1.13"
+version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfca0174cef16229bdf9c7a7eb5068cb9aee9993c73064037a4b0acf910e7ba0"
+checksum = "77fc2f61fe872d7a63c9e9bc338b9f9adad7ea5ed2aa00abc9dc1edd0dd19815"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -1135,11 +1135,10 @@ dependencies = [
 
 [[package]]
 name = "skir-rpc"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "442c244d0cb66e43cb4d0dd895f6785890e668fd1c7941dfe2cea95a95eec2fa"
+checksum = "fa4ed5c29888439dd7718ee76d00bff2b4e5cd12a0ccbf7a557a42c85548de07"
 dependencies = [
- "base64",
  "brotli",
  "bytes",
  "flate2",

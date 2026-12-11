@@ -31,7 +31,7 @@
     "@types/express": "^5.0.1",
     "express": "^5.1.0",
     "open": "^10.0.0",
-    "skir-client": "^1.0.33"
+    "skir-client": "^1.0.34"
   },
   "devDependencies": {
     "@types/node": "^20.6.0",

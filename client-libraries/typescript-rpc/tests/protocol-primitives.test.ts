@@ -326,8 +326,9 @@ describe("SkirRPC protocol primitives", () => {
         (e: unknown) => e instanceof RpcError && e.code === "internal",
       );
       assert.equal(
-        decodeEndStreamPayload(new TextEncoder().encode('{"code":3,"detail":123}'))
-          .detail,
+        decodeEndStreamPayload(
+          new TextEncoder().encode('{"code":3,"detail":123}'),
+        ).detail,
         undefined,
       );
 

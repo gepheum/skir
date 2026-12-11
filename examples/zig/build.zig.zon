@@ -9,12 +9,12 @@
             .hash = "httpz-0.0.0-PNVzrNVOBwDlxyffzwONpI9j9dYqKWXxopU1ZCLt4C09",
         },
         .skir_client = .{
-            .url = "git+https://github.com/gepheum/skir-zig-client.git?ref=v0.1.13#ff95cf6cc8f0ff43982c16346d8f1a1bfbf131c3",
-            .hash = "skir_client-0.1.12-Bu7WIDp9BgB9tUzECVrX4ZH4GZCPVYkUnY6JktKeA5Ls",
+            .url = "git+https://github.com/gepheum/skir-zig-client.git?ref=v0.1.15#937d6002e802af39343a7716930be8c899a081d7",
+            .hash = "skir_client-0.1.15-Bu7WIPAxBgAUahb7nmnHsmwkhHZqpBQmMtN1hyNtvrgQ",
         },
         .skir_rpc = .{
-            .url = "git+https://github.com/gepheum/skir-zig-rpc.git?ref=v0.1.2#ee136bd8b581d1063231fe28db65047330db10b3",
-            .hash = "skir_rpc-0.1.2-t3aFa9s-CACnNbXy130EGP5Dli9LMdTLU76q8nfwve7R",
+            .url = "git+https://github.com/gepheum/skir-zig-rpc.git?ref=v0.1.3#f70c084853987e6ba79da68f5ec853e4dfb5945a",
+            .hash = "skir_rpc-0.1.3-t3aFa_0-CACzHxsZxk-TW68_CLDBLGQdEpykkdXIxWLE",
         },
     },
     .paths = .{

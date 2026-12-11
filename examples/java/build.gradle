@@ -15,8 +15,8 @@ repositories {
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'com.squareup.okio:okio:3.6.0'
-    implementation 'build.skir:skir-client:1.1.7'
-    implementation 'build.skir:skir-rpc:0.1.1'
+    implementation 'build.skir:skir-client:1.1.8'
+    implementation 'build.skir:skir-rpc:0.1.2'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.10.2'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.0'

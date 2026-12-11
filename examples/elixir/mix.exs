@@ -8,8 +8,8 @@ defmodule SkirExample.MixProject do
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: [
-        {:skir_elixir, "~> 1.0.4"},
-        {:skir_elixir_rpc, "~> 1.0"},
+        {:skir_elixir, "~> 1.0.6"},
+        {:skir_elixir_rpc, "~> 1.0.1"},
         {:bandit, "~> 1.8"}
       ]
     ]

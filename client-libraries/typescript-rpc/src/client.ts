@@ -1,13 +1,13 @@
 import * as dns from "node:dns";
 import * as http2 from "node:http2";
 import {
+  ServiceClient,
+  SimpleRpcClient,
   type AnyMethod,
   type BidiStreamingMethod,
   type Method,
   type RequestStreamingMethod,
   type ResponseStreamingMethod,
-  ServiceClient,
-  SimpleRpcClient,
 } from "skir-client";
 import {
   collectSingleResponse,

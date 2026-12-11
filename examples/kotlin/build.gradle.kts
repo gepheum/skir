@@ -13,8 +13,8 @@ repositories {
 
 dependencies {
     implementation(kotlin("stdlib"))
-    implementation("build.skir:skir-client:1.1.7")
-    implementation("build.skir:skir-rpc:0.1.1")
+    implementation("build.skir:skir-client:1.1.8")
+    implementation("build.skir:skir-rpc:0.1.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("com.squareup.okio:okio:3.6.0")
     implementation("io.ktor:ktor-server-core:2.3.7")
