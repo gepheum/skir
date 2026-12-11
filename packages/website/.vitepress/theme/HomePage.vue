@@ -231,32 +231,6 @@ const footerLinks = {
       </div>
     </section>
 
-    <!-- Schema Evolution Section -->
-    <section class="skir-section">
-      <div class="skir-container">
-        <div class="skir-max-5xl skir-text-center">
-          <h2 class="skir-section-title">Serialize now, deserialize in 100 years</h2>
-          <p class="skir-section-subtitle skir-mb-12">
-            Modifying schemas in a long-lived or distributed system is risky—one wrong move can
-            break clients or make it impossible to deserialize old data.
-            <br />
-            Skir has simple guidelines and built-in checks to evolve your schema safely.
-          </p>
-
-          <div class="home-split-images">
-            <div class="home-image-box">
-              <div class="home-image-label">Before</div>
-              <img src="/shapes-before.png" alt="Schema before evolution changes" />
-            </div>
-            <div class="home-image-box">
-              <div class="home-image-label">After</div>
-              <img src="/shapes-after.png" alt="Schema after evolution changes" />
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- SkirRPC Section -->
     <section class="skir-section skir-section-alt">
       <div class="skir-container">
@@ -301,6 +275,32 @@ const footerLinks = {
                 <path d="m12 5 7 7-7 7" />
               </svg>
             </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Schema Evolution Section -->
+    <section class="skir-section">
+      <div class="skir-container">
+        <div class="skir-max-5xl skir-text-center">
+          <h2 class="skir-section-title">Serialize now, deserialize in 100 years</h2>
+          <p class="skir-section-subtitle skir-mb-12">
+            Modifying schemas in a long-lived or distributed system is risky—one wrong move can
+            break clients or make it impossible to deserialize old data.
+            <br />
+            Skir has simple guidelines and built-in checks to evolve your schema safely.
+          </p>
+
+          <div class="home-split-images">
+            <div class="home-image-box">
+              <div class="home-image-label">Before</div>
+              <img src="/shapes-before.png" alt="Schema before evolution changes" />
+            </div>
+            <div class="home-image-box">
+              <div class="home-image-label">After</div>
+              <img src="/shapes-after.png" alt="Schema after evolution changes" />
+            </div>
           </div>
         </div>
       </div>
