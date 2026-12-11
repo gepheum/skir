@@ -184,12 +184,8 @@ describe("module set", () => {
       "path/to/module",
       `
         struct A { s: string; }
-        struct B { b: B; }
         struct C { c: C?; }
         struct D { d: [D]; }
-        struct E { f: F; }
-        struct F { e: E; }
-        struct G { b: B; }
         struct H { i: I; }
         enum I { h: H; }
         struct J { k: K?; }
@@ -204,23 +200,11 @@ describe("module set", () => {
           A: {
             fields: [{ isRecursive: false }],
           },
-          B: {
-            fields: [{ isRecursive: "hard" }],
-          },
           C: {
             fields: [{ isRecursive: "via-optional" }],
           },
           D: {
             fields: [{ isRecursive: "soft" }],
-          },
-          E: {
-            fields: [{ isRecursive: "hard" }],
-          },
-          F: {
-            fields: [{ isRecursive: "hard" }],
-          },
-          G: {
-            fields: [{ isRecursive: false }],
           },
           H: {
             fields: [{ isRecursive: "soft" }],
@@ -237,6 +221,47 @@ describe("module set", () => {
         },
       },
       errors: [],
+    });
+  });
+
+  it("disallows hard-recursive fields", () => {
+    const input = new Input();
+    input.pathToCode.set(
+      "path/to/module",
+      `
+        struct B { b: B; }
+        struct E { f: F; }
+        struct F { e: E; }
+        struct G { b: B; }
+      `,
+    );
+    const moduleSet = input.doCompile();
+
+    expect(moduleSet.modules.get("path/to/module")).toMatch({
+      errors: [
+        {
+          token: {
+            text: "b",
+            line: { lineNumber: 1 },
+          },
+          message:
+            "Recursive field creates an infinite default value; make it optional ('?') or an array ('[]')",
+        },
+        {
+          token: {
+            text: "f",
+          },
+          message:
+            "Recursive field creates an infinite default value; make it optional ('?') or an array ('[]')",
+        },
+        {
+          token: {
+            text: "e",
+          },
+          message:
+            "Recursive field creates an infinite default value; make it optional ('?') or an array ('[]')",
+        },
+      ],
     });
   });
 
@@ -562,33 +587,6 @@ describe("module set", () => {
         },
         errors: [],
         warnings: [],
-      });
-    });
-
-    it("disallows recursive field in key path", () => {
-      const input = new Input();
-      input.pathToCode.set(
-        "path/to/module",
-        `
-          struct Foo {
-            foos: [Foo|foo.x];
-            foo: Foo;
-            x: int32;
-          }
-        `,
-      );
-
-      const moduleSet = input.doCompile();
-
-      expect(moduleSet.modules.get("path/to/module")).toMatch({
-        errors: [
-          {
-            token: {
-              text: "foo",
-            },
-            message: "Cannot traverse recursive field in key path",
-          },
-        ],
       });
     });
 

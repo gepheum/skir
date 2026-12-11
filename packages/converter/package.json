@@ -44,7 +44,7 @@
     "codemirror": "^6.0.2",
     "lit": "^3.2.0",
     "nanoevents": "^9.1.0",
-    "skir": "^1.2.46",
+    "skir": "^1.2.47",
     "skir-client": "^1.0.22",
     "skir-codemirror-plugin": "^1.0.5",
     "skir-internal": "^0.2.22"

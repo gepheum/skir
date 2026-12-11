@@ -347,27 +347,23 @@ export interface MutableField<Mutable extends boolean = true> {
   /**
    * Evaluates to true if the value type of the field/variant depends on the
    * record where it is defined.
-   * There are 3 levels.
-   *   - If S.DEFAULT is or appears in the value of S.DEFAULT.f, then the
-   *     dependency is "hard".
+   * Direct or mutual non-optional struct cycles are disallowed at compile time,
+   * leaving 2 valid recursive levels:
    *   - If the type of S.f is T?, T is a struct and S.DEFAULT is or appears in
    *     T.DEFAULT, then the dependency is "via-optional".
-   *   - Otherwise, the dependency is "soft".
+   *   - Otherwise, if the value type depends on the enclosing record via an
+   *     array (`[...]`) or an enum, the dependency is "soft".
    *
    * Examples:
    *   struct A { s: string; }  // false
-   *   struct B { b: B; }       // "hard"
    *   struct C { c: C?; }      // "via-optional"
    *   struct D { d: [D]; }     // "soft"
-   *   struct E { f: F; }       // "hard"
-   *   struct F { e: E; }       // "hard"
-   *   struct G { b: B; }       // false
    *   struct H { i: I; }       // "soft"
    *   enum I { h: H; }         // "soft"
    *   struct J { k: K?; }      // "via-optional"
    *   struct K { j: J; }       // "soft"
    */
-  isRecursive: false | "soft" | "via-optional" | "hard";
+  isRecursive: false | "soft" | "via-optional";
 }
 
 /**

@@ -144,26 +144,4 @@ final class GeneratedStructsTests: XCTestCase {
     let b = Structs_skir.Items.defaultValue
     XCTAssertEqual(a, b)
   }
-
-  func testRecursiveStructBothNilAreEqual() {
-    // Both _a_rec are nil → use nil/nil fast path, considered equal
-    let a = Structs_skir.RecA.defaultValue
-    let b = Structs_skir.RecA.defaultValue
-    XCTAssertEqual(a, b)
-  }
-
-  func testRecursiveStructOneNonNilNotEqualToDefault() {
-    let deepA = Structs_skir.RecA.partial(bool: true)
-    let a = Structs_skir.RecA.partial(_a_rec: .some(deepA))
-    let b = Structs_skir.RecA.defaultValue  // _a_rec == nil → a == RecA.defaultValue
-    // a.a.bool == true  ≠  b.a.bool == false
-    XCTAssertNotEqual(a, b)
-  }
-
-  func testRecursiveStructSameNestedValueAreEqual() {
-    let inner = Structs_skir.RecA.partial(bool: true)
-    let a = Structs_skir.RecA.partial(_a_rec: .some(inner))
-    let b = Structs_skir.RecA.partial(_a_rec: .some(inner))
-    XCTAssertEqual(a, b)
-  }
 }

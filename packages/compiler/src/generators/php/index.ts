@@ -152,22 +152,10 @@ class PhpModuleGenerator {
         docLines.push(fDoc);
       }
       docLines.push(`@var ${docType}`);
-      if (field.isRecursive === "hard") {
-        const defExpr = this.typeSpeller.getDefaultExpression(field.type!);
-        this.push(
-          `/** @var ?${docType} */\n`,
-          `private readonly ?${phpType} $_rec_${prop};\n`,
-          formatPhpDoc(docLines),
-          `public ${phpType} $${prop} {\n`,
-          `get => $this->_rec_${prop} ?? ${defExpr};\n`,
-          "}\n",
-        );
-      } else {
-        this.push(
-          formatPhpDoc(docLines),
-          `public readonly ${phpType} $${prop};\n`,
-        );
-      }
+      this.push(
+        formatPhpDoc(docLines),
+        `public readonly ${phpType} $${prop};\n`,
+      );
     }
     this.push(
       "private \\SkirClient\\Internal\\UnrecognizedData $_unrecognized;\n\n",
@@ -185,31 +173,18 @@ class PhpModuleGenerator {
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
         const docType = this.typeSpeller.getPhpDocType(field.type!);
-        if (field.isRecursive === "hard") {
-          paramDocs.push(`@param ?${docType} $${prop}`);
-        } else {
-          paramDocs.push(`@param ${docType} $${prop}`);
-        }
+        paramDocs.push(`@param ${docType} $${prop}`);
       }
       this.push(formatPhpDoc(paramDocs), "public function __construct(\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
         const phpType = this.typeSpeller.getPhpType(field.type!);
-        if (field.isRecursive === "hard") {
-          this.push(`?${phpType} $${prop},\n`);
-        } else {
-          this.push(`${phpType} $${prop},\n`);
-        }
+        this.push(`${phpType} $${prop},\n`);
       }
       this.push(") {\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        if (field.isRecursive === "hard") {
-          const cls = this.typeSpeller.getPhpType(field.type!);
-          this.push(
-            `$this->_rec_${prop} = ($${prop} === null || \\SkirClient\\Internal\\SerializerImpl::isDefault(${cls}::serializer(), $${prop})) ? null : $${prop};\n`,
-          );
-        } else if (
+        if (
           field.type!.kind === "primitive" &&
           field.type!.primitive === "int32"
         ) {
@@ -261,9 +236,7 @@ class PhpModuleGenerator {
       this.push("): self {\n", "return new self(\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        if (field.isRecursive === "hard") {
-          this.push(`${prop}: $${prop},\n`);
-        } else if (field.type!.kind === "optional") {
+        if (field.type!.kind === "optional") {
           this.push(`${prop}: $${prop},\n`);
         } else {
           const defExpr = this.typeSpeller.getDefaultExpression(field.type!);
@@ -309,12 +282,8 @@ class PhpModuleGenerator {
       this.push("): self {\n", "$copy = new self(\n");
       for (const field of fields) {
         const prop = toStructPropertyName(field.name.text);
-        const curExpr =
-          field.isRecursive === "hard"
-            ? `$this->_rec_${prop}`
-            : `$this->${prop}`;
         this.push(
-          `${prop}: $${prop} === \\SkirClient\\Keep::Instance ? ${curExpr} : $${prop},\n`,
+          `${prop}: $${prop} === \\SkirClient\\Keep::Instance ? $this->${prop} : $${prop},\n`,
         );
       }
       this.push(
@@ -430,9 +399,7 @@ class PhpModuleGenerator {
       const shapeEntries = fields
         .map((f) => {
           const docType = this.typeSpeller.getPhpDocType(f.type!);
-          const slotDocType =
-            f.isRecursive === "hard" ? `${docType}|null` : docType;
-          return `${f.number}: ${slotDocType}`;
+          return `${f.number}: ${docType}`;
         })
         .join(", ");
       this.push(
@@ -458,15 +425,9 @@ class PhpModuleGenerator {
     for (const f of fields) {
       const prop = toStructPropertyName(f.name.text);
       const serExpr = this.typeSpeller.getSerializerExpression(f.type!);
-      if (f.isRecursive === "hard") {
-        this.push(
-          `$impl->addField(${toPhpStringLiteral(f.name.text)}, ${f.number}, ${serExpr}, ${toPhpStringLiteral(f.doc.text)}, static fn(self $v) => $v->_rec_${prop}, true);\n`,
-        );
-      } else {
-        this.push(
-          `$impl->addField(${toPhpStringLiteral(f.name.text)}, ${f.number}, ${serExpr}, ${toPhpStringLiteral(f.doc.text)}, static fn(self $v) => $v->${prop});\n`,
-        );
-      }
+      this.push(
+        `$impl->addField(${toPhpStringLiteral(f.name.text)}, ${f.number}, ${serExpr}, ${toPhpStringLiteral(f.doc.text)}, static fn(self $v) => $v->${prop});\n`,
+      );
     }
     this.push(
       "$impl->finalize();\n",
@@ -579,11 +540,7 @@ class PhpModuleGenerator {
               for (const pf of pFields) {
                 const pfProp = toStructPropertyName(pf.name.text);
                 const pfDocType = this.typeSpeller.getPhpDocType(pf.type!);
-                pDocs.push(
-                  pf.isRecursive === "hard"
-                    ? `@param ?${pfDocType} $${pfProp}`
-                    : `@param ${pfDocType} $${pfProp}`,
-                );
+                pDocs.push(`@param ${pfDocType} $${pfProp}`);
               }
               this.push(
                 formatPhpDoc(pDocs),
@@ -592,11 +549,7 @@ class PhpModuleGenerator {
               for (const pf of pFields) {
                 const pfProp = toStructPropertyName(pf.name.text);
                 const pfPhpType = this.typeSpeller.getPhpType(pf.type!);
-                if (pf.isRecursive === "hard") {
-                  this.push(`?${pfPhpType} $${pfProp},\n`);
-                } else {
-                  this.push(`${pfPhpType} $${pfProp},\n`);
-                }
+                this.push(`${pfPhpType} $${pfProp},\n`);
               }
               const argList = pFields
                 .map((pf) => {

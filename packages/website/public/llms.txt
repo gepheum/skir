@@ -269,7 +269,7 @@ Skir can import schemas directly from GitHub repos via `dependencies` in `skir.y
 ```yaml
 # skir.yml
 dependencies:
-  "@gepheum/skir-fantasy-game-example": v1.0.0
+  "@gepheum/skir-fantasy-game-example": v1.0.2
   "@my-org/user-service-skir": v3.5.0
 ```
 

@@ -16,22 +16,18 @@ export class TypeSpeller {
 
   getRustType(
     type: ResolvedType,
-    fieldRecursivity?: false | "soft" | "via-optional" | "hard",
+    fieldRecursivity?: false | "soft" | "via-optional",
   ): string {
     switch (type.kind) {
       case "record": {
         const recordLocation = this.recordMap.get(type.key)!;
         const className = getTypeName(recordLocation);
-        let recordType: string;
         if (recordLocation.modulePath === this.namer.skirModule?.path) {
-          recordType = className;
+          return className;
         } else {
           const rustPathPrefix = toRustPathPrefix(recordLocation.modulePath);
-          recordType = `${rustPathPrefix}::${className}`;
+          return `${rustPathPrefix}::${className}`;
         }
-        return fieldRecursivity === "hard"
-          ? `${this.namer.option}<${this.namer.box}<${recordType}>>`
-          : recordType;
       }
       case "array": {
         const itemType = this.getRustType(type.item);
@@ -125,7 +121,7 @@ export class TypeSpeller {
   getSerializerExpression(
     type: ResolvedType,
     context: "init" | null,
-    fieldRecursivity?: false | "soft" | "via-optional" | "hard",
+    fieldRecursivity?: false | "soft" | "via-optional",
   ): string {
     switch (type.kind) {
       case "primitive": {
@@ -176,7 +172,6 @@ export class TypeSpeller {
       case "record": {
         const recordLocation = this.recordMap.get(type.key)!;
         const rustType = this.getRustType(type);
-        let serializerExpr: string;
         if (
           context === "init" &&
           recordLocation.modulePath === this.namer.skirModule?.path
@@ -185,13 +180,10 @@ export class TypeSpeller {
             recordLocation.record.recordType === "struct"
               ? "struct_serializer_from_static"
               : "enum_serializer_from_static";
-          serializerExpr = `crate::skir_client::internal::${fnName}(${rustType}::_adapter())`;
+          return `crate::skir_client::internal::${fnName}(${rustType}::_adapter())`;
         } else {
-          serializerExpr = rustType.concat("::serializer()");
+          return rustType.concat("::serializer()");
         }
-        return fieldRecursivity === "hard"
-          ? `crate::skir_client::internal::recursive_serializer(${serializerExpr})`
-          : serializerExpr;
       }
     }
   }

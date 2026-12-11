@@ -471,42 +471,6 @@ class Tests {
     }
 
     @Test
-    fun `test generated struct - recursive`() {
-        val rec =
-            skirout.structs.RecA.partial(
-                a =
-                    skirout.structs.RecA.partial(
-                        b = skirout.structs.RecB.partial(),
-                    ),
-            )
-        assertThat(
-            rec,
-        ).isEqualTo(
-            skirout.structs.RecA.partial(
-                a =
-                    skirout.structs.RecA.partial(
-                        b = skirout.structs.RecB.partial(),
-                    ),
-            ),
-        )
-        assertThat(
-            rec.hashCode(),
-        ).isEqualTo(
-            skirout.structs.RecA.partial(
-                a =
-                    skirout.structs.RecA.partial(
-                        b = skirout.structs.RecB.partial(),
-                    ),
-            ).hashCode(),
-        )
-        assertThat(
-            rec.toString(),
-        ).isEqualTo(
-            "RecA.partial()",
-        )
-    }
-
-    @Test
     fun `test keyed list - works`() {
         val items =
             skirout.structs.Items.partial(
@@ -906,39 +870,6 @@ class Tests {
             serializer.fromBytes(serializer.toBytes(triangle)),
         ).isEqualTo(
             triangle,
-        )
-    }
-
-    @Test
-    fun `test generated struct - serialize and deserialize recursive`() {
-        val rec =
-            skirout.structs.RecA.partial(
-                a =
-                    skirout.structs.RecA.partial(
-                        b =
-                            skirout.structs.RecB.partial(
-                                a =
-                                    skirout.structs.RecA.partial(
-                                        c = true,
-                                    ),
-                            ),
-                    ),
-            )
-        val serializer = skirout.structs.RecA.serializer
-        assertThat(
-            serializer.toJsonCode(rec),
-        ).isEqualTo(
-            "[[[],[[[],[],1]]]]",
-        )
-        assertThat(
-            serializer.fromJson(serializer.toJson(rec)),
-        ).isEqualTo(
-            rec,
-        )
-        assertThat(
-            serializer.fromBytes(serializer.toBytes(rec)),
-        ).isEqualTo(
-            rec,
         )
     }
 

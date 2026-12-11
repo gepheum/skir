@@ -62,11 +62,6 @@ export class TypeSpeller {
       throw new Error("Cannot spell a C# field type for a field without type.");
     }
 
-    if (field.isRecursive === "hard") {
-      const otherType = this.getCsharpType(field.type);
-      return `global::SkirClient.Recursive<${otherType}>`;
-    }
-
     if (field.isRecursive === "via-optional") {
       if (field.type.kind !== "optional") {
         throw new Error(
@@ -85,11 +80,6 @@ export class TypeSpeller {
       throw new Error(
         "Cannot spell a C# field default expression for a field without type.",
       );
-    }
-
-    if (field.isRecursive === "hard") {
-      const fieldType = this.getCsharpFieldType(field);
-      return `${fieldType}.Default`;
     }
 
     if (field.isRecursive === "via-optional") {
@@ -149,13 +139,8 @@ export class TypeSpeller {
   getSerializerExpr(
     type: ResolvedType,
     initCtx?: "init",
-    isRecursive: false | "soft" | "via-optional" | "hard" = false,
+    isRecursive: false | "soft" | "via-optional" = false,
   ): string {
-    if (isRecursive === "hard") {
-      // Property type is Recursive<T>. Wrap the inner serializer.
-      const innerExpr = this.getSerializerExprInner(type, initCtx);
-      return `global::SkirClient.Serializers.Recursive(${innerExpr})`;
-    }
     if (isRecursive === "via-optional") {
       // Property type is Recursive<T>?. type is optional(T).
       if (type.kind !== "optional") {

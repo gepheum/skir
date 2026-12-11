@@ -40,8 +40,6 @@ pub fn percent_decode_rpc_message(String) -> String
 
 pub fn percent_encode_rpc_message(String) -> String
 
-pub fn[T] recursive_serializer(Serializer[T]) -> Serializer[Recursive[T]]
-
 pub fn[T] serializer_type_id(Serializer[T]) -> String
 
 pub fn string_serializer() -> Serializer[String]
@@ -231,12 +229,6 @@ pub(all) struct RawErrorDetail {
 pub enum RecordDescriptor {
   Struct(StructRecordDescriptor)
   Enum(EnumRecordDescriptor)
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) enum Recursive[T] {
-  Default
-  Some(T)
 }
 
 pub(all) struct RequestStreamingMethod[T, U] {

@@ -41,23 +41,6 @@ defmodule Skir.E2ETest do
     assert EnumsSkir.Weekday.decode_json!("\"sunday\"") == :sunday
   end
 
-  test "mutually recursive structs normalize defaults and round-trip identically across all formats" do
-    leaf = StructsSkir.RecA.partial()
-
-    root =
-      StructsSkir.RecA.partial(b: StructsSkir.RecB.partial(a: leaf, a_list: [nil, leaf]))
-
-    assert StructsSkir.RecA.unwrap_a(root) == StructsSkir.RecA.default()
-    assert StructsSkir.RecA.unwrap_b(leaf) == StructsSkir.RecB.default()
-
-    assert StructsSkir.RecA.decode_json!(StructsSkir.RecA.encode_json!(root)) == root
-
-    assert StructsSkir.RecA.decode_json!(StructsSkir.RecA.encode_json!(root, format: :readable)) ==
-             root
-
-    assert StructsSkir.RecA.decode!(StructsSkir.RecA.encode!(root)) == root
-  end
-
   test "nested records with identical names resolve and round-trip" do
     deep =
       StructsSkir.NameCollision.Foo.Foo.Foo.partial(

@@ -170,13 +170,8 @@ class DartSourceFileGenerator {
     );
     for (const field of fields) {
       const dartName = structFieldToDartName(field);
-      const allRecordsFrozen = field.isRecursive === "hard";
       const type = field.type!;
-      const dartType = typeSpeller.getDartType(
-        type,
-        "maybe-mutable",
-        allRecordsFrozen,
-      );
+      const dartType = typeSpeller.getDartType(type, "maybe-mutable", false);
       this.push(...commentify(docToCommentText(field.doc)));
       this.push(`${dartType} get ${dartName};\n`);
     }
@@ -198,17 +193,8 @@ class DartSourceFileGenerator {
       const dartName = structFieldToDartName(field);
       const type = field.type!;
       const dartType = typeSpeller.getDartType(type, "frozen");
-      if (field.isRecursive === "hard") {
-        this.push(`final ${dartType}? _rec_${dartName};\n`);
-        const defaultExpr = this.getDefaultExpression(type).expression;
-        this.push("@_core.override\n");
-        this.push(
-          `${dartType} get ${dartName} => _rec_${dartName} ?? ${defaultExpr};\n`,
-        );
-      } else {
-        this.push("@_core.override\n");
-        this.push(`final ${dartType} ${dartName};\n`);
-      }
+      this.push("@_core.override\n");
+      this.push(`final ${dartType} ${dartName};\n`);
     }
     this.push(`_skir.internal__UnrecognizedFields? _u;\n\n`);
 
@@ -231,34 +217,18 @@ class DartSourceFileGenerator {
 
     // Private constructor
     this.push(`${className}._(\n`);
-    const hardFieldInitializers: string[] = [];
     for (const field of fields) {
       const dartName = structFieldToDartName(field);
-      if (field.isRecursive === "hard") {
-        const dartType = typeSpeller.getDartType(field.type!, "frozen");
-        const defaultExpr = this.getDefaultExpression(field.type!).expression;
-        this.push(`${dartType}? _rec_${dartName},\n`);
-        hardFieldInitializers.push(
-          `this._rec_${dartName} = (_rec_${dartName} == null || _rec_${dartName} == ${defaultExpr}) ? null : _rec_${dartName}`,
-        );
-      } else {
-        this.push(`this.${dartName},\n`);
-      }
+      this.push(`this.${dartName},\n`);
     }
     this.push(
-      hardFieldInitializers.length > 0
-        ? `) : ${hardFieldInitializers.join(",\n")};\n\n`
-        : ");\n\n",
+      ");\n\n",
       "/// Default instance with all fields set to their default values.\n",
       `static final defaultInstance = ${className}._(\n`,
     );
     for (const field of fields) {
-      if (field.isRecursive === "hard") {
-        this.push("null,\n");
-      } else {
-        const defaultExpr = this.getDefaultExpression(field.type!).expression;
-        this.push(`${defaultExpr},\n`);
-      }
+      const defaultExpr = this.getDefaultExpression(field.type!).expression;
+      this.push(`${defaultExpr},\n`);
     }
     this.push(
       ");\n\n",
@@ -298,11 +268,7 @@ class DartSourceFileGenerator {
     );
     for (const field of fields) {
       const dartName = structFieldToDartName(field);
-      if (field.isRecursive === "hard") {
-        this.push(`this._rec_${dartName},\n`);
-      } else {
-        this.push(`this.${dartName},\n`);
-      }
+      this.push(`this.${dartName},\n`);
     }
     this.push(
       "];\n\n",
@@ -353,13 +319,8 @@ class DartSourceFileGenerator {
     );
     for (const field of fields) {
       const dartName = structFieldToDartName(field);
-      const allRecordsFrozen = field.isRecursive === "hard";
       const type = field.type!;
-      const dartType = typeSpeller.getDartType(
-        type,
-        "maybe-mutable",
-        allRecordsFrozen,
-      );
+      const dartType = typeSpeller.getDartType(type, "maybe-mutable", false);
       this.push(...commentify(docToCommentText(field.doc)));
       this.push(`${dartType} ${dartName};\n`);
     }

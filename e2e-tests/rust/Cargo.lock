@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "skir-client"
-version = "0.1.12"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "reqwest",

@@ -287,11 +287,10 @@ class ScalaSourceFileGenerator {
     this.push(`sealed trait ${className.name}_OrMutable {\n`);
     for (const field of fields) {
       const fieldName = namer.structFieldToScalaName(field);
-      const allRecordsFrozen = field.isRecursive === "hard";
       const type = typeSpeller.getScalaType(
         field.type!,
         "maybe-mutable",
-        allRecordsFrozen,
+        false,
       );
       this.push(commentify(docToCommentText(field.doc)));
       this.push(`def ${withColon(fieldName)} ${type}\n`);
@@ -307,27 +306,12 @@ class ScalaSourceFileGenerator {
     for (const field of fields) {
       const fieldName = namer.structFieldToScalaName(field);
       const type = typeSpeller.getScalaType(field.type!, "frozen");
-      if (field.isRecursive === "hard") {
-        this.push(`${withColon("_" + fieldName)} ${type},\n`);
-      } else {
-        this.push(`override val ${withColon(fieldName)} ${type},\n`);
-      }
+      this.push(`override val ${withColon(fieldName)} ${type},\n`);
     }
     this.push(
       `private[${pkgLastSegment}] val _unrecognizedFields: _root_.build.skir.internal.UnrecognizedFields[${qualifiedName}] = null,\n`,
       `) extends ${qualifiedName}_OrMutable {\n`,
     );
-    for (const field of fields) {
-      if (field.isRecursive === "hard") {
-        const fieldName = namer.structFieldToScalaName(field);
-        const type = typeSpeller.getScalaType(field.type!, "frozen");
-        const defaultExpr = this.getDefaultExpression(field.type!);
-        this.push(
-          `private val ${withColon("__" + fieldName)} ${type} =\nif (_${fieldName} == null || (_${fieldName}._unrecognizedFields == null && _${fieldName} == ${defaultExpr})) null else _${fieldName}\n`,
-          `override def ${withColon(fieldName)} ${type} =\nif (this.__${fieldName} != null) this.__${fieldName} else ${defaultExpr}\n`,
-        );
-      }
-    }
     this.pushEol();
     this.push(
       `override def toFrozen(): ${qualifiedName} = this\n\n`,
@@ -384,9 +368,7 @@ class ScalaSourceFileGenerator {
         `val _that = _other.asInstanceOf[${qualifiedName}]\n`,
         fields
           .map((f) => {
-            const name =
-              (f.isRecursive === "hard" ? "__" : "") +
-              namer.structFieldToScalaName(f);
+            const name = namer.structFieldToScalaName(f);
             return `this.${name} == _that.${name}`;
           })
           .join(" && "),
@@ -401,9 +383,7 @@ class ScalaSourceFileGenerator {
       "_root_.java.util.Objects.hash(",
       fields
         .map((f) => {
-          const name =
-            (f.isRecursive === "hard" ? "__" : "") +
-            namer.structFieldToScalaName(f);
+          const name = namer.structFieldToScalaName(f);
           return `(this.${name} : _root_.scala.Any)`;
         })
         .join(", "),
@@ -420,12 +400,7 @@ class ScalaSourceFileGenerator {
       `val default: ${qualifiedName} =\nnew ${qualifiedName}(\n`,
     );
     for (const field of fields) {
-      this.push(
-        field.isRecursive === "hard"
-          ? "null"
-          : this.getDefaultExpression(field.type!),
-        ",\n",
-      );
+      this.push(this.getDefaultExpression(field.type!), ",\n");
     }
     this.push("null,\n", ")\n\n");
 

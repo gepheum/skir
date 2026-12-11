@@ -170,54 +170,6 @@ void main() {
           equals(full_name.FullName.new(firstName: "", lastName: "")));
     });
 
-    test('recursive structures', () {
-      final recA = structs.RecA(
-        a: structs.RecA(
-            a: structs.RecA.defaultInstance, b: structs.RecB.defaultInstance),
-        b: structs.RecB(a: structs.RecA.defaultInstance, aList: [
-          structs.RecA.defaultInstance,
-          structs.RecA.defaultInstance,
-        ]),
-      );
-      expect(
-          recA.toString(),
-          equals('RecA(\n'
-              '  a: RecA.defaultInstance,\n'
-              '  b: RecB(\n'
-              '    a: RecA.defaultInstance,\n'
-              '    aList: [\n'
-              '      RecA.defaultInstance,\n'
-              '      RecA.defaultInstance,\n'
-              '    ],\n'
-              '  ),\n'
-              ')'));
-      expect(
-          recA,
-          equals(structs.RecA(
-            a: structs.RecA(
-                a: structs.RecA.defaultInstance,
-                b: structs.RecB.defaultInstance),
-            b: structs.RecB(a: structs.RecA.defaultInstance, aList: [
-              structs.RecA.defaultInstance,
-              structs.RecA.defaultInstance,
-            ]),
-          )));
-      expect(recA.a.a.a.a.a.a.a, equals(structs.RecA.defaultInstance));
-      expect(
-          structs.RecA.defaultInstance.hashCode,
-          equals(structs.RecA(
-                  a: structs.RecA.defaultInstance,
-                  b: structs.RecB.defaultInstance)
-              .hashCode));
-      final recSet = <structs.RecA>{
-        structs.RecA.defaultInstance,
-        structs.RecA(
-            a: structs.RecA.defaultInstance, b: structs.RecB.defaultInstance),
-        recA,
-      };
-      expect(recSet.length, equals(2));
-    });
-
     test('keyed lists functionality', () {
       final items = structs.Items(
         arrayWithBoolKey: [

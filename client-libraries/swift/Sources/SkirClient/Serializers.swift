@@ -42,14 +42,6 @@ public enum Serializers {
     )
   }
 
-  public static func recursiveSerializer<Wrapped>(
-    _ other: Serializer<Wrapped>
-  ) -> Serializer<IndirectOptional<Wrapped>> {
-    Serializer<IndirectOptional<Wrapped>>(
-      adapter: RecursiveAdapter(other: other.adapter)
-    )
-  }
-
   public static func indirectOptionalSerializer<Wrapped>(
     _ other: Serializer<Wrapped>
   ) -> Serializer<IndirectOptional<Wrapped>> {
@@ -60,12 +52,6 @@ public enum Serializers {
 }
 
 public enum Internal {
-  public static func recursiveSerializer<Wrapped>(
-    _ other: Serializer<Wrapped>
-  ) -> Serializer<IndirectOptional<Wrapped>> {
-    Serializers.recursiveSerializer(other)
-  }
-
   public static func indirectOptionalSerializer<Wrapped>(
     _ other: Serializer<Wrapped>
   ) -> Serializer<IndirectOptional<Wrapped>> {
@@ -1078,59 +1064,6 @@ struct OptionalAdapter<Wrapped>: TypeAdapter {
 
   func typeDescriptor() -> Reflection.TypeDescriptor {
     .optional(other.typeDescriptor())
-  }
-}
-
-struct RecursiveAdapter<Wrapped>: TypeAdapter {
-  typealias T = IndirectOptional<Wrapped>
-
-  let other: any TypeAdapter<Wrapped>
-
-  func isDefault(_ input: IndirectOptional<Wrapped>) -> Bool {
-    guard let inner = input.value else {
-      return true
-    }
-    return other.isDefault(inner)
-  }
-
-  func toJson(_ input: IndirectOptional<Wrapped>, eolIndent: String?, out: inout String) {
-    guard let inner = input.value else {
-      out.append("[]")
-      return
-    }
-    other.toJson(inner, eolIndent: eolIndent, out: &out)
-  }
-
-  func fromJson(_ json: Any, keepUnrecognizedValues: Bool) throws -> IndirectOptional<Wrapped> {
-    if let values = json as? [Any], values.isEmpty {
-      return .none
-    }
-    if let number = jsonNumber(json), number.doubleValue == 0 {
-      return .none
-    }
-    return .some(try other.fromJson(json, keepUnrecognizedValues: keepUnrecognizedValues))
-  }
-
-  func encode(_ input: IndirectOptional<Wrapped>, out: inout [UInt8]) {
-    guard let inner = input.value else {
-      out.append(246)
-      return
-    }
-    other.encode(inner, out: &out)
-  }
-
-  func decode(_ input: inout [UInt8], keepUnrecognizedValues: Bool) throws -> IndirectOptional<
-    Wrapped
-  > {
-    if let first = input.first, first == 246 || first == 0 {
-      input.removeFirst()
-      return .none
-    }
-    return .some(try other.decode(&input, keepUnrecognizedValues: keepUnrecognizedValues))
-  }
-
-  func typeDescriptor() -> Reflection.TypeDescriptor {
-    other.typeDescriptor()
   }
 }
 

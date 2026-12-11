@@ -83,52 +83,6 @@ InternalSerializer :: [].{
 		to_inspect = |ts| "Timestamp(${InternalBinary.millis_to_iso8601(ts.millis)})"
 	}
 
-	Recursive(a) :: [Default, Boxed(Box(a))].{
-		default : () -> Recursive(_a)
-		default = || Recursive.Default
-
-		wrap : a -> Recursive(a)
-		wrap = |val| Recursive.Boxed(Box.box(val))
-
-		get : Recursive(a), (() -> a) -> a
-		get = |rec, default_thunk| match rec {
-			Default => default_thunk()
-			Boxed(boxed) => Box.unbox(boxed)
-		}
-	}
-
-	recursive_is_default_with : Recursive(a), (a -> Bool) -> Bool
-	recursive_is_default_with = |rec, pred| match rec {
-		Default => True
-		Boxed(boxed) => pred(Box.unbox(boxed))
-	}
-
-	recursive_eq_with_default : Recursive(a), Recursive(a), (() -> a) -> Bool
-		where [a.is_eq : a, a -> Bool]
-	recursive_eq_with_default = |left, right, default_thunk| match (left, right) {
-		(Default, Default) => True
-		(Boxed(lv), Boxed(rv)) => Box.unbox(lv).is_eq(Box.unbox(rv))
-		(Default, Boxed(rv)) => Box.unbox(rv).is_eq(default_thunk())
-		(Boxed(lv), Default) => Box.unbox(lv).is_eq(default_thunk())
-	}
-
-	recursive_hash_with_default : Recursive(a), Hasher, (() -> a) -> Hasher
-		where [
-			a.is_eq : a, a -> Bool,
-			a.to_hash : a, Hasher -> Hasher,
-		]
-	recursive_hash_with_default = |rec, hasher, default_thunk| match rec {
-		Default => Hasher.write_u8(hasher, 0)
-		Boxed(boxed) => {
-			val = Box.unbox(boxed)
-			if val.is_eq(default_thunk()) {
-				Hasher.write_u8(hasher, 0)
-			} else {
-				val.to_hash(Hasher.write_u8(hasher, 1))
-			}
-		}
-	}
-
 	Unrecognized :: [
 		Empty,
 		DenseJsonStruct({ total_slots : U64, tail : List(InternalJson.JsonValue) }),
@@ -832,50 +786,6 @@ InternalSerializer :: [].{
 		from_json_fn: |jv, keep| serializer_from_jv(thunk(), jv, keep),
 		encode_fn: |buf, val| serializer_enc_bin(thunk(), buf, val),
 		decode_fn: |bytes, pos, keep| serializer_dec_bin(thunk(), bytes, pos, keep),
-		type_sig_fn: || serializer_sig(thunk()),
-		collect_records_fn: |visited, recs| serializer_collect(thunk(), visited, recs),
-	})
-
-	recursive_serializer : (() -> Serializer(a)) -> Serializer(Recursive(a))
-	recursive_serializer = |thunk| make_serializer({
-		default_fn: || Recursive.default(),
-		is_default_fn: |rec| recursive_is_default_with(rec, |v| serializer_is_default_val(thunk(), v)),
-		to_json_fn: |rec, readable| {
-			if recursive_is_default_with(rec, |_| False) {
-				if (readable) JObject([]) else JArray([])
-			} else {
-				inner = thunk()
-				val = Recursive.get(rec, || serializer_default_val(inner))
-				serializer_to_jv(inner, val, readable)
-			}
-		},
-		from_json_fn: |jv, keep| {
-			inner = thunk()
-			val = serializer_from_jv(inner, jv, keep)?
-			if serializer_is_default_val(inner, val) {
-				Ok(Recursive.default())
-			} else {
-				Ok(Recursive.wrap(val))
-			}
-		},
-		encode_fn: |buf, rec| {
-			if recursive_is_default_with(rec, |_| False) {
-				List.append(buf, 246)
-			} else {
-				inner = thunk()
-				val = Recursive.get(rec, || serializer_default_val(inner))
-				serializer_enc_bin(inner, buf, val)
-			}
-		},
-		decode_fn: |bytes, pos, keep| {
-			inner = thunk()
-			(val, p2) = serializer_dec_bin(inner, bytes, pos, keep)?
-			if serializer_is_default_val(inner, val) {
-				Ok((Recursive.default(), p2))
-			} else {
-				Ok((Recursive.wrap(val), p2))
-			}
-		},
 		type_sig_fn: || serializer_sig(thunk()),
 		collect_records_fn: |visited, recs| serializer_collect(thunk(), visited, recs),
 	})

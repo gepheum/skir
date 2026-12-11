@@ -70,18 +70,10 @@ export class TypeSpeller {
   }
 
   getMoonbitFieldType(field: Field): string {
-    const type = this.getRequiredFieldType(field);
-    const moonbitType = this.getMoonbitType(type);
-    if (field.isRecursive === "hard") {
-      return `@client.Recursive[${moonbitType}]`;
-    }
-    return moonbitType;
+    return this.getMoonbitType(this.getRequiredFieldType(field));
   }
 
   getMoonbitFieldDefault(field: Field): string {
-    if (field.isRecursive === "hard") {
-      return "@client.Recursive::Default";
-    }
     return this.getMoonbitDefault(this.getRequiredFieldType(field));
   }
 

@@ -89,14 +89,9 @@ export function getQualifiedTypeName(record: RecordLocation): string {
   ].join(".");
 }
 
-export function getSwiftFieldName(
-  skirName: string,
-  fieldRecursivity?: false | "soft" | "via-optional" | "hard",
-): string {
+export function getSwiftFieldName(skirName: string): string {
   const upperName = convertCase(skirName, "lowerCamel");
-  if (fieldRecursivity === "hard") {
-    return `_${upperName}_rec`;
-  } else if (
+  if (
     RESERVED_KEYWORDS.has(upperName) ||
     GENERARATED_STRUCT_MEMBERS.has(upperName)
   ) {

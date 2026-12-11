@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.18] - 2026-12-10
+
+Fix dense-JSON serialization of `null` optional fields before non-default slots.
+
 ## [1.0.17] - 2026-12-10
 
 Add `exposeSchema` option to `ServiceOptions`.

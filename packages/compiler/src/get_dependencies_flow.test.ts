@@ -204,7 +204,7 @@ describe("getModuleFromGithubUrl", () => {
     const actuallyDownloadFromGithub = true;
     if (actuallyDownloadFromGithub) {
       const result = await getModuleFromGithubUrl(
-        "https://github.com/gepheum/skir-fantasy-game-example/blob/v1.0.0/skir-src/fantasy_game.skir#L42",
+        "https://github.com/gepheum/skir-fantasy-game-example/blob/v1.0.2/skir-src/fantasy_game.skir#L42",
         undefined,
       );
 

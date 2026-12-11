@@ -33,7 +33,6 @@ using ::skirout_structs::Empty;
 using ::skirout_structs::EmptyWithRm1;
 using ::skirout_structs::Item;
 using ::skirout_structs::KeyedItems;
-using ::skirout_structs::Rec;
 using ::skirout_user::User;
 using ::skirout_vehicles_car::Car;
 using ::testing::ElementsAre;
@@ -709,43 +708,6 @@ TEST(skiroutTest, ForEachFieldOfStruct) {
   skir::reflection::ForEachField<FullName>(collector);
   EXPECT_THAT(collector.field_names,
               UnorderedElementsAre("first_name", "last_name"));
-}
-
-TEST(skiroutTest, RecursiveStruct) {
-  absl::flat_hash_set<Rec> recs;
-  recs.insert(Rec{});
-  recs.insert(Rec{});
-  recs.insert(Rec{.b = true});
-  EXPECT_THAT(recs.size(), 2);
-  {
-    Rec rec;
-    rec.rec = Rec{};
-    recs.insert(rec);
-  }
-  EXPECT_THAT(recs.size(), 2);
-  {
-    Rec rec;
-    rec.rec = Rec{};
-    rec.rec->rec = Rec{};
-    rec.b = true;
-    recs.insert(rec);
-  }
-  EXPECT_THAT(recs.size(), 2);
-  {
-    Rec rec;
-    rec.rec = Rec{};
-    rec.rec->rec = Rec{};
-    rec.rec->rec->b = true;
-    recs.insert(rec);
-  }
-  EXPECT_THAT(recs.size(), 3);
-  {
-    Rec rec;
-    rec.rec->rec->b = true;
-    rec.rec->rec->rec->rec->b = false;
-    EXPECT_THAT(skir_internal::ToDebugString(rec),
-                "{\n  .rec: {\n    .rec: {\n      .b: true,\n    },\n  },\n}");
-  }
 }
 
 class FakeServiceImplWithMeta {

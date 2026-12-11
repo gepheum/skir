@@ -119,44 +119,24 @@ export class TypeSpeller {
   }
 
   /**
-   * Returns the Gleam field type, wrapping hard-recursive fields in Recursive(...).
+   * Returns the Gleam field type.
    */
   getFieldGleamType(field: Field<false>): string {
-    const type = this.getRequiredFieldType(field);
-    if (field.isRecursive !== "hard") {
-      return this.getGleamType(type);
-    }
-    this.neededModules.add("skir_client/recursive");
-    return `recursive_.Recursive(${this.getGleamType(type)})`;
+    return this.getGleamType(this.getRequiredFieldType(field));
   }
 
   /**
-   * Returns the Gleam field serializer expression, wrapping hard-recursive
-   * fields with recursive_serializer(...).
+   * Returns the Gleam field serializer expression.
    */
   getFieldSerializerExpression(field: Field<false>): string {
-    const type = this.getRequiredFieldType(field);
-    if (field.isRecursive !== "hard") {
-      return this.getSerializerExpression(type);
-    }
-    this.neededModules.add("skir_client");
-    return (
-      "skir_client_.recursive_serializer(\n" +
-      this.getSerializerExpression(type) +
-      ",\n)"
-    );
+    return this.getSerializerExpression(this.getRequiredFieldType(field));
   }
 
   /**
    * Returns the Gleam field default expression.
    */
   getFieldDefaultExpression(field: Field<false>): string {
-    const type = this.getRequiredFieldType(field);
-    if (field.isRecursive !== "hard") {
-      return this.getDefaultExpression(type);
-    }
-    this.neededModules.add("skir_client/recursive");
-    return "recursive_.Default";
+    return this.getDefaultExpression(this.getRequiredFieldType(field));
   }
 
   private getRequiredFieldType(field: Field<false>): ResolvedType {

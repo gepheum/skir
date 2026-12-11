@@ -46,7 +46,7 @@ generators:
 
 # Optional: import .skir files directly from GitHub repositories by tag
 dependencies:
-  "@gepheum/skir-fantasy-game-example": v1.0.0
+  "@gepheum/skir-fantasy-game-example": v1.0.2
 
 # Optional: env var holding a GitHub PAT when dependencies include private repos
 githubTokenEnvVar: MY_GITHUB_TOKEN

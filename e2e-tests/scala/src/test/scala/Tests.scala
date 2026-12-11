@@ -289,30 +289,6 @@ class Tests {
   }
 
   @Test
-  def testGeneratedStructRecursive(): Unit = {
-    val rec = skirout.structs.RecA.partial(
-      a = skirout.structs.RecA.partial(
-        b = skirout.structs.RecB.partial(),
-      ),
-    )
-    assertThat(rec).isEqualTo(
-      skirout.structs.RecA.partial(
-        a = skirout.structs.RecA.partial(
-          b = skirout.structs.RecB.partial(),
-        ),
-      ),
-    )
-    assertThat(rec.hashCode()).isEqualTo(
-      skirout.structs.RecA.partial(
-        a = skirout.structs.RecA.partial(
-          b = skirout.structs.RecB.partial(),
-        ),
-      ).hashCode(),
-    )
-    assertThat(rec.toString).isEqualTo("{}")
-  }
-
-  @Test
   def testKeyedListWorks(): Unit = {
     val items = skirout.structs.Items.partial(
       arrayWithInt64Key = Seq(
@@ -503,21 +479,6 @@ class Tests {
       .isEqualTo(triangle)
     assertThat(serializer.fromBytes(serializer.toBytes(triangle)))
       .isEqualTo(triangle)
-  }
-
-  @Test
-  def testGeneratedStructSerializeAndDeserializeRecursive(): Unit = {
-    val rec = skirout.structs.RecA.partial(
-      a = skirout.structs.RecA.partial(
-        b = skirout.structs.RecB.partial(
-          a = skirout.structs.RecA.partial(c = true),
-        ),
-      ),
-    )
-    val serializer = skirout.structs.RecA.serializer
-    assertThat(serializer.toJsonCode(rec)).isEqualTo("[[[],[[[],[],1]]]]")
-    assertThat(serializer.fromJson(serializer.toJson(rec))).isEqualTo(rec)
-    assertThat(serializer.fromBytes(serializer.toBytes(rec))).isEqualTo(rec)
   }
 
   @Test

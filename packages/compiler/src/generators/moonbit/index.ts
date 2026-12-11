@@ -279,23 +279,14 @@ class MoonbitSourceFileGenerator {
       if (!field.type) continue;
       const fieldName = toStructFieldName(field.name.text);
       const entry = value.entries[field.name.text];
-      if (field.isRecursive === "hard") {
-        if (entry) {
-          const innerExpr = this.valueToMoonbitExpr(entry.value, field.type);
-          args.push(`${fieldName}=@client.Recursive::Some(${innerExpr})`);
-        } else {
-          args.push(`${fieldName}=@client.Recursive::Default`);
-        }
+      if (entry) {
+        args.push(
+          `${fieldName}=${this.valueToMoonbitExpr(entry.value, field.type)}`,
+        );
       } else {
-        if (entry) {
-          args.push(
-            `${fieldName}=${this.valueToMoonbitExpr(entry.value, field.type)}`,
-          );
-        } else {
-          args.push(
-            `${fieldName}=${this.typeSpeller.getMoonbitFieldDefault(field)}`,
-          );
-        }
+        args.push(
+          `${fieldName}=${this.typeSpeller.getMoonbitFieldDefault(field)}`,
+        );
       }
     }
     return `${structType}::new(\n${args.join(",\n")}\n)`;
@@ -925,12 +916,9 @@ class MoonbitSourceFileGenerator {
       !!resolvedType.key &&
       keyTypeIsSupported(resolvedType.key.keyType);
 
-    const serializerExpr =
-      field.isRecursive === "hard"
-        ? `@client.recursive_serializer(${this.typeSpeller.getMoonbitSerializerExpr(resolvedType)})`
-        : isKeyedArrayField
-          ? `@client.keyed_vector_serializer(${this.typeSpeller.getMoonbitSerializerExpr(resolvedType.item)}, ${this.toMoonbitStringLiteral(resolvedType.key!.path.map((part) => part.name.text).join("."))})`
-          : this.typeSpeller.getMoonbitSerializerExpr(resolvedType);
+    const serializerExpr = isKeyedArrayField
+      ? `@client.keyed_vector_serializer(${this.typeSpeller.getMoonbitSerializerExpr(resolvedType.item)}, ${this.toMoonbitStringLiteral(resolvedType.key!.path.map((part) => part.name.text).join("."))})`
+      : this.typeSpeller.getMoonbitSerializerExpr(resolvedType);
 
     const normalFieldType = this.typeSpeller.getMoonbitFieldType(field);
     let setterValueType = normalFieldType;

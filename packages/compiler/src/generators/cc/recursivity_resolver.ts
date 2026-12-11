@@ -4,7 +4,7 @@ import { Module, RecordKey, RecordLocation, ResolvedType } from "skir-internal";
  * Reorders the records in the module so that every record appears after its
  * non-recursive dependencies. A field contributes a structural dependency only
  * when it does NOT use `rec<T>` in C++, i.e. when
- * `field.isRecursive !== "hard" && field.isRecursive !== "via-optional"`.
+ * `field.isRecursive !== "via-optional"`.
  */
 export function reorderRecords(
   module: Module,
@@ -19,11 +19,7 @@ export function reorderRecords(
   for (const record of sortedRecords) {
     const recordDeps = new Set<RecordKey>();
     for (const field of record.record.fields) {
-      if (
-        !field.type ||
-        field.isRecursive === "hard" ||
-        field.isRecursive === "via-optional"
-      ) {
+      if (!field.type || field.isRecursive === "via-optional") {
         continue;
       }
       collectDirectDeps(field.type, module.path, recordMap, recordDeps);

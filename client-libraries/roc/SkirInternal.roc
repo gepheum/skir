@@ -51,27 +51,11 @@ SkirInternal :: [].{
 	float64_eq : F64, F64 -> Bool
 	float64_eq = |a, b| (a == b) or (F64.is_nan(a) and F64.is_nan(b))
 
-	recursive_eq : InternalSerializer.Recursive(a), InternalSerializer.Recursive(a), (() -> a) -> Bool
-		where [a.is_eq : a, a -> Bool]
-	recursive_eq = |left, right, default_thunk|
-		InternalSerializer.recursive_eq_with_default(left, right, default_thunk)
-
-	recursive_hash : InternalSerializer.Recursive(a), Hasher, (() -> a) -> Hasher
-		where [
-			a.is_eq : a, a -> Bool,
-			a.to_hash : a, Hasher -> Hasher,
-		]
-	recursive_hash = |rec, hasher, default_thunk|
-		InternalSerializer.recursive_hash_with_default(rec, hasher, default_thunk)
-
 	keyed_array_serializer : InternalSerializer.Serializer(a), Str -> InternalSerializer.Serializer(List(a))
 	keyed_array_serializer = InternalSerializer.keyed_array_serializer
 
 	lazy_serializer : (() -> InternalSerializer.Serializer(a)) -> InternalSerializer.Serializer(a)
 	lazy_serializer = InternalSerializer.lazy_serializer
-
-	recursive_serializer : (() -> InternalSerializer.Serializer(a)) -> InternalSerializer.Serializer(InternalSerializer.Recursive(a))
-	recursive_serializer = InternalSerializer.recursive_serializer
 
 	struct_field : Str, I32, InternalSerializer.Serializer(v), Str, (t -> v), (t, v -> t) -> StructFieldSpec(t)
 	struct_field = InternalSerializer.struct_field
@@ -187,15 +171,8 @@ expect {
 	}
 }
 
-# 3. Float NaN equality & Recursive equality
+# 3. Float NaN equality
 expect {
-	r_def : InternalSerializer.Recursive(I32)
-	r_def = InternalSerializer.Recursive.default()
-	r_zero = InternalSerializer.Recursive.wrap(0.I32)
-	r_five = InternalSerializer.Recursive.wrap(5.I32)
-
 	SkirInternal.float32_eq(F32.nan, F32.nan)
 		and SkirInternal.float64_eq(F64.nan, F64.nan)
-		and SkirInternal.recursive_eq(r_def, r_zero, || 0)
-		and !SkirInternal.recursive_eq(r_def, r_five, || 0)
 }

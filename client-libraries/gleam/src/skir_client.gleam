@@ -4,7 +4,6 @@ import gleam/option.{type Option}
 import gleam/time/timestamp as gleam_timestamp
 import skir_client/headers
 import skir_client/method
-import skir_client/recursive
 import skir_client/rpc_error
 import skir_client/serializer as serializer_
 import skir_client/serializers as serializers_
@@ -175,13 +174,6 @@ pub fn optional_serializer(
   item_serializer: Serializer(a),
 ) -> Serializer(Option(a)) {
   serializers_.optional_serializer(item_serializer)
-}
-
-/// Returns a serializer for Recursive(a) values.
-pub fn recursive_serializer(
-  item_serializer: Serializer(a),
-) -> Serializer(recursive.Recursive(a)) {
-  serializers_.recursive_serializer(item_serializer)
 }
 
 /// Returns a serializer for List(a) values.

@@ -25,10 +25,7 @@ export class TypeSpeller {
     return `${modulePathToImportAlias(loc.modulePath)}.${typeName}`;
   }
 
-  getRocType(
-    type: ResolvedType,
-    options?: { hardRecursive?: boolean },
-  ): string {
+  getRocType(type: ResolvedType): string {
     switch (type.kind) {
       case "primitive":
         switch (type.primitive) {
@@ -59,20 +56,12 @@ export class TypeSpeller {
       case "array":
         return `List(${this.getRocType(type.item)})`;
       case "record": {
-        const ref = this.getRecordRef(type.key);
-        if (options?.hardRecursive) {
-          this.markUsesSkir();
-          return `Skir.Recursive(${ref})`;
-        }
-        return ref;
+        return this.getRecordRef(type.key);
       }
     }
   }
 
-  getDefaultExpr(
-    type: ResolvedType,
-    options?: { hardRecursive?: boolean },
-  ): string {
+  getDefaultExpr(type: ResolvedType): string {
     switch (type.kind) {
       case "primitive":
         switch (type.primitive) {
@@ -99,10 +88,6 @@ export class TypeSpeller {
       case "array":
         return "[]";
       case "record": {
-        if (options?.hardRecursive) {
-          this.markUsesSkir();
-          return "Skir.Recursive.default()";
-        }
         const ref = this.getRecordRef(type.key);
         return `${ref}.default`;
       }
@@ -111,7 +96,7 @@ export class TypeSpeller {
 
   getSerializerExpr(
     type: ResolvedType,
-    options?: { hardRecursive?: boolean; lazyRecords?: boolean },
+    options?: { lazyRecords?: boolean },
   ): string {
     switch (type.kind) {
       case "primitive":
@@ -134,10 +119,6 @@ export class TypeSpeller {
       }
       case "record": {
         const ref = this.getRecordRef(type.key);
-        if (options?.hardRecursive) {
-          this.markUsesSkirInternal();
-          return `SkirInternal.recursive_serializer(|| ${ref}.serializer())`;
-        }
         if (options?.lazyRecords) {
           this.markUsesSkirInternal();
           return `SkirInternal.lazy_serializer(|| ${ref}.serializer())`;
@@ -147,17 +128,7 @@ export class TypeSpeller {
     }
   }
 
-  getEqExpr(
-    type: ResolvedType,
-    lhsExpr: string,
-    rhsExpr: string,
-    options?: { hardRecursive?: boolean },
-  ): string {
-    if (options?.hardRecursive && type.kind === "record") {
-      this.markUsesSkirInternal();
-      const ref = this.getRecordRef(type.key);
-      return `SkirInternal.recursive_eq(${lhsExpr}, ${rhsExpr}, || ${ref}.default)`;
-    }
+  getEqExpr(type: ResolvedType, lhsExpr: string, rhsExpr: string): string {
     if (type.kind === "primitive") {
       if (type.primitive === "float32") {
         this.markUsesSkirInternal();
@@ -171,17 +142,7 @@ export class TypeSpeller {
     return `${lhsExpr} == ${rhsExpr}`;
   }
 
-  getHashExpr(
-    type: ResolvedType,
-    valExpr: string,
-    hasherExpr: string,
-    options?: { hardRecursive?: boolean },
-  ): string {
-    if (options?.hardRecursive && type.kind === "record") {
-      this.markUsesSkirInternal();
-      const ref = this.getRecordRef(type.key);
-      return `SkirInternal.recursive_hash(${valExpr}, ${hasherExpr}, || ${ref}.default)`;
-    }
+  getHashExpr(type: ResolvedType, valExpr: string, hasherExpr: string): string {
     switch (type.kind) {
       case "primitive":
         switch (type.primitive) {

@@ -79,7 +79,7 @@ struct NameCollision {
     struct Foo {
       struct Foo {
         x: int32;
-        top_level_foo: .NameCollision.Foo;
+        top_level_foo: .NameCollision.Foo?;
       }
       foo: Foo;
     }
@@ -112,17 +112,6 @@ struct NameCollision {
   hash_code: bool;
   equals: bool;
   to_string: bool;
-}
-
-struct RecA {
-  a: RecA;
-  b: RecB;
-  c: bool;
-}
-
-struct RecB {
-  a: RecA;
-  a_list: [RecA?]?;
 }
 
 struct Name {

@@ -12,8 +12,6 @@ import skirout.external.gepheum.skir_fantasy_game_example.fantasy_game.Point2D;
 import skirout.methods.Methods;
 import skirout.structs.Color;
 import skirout.structs.Point;
-import skirout.structs.RecA;
-import skirout.structs.RecB;
 import skirout.structs.Triangle;
 
 public class SkiroutTest {
@@ -94,37 +92,6 @@ public class SkiroutTest {
             .updateColor(color -> color.toBuilder().setB(255).build())
             .build();
     Assertions.assertEquals(Triangle.partialBuilder().setColor(purple).build(), triangle);
-  }
-
-  @Test
-  public void testRecursiveStruct() {
-    final RecA recA =
-        RecA.partialBuilder()
-            .setA(
-                RecA.partialBuilder()
-                    .setB(
-                        RecB.partialBuilder()
-                            .setA(RecA.partialBuilder().setBool(true).build())
-                            .build())
-                    .build())
-            .build();
-    Assertions.assertEquals(RecB.DEFAULT, recA.b());
-    Assertions.assertEquals(recA.hashCode(), recA.toBuilder().build().hashCode());
-    Assertions.assertEquals(RecA.DEFAULT, RecA.partialBuilder().build());
-    Assertions.assertEquals(RecA.DEFAULT.hashCode(), RecA.partialBuilder().build().hashCode());
-    Assertions.assertEquals(recA, RecA.SERIALIZER.fromJsonCode(RecA.SERIALIZER.toJsonCode(recA)));
-    Assertions.assertEquals(
-        "{\n  \"a\": {\n    \"b\": {\n      \"a\": {\n        \"bool\": true\n      }\n    }\n  }\n}",
-        recA.toString());
-    // Calling updateA / updateB after toBuilder() on a struct whose recursive field is at DEFAULT
-    // must not throw NPE.
-    final RecA updatedDefault =
-        RecA.DEFAULT.toBuilder()
-            .updateA(a -> a.toBuilder().setBool(true).build())
-            .updateB(b -> b.toBuilder().updateA(a -> a.toBuilder().setBool(true).build()).build())
-            .build();
-    Assertions.assertTrue(updatedDefault.a().bool());
-    Assertions.assertTrue(updatedDefault.b().a().bool());
   }
 
   @Test
@@ -220,8 +187,7 @@ public class SkiroutTest {
 
   @Test
   public void testEnumTypeDescriptor() {
-    // Assertions.assertTrue(JsonValue.TYPE_DESCRIPTOR.asJsonCode().startsWith("{"));
-    Assertions.assertTrue(RecA.TYPE_DESCRIPTOR.asJsonCode().startsWith("{"));
+    Assertions.assertTrue(JsonValue.TYPE_DESCRIPTOR.asJsonCode().startsWith("{"));
   }
 
   @Test

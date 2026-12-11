@@ -73,7 +73,7 @@ generators:
           }
 
           struct RecNode {
-            next: RecNode;
+            next: RecNode?;
             label: string;
           }
 
@@ -127,7 +127,6 @@ generators:
       ),
     ).toBe(true);
     expect(demoCode.includes("def index_tags(value)")).toBe(true);
-    expect(demoCode.includes("def unwrap_next(value)")).toBe(true);
     expect(demoCode.includes("def origin_const()")).toBe(true);
     expect(demoCode.includes("def true_(client, request")).toBe(true);
     expect(demoCode.includes("def true_!(client, request")).toBe(true);

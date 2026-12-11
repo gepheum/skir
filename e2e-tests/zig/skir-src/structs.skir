@@ -78,7 +78,7 @@ struct NameCollision {
     struct Foo {
       struct Foo {
         x: int32;
-        top_level_foo: .NameCollision.Foo;
+        top_level_foo: .NameCollision.Foo?;
       }
       foo: Foo;
     }
@@ -106,16 +106,6 @@ struct NameCollision {
 
   this: string;
   other: string;
-}
-
-struct RecA {
-  a: RecA;
-  b: RecB;
-}
-
-struct RecB {
-  a: RecA;
-  a_list: [RecA?]?;
 }
 
 struct Name {

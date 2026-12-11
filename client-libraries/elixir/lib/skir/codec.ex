@@ -76,14 +76,6 @@ defmodule Skir.Codec do
   def decode(type, input, ctx) when type in @primitives, do: Primitive.decode(type, input, ctx)
   def decode(_, _, ctx), do: Error.fail(ctx, :invalid_type)
 
-  def normalize_field_value(%{recursive: true, type: {:record, mod}}, value) do
-    if value == mod.default(), do: :skir_default, else: value
-  end
-
-  def normalize_field_value(_field, value), do: value
-
-  defp encode_struct(_schema, :skir_default, ctx), do: {empty_struct(ctx), true}
-
   defp encode_struct(schema, value, ctx) when is_map(value) do
     unless Map.get(value, :__struct__) == schema.module,
       do: Error.fail(ctx, :invalid_type, "expected generated struct")
@@ -173,7 +165,7 @@ defmodule Skir.Codec do
       case Map.fetch(known, key) do
         {:ok, field} ->
           decoded = decode(field.type, value, Limits.child(ctx, field.name))
-          Map.put(acc, field.name, normalize_field_value(field, decoded))
+          Map.put(acc, field.name, decoded)
 
         :error ->
           acc
@@ -195,7 +187,7 @@ defmodule Skir.Codec do
       case Map.fetch(fields, number) do
         {:ok, field} ->
           decoded = decode(field.type, value, Limits.child(ctx, field.name))
-          Map.put(acc, field.name, normalize_field_value(field, decoded))
+          Map.put(acc, field.name, decoded)
 
         :error when number < schema.slots ->
           acc
@@ -379,6 +371,4 @@ defmodule Skir.Codec do
 
   defp array_items(input, _) when is_list(input), do: input
   defp array_items(_, ctx), do: Error.fail(ctx, :invalid_type, "expected array")
-  defp empty_struct(%{format: :readable}), do: {:__skir_object__, []}
-  defp empty_struct(ctx), do: array([], ctx)
 end

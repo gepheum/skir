@@ -465,18 +465,6 @@ class OcamlSourceFileGenerator {
       out.push(`${inner}    unrecognized_ = orig_.unrecognized_;\n`);
       out.push(`${inner}  }\n\n`);
 
-      // Hard-recursive getters
-      for (const field of rec.record.fields) {
-        if (field.isRecursive !== "hard") continue;
-        const fieldName = toStructFieldName(field.name.text);
-        const unwrappedType = this.typeSpeller.getOcamlType(field.type!);
-        const defExpr = this.typeSpeller.getDefaultExpression(field.type!);
-        out.push(`${inner}let get_${fieldName} (s : t) : ${unwrappedType} =\n`);
-        out.push(`${inner}  match s.${fieldName} with\n`);
-        out.push(`${inner}  | Skir_.Default -> ${defExpr}\n`);
-        out.push(`${inner}  | Skir_.Value v -> v\n\n`);
-      }
-
       // serializer
       out.push(
         `${inner}let serializer () : t Skir_.serializer = serializer__${flat}_ ()\n`,
@@ -534,9 +522,6 @@ class OcamlSourceFileGenerator {
   }
 
   private getInitFieldSerializerExpr(field: Field): string {
-    if (field.isRecursive === "hard") {
-      return `Skir_.recursive_serializer (fun () -> ${this.getInitTypeSerializerExpr(field.type!)})`;
-    }
     return this.getInitTypeSerializerExpr(field.type!);
   }
 

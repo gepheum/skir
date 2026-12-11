@@ -14,7 +14,6 @@ Skir :: [].{
 
 	Timestamp : InternalSerializer.Timestamp
 	Option(a) : InternalSerializer.Option(a)
-	Recursive(a) : InternalSerializer.Recursive(a)
 	TypeDescriptor : InternalSerializer.TypeDescriptor
 	Serializer(a) : InternalSerializer.Serializer(a)
 

@@ -134,15 +134,6 @@ defmodule Skir do
             {:kind, tag} when is_atom(tag) ->
               tag
 
-            {{field, mod}, :skir_default} when is_atom(field) and is_atom(mod) ->
-              Map.fetch!(mod.default(), field)
-
-            {{field, mod}, map} when is_atom(field) and is_atom(mod) and is_map(map) ->
-              case Map.fetch!(map, field) do
-                :skir_default -> mod.default()
-                v -> v
-              end
-
             {field, map} when is_atom(field) and is_map(map) ->
               Map.fetch!(map, field)
 
@@ -165,10 +156,6 @@ defmodule Skir do
     build_struct!(mod, attrs, false)
   end
 
-  @doc false
-  def unwrap_recursive(:skir_default, mod), do: mod.default()
-  def unwrap_recursive(value, _mod), do: value
-
   defp build_struct!(mod, attrs, require_all) do
     pairs = attrs_to_pairs!(attrs)
     schema = mod.schema()
@@ -177,9 +164,8 @@ defmodule Skir do
     {acc, seen} =
       Enum.reduce(pairs, {mod.default(), MapSet.new()}, fn {key, value}, {struct_acc, seen_acc} ->
         case Map.fetch(field_map, key) do
-          {:ok, field} ->
-            normalized = Codec.normalize_field_value(field, value)
-            {Map.put(struct_acc, key, normalized), MapSet.put(seen_acc, key)}
+          {:ok, _field} ->
+            {Map.put(struct_acc, key, value), MapSet.put(seen_acc, key)}
 
           :error ->
             raise KeyError, key: key, term: struct_acc

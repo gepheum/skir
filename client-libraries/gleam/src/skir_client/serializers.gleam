@@ -14,7 +14,6 @@ import gleam/time/timestamp as gleam_timestamp
 import skir_client/internal/decode_utils
 import skir_client/internal/json_utils
 import skir_client/internal/type_adapter
-import skir_client/recursive
 import skir_client/serializer as serializer_
 import skir_client/timestamp as skir_timestamp
 import skir_client/type_descriptor
@@ -1072,68 +1071,6 @@ pub fn optional_serializer(
   item_serializer: serializer_.Serializer(a),
 ) -> serializer_.Serializer(Option(a)) {
   serializer_.Serializer(internal_adapter: optional_adapter(item_serializer))
-}
-
-fn recursive_adapter(
-  item_serializer: serializer_.Serializer(a),
-) -> type_adapter.TypeAdapter(recursive.Recursive(a)) {
-  let item = item_serializer.internal_adapter
-  let wrap_normalized = fn(x) {
-    case item.is_default(x) {
-      True -> recursive.Default
-      False -> recursive.Some(x)
-    }
-  }
-  type_adapter.TypeAdapter(
-    is_default: fn(v) {
-      case v {
-        recursive.Default -> True
-        recursive.Some(x) -> item.is_default(x)
-      }
-    },
-    to_json: fn(v, readable) {
-      case v {
-        recursive.Default ->
-          case readable {
-            type_adapter.Readable -> json.object([])
-            type_adapter.Dense -> json.preprocessed_array([])
-          }
-        recursive.Some(x) -> item.to_json(x, readable)
-      }
-    },
-    to_readable_json_code: fn(v, eol_indent) {
-      case v {
-        recursive.Default -> json.to_string_tree(json.object([]))
-        recursive.Some(x) -> item.to_readable_json_code(x, eol_indent)
-      }
-    },
-    decode_json: fn(keep) {
-      item.decode_json(keep) |> decode.map(wrap_normalized)
-    },
-    encode: fn(v, acc) {
-      case v {
-        // In struct slot encoding, preceding default values still need an on-wire
-        // placeholder when a later slot is active. For recursive struct fields,
-        // that placeholder is the default empty-struct wire byte.
-        recursive.Default -> bytes_tree.append(acc, <<246>>)
-        recursive.Some(x) -> item.encode(x, acc)
-      }
-    },
-    decode: fn(bits, keep) {
-      case item.decode(bits, keep) {
-        Ok(#(x, remaining)) -> Ok(#(wrap_normalized(x), remaining))
-        Error(e) -> Error(e)
-      }
-    },
-    type_descriptor: fn(visited) { item.type_descriptor(visited) },
-  )
-}
-
-/// Returns a serializer for Recursive(a) values.
-pub fn recursive_serializer(
-  item_serializer: serializer_.Serializer(a),
-) -> serializer_.Serializer(recursive.Recursive(a)) {
-  serializer_.Serializer(internal_adapter: recursive_adapter(item_serializer))
 }
 
 fn list_adapter(

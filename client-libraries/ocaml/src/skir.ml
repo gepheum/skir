@@ -456,12 +456,8 @@ module Timestamp = struct
 end
 
 (* =============================================================================
-   Recursive field wrapper & Unrecognized data
+   Unrecognized data
    ============================================================================= *)
-
-type 'a recursive =
-  | Default
-  | Value of 'a
 
 type unrecognized_format =
   | Unrecognized_dense_json of Json.t
@@ -2095,49 +2091,6 @@ let optional_serializer (other : 'a serializer) : 'a option serializer =
               root_type = Type_descriptor.Optional td.root_type;
               records = td.records;
             });
-      };
-  }
-
-let recursive_serializer (other_lazy : unit -> 'a serializer) :
-    'a recursive serializer =
-  {
-    adapter =
-      {
-        is_default =
-          (function
-          | Default -> true
-          | Value v -> (other_lazy ()).adapter.is_default v);
-        to_dense_json =
-          (function
-          | Default -> Json.Array []
-          | Value v -> (other_lazy ()).adapter.to_dense_json v);
-        to_readable_json =
-          (function
-          | Default -> Json.Object []
-          | Value v -> (other_lazy ()).adapter.to_readable_json v);
-        from_json =
-          (fun json policy ->
-            match json with
-            | Json.Array [] | Json.Object [] | Json.Number "0" | Json.Null ->
-              Ok Default
-            | _ -> (
-              match (other_lazy ()).adapter.from_json json policy with
-              | Ok v -> Ok (Value v)
-              | Error e -> Error e));
-        encode =
-          (fun r buf ->
-            match r with
-            | Default -> Binary.write_byte buf 246
-            | Value v -> (other_lazy ()).adapter.encode v buf);
-        decode =
-          (fun st policy ->
-            let wire = Binary.peek_byte st in
-            if wire = 0 || wire = 246 then (
-              ignore (Binary.read_byte st);
-              Default)
-            else Value ((other_lazy ()).adapter.decode st policy));
-        type_signature = (fun () -> (other_lazy ()).adapter.type_signature ());
-        type_descriptor = (fun () -> (other_lazy ()).adapter.type_descriptor ());
       };
   }
 

@@ -87,12 +87,6 @@ class RocModuleGenerator {
   private readonly allMemberNamesInModule = new Set<string>(
     BASE_RESERVED_MEMBER_NAMES,
   );
-  private readonly structHelperNames = new Map<
-    RecordKey,
-    {
-      unwrapNames: ReadonlyMap<string, string>;
-    }
-  >();
 
   constructor(
     private readonly inModule: Module,
@@ -119,12 +113,6 @@ class RocModuleGenerator {
     const localRecords = this.toposortRecords(
       this.inModule.records.filter((r) => r.modulePath === this.inModule.path),
     );
-
-    // Precompute helper method names for every record and reserve them so
-    // top-level constants and methods never shadow nested record methods.
-    for (const loc of localRecords) {
-      this.precomputeRecordHelperNames(loc);
-    }
 
     const bodyLines: string[] = [];
     for (const loc of localRecords) {
@@ -211,7 +199,7 @@ class RocModuleGenerator {
 
       if (loc.record.recordType === "struct") {
         for (const f of loc.record.fields) {
-          if (f.isRecursive !== "hard" && f.type && f.type.kind === "record") {
+          if (f.type && f.type.kind === "record") {
             const dep = byKey.get(f.type.key);
             if (dep) {
               visit(dep);
@@ -228,37 +216,12 @@ class RocModuleGenerator {
     return ordered;
   }
 
-  private precomputeRecordHelperNames(loc: RecordLocation): void {
-    const rec = loc.record;
-    const usedInRecord = new Set<string>(BASE_RESERVED_MEMBER_NAMES);
-
-    if (rec.recordType === "struct") {
-      for (const f of rec.fields) {
-        usedInRecord.add(toStructFieldName(f.name.text));
-      }
-      const unwrapNames = new Map<string, string>();
-      for (const f of rec.fields) {
-        if (f.isRecursive === "hard") {
-          const name = toSafeRocLowerName(
-            `unwrap_${f.name.text}`,
-            usedInRecord,
-          );
-          usedInRecord.add(name);
-          this.allMemberNamesInModule.add(name);
-          unwrapNames.set(f.name.text, name);
-        }
-      }
-      this.structHelperNames.set(rec.key, { unwrapNames });
-    }
-  }
-
   private generateStruct(loc: RecordLocation): string[] {
     this.usesSkir = true;
     this.usesSkirInternal = true;
     const rec = loc.record;
     const typeName = this.allTypeNames.get(rec.key)!;
     const fields = rec.fields;
-    const helpers = this.structHelperNames.get(rec.key)!;
     const recordId = getQualifiedRecordId(loc);
     const lines: string[] = [];
 
@@ -266,10 +229,7 @@ class RocModuleGenerator {
     lines.push(`${typeName} := {`);
     for (const f of fields) {
       const fName = toStructFieldName(f.name.text);
-      const isHard = f.isRecursive === "hard";
-      const fType = this.typeSpeller.getRocType(f.type!, {
-        hardRecursive: isHard,
-      });
+      const fType = this.typeSpeller.getRocType(f.type!);
       lines.push(...indentLines(formatDocLines(f.doc), 1));
       lines.push(`\t${fName} : ${fType},`);
     }
@@ -283,13 +243,8 @@ class RocModuleGenerator {
       lines.push("\tPartial := {");
       for (const f of fields) {
         const fName = toStructFieldName(f.name.text);
-        const isHard = f.isRecursive === "hard";
-        const fType = this.typeSpeller.getRocType(f.type!, {
-          hardRecursive: isHard,
-        });
-        const defExpr = this.typeSpeller.getDefaultExpr(f.type!, {
-          hardRecursive: isHard,
-        });
+        const fType = this.typeSpeller.getRocType(f.type!);
+        const defExpr = this.typeSpeller.getDefaultExpr(f.type!);
         lines.push(`\t\t${fName} : ${fType} ?? ${defExpr},`);
       }
       lines.push("\t}");
@@ -304,10 +259,7 @@ class RocModuleGenerator {
       lines.push("\tdefault = {");
       for (const f of fields) {
         const fName = toStructFieldName(f.name.text);
-        const isHard = f.isRecursive === "hard";
-        const defExpr = this.typeSpeller.getDefaultExpr(f.type!, {
-          hardRecursive: isHard,
-        });
+        const defExpr = this.typeSpeller.getDefaultExpr(f.type!);
         lines.push(`\t\t${fName}: ${defExpr},`);
       }
       lines.push("\t}");
@@ -334,20 +286,6 @@ class RocModuleGenerator {
     }
     lines.push("");
 
-    // unwrap_<field> for hard-recursive fields
-    for (const f of fields) {
-      if (f.isRecursive === "hard" && f.type?.kind === "record") {
-        const fName = toStructFieldName(f.name.text);
-        const unwrapName = helpers.unwrapNames.get(f.name.text)!;
-        const targetRef = this.typeSpeller.getRecordRef(f.type.key);
-        lines.push(`\t${unwrapName} : ${typeName} -> ${targetRef}`);
-        lines.push(
-          `\t${unwrapName} = |self_| self_.${fName}.get(|| ${targetRef}.default)`,
-        );
-        lines.push("");
-      }
-    }
-
     // is_eq (ignores skir_unrecognized!)
     lines.push(`\tis_eq : ${typeName}, ${typeName} -> Bool`);
     if (fields.length === 0) {
@@ -355,12 +293,10 @@ class RocModuleGenerator {
     } else {
       const conds = fields.map((f) => {
         const fName = toStructFieldName(f.name.text);
-        const isHard = f.isRecursive === "hard";
         return this.typeSpeller.getEqExpr(
           f.type!,
           `lhs_.${fName}`,
           `rhs_.${fName}`,
-          { hardRecursive: isHard },
         );
       });
       lines.push("\tis_eq = |lhs_, rhs_|");
@@ -377,13 +313,11 @@ class RocModuleGenerator {
       let curHasher = "hasher_";
       fields.forEach((f, idx) => {
         const fName = toStructFieldName(f.name.text);
-        const isHard = f.isRecursive === "hard";
         const nextVar = `h_${idx}_`;
         const expr = this.typeSpeller.getHashExpr(
           f.type!,
           `self_.${fName}`,
           curHasher,
-          { hardRecursive: isHard },
         );
         if (idx === fields.length - 1) {
           lines.push(`\t\t${expr}`);
@@ -422,9 +356,7 @@ class RocModuleGenerator {
       lines.push("\t\tfields: [");
       for (const f of fields) {
         const fName = toStructFieldName(f.name.text);
-        const isHard = f.isRecursive === "hard";
         const fSer = this.typeSpeller.getSerializerExpr(f.type!, {
-          hardRecursive: isHard,
           lazyRecords: true,
         });
         lines.push(

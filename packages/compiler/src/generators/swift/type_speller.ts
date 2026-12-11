@@ -11,15 +11,12 @@ export class TypeSpeller {
   getSwiftType(
     type: ResolvedType,
     context: RecordLocation | ModuleContext | null,
-    fieldRecursivity?: false | "soft" | "via-optional" | "hard",
+    fieldRecursivity?: false | "soft" | "via-optional",
   ): string {
     switch (type.kind) {
       case "record": {
         const recordLocation = this.recordMap.get(type.key)!;
-        const typeRef = getTypeRef(recordLocation, context);
-        return fieldRecursivity === "hard"
-          ? `SkirClient.IndirectOptional<${typeRef}>`
-          : typeRef;
+        return getTypeRef(recordLocation, context);
       }
       case "array": {
         const itemType = this.getSwiftType(type.item, context);
@@ -66,7 +63,7 @@ export class TypeSpeller {
     type: ResolvedType,
     context: RecordLocation | ModuleContext | null,
     init?: "init",
-    fieldRecursivity?: false | "soft" | "via-optional" | "hard",
+    fieldRecursivity?: false | "soft" | "via-optional",
   ): string {
     let result: string;
     switch (type.kind) {
@@ -121,10 +118,20 @@ export class TypeSpeller {
         break;
       }
       case "optional": {
-        result =
-          `SkirClient.Serializers.optional(\n` +
-          this.getSerializerExpression(type.other, context, init) +
-          "\n)";
+        const otherSerializer = this.getSerializerExpression(
+          type.other,
+          context,
+          init,
+        );
+        if (fieldRecursivity === "via-optional") {
+          result =
+            `SkirClient.Internal.indirectOptionalSerializer(\n` +
+            otherSerializer +
+            "\n)";
+        } else {
+          result =
+            `SkirClient.Serializers.optional(\n` + otherSerializer + "\n)";
+        }
         break;
       }
       case "record": {
@@ -138,19 +145,12 @@ export class TypeSpeller {
       }
     }
 
-    if (fieldRecursivity === "hard") {
-      return `SkirClient.Internal.recursiveSerializer(\n${result}\n)`;
-    }
-    if (fieldRecursivity === "via-optional") {
-      return `SkirClient.Internal.indirectOptionalSerializer(\n${result}\n)`;
-    }
     return result;
   }
 
   getDefaultExpression(
     type: ResolvedType,
-    context: RecordLocation | ModuleContext,
-    fieldRecursivity?: false | "soft" | "via-optional" | "hard",
+    _context: RecordLocation | ModuleContext,
   ): string {
     switch (type.kind) {
       case "primitive": {
@@ -180,12 +180,8 @@ export class TypeSpeller {
         return "nil";
       }
       case "record": {
-        if (fieldRecursivity === "hard") {
-          return "nil";
-        } else {
-          const { recordType } = this.recordMap.get(type.key)!.record;
-          return recordType === "struct" ? ".defaultValue" : ".unknownValue";
-        }
+        const { recordType } = this.recordMap.get(type.key)!.record;
+        return recordType === "struct" ? ".defaultValue" : ".unknownValue";
       }
     }
   }

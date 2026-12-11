@@ -84,8 +84,6 @@ export class TypeSpeller {
 
   getZigFieldType(field: Field): string {
     switch (field.isRecursive) {
-      case "hard":
-        return `_skir_client.Recursive(${this.getZigType(field.type!)})`;
       case "via-optional": {
         // field.type is ?T; we want ?*const T (not ?*const ?T)
         const innerType =

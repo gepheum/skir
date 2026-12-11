@@ -78,7 +78,7 @@ describe("skir-rust-gen", () => {
           }
 
           struct Some {
-            s: Some;
+            s: Some?;
           }
 
           struct None {}

@@ -166,8 +166,7 @@ class CcLibFilesGenerator {
     // https://abseil.io/tips/172
     for (const field of fieldsByName) {
       const type = field.type!;
-      const fieldIsRecursive =
-        field.isRecursive === "hard" || field.isRecursive === "via-optional";
+      const fieldIsRecursive = field.isRecursive === "via-optional";
       const ccType = typeSpeller.getCcType(type, {
         fieldIsRecursive: fieldIsRecursive,
       });
@@ -228,8 +227,7 @@ class CcLibFilesGenerator {
     header.mainMiddle.push("  struct whole {");
     for (const field of fieldsByName) {
       const type = field.type!;
-      const fieldIsRecursive =
-        field.isRecursive === "hard" || field.isRecursive === "via-optional";
+      const fieldIsRecursive = field.isRecursive === "via-optional";
       const ccType = typeSpeller.getCcType(type, {
         fieldIsRecursive: fieldIsRecursive,
       });
@@ -294,8 +292,7 @@ class CcLibFilesGenerator {
     // https://abseil.io/tips/172
     for (const field of fieldsByName) {
       const type = field.type!;
-      const fieldIsRecursive =
-        field.isRecursive === "hard" || field.isRecursive === "via-optional";
+      const fieldIsRecursive = field.isRecursive === "via-optional";
       const fieldName = maybeEscapeLowerCaseName(field.name.text);
       if (type.kind === "record") {
         // Do not pass fieldIsRecursive.
@@ -326,8 +323,7 @@ class CcLibFilesGenerator {
       );
       for (const field of fieldsByName) {
         const type = field.type!;
-        const fieldIsRecursive =
-          field.isRecursive === "hard" || field.isRecursive === "via-optional";
+        const fieldIsRecursive = field.isRecursive === "via-optional";
         const fieldName = field.name.text;
         let matcherExpr = maybeEscapeLowerCaseName(fieldName);
         if (type.kind === "record") {

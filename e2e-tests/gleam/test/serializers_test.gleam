@@ -3,7 +3,6 @@ import gleam/option.{None, Some}
 import gleeunit/should
 import skir_client
 import skir_client/method
-import skir_client/recursive
 import skir_client/service
 import skir_client/timestamp
 import skir_client/type_descriptor
@@ -1467,14 +1466,6 @@ pub fn type_descriptor_recursive_enum_json_value_test() {
   dict.size(td.records) |> should.equal(2)
 }
 
-pub fn type_descriptor_mutually_recursive_structs_rec_a_rec_b_test() {
-  let td = skir_client.type_descriptor(structs.rec_a_serializer())
-  td.type_sig |> should.equal(type_descriptor.Record("structs.skir:RecA"))
-  dict.has_key(td.records, "structs.skir:RecA") |> should.be_true
-  dict.has_key(td.records, "structs.skir:RecB") |> should.be_true
-  dict.size(td.records) |> should.equal(2)
-}
-
 pub fn shadowing_test_struct_round_trip_test() {
   let s = structs.shadowing_test_serializer()
   let val =
@@ -1557,21 +1548,6 @@ pub fn unrecognized_json_object_preserved_in_struct_and_enum_test() {
     |> should.be_ok
   skir_client.to_dense_json_code(enum_ser, decoded_enum)
   |> should.equal("[99,{\"nested\":42}]")
-}
-
-pub fn recursive_struct_normalizes_default_on_decode_test() {
-  // Bug 6: recursive_adapter normalizes default values to recursive.Default
-  let ser = structs.rec_a_serializer()
-  let val = structs.rec_a_new(a: recursive.Default, b: recursive.Default)
-  skir_client.to_dense_json_code(ser, val)
-  |> skir_client.from_json_code(ser, _)
-  |> should.be_ok
-  |> should.equal(val)
-
-  skir_client.to_bytes(ser, val)
-  |> skir_client.from_bytes(ser, _)
-  |> should.be_ok
-  |> should.equal(val)
 }
 
 pub fn service_invokes_error_logger_on_error_test() {

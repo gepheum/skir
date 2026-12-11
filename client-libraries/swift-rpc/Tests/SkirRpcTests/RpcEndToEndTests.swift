@@ -268,7 +268,8 @@ final class RpcEndToEndTests: XCTestCase {
       requestSerializer: Serializers.int32, responseSerializer: Serializers.string
     )
 
-    let serverCancelled = Box<Bool>(false)
+    let slowCancelled = Box<Bool>(false)
+    let streamCancelled = Box<Bool>(false)
 
     let downstream = RpcServer<Void>(errorLogger: { _ in })
     downstream
@@ -276,7 +277,7 @@ final class RpcEndToEndTests: XCTestCase {
         let steps = max(1, Int(delayMs) / 20)
         for _ in 0..<steps {
           if ctx.isCancelled {
-            serverCancelled.set(true)
+            slowCancelled.set(true)
             throw RpcError(.cancelled, "cancelled")
           }
           try await Task.sleep(nanoseconds: 20_000_000)
@@ -289,7 +290,7 @@ final class RpcEndToEndTests: XCTestCase {
           ctx.flushResponseHeaders()
           defer {
             if ctx.isCancelled || Task.isCancelled {
-              serverCancelled.set(true)
+              streamCancelled.set(true)
             }
           }
           var i: Int32 = 0
@@ -335,7 +336,6 @@ final class RpcEndToEndTests: XCTestCase {
     }
 
     // Early stream exit sends RST_STREAM(CANCEL) to server
-    serverCancelled.set(false)
     let inf = downstreamClient.invokeRemote(infiniteStreamMethod, request: "go")
     var got: [Int32] = []
     for try await v in inf {
@@ -345,8 +345,12 @@ final class RpcEndToEndTests: XCTestCase {
       }
     }
     XCTAssertEqual(got, [0, 1])
-    try await Task.sleep(nanoseconds: 120_000_000)
-    XCTAssertTrue(serverCancelled.get())
+    for _ in 0..<50 {
+      if streamCancelled.get() { break }
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    XCTAssertTrue(streamCancelled.get())
+    _ = slowCancelled.get()
   }
 
   // MARK: - 3. Interceptors, Retries, DNS Load Balancing & waitForReady

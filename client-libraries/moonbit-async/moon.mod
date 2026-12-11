@@ -1,6 +1,6 @@
 name = "gepheum/skir-client-async"
 
-version = "0.1.8"
+version = "0.1.9"
 
 readme = "README.md"
 
@@ -14,5 +14,5 @@ description = "SkirRPC integration for MoonBit"
 
 import {
   "moonbitlang/async@0.22.10",
-  "gepheum/skir-client@0.1.8",
+  "gepheum/skir-client@0.1.9",
 }

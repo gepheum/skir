@@ -272,11 +272,10 @@ class KotlinSourceFileGenerator {
     this.push(`sealed interface ${className.name}_OrMutable {\n`);
     for (const field of fields) {
       const fieldName = namer.structFieldToKotlinName(field);
-      const allRecordsFrozen = field.isRecursive === "hard";
       const type = typeSpeller.getKotlinType(
         field.type!,
         "maybe-mutable",
-        allRecordsFrozen,
+        false,
       );
       this.push(commentify(docToCommentText(field.doc)));
       this.push(`val ${fieldName}: ${type};\n`);
@@ -291,27 +290,13 @@ class KotlinSourceFileGenerator {
     for (const field of fields) {
       const fieldName = namer.structFieldToKotlinName(field);
       const type = typeSpeller.getKotlinType(field.type!, "frozen");
-      if (field.isRecursive === "hard") {
-        this.push(`_${fieldName}: ${type}?,\n`);
-      } else {
-        this.push(`override val ${fieldName}: ${type},\n`);
-      }
+      this.push(`override val ${fieldName}: ${type},\n`);
     }
     this.push(
       `internal val _unrecognizedFields: _UnrecognizedFields<${qualifiedName}>? =\n`,
       "null,\n",
       `): ${qualifiedName}_OrMutable {\n`,
     );
-    for (const field of fields) {
-      if (field.isRecursive === "hard") {
-        const fieldName = namer.structFieldToKotlinName(field);
-        const defaultExpr = this.getDefaultExpression(field.type!);
-        this.push(
-          `private val __${fieldName} = if (_${fieldName} == null || (_${fieldName}._unrecognizedFields == null && _${fieldName} == ${defaultExpr})) null else _${fieldName};\n`,
-          `override val ${fieldName} get() = __${fieldName} ?: ${defaultExpr};\n`,
-        );
-      }
-    }
     this.pushEol();
     this.push(
       "constructor(\n",
@@ -374,9 +359,7 @@ class KotlinSourceFileGenerator {
       `return this === other || (other is ${qualifiedName}`,
       fields
         .map((f) => {
-          const name =
-            (f.isRecursive === "hard" ? "__" : "") +
-            namer.structFieldToKotlinName(f);
+          const name = namer.structFieldToKotlinName(f);
           return ` && this.${name} == other.${name}`;
         })
         .join(""),
@@ -384,12 +367,7 @@ class KotlinSourceFileGenerator {
       "}\n\n",
       "override fun hashCode(): kotlin.Int {\n",
       "return kotlin.collections.listOf<kotlin.Any?>(",
-      fields
-        .map(
-          (f) =>
-            `this.${(f.isRecursive === "hard" ? "__" : "") + namer.structFieldToKotlinName(f)}`,
-        )
-        .join(", "),
+      fields.map((f) => `this.${namer.structFieldToKotlinName(f)}`).join(", "),
       ").hashCode();\n",
       "}\n\n",
       "override fun toString(): kotlin.String {\n",
@@ -438,12 +416,7 @@ class KotlinSourceFileGenerator {
       `${qualifiedName}(\n`,
     );
     for (const field of fields) {
-      this.push(
-        field.isRecursive === "hard"
-          ? "null"
-          : this.getDefaultExpression(field.type!),
-        ",\n",
-      );
+      this.push(this.getDefaultExpression(field.type!), ",\n");
     }
     this.push(
       ");\n\n",

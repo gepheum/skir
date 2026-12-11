@@ -120,26 +120,13 @@ class SwiftModuleCodeGenerator {
       `${this.pub}struct ${typeName}: Swift.CustomStringConvertible, Swift.Equatable {\n`,
     );
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       const fieldType = typeSpeller.getSwiftType(
         field.type!,
         structLocation,
         field.isRecursive,
       );
-      this.push(
-        commentify([
-          docToCommentText(field.doc),
-          ...(field.isRecursive === "hard"
-            ? [
-                "Recursive field. Stored as IndirectOptional to avoid infinite size.",
-                "None should be treated the same as the default struct value.",
-                `Use \`${fieldName}\` to read this field without having to handle the Option,`,
-                "but be careful not to call it from a recursive function as it may cause",
-                "infinite recursion.",
-              ]
-            : []),
-        ]),
-      );
+      this.push(commentify(docToCommentText(field.doc)));
       this.push(`${this.pub}let ${fieldName}: ${fieldType}\n`);
     }
     this.push(
@@ -151,7 +138,7 @@ class SwiftModuleCodeGenerator {
 
     this.push(`${this.pub}init(\n`);
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       const fieldType = typeSpeller.getSwiftType(
         field.type!,
         structLocation,
@@ -166,7 +153,7 @@ class SwiftModuleCodeGenerator {
     );
     this.push(") {\n");
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       this.push(`self.${fieldName} = ${fieldName}\n`);
     }
     this.push("self._unrecognized = _unrecognized\n");
@@ -174,40 +161,20 @@ class SwiftModuleCodeGenerator {
 
     this.push(`${this.pub}static let defaultValue = `, selfTypeRef, "(\n");
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       const defaultExpression = typeSpeller.getDefaultExpression(
         field.type!,
         structLocation,
-        field.isRecursive,
       );
       this.push(`${fieldName}: ${defaultExpression},\n`);
     }
     this.push("_unrecognized: nil,\n");
     this.push(");\n\n");
 
-    // Add computed properties for recursive fields.
-    for (const field of struct.fields) {
-      if (field.isRecursive !== "hard") continue;
-      const getterName = getSwiftFieldName(field.name.text);
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
-      const skirType = field.type!;
-      const returnType = typeSpeller.getSwiftType(skirType, structLocation);
-      const defaultExpression = typeSpeller.getDefaultExpression(
-        skirType,
-        structLocation,
-      );
-      this.push(`${this.pub}var ${getterName}: ${returnType} {\n`);
-      this.push(`switch self.${fieldName} {\n`);
-      this.push(`case .some(let rec): rec\n`);
-      this.push(`case .none: ${defaultExpression}\n`);
-      this.push("}\n");
-      this.push("}\n\n");
-    }
-
     // The partial() static factory method.
     this.push(`${this.pub}static func partial(\n`);
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       const fieldType = typeSpeller.getSwiftType(
         field.type!,
         structLocation,
@@ -216,14 +183,13 @@ class SwiftModuleCodeGenerator {
       const defaultExpression = this.typeSpeller.getDefaultExpression(
         field.type!,
         structLocation,
-        field.isRecursive,
       );
       this.push(`${fieldName}: ${fieldType} = ${defaultExpression},\n`);
     }
     this.push(") -> ", selfTypeRef, " {\n");
     this.push("return ", selfTypeRef, "(\n");
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       this.push(`${fieldName}: ${fieldName},\n`);
     }
     this.push("_unrecognized: nil,\n");
@@ -232,7 +198,7 @@ class SwiftModuleCodeGenerator {
 
     this.push(`${this.pub}func copy(\n`);
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       const fieldType = typeSpeller.getSwiftType(
         field.type!,
         structLocation,
@@ -243,7 +209,7 @@ class SwiftModuleCodeGenerator {
     this.push(") -> ", selfTypeRef, " {\n");
     this.push("return ", selfTypeRef, "(\n");
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       this.push(`${fieldName}: {\n`);
       this.push(`switch ${fieldName} {\n`);
       this.push("case .keep:\n");
@@ -261,17 +227,10 @@ class SwiftModuleCodeGenerator {
       `${this.pub}static func == (lhs: ${selfTypeRef}, rhs: ${selfTypeRef}) -> Bool {\n`,
     );
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
-      if (field.isRecursive === "hard") {
-        const getterName = getSwiftFieldName(field.name.text);
-        this.push(
-          `guard (lhs.${fieldName} == nil && rhs.${fieldName} == nil) || (lhs.${getterName} == rhs.${getterName}) else { return false }\n`,
-        );
-      } else {
-        this.push(
-          `guard lhs.${fieldName} == rhs.${fieldName} else { return false }\n`,
-        );
-      }
+      const fieldName = getSwiftFieldName(field.name.text);
+      this.push(
+        `guard lhs.${fieldName} == rhs.${fieldName} else { return false }\n`,
+      );
     }
     this.push("return true\n");
     this.push("}\n\n");
@@ -292,7 +251,7 @@ class SwiftModuleCodeGenerator {
       "final class _Builder {\n",
     );
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       const fieldType = typeSpeller.getSwiftType(
         field.type!,
         structLocation,
@@ -301,7 +260,6 @@ class SwiftModuleCodeGenerator {
       const defaultExpression = typeSpeller.getDefaultExpression(
         field.type!,
         structLocation,
-        field.isRecursive,
       );
       this.push(`var ${fieldName}: ${fieldType} = ${defaultExpression}\n`);
     }
@@ -314,7 +272,7 @@ class SwiftModuleCodeGenerator {
     this.push("func build() -> ", selfTypeRef, " {\n");
     this.push("return ", selfTypeRef, "(\n");
     for (const field of struct.fields) {
-      const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+      const fieldName = getSwiftFieldName(field.name.text);
       this.push(`${fieldName}: ${fieldName},\n`);
     }
     this.push("_unrecognized: _unrecognized,\n");
@@ -542,7 +500,7 @@ class SwiftModuleCodeGenerator {
     const typeRef = getTypeRef(recordLocation, this.currentModuleContext);
     if (record.recordType === "struct") {
       for (const field of record.fields) {
-        const fieldName = getSwiftFieldName(field.name.text, field.isRecursive);
+        const fieldName = getSwiftFieldName(field.name.text);
         const serializerExpr = this.typeSpeller.getSerializerExpression(
           field.type!,
           this.currentModuleContext,
@@ -580,7 +538,6 @@ class SwiftModuleCodeGenerator {
         const defaultExpr = this.typeSpeller.getDefaultExpression(
           variant.type,
           this.currentModuleContext!,
-          variant.isRecursive,
         );
         this.push(`${typeRef}._typeAdapter.addWrapperVariant(\n`);
         this.push(`name: ${JSON.stringify(variant.name.text)},\n`);

@@ -96,7 +96,7 @@ struct NameCollision {
     struct Foo {
       struct Foo {
         x: int32;
-        top_level_foo: .NameCollision.Foo;
+        top_level_foo: .NameCollision.Foo?;
       }
       foo: Foo;
     }
@@ -131,21 +131,6 @@ struct NameCollision {
   to_string: bool;
 
   matrix: [[int32]];
-}
-
-struct RecA {
-  a: RecA;
-  b: RecB;
-  bool: bool;
-}
-
-struct RecB {
-  a: RecA;
-  a_list: [RecA?]?;
-}
-
-enum EnumWithRecStruct {
-  r: RecA;
 }
 
 struct Name {

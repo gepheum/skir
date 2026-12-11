@@ -51,29 +51,6 @@ expect {
 		and FullNameSkir.FullName.serializer().from_bytes(FullNameSkir.FullName.serializer().to_bytes(full)) == Ok(full)
 }
 
-# 3. Hard-recursive mutually recursive structs (RecA <-> RecB) + equality/hashing without stack overflow
-expect {
-	rec_b = StructsSkir.RecB.partial({
-		a: Skir.Recursive.wrap(StructsSkir.RecA.default),
-		a_list: Some([None, Some(StructsSkir.RecA.default)]),
-	})
-	rec_a = StructsSkir.RecA.partial({
-		b: Skir.Recursive.wrap(rec_b),
-	})
-
-	# Wrapping default equals default and hashes identically!
-	rec_a_default_wrapped = StructsSkir.RecA.partial({
-		a: Skir.Recursive.wrap(StructsSkir.RecA.default),
-	})
-	dict = Dict.single(StructsSkir.RecA.default, "root")
-
-	StructsSkir.RecA.default == rec_a_default_wrapped
-		and Dict.get(dict, rec_a_default_wrapped) == Ok("root")
-		and rec_a.unwrap_a() == StructsSkir.RecA.default
-		and rec_a.unwrap_b().unwrap_a() == StructsSkir.RecA.default
-		and StructsSkir.RecA.serializer().from_bytes(StructsSkir.RecA.serializer().to_bytes(rec_a)) == Ok(rec_a)
-}
-
 # 4. Nested structs, keyword-escaped fields (`and_`), and NaN float equality
 expect {
 	bar = StructsSkir.Foo_Bar.partial({ bar: Some("Bar") })

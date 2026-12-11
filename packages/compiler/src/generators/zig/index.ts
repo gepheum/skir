@@ -213,9 +213,7 @@ class ZigSourceFileGenerator {
     this.push(`pub const default: @This() = .{\n`);
     for (const field of loc.record.fields) {
       const fieldName = toStructFieldName(field.name.text);
-      if (field.isRecursive === "hard") {
-        this.push(`.${fieldName} = .default_value,\n`);
-      } else if (field.isRecursive === "via-optional") {
+      if (field.isRecursive === "via-optional") {
         this.push(`.${fieldName} = null,\n`);
       } else {
         this.push(
@@ -555,10 +553,6 @@ class ZigSourceFileGenerator {
 
   private getFieldSerializerExpr(field: Field): string {
     switch (field.isRecursive) {
-      case "hard": {
-        const rawType = this.typeSpeller.getZigType(field.type!);
-        return `_skir_client.recursiveSerializer(${rawType}, ${this.getSerializerExpr(field.type!, { maybeInitializingSameModule: true })})`;
-      }
       case "via-optional": {
         const innerResolvedType =
           field.type!.kind === "optional" ? field.type!.other : field.type!;
@@ -906,14 +900,6 @@ class ZigSourceFileGenerator {
     fieldEntry: ObjectEntry | undefined,
   ): string {
     switch (field.isRecursive) {
-      case "hard": {
-        if (fieldEntry) {
-          const innerType = this.typeSpeller.getZigType(field.type!);
-          const innerExpr = this.valueToZigExpr(fieldEntry.value, field.type!);
-          return `.{ .value = &@as(${innerType}, ${innerExpr}) }`;
-        }
-        return `.default_value`;
-      }
       case "via-optional": {
         const innerResolvedType =
           field.type!.kind === "optional" ? field.type!.other : field.type!;

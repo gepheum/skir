@@ -117,21 +117,6 @@ test "generated_enum_roundtrip_smoke" {
 
 ///|
 test "generated_mutually_recursive_type_descriptors" {
-  let rec_a_td = @structs.RecA::serializer().type_descriptor()
-  assert_eq(rec_a_td.records.length(), 2)
-  for r in rec_a_td.records.iter() {
-    match r {
-      Struct(sd) =>
-        if sd.record_id == "structs.skir:RecA" ||
-          sd.record_id == "structs.skir:RecB" {
-          assert_eq(sd.fields.length(), 2)
-        } else {
-          panic()
-        }
-      Enum(_) => panic()
-    }
-  }
-
   let pair_td = @enums.JsonValue_Pair::serializer().type_descriptor()
   assert_eq(pair_td.records.length(), 2)
   for r in pair_td.records.iter() {

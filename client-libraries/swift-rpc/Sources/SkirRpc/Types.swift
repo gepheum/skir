@@ -428,6 +428,58 @@ public typealias ClientInterceptor =
 // Streaming Call Handles
 // =============================================================================
 
+/// Async iterator that triggers stream cancellation when released before reaching EOF.
+public struct CancellingAsyncIterator<Element: Sendable>: AsyncIteratorProtocol {
+  private final class CancelGuard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    private let onCancel: @Sendable () -> Void
+
+    init(onCancel: @escaping @Sendable () -> Void) {
+      self.onCancel = onCancel
+    }
+
+    func markFinished() {
+      lock.lock()
+      finished = true
+      lock.unlock()
+    }
+
+    deinit {
+      lock.lock()
+      let shouldCancel = !finished
+      lock.unlock()
+      if shouldCancel {
+        onCancel()
+      }
+    }
+  }
+
+  private var base: AsyncThrowingStream<Element, Error>.Iterator
+  private let cancelGuard: CancelGuard
+
+  init(
+    base: AsyncThrowingStream<Element, Error>.Iterator,
+    onCancel: @escaping @Sendable () -> Void
+  ) {
+    self.base = base
+    self.cancelGuard = CancelGuard(onCancel: onCancel)
+  }
+
+  public mutating func next() async throws -> Element? {
+    do {
+      let value = try await base.next()
+      if value == nil {
+        cancelGuard.markFinished()
+      }
+      return value
+    } catch {
+      cancelGuard.markFinished()
+      throw error
+    }
+  }
+}
+
 /// Handle for a response-streaming RPC returned by ``StreamingRpcClient/invokeRemote(_:request:options:)``.
 ///
 /// Conforms to `AsyncSequence`. Exiting a `for try await` loop early automatically sends
@@ -467,8 +519,11 @@ public final class ServerStreamingCall<Response: Sendable>: AsyncSequence, @unch
     get async { await trailersFuture() }
   }
 
-  public func makeAsyncIterator() -> AsyncThrowingStream<Response, Error>.Iterator {
-    stream.makeAsyncIterator()
+  public func makeAsyncIterator() -> CancellingAsyncIterator<Response> {
+    CancellingAsyncIterator(
+      base: stream.makeAsyncIterator(),
+      onCancel: { [cancelHandler] in cancelHandler("consumer_terminated") }
+    )
   }
 }
 
@@ -584,7 +639,10 @@ public final class BidiDuplexCall<Request: Sendable, Response: Sendable>: AsyncS
     get async { await trailersFuture() }
   }
 
-  public func makeAsyncIterator() -> AsyncThrowingStream<Response, Error>.Iterator {
-    stream.makeAsyncIterator()
+  public func makeAsyncIterator() -> CancellingAsyncIterator<Response> {
+    CancellingAsyncIterator(
+      base: stream.makeAsyncIterator(),
+      onCancel: { [cancelHandler] in cancelHandler("consumer_terminated") }
+    )
   }
 }

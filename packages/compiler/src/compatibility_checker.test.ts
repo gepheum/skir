@@ -31,10 +31,10 @@ describe("compatibility checker", () => {
           }
 
           struct Rec(790) {
-            self: Rec;
+            self: Rec?;
             struct Foo {
               value: int32;
-              rec: Rec;
+              rec: Rec?;
             }
             foo: Foo;
             foos: [Foo];
@@ -69,10 +69,10 @@ describe("compatibility checker", () => {
           }
 
           struct RecRec(790) {
-            self: RecRec;
+            self: RecRec?;
             struct Foo {
               value: int32;
-              rec: RecRec;
+              rec: RecRec?;
               removed;
             }
             foo: Foo;

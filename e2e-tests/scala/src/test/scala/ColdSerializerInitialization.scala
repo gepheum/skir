@@ -20,19 +20,19 @@ object ColdSerializerInitialization {
 
   private def serializerAccess(): Unit =
     assert(
-      skirout.structs.RecA.serializer
-        .toJsonCode(skirout.structs.RecA.partial())
+      skirout.structs.Point.serializer
+        .toJsonCode(skirout.structs.Point.partial())
         .nonEmpty,
     )
 
   private def descriptorAccess(): Unit =
-    assert(skirout.structs.RecB.typeDescriptor.getQualifiedName == "RecB")
+    assert(skirout.structs.Triangle.typeDescriptor.getQualifiedName == "Triangle")
 
   private def enumAccess(): Unit =
     assert(skirout.enums.Status.typeDescriptor.getQualifiedName == "Status")
 
   private def stringAccess(): Unit =
-    assert(skirout.structs.RecB.partial().toString.nonEmpty)
+    assert(skirout.structs.Triangle.partial().toString.nonEmpty)
 
   private def fieldAccess(): Unit = {
     val value = skirout.recursive_value.Field.partial(name = "leaf")

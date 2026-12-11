@@ -21,14 +21,14 @@ object ColdSerializerInitialization {
 
     private fun serializerAccess() {
         check(
-            skirout.structs.RecA.serializer.toJsonCode(
-                skirout.structs.RecA.partial(),
+            skirout.structs.Point.serializer.toJsonCode(
+                skirout.structs.Point.partial(),
             ).isNotEmpty(),
         )
     }
 
     private fun descriptorAccess() {
-        check(skirout.structs.RecB.typeDescriptor.qualifiedName == "RecB")
+        check(skirout.structs.Triangle.typeDescriptor.qualifiedName == "Triangle")
     }
 
     private fun enumAccess() {
@@ -36,7 +36,7 @@ object ColdSerializerInitialization {
     }
 
     private fun stringAccess() {
-        check(skirout.structs.RecB.partial().toString().isNotEmpty())
+        check(skirout.structs.Triangle.partial().toString().isNotEmpty())
     }
 
     private fun fieldAccess() {

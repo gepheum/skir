@@ -505,24 +505,14 @@ class GleamSourceFileGenerator {
       if (!field.type) continue;
       const fieldName = toFieldName(field.name.text);
       const entry = value.entries[field.name.text];
-      if (field.isRecursive === "hard") {
-        this.neededModules.add("skir_client/recursive");
-        if (entry) {
-          const innerExpr = this.valueToGleamExpr(entry.value, field.type);
-          args.push(`${fieldName}: recursive_.Some(\n${innerExpr}\n)`);
-        } else {
-          args.push(`${fieldName}: recursive_.Default`);
-        }
+      if (entry) {
+        args.push(
+          `${fieldName}: ${this.valueToGleamExpr(entry.value, field.type)}`,
+        );
       } else {
-        if (entry) {
-          args.push(
-            `${fieldName}: ${this.valueToGleamExpr(entry.value, field.type)}`,
-          );
-        } else {
-          args.push(
-            `${fieldName}: ${this.typeSpeller.getDefaultExpression(field.type)}`,
-          );
-        }
+        args.push(
+          `${fieldName}: ${this.typeSpeller.getDefaultExpression(field.type)}`,
+        );
       }
     }
     args.push("unrecognized_: struct_serializer_.None");
@@ -633,7 +623,6 @@ class GleamSourceFileGenerator {
     this.push(commentify(docToCommentText(struct.record.doc)));
 
     // Type definition.
-    // Hard-recursive fields are stored as recursive_.Recursive(T).
     this.push(`pub type ${typeName} {\n`);
     this.push(`${typeName}(\n`);
     for (const field of fields) {

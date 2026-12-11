@@ -199,14 +199,7 @@ class JavaSourceFileGenerator {
     this.push(`${unrecognizedFieldsType} _u\n`, ") {\n");
     for (const field of fields) {
       const fieldName = namer.structFieldToJavaName(field);
-      if (field.isRecursive === "hard") {
-        const defaultExpr = this.getDefaultExpression(field.type!);
-        this.push(
-          `this.${fieldName} = (${fieldName} == null || (${fieldName}._u == null && ${fieldName}.equals(${defaultExpr}))) ? null : ${fieldName};\n`,
-        );
-      } else {
-        this.push(`this.${fieldName} = ${fieldName};\n`);
-      }
+      this.push(`this.${fieldName} = ${fieldName};\n`);
     }
     this.push("this._u = _u;\n", "}\n\n");
 
@@ -214,12 +207,8 @@ class JavaSourceFileGenerator {
     this.push(`private ${className}() {\n`);
     for (const field of fields) {
       const fieldName = namer.structFieldToJavaName(field);
-      if (field.isRecursive === "hard") {
-        this.push(`this.${fieldName} = null;\n`);
-      } else {
-        const defaultExpr = this.getDefaultExpression(field.type!);
-        this.push(`this.${fieldName} = ${defaultExpr};\n`);
-      }
+      const defaultExpr = this.getDefaultExpression(field.type!);
+      this.push(`this.${fieldName} = ${defaultExpr};\n`);
     }
     this.push(
       "this._u = null;\n",
@@ -235,20 +224,9 @@ class JavaSourceFileGenerator {
       this.push(
         commentify([docToCommentText(field.doc)]),
         `public ${type} ${fieldName}() {\n`,
+        `return this.${fieldName};\n`,
+        "}\n\n",
       );
-      if (field.isRecursive === "hard") {
-        const defaultExpr = this.getDefaultExpression(field.type!);
-        this.push(
-          `if (this.${fieldName} != null) {\n`,
-          `return this.${fieldName};\n`,
-          `} else {\n`,
-          `return ${defaultExpr};\n`,
-          "}\n",
-        );
-      } else {
-        this.push(`return this.${fieldName};\n`);
-      }
-      this.push("}\n\n");
     }
 
     // toBuilder()
@@ -413,13 +391,9 @@ class JavaSourceFileGenerator {
         recordMap.get(type.key)!.record.recordType === "struct";
       if (isStruct) {
         const updaterType = `java.util.function.Function<? super ${javaType}, ? extends ${javaType}>`;
-        const currentValExpr =
-          field.isRecursive === "hard"
-            ? `this.${fieldName} != null ? this.${fieldName} : ${this.getDefaultExpression(type)}`
-            : `this.${fieldName}`;
         this.push(
           `public Builder update${upperCamelName}(${updaterType} updater) {\n`,
-          `return set${upperCamelName}(updater.apply(${currentValExpr}));\n`,
+          `return set${upperCamelName}(updater.apply(this.${fieldName}));\n`,
           "}\n\n",
         );
       }

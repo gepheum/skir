@@ -284,7 +284,7 @@ class _StructSerializerImpl<Frozen, Mutable>
       final elements = List<dynamic>.filled(slotCount, 0);
       for (int i = 0; i < slotCount; i++) {
         final field = _slotToField[i];
-        elements[i] = field?.valueToJson(input, false) ?? 0;
+        elements[i] = field != null ? field.valueToJson(input, false) : 0;
       }
       return elements;
     }

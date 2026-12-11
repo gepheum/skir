@@ -173,9 +173,7 @@ class RustSourceFileGenerator {
     const typeName = getTypeName(struct);
     const allFieldsUseRustDefault = struct.record.fields.every(
       (f) =>
-        f.isRecursive === "hard" ||
-        f.isRecursive === "via-optional" ||
-        skirDefaultIsRustDefault(f.type!),
+        f.isRecursive === "via-optional" || skirDefaultIsRustDefault(f.type!),
     );
     const deriveList = allFieldsUseRustDefault
       ? `${namer.clone}, ${namer.debug}, ${namer.partialEq}, ${namer.default}`
@@ -186,23 +184,8 @@ class RustSourceFileGenerator {
     for (const field of struct.record.fields) {
       const fieldType = typeSpeller.getRustType(field.type!, field.isRecursive);
       const fieldName = toRustFieldName(field.name.text);
-      if (field.isRecursive === "hard") {
-        const recFieldName = `_${field.name.text}_rec`;
-        this.push(
-          commentify([
-            docToCommentText(field.doc),
-            "Recursive field. Boxed and optional to avoid infinite size.",
-            "None should be treated the same as the default struct value.",
-            `Use \`${fieldName}()\` to read this field without having to handle the Option,`,
-            "but be careful not to call it from a recursive function as it may cause",
-            "infinite recursion.",
-          ]),
-        );
-        this.push(`pub ${recFieldName}: ${fieldType},\n`);
-      } else {
-        this.push(commentify(docToCommentText(field.doc)));
-        this.push(`pub ${fieldName}: ${fieldType},\n`);
-      }
+      this.push(commentify(docToCommentText(field.doc)));
+      this.push(`pub ${fieldName}: ${fieldType},\n`);
     }
     this.push(commentify("Set this to None when you're creating a struct."));
     this.push(
@@ -210,10 +193,7 @@ class RustSourceFileGenerator {
     );
     this.push("}\n\n");
 
-    // impl block: default_ref() + getters for hard-recursive fields
-    const hardRecursiveFields = struct.record.fields.filter(
-      (f) => f.isRecursive === "hard",
-    );
+    // impl block: default_ref()
     this.push(`impl ${typeName} {\n`);
 
     // default_ref()
@@ -224,19 +204,6 @@ class RustSourceFileGenerator {
     this.push("&D\n");
     this.push("}\n");
 
-    // Getters for hard-recursive fields
-    for (const field of hardRecursiveFields) {
-      const getterName = toRustFieldName(field.name.text);
-      const fieldType = typeSpeller.getRustType(field.type!);
-      this.push(commentify(docToCommentText(field.doc)));
-      this.push(`pub fn ${getterName}(&self) -> &${fieldType} {\n`);
-      this.push(`match &self._${field.name.text}_rec {\n`);
-      this.push(`${namer.some}(boxed) => boxed.as_ref(),\n`);
-      this.push(`${namer.none} => ${fieldType}::default_ref(),\n`);
-      this.push("}\n");
-      this.push("}\n");
-    }
-
     this.push("}\n\n");
 
     // Manual Default impl — only needed when #[derive(Default)] can't be used.
@@ -245,13 +212,9 @@ class RustSourceFileGenerator {
       this.push(`fn default() -> Self {\n`);
       this.push(`${typeName} {\n`);
       for (const field of struct.record.fields) {
-        if (field.isRecursive === "hard") {
-          this.push(`_${field.name.text}_rec: ${namer.none},\n`);
-        } else {
-          const fieldName = toRustFieldName(field.name.text);
-          const defaultExpr = typeSpeller.getDefaultExpr(field.type!);
-          this.push(`${fieldName}: ${defaultExpr},\n`);
-        }
+        const fieldName = toRustFieldName(field.name.text);
+        const defaultExpr = typeSpeller.getDefaultExpr(field.type!);
+        this.push(`${fieldName}: ${defaultExpr},\n`);
       }
       this.push(`_unrecognized: ${namer.none},\n`);
       this.push("}\n");
@@ -457,14 +420,8 @@ class RustSourceFileGenerator {
             "init",
             field.isRecursive,
           );
-          const getter =
-            field.isRecursive === "hard"
-              ? `|x: &${typeName}| &x._${field.name.text}_rec`
-              : `|x: &${typeName}| &x.${fieldName}`;
-          const setter =
-            field.isRecursive === "hard"
-              ? `|x: &mut ${typeName}, v| x._${field.name.text}_rec = v`
-              : `|x: &mut ${typeName}, v| x.${fieldName} = v`;
+          const getter = `|x: &${typeName}| &x.${fieldName}`;
+          const setter = `|x: &mut ${typeName}, v| x.${fieldName} = v`;
           this.push(
             `a.add_field("${field.name.text}", ${field.number}, ${serializerExpr}, ${toRustStringLiteral(docToCommentText(field.doc))}, ${getter}, ${setter});\n`,
           );

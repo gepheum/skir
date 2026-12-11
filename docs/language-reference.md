@@ -255,7 +255,7 @@ enum DecisionTree {
 }
 ```
 
-To safeguard against infinite recursion, the generated code in all supported languages has compile-time constraints to prevent an instance of a recursive type from containing itself.
+To safeguard against infinite recursion, recursive cycles involving a struct must pass through an optional (`?`), an array (`[]`), or an `enum`. Direct or mutual non-optional struct cycles (for example `struct Foo { foo: Foo; }`) are compile-time errors because the struct's default value would reference itself infinitely. The generated code in all supported languages enforces compile-time constraints to prevent an instance of a recursive type from containing itself.
 
 ## Data types
 

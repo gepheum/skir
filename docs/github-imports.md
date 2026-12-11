@@ -8,8 +8,8 @@ To add a dependency, open your `skir.yml` file and add an entry to the `dependen
 
 ```yaml [skir.yml]
 dependencies:
-  # https://github.com/gepheum/skir-fantasy-game-example/tree/v1.0.1
-  "@gepheum/skir-fantasy-game-example": v1.0.1
+  # https://github.com/gepheum/skir-fantasy-game-example/tree/v1.0.2
+  "@gepheum/skir-fantasy-game-example": v1.0.2
 
   "@my-org/user-service-skir": v3.5.0
 ```

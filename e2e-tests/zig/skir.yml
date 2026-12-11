@@ -4,5 +4,5 @@ generators:
     config: {}
 
 dependencies:
-  "@gepheum/skir-fantasy-game-example": v1.0.1
-  "@gepheum/skir-golden-tests": v1.0.13
+  "@gepheum/skir-fantasy-game-example": v1.0.2
+  "@gepheum/skir-golden-tests": v1.0.14

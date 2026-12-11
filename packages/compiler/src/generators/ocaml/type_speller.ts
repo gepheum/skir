@@ -71,11 +71,7 @@ export class TypeSpeller {
   }
 
   getFieldOcamlType(field: Field, usePublicSubmoduleForLocal = false): string {
-    const base = this.getOcamlType(field.type!, usePublicSubmoduleForLocal);
-    if (field.isRecursive === "hard") {
-      return `${base} Skir_.recursive`;
-    }
-    return base;
+    return this.getOcamlType(field.type!, usePublicSubmoduleForLocal);
   }
 
   getDefaultExpression(type: ResolvedType, lazyForLocalRecord = false): string {
@@ -119,9 +115,6 @@ export class TypeSpeller {
   }
 
   getFieldDefaultExpression(field: Field, lazyForLocalRecord = false): string {
-    if (field.isRecursive === "hard") {
-      return "Skir_.Default";
-    }
     return this.getDefaultExpression(field.type!, lazyForLocalRecord);
   }
 
@@ -174,9 +167,6 @@ export class TypeSpeller {
   }
 
   getFieldSerializerExpression(field: Field): string {
-    if (field.isRecursive === "hard") {
-      return `Skir_.recursive_serializer (fun () -> ${this.getSerializerExpression(field.type!)})`;
-    }
     return this.getSerializerExpression(field.type!);
   }
 }

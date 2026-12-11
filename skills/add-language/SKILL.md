@@ -78,16 +78,16 @@ The Skir compiler frontend ([packages/compiler/src/module_set.ts](file:///Users/
 4. **Keyed Array (`[Item|key_path]`) Path Invariants:**
    - In `ArrayType`, if `type.key` (`FieldPath`) is present:
      - `type.item` is **guaranteed** to be a `struct` (`ResolvedRecordRef` with `recordType === "struct"`).
-     - Every intermediate step in `type.key.path` is **guaranteed** to be a non-optional, non-recursive (`field.isRecursive !== "hard"`) `struct` field (`kind === "record"`).
+     - Every intermediate step in `type.key.path` is **guaranteed** to be a non-optional `struct` field (`kind === "record"`).
      - The final step in `type.key.path` is **guaranteed** to be either a `primitive` field (`type.key.keyType.kind === "primitive"`) OR `.kind` on an `enum` field (`type.key.keyType.kind === "record"` with `recordType === "enum"`, and the last path item's `name.text === "kind"`).
-     - **Important Consequence:** Both `optional` (`T?`) fields and `hard` recursive (`field.isRecursive === "hard"`) struct fields are **rejected** by `validateArrayKeys` in `module_set.ts` and can **never** appear anywhere in a keyed-array key path!
-     - Because `via-optional` fields are also `optional` (`T?`) at the top level, **no recursive indirection** (`Recursive<T>`, `Box<T>`, or getter unwrapping) or optional unwrapping is ever needed when generating key extractors along `type.key.path`!
+     - **Important Consequence:** `optional` (`T?`) fields are **rejected** by `validateArrayKeys` in `module_set.ts` and can **never** appear anywhere in a keyed-array key path! Direct or mutual non-optional struct cycles (which used to be `"hard"` recursive) are also disallowed at compile time.
+     - Because `via-optional` fields are `optional` (`T?`) at the top level, **no recursive indirection** (`Recursive<T>`, `Box<T>`, `*const T`) or optional unwrapping is ever needed when generating key extractors along `type.key.path`!
      - The only special case a key-extractor generator must handle along `type.key.path` is the final `.kind` accessor (including when the enum itself is named `Kind` and renames its `.Kind` property to `.Kind_`, as in C#).
 5. **Recursion Classification (`field.isRecursive`):**
    - `false`: The field's type does not depend on the enclosing record.
-   - `"hard"`: The enclosing struct's default instance (`S.DEFAULT`) contains `S.DEFAULT` through this field (direct self-recursion `struct A { a: A; }` or mutual struct recursion `struct A { b: B; } struct B { a: A; }` without passing through an array `[...]`, optional `T?`, or enum).
-   - `"via-optional"`: The field's top-level type is `T?` (`optional`), `T` is a struct, and `T.DEFAULT` reaches `S.DEFAULT` (e.g. `struct Node { next: Node?; }`).
-   - `"soft"`: Reaches the enclosing record through an array `[...]` or an enum wrapper variant.
+   - `"via-optional"`: The field's top-level type is `T?` (`optional`), `T` is a struct, and `T.DEFAULT` reaches the enclosing struct `S` (e.g. `struct Node { next: Node?; }` or `struct A { b: B?; } struct B { a: A; }`).
+   - `"soft"`: Reaches the enclosing record through an array `[...]` or an `enum` wrapper variant.
+   - Direct or mutual non-optional struct cycles (`struct A { a: A; }`) are compile-time errors in `module_set.ts`, so `field.isRecursive` has type `false | "soft" | "via-optional"`.
 6. **Depth-First Record Ordering in `module.records`:**
    - `module.records` lists all top-level and nested records in depth-first post-order (`Foo.Bar` appears before `Foo`).
 
@@ -185,30 +185,20 @@ Every Skir struct and enum represents a **value**, not an object identity.
    - **Enums:** Two `Unknown` enum instances **must always compare equal (`a == b` is `true`) and have the same hash code**, regardless of whether one was constructed via `MyEnum.UNKNOWN` and the other was decoded from an unrecognized variant number with `keepUnrecognizedValues = true`!
    - **Structs:** `_unrecognized` must **never** be included in `equals` or `hashCode`, and must **never** be a required parameter in the public struct constructor.
 
-### Q7: How should `"hard"` recursive structs (`struct RecA { a: RecA; b: RecB; }`) be handled?
-When `field.isRecursive === "hard"`, `RecA.DEFAULT.a` is `RecA.DEFAULT`. If `RecA.DEFAULT` eagerly allocates `RecA.DEFAULT` in its constructor, or if `RecA` is an unboxed value type (`struct`), initialization or type layout will infinite-loop!
+### Q7: How should `"via-optional"` and `"soft"` recursive records be handled?
+Direct non-optional struct cycles (`"hard"` recursion) are disallowed at compile time, so a struct's `DEFAULT` value never references itself without passing through an optional (`T?`), array (`[...]`), or `enum`:
 
-There are two proven solutions—pick the one that fits the target language:
-
-- **Solution 1: Transparent Nullable Backing Field (`_rec_a: RecA?`) + Non-Null Public Getter (`a => _rec_a ?? RecA.DEFAULT`)**
-  - *Used in:* Java, Kotlin, Scala, Dart, Python, Ruby.
-  - *How it works:*
-    - `RecA.DEFAULT` initializes `_rec_a = null`.
-    - The public getter `rec.a` returns `_rec_a ?? RecA.DEFAULT`, so `RecA.DEFAULT.a.a.a` works seamlessly with zero wrapper noise in user code!
-  - **CRITICAL BUG PREVENTION (Dart Bug #1 — `StackOverflowError` in `hashCode` / `equals`):**
-    1. In the private constructor of `RecA`, **normalize default values to `null`**:
-       ```dart
-       this._rec_a = (_rec_a == null || _rec_a == RecA.defaultInstance) ? null : _rec_a
-       ```
-       *(Note: check `_rec_a == null` **first** so constructing `defaultInstance = RecA._(null)` short-circuits without referencing `RecA.defaultInstance` before `defaultInstance` finishes initializing!)*
-    2. In `equals` and `hashCode` (e.g. `_equality_proxy`), **always read `this._rec_a`, NEVER the public getter `this.a`!**
-       If `hashCode` or `equals` reads `this.a`, calling `RecA.DEFAULT.hashCode` evaluates `this.a` $\rightarrow$ `RecA.DEFAULT` $\rightarrow$ `RecA.DEFAULT.hashCode` $\rightarrow$ **infinite recursion (`StackOverflowError`)**!
-
-- **Solution 2: Explicit Indirection Wrapper (`Recursive<T>` / `Box<T>` / Pointer)**
-  - *Used in:* C# (`Recursive<T>`), F# (`Recursive<'T>`), C++ (`std::unique_ptr<T>` / `recursive<T>`), Rust (`Box<T>`), Zig (`*const T` / `Recursive(T)`), Gleam (`recursive.Recursive(a)`), MoonBit (`Recursive[T]`), OCaml (`t Lazy.t` or recursive record).
-  - **CRITICAL BUG PREVENTION (C# Bug #3 & Gleam Bug #6):**
-    1. When `Recursive<T>` is in its unset/default state (`!HasValue` / `Recursive.Default`), `ToJson` must directly output `"[]"` (dense) or `"{}"` (readable) and `Encode` must directly output wire byte `246`. **Never** construct a zero-initialized value-type `default(T)` in C# and pass it to `_inner.ToJson(default(T))`—its reference fields (`string`, `enum`) and `ImmutableArray` fields will be `null`/uninitialized and crash with `NullReferenceException`!
-    2. On `FromJson` and `Decode`, if `Recursive<T>` is an explicit enum (`Default | Some(T)` as in Gleam/MoonBit) that participates in structural `==`, normalize decoded default values (`if inner.is_default(val) -> Default else -> Some(val)`) so round-tripping `RecStruct` preserves `==`.
+- **Reference-type / boxed languages** (Java, Kotlin, Scala, Dart, Python, TypeScript, Go, PHP, Ruby, Elixir, Gleam, MoonBit, OCaml, Roc):
+  - `T?`, `[T]`, and heap-allocated classes/ADTs naturally break type-layout cycles—only ensure lazy serializer registration (`struct_serializer` / `_serializerBuilder` / `lazy_serializer`) when `field.isRecursive !== false`, and keep mutable-to-frozen fields frozen when `!!field.isRecursive` in OOP mutable-builder languages.
+- **Unboxed value-type languages (`field.isRecursive === "via-optional"`):**
+  - Even `struct Node { next: Node?; }` creates an infinite type layout if `Node` is an unboxed value type (`struct` / `enum`) containing `Optional<Node>`.
+  - Wrap `"via-optional"` fields in an indirect/heap-allocated optional wrapper:
+    - C++: `::skir::rec<T>` (via `::absl::optional<::skir::rec<T>>`)
+    - C# / F#: `Recursive<T>?` / `option<Recursive<T>>` with `Serializers.OptionalValue(Serializers.Recursive(inner))`
+    - Rust: `Option<Box<T>>` with `option_box_serializer(inner)`
+    - Swift: `SkirClient.IndirectOptional<T>` with `indirectOptionalSerializer(inner)` (and `indirect case` for enums wrapping `"soft"` recursive payloads)
+    - Zig: `?*const T` with `optionalSerializer(pointerSerializer(T, inner))`
+  - **CRITICAL BUG PREVENTION (`C#` default(T)):** When `Recursive<T>` is in its unset/default state (`!HasValue`), `ToJson` must emit `"[]"` / `"{}"` and `Encode` must emit wire `246` directly rather than passing uninitialized `default(T)` into `_inner`.
 
 ---
 
@@ -613,11 +603,10 @@ Before declaring a new language generator or client library complete, verify eve
 1. **Optional `Some(default)` vs `None` (C# Bug #2, Gleam Bug #1):**
    - `optional_serializer` must encode `None` as wire `255` and `Some(x)` as `inner.encode(x)` with **no tag prefix**.
    - On decode/fromJson, only wire `255` / JSON `null` returns `None`. Wire `0` / JSON `0` on `bool?` or `int32?` must return `Some(false)` / `Some(0)`, never `None`.
-2. **`"hard"` Recursive Struct `hashCode` / `equals` Stack Overflow (Dart Bug #1):**
-   - If using a nullable backing field `_rec_a` with getter `a => _rec_a ?? Default`, normalize `_rec_a == Default` to `null` in the constructor and reference `_rec_a` (never `this.a`) in `equals` and `hashCode`.
-3. **Value-Type `default(T)` vs `T.Default` in `Recursive<T>` (C# Bug #3):**
-   - When `Recursive<T>` has no value (`!HasValue`), emit `"[]"` / `"{}"` / wire `246` directly.
-4. **Enum Wrapper Variants Wrapping Lists or Timestamps (Dart Bug #2):**
+2. **`"via-optional"` Value-Type Recursion & `Recursive<T>` Safety (C# Bug #3):**
+   - In unboxed value-type languages (C++, C#, F#, Rust, Swift, Zig), handle `field.isRecursive === "via-optional"` with an indirect/heap-allocated optional wrapper (`rec<T>`, `Recursive<T>?`, `Option<Box<T>>`, `IndirectOptional<T>`, `?*const T`).
+   - When `Recursive<T>` has no value (`!HasValue`), emit `"[]"` / `"{}"` / wire `246` directly rather than passing uninitialized `default(T)` into `_inner`.
+3. **Enum Wrapper Variants Wrapping Lists or Timestamps (Dart Bug #2):**
    - Apply `toFrozenExpression` (freezing lists into value-equated immutable lists and converting timestamps to UTC) inside enum `wrap_*` factory methods as well as struct constructors, and ensure the array deserializer returns the value-equated frozen list type.
 5. **Variable Shadowing in Generated `*_serializer()` Functions (Gleam Bug #3):**
    - Never bind local variables inside generated serializer/decoder functions using raw unprefixed field names (`let ${fieldName}_serializer = ...` or `let ${fieldName} = ...`).

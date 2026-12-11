@@ -95,19 +95,10 @@ impl<T: 'static> Serializer<Option<T>> {
 }
 
 pub mod internal {
-    use super::{OptionBoxAdapter, RecursiveAdapter, Serializer};
-
-    /// Returns a [`Serializer`] for hard-recursive optional fields.
-    ///
-    /// The value type is `Option<Box<T>>`, matching the generated struct field
-    /// so the getter can return `&Option<Box<T>>` directly without cloning.
-    pub fn recursive_serializer<T: 'static>(other: Serializer<T>) -> Serializer<Option<Box<T>>> {
-        Serializer::new(RecursiveAdapter { other })
-    }
+    use super::{OptionBoxAdapter, Serializer};
 
     /// Returns a [`Serializer`] for `Option<Box<T>>` fields that use the
-    /// standard optional encoding (`null` / wire `0xff` for absent), rather
-    /// than the recursive-struct encoding used by [`recursive_serializer`].
+    /// standard optional encoding (`null` / wire `0xff` for absent).
     pub fn option_box_serializer<T: 'static>(other: Serializer<T>) -> Serializer<Option<Box<T>>> {
         Serializer::new(OptionBoxAdapter { other })
     }
@@ -1333,92 +1324,6 @@ impl<T: 'static> TypeAdapter<Option<T>> for OptionalAdapter<T> {
 }
 
 // =============================================================================
-// RecursiveAdapter
-// =============================================================================
-
-/// Serializer for hard-recursive struct fields stored as `Option<Box<T>>`.
-///
-/// The encoded "absent" sentinel is `[]` (JSON) / `0x_f6` wire byte (`246`),
-/// matching how Skir encodes a default struct.  This differs from
-/// [`OptionalAdapter`] which uses JSON `null` / wire `0xff`.
-pub(crate) struct RecursiveAdapter<T: 'static> {
-    other: Serializer<T>,
-}
-
-impl<T: 'static> TypeAdapter<Option<Box<T>>> for RecursiveAdapter<T> {
-    fn is_default(&self, input: &Option<Box<T>>) -> bool {
-        match input {
-            None => true,
-            Some(b) => self.other.adapter().is_default(b),
-        }
-    }
-
-    fn to_json(&self, input: &Option<Box<T>>, eol_indent: Option<&str>, out: &mut String) {
-        match input {
-            None => out.push_str("[]"),
-            Some(b) => self.other.adapter().to_json(b, eol_indent, out),
-        }
-    }
-
-    fn from_json(
-        &self,
-        json: &serde_json::Value,
-        keep_unrecognized_values: bool,
-    ) -> Result<Option<Box<T>>, String> {
-        // Empty JSON array `[]` or number `0` → absent.
-        if let serde_json::Value::Array(arr) = json {
-            if arr.is_empty() {
-                return Ok(None);
-            }
-        }
-        if json == &serde_json::Value::Number(serde_json::Number::from(0)) {
-            return Ok(None);
-        }
-        self.other
-            .adapter()
-            .from_json(json, keep_unrecognized_values)
-            .map(|v| Some(Box::new(v)))
-    }
-
-    // None → wire 246 (= empty struct/array); Some(v) → delegate.
-    fn encode(&self, input: &Option<Box<T>>, out: &mut Vec<u8>) {
-        match input {
-            None => out.push(246),
-            Some(b) => self.other.adapter().encode(b, out),
-        }
-    }
-
-    // Wire 246 or 0 → absent; otherwise delegate.
-    fn decode(
-        &self,
-        input: &mut &[u8],
-        keep_unrecognized_values: bool,
-    ) -> Result<Option<Box<T>>, String> {
-        match input.first() {
-            Some(&246) | Some(&0) => {
-                *input = &input[1..];
-                Ok(None)
-            }
-            _ => self
-                .other
-                .adapter()
-                .decode(input, keep_unrecognized_values)
-                .map(|v| Some(Box::new(v))),
-        }
-    }
-
-    fn type_descriptor(&self) -> TypeDescriptor {
-        self.other.adapter().type_descriptor()
-    }
-
-    fn clone_box(&self) -> Box<dyn TypeAdapter<Option<Box<T>>>> {
-        Box::new(RecursiveAdapter {
-            other: self.other.clone(),
-        })
-    }
-}
-
-// =============================================================================
 // OptionBoxAdapter
 // =============================================================================
 
@@ -1427,8 +1332,7 @@ impl<T: 'static> TypeAdapter<Option<Box<T>>> for RecursiveAdapter<T> {
 /// Behaves exactly like [`OptionalAdapter`]: `None` encodes as JSON `null` /
 /// wire `0xff` (`255`), and `Some(v)` delegates to the inner serializer.
 /// The values are wrapped in [`Box`] to allow use in recursive struct fields
-/// where the caller manages the boxing, unlike [`RecursiveAdapter`] which uses
-/// a different absent sentinel (`[]` / `0xf6`).
+/// where the caller manages the boxing.
 pub(crate) struct OptionBoxAdapter<T: 'static> {
     other: Serializer<T>,
 }

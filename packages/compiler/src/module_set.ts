@@ -304,9 +304,10 @@ export class ModuleSet {
     for (const moduleRecord of module.records) {
       const { record } = moduleRecord;
       // For every field, determine if the field is recursive, i.e. the field
-      // type depends on the record where the field is defined.
+      // type depends on the record where the field is defined, and reject
+      // hard-recursive fields whose default value would self-reference.
       // Store the result in the Field object.
-      this.storeFieldRecursivity(record);
+      this.storeFieldRecursivity(record, errors);
     }
     for (const moduleRecord of module.records) {
       const { record } = moduleRecord;
@@ -412,13 +413,26 @@ export class ModuleSet {
     }
   }
 
-  private storeFieldRecursivity(record: MutableRecord): void {
+  private storeFieldRecursivity(
+    record: MutableRecord,
+    errors: ErrorSink,
+  ): void {
     for (const field of record.fields) {
       if (!field.type) continue;
-      const modes: ReadonlyArray<"soft" | "via-optional" | "hard"> =
-        record.recordType === "struct"
-          ? ["hard", "via-optional", "soft"]
-          : ["soft"];
+      if (record.recordType === "struct") {
+        const hardDeps = new Set<RecordKey>();
+        this.collectTypeDeps(field.type, "hard", hardDeps);
+        if (hardDeps.has(record.key)) {
+          errors.push({
+            token: field.name,
+            message:
+              "Recursive field creates an infinite default value; make it optional ('?') or an array ('[]')",
+          });
+          continue;
+        }
+      }
+      const modes: ReadonlyArray<"soft" | "via-optional"> =
+        record.recordType === "struct" ? ["via-optional", "soft"] : ["soft"];
       for (const mode of modes) {
         const deps = new Set<RecordKey>();
         this.collectTypeDeps(field.type, mode, deps);
@@ -538,13 +552,6 @@ export class ModuleSet {
           pathItem.declaration = field;
           if (!field.type) {
             // An error was already registered.
-            return;
-          }
-          if (field.isRecursive === "hard") {
-            errors.push({
-              token: fieldName,
-              message: "Cannot traverse recursive field in key path",
-            });
             return;
           }
           currentType = field.type;

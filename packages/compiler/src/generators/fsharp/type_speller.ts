@@ -67,11 +67,6 @@ export class TypeSpeller {
       );
     }
 
-    if (field.isRecursive === "hard") {
-      const otherType = this.getFsharpType(field.type);
-      return `global.SkirClient.Recursive<${otherType}>`;
-    }
-
     if (field.isRecursive === "via-optional") {
       if (field.type.kind !== "optional") {
         throw new Error(
@@ -90,11 +85,6 @@ export class TypeSpeller {
       throw new Error(
         "Cannot spell an F# field default expression for a field without type.",
       );
-    }
-
-    if (field.isRecursive === "hard") {
-      const otherType = this.getFsharpType(field.type);
-      return `global.SkirClient.Recursive<${otherType}>.Default`;
     }
 
     if (field.isRecursive === "via-optional") {
@@ -170,7 +160,7 @@ export class TypeSpeller {
 
   getFieldEqualsExpr(field: Field, aExpr: string, bExpr: string): string {
     if (!field.type) return "true";
-    if (field.isRecursive === "hard" || field.isRecursive === "via-optional") {
+    if (field.isRecursive === "via-optional") {
       return `((${aExpr}) = (${bExpr}))`;
     }
     return this.getValueEqualsExpr(field.type, aExpr, bExpr);
@@ -192,7 +182,7 @@ export class TypeSpeller {
 
   getFieldHashExpr(field: Field, valExpr: string): string {
     if (!field.type) return "0";
-    if (field.isRecursive === "hard" || field.isRecursive === "via-optional") {
+    if (field.isRecursive === "via-optional") {
       return `global.System.Collections.Generic.EqualityComparer.Default.GetHashCode(${valExpr})`;
     }
     return this.getValueHashExpr(field.type, valExpr);
@@ -207,12 +197,8 @@ export class TypeSpeller {
   getSerializerExpr(
     type: ResolvedType,
     initCtx?: "init",
-    isRecursive: false | "soft" | "via-optional" | "hard" = false,
+    isRecursive: false | "soft" | "via-optional" = false,
   ): string {
-    if (isRecursive === "hard") {
-      const innerExpr = this.getSerializerExprInner(type, initCtx);
-      return `global.SkirClient.Serializers.Recursive(${innerExpr})`;
-    }
     if (isRecursive === "via-optional") {
       if (type.kind !== "optional") {
         throw new Error(

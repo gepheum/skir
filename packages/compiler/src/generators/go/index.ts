@@ -276,23 +276,10 @@ class GoSourceFileGenerator {
     // Write the getters on *_${className}_impl.
     for (const field of fields) {
       const getterName = structFieldToGetterName(field);
-      const ft = field.type!;
       const fieldAccess = "s._" + convertCase(field.name.text, "lowerCamel");
       const retType = getInterfaceReturnType(field);
       this.push(`func (s *_${className}_impl) ${getterName}() ${retType} {\n`);
-      if (this.isStructType(ft) && field.isRecursive === "hard") {
-        // Interface field, nil = default
-        const otherRecord = typeSpeller.recordMap.get(
-          (ft as { kind: "record"; key: RecordKey }).key,
-        )!;
-        const otherClassName = getClassName(otherRecord);
-        this.push(`if ${fieldAccess} == nil {\n`);
-        this.push(`  return ${otherClassName}_default()\n`);
-        this.push("}\n");
-        this.push(`return ${fieldAccess}\n`);
-      } else {
-        this.push(`return ${fieldAccess}\n`);
-      }
+      this.push(`return ${fieldAccess}\n`);
       this.push("}\n\n");
     }
 
@@ -515,7 +502,7 @@ class GoSourceFileGenerator {
           .concat(convertCase(field.name.text, "lowerCamel"))
           .concat("_indexed");
         this.push(`  ${fieldName}: &atomic.Pointer[${mapType}]{},\n`);
-      } else if (this.isStructType(fieldType) && field.isRecursive !== "hard") {
+      } else if (this.isStructType(fieldType)) {
         const fieldName = "_".concat(
           convertCase(field.name.text, "lowerCamel"),
         );

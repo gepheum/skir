@@ -255,48 +255,8 @@ export function generateElixirCode(
     validateRecord(loc);
   }
 
-  // Detect direct and mutual struct-field cycles: a struct field `S.f : T` is
-  // recursive iff `T` is a struct that can reach `S` via direct struct fields.
-  const canReachStruct = (
-    fromKey: RecordKey,
-    targetKey: RecordKey,
-  ): boolean => {
-    const visited = new Set<RecordKey>();
-    const stack: RecordKey[] = [fromKey];
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (cur === targetKey) return true;
-      if (visited.has(cur)) continue;
-      visited.add(cur);
-      const curLoc = lookup(cur);
-      if (curLoc.record.recordType !== "struct") continue;
-      for (const f of curLoc.record.fields) {
-        if (f.type?.kind === "record") {
-          const nextLoc = lookup(f.type.key);
-          if (nextLoc.record.recordType === "struct") {
-            stack.push(f.type.key);
-          }
-        }
-      }
-    }
-    return false;
-  };
-
-  const isRecursiveField = (
-    ownerKey: RecordKey,
-    fieldType: ResolvedType | undefined,
-  ): boolean => {
-    if (fieldType?.kind !== "record") return false;
-    const targetLoc = lookup(fieldType.key);
-    if (targetLoc.record.recordType !== "struct") return false;
-    return canReachStruct(fieldType.key, ownerKey);
-  };
-
   let defaultBudget = 0;
-  const defaultExpr = (
-    t: ResolvedType,
-    ownerKey: RecordKey | undefined,
-  ): string => {
+  const defaultExpr = (t: ResolvedType): string => {
     if (++defaultBudget > 100_000) {
       throw new Error(
         "Expanded defaults are too large; introduce optional fields to bound the schema",
@@ -325,12 +285,8 @@ export function generateElixirCode(
       case "record": {
         const loc = lookup(t.key);
         if (loc.record.recordType === "enum") return ":unknown";
-        if (ownerKey !== undefined && canReachStruct(t.key, ownerKey)) {
-          return ":skir_default";
-        }
         const fields = orderedFields(loc).map(
-          (f) =>
-            `${atom(identifier(f.name.text))} => ${defaultExpr(f.type!, t.key)}`,
+          (f) => `${atom(identifier(f.name.text))} => ${defaultExpr(f.type!)}`,
         );
         return `%{${[
           `:__struct__ => ${loc.elixirName}`,
@@ -344,30 +300,8 @@ export function generateElixirCode(
   const buildKeyedPath = (t: ResolvedType & { kind: "array" }): string => {
     if (!t.key) return "";
     const steps: string[] = [];
-    let currentType: ResolvedType = t.item;
     for (const part of t.key.path) {
-      const stepAtom = atom(identifier(part.name.text));
-      if (currentType.kind === "record") {
-        const recLoc = lookup(currentType.key);
-        if (recLoc.record.recordType === "struct") {
-          const matchedField = recLoc.record.fields.find(
-            (f) => f.name.text === part.name.text,
-          );
-          if (matchedField?.type) {
-            if (isRecursiveField(recLoc.record.key, matchedField.type)) {
-              const targetLoc = lookup(
-                (matchedField.type as { kind: "record"; key: RecordKey }).key,
-              );
-              steps.push(`{${stepAtom}, ${targetLoc.elixirName}}`);
-            } else {
-              steps.push(stepAtom);
-            }
-            currentType = matchedField.type;
-            continue;
-          }
-        }
-      }
-      steps.push(stepAtom);
+      steps.push(atom(identifier(part.name.text)));
     }
     return steps.join(", ");
   };
@@ -385,7 +319,7 @@ export function generateElixirCode(
     if (r.recordType === "struct") {
       const defs = fields.map((f) => {
         defaultBudget = 0;
-        return `{${atom(identifier(f.name.text))}, ${defaultExpr(f.type!, r.key)}}`;
+        return `{${atom(identifier(f.name.text))}, ${defaultExpr(f.type!)}}`;
       });
       lines.push(
         `  defstruct [${[...defs, "{:__skir_unknown_fields__, %{}}"].join(", ")}]`,
@@ -440,11 +374,7 @@ export function generateElixirCode(
     const entries = fields.map((f) => {
       const path =
         f.type?.kind === "array" && f.type.key ? buildKeyedPath(f.type) : "";
-      const recFlag =
-        r.recordType === "struct" && isRecursiveField(r.key, f.type)
-          ? ", recursive: true"
-          : "";
-      return `%{name: ${atom(identifier(f.name.text))}, json_name: ${string(f.name.text)}, number: ${f.number}, doc: ${string(f.doc?.text || "")}, type: ${f.type ? spellType(f.type) : "nil"}, key_path: [${path}]${recFlag}}`;
+      return `%{name: ${atom(identifier(f.name.text))}, json_name: ${string(f.name.text)}, number: ${f.number}, doc: ${string(f.doc?.text || "")}, type: ${f.type ? spellType(f.type) : "nil"}, key_path: [${path}]}`;
     });
     lines.push(`      fields: [${entries.join(",\n        ")}]}`, "  end");
     lines.push(
@@ -483,24 +413,6 @@ export function generateElixirCode(
         `  @doc "Builds a map index for ${name}; when duplicate keys exist, the last item wins."`,
         `  def ${indexFn}(value), do: Skir.index_by(Map.fetch!(value, ${atom(name)}), [${path}])`,
       );
-    }
-
-    if (r.recordType === "struct") {
-      for (const f of fields) {
-        if (!isRecursiveField(r.key, f.type)) continue;
-        const name = identifier(f.name.text);
-        const unwrapFn = `unwrap_${name}`;
-        if (recordFunctions.has(unwrapFn)) continue;
-        recordFunctions.add(unwrapFn);
-        const targetLoc = lookup(
-          (f.type as { kind: "record"; key: RecordKey }).key,
-        );
-        lines.push(
-          `  @doc "Unwraps recursive field ${name}, resolving :skir_default to ${targetLoc.elixirName}.default()."`,
-          `  @spec ${unwrapFn}(t()) :: ${targetLoc.elixirName}.t()`,
-          `  def ${unwrapFn}(value), do: Skir.unwrap_recursive(Map.fetch!(value, ${atom(name)}), ${targetLoc.elixirName})`,
-        );
-      }
     }
 
     lines.push("end", "");

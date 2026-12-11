@@ -53,7 +53,7 @@ generators:
           points: [Point|x];
         }
         struct RecNode {
-          next: RecNode;
+          next: RecNode?;
           label: string;
         }
         enum Status {
@@ -89,8 +89,7 @@ generators:
     expect(file.code.includes("SkirInternal.keyed_array_serializer(")).toBe(
       true,
     );
-    expect(file.code.includes("next : Skir.Recursive(RecNode),")).toBe(true);
-    expect(file.code.includes("unwrap_next : RecNode -> RecNode")).toBe(true);
+    expect(file.code.includes("next : Skir.Option(RecNode),")).toBe(true);
     expect(file.code.includes("\t\tFoo,")).toBe(true);
     expect(file.code.includes("\t\tFooWrapper,")).toBe(true);
     expect(file.code.includes("wrap_foo")).toBe(false);

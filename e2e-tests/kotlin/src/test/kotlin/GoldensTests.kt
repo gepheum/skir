@@ -939,15 +939,15 @@ class GoldensTests {
 
         val rec =
             RecStruct.serializer.fromJsonCode(
-                "[[[],0,99],1]",
+                "[[null,0,99],1]",
                 UnrecognizedValuesPolicy.KEEP,
             )
         org.junit.jupiter.api.Assertions.assertEquals(
-            "[[[],0,99],1]",
+            "[[null,0,99],1]",
             RecStruct.serializer.toJsonCode(rec),
         )
         org.junit.jupiter.api.Assertions.assertEquals(
-            "[[[],0,99],1]",
+            "[[null,0,99],1]",
             RecStruct.serializer.toJsonCode(rec.toMutable().toFrozen()),
         )
         val mapped =
@@ -956,7 +956,7 @@ class GoldensTests {
                 build.skir.reflection.ReflectiveTransformer.Identity,
             )
         org.junit.jupiter.api.Assertions.assertEquals(
-            "[[[],0,99],1]",
+            "[[null,0,99],1]",
             RecStruct.serializer.toJsonCode(mapped),
         )
     }

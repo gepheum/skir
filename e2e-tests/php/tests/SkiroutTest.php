@@ -27,8 +27,6 @@ use Skirout\Structs\Item_User;
 use Skirout\Structs\Items;
 use Skirout\Structs\NameCollision;
 use Skirout\Structs\Point;
-use Skirout\Structs\RecA;
-use Skirout\Structs\RecB;
 use Skirout\Structs\Triangle;
 use Skirout\Structs\True_;
 
@@ -56,15 +54,6 @@ final class SkiroutTest extends TestCase
         $updated = $fullName->replace(lastName: 'Fibonacci');
         $this->assertSame('Tyler', $updated->firstName);
         $this->assertSame('Fibonacci', $updated->lastName);
-    }
-
-    public function testRecursiveStructs(): void
-    {
-        $recA = RecA::partial(b: RecB::partial(a: RecA::default()));
-        $this->assertSame(RecA::default(), $recA->a);
-        $this->assertEquals(RecA::default(), $recA->b->a);
-        $roundTrip = RecA::serializer()->fromBytes(RecA::serializer()->toBytes($recA));
-        $this->assertEquals($recA, $roundTrip);
     }
 
     public function testNestedStruct(): void
