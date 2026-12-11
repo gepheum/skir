@@ -173,9 +173,9 @@ const footerLinks = {
           </h1>
 
           <p class="skir-hero-subtitle">
-            Skir is a modern declarative schema language for data models and APIs.
+            Skir is a schema language for data models and type-safe RPCs.
             <br />
-            Write once in a <code class="skir-inline-code">.skir</code> file - instantly generate
+            Write once in a <code class="skir-inline-code">.skir</code> file — instantly generate
             clean, idiomatic, and fully type-safe code in TypeScript, Python, Java, Go, Rust, and 15
             more.
           </p>
