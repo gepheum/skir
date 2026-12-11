@@ -198,7 +198,7 @@ const footerLinks = {
           </div>
 
           <div class="skir-hero-video">
-            <HoverVideo src="/greet.mp4" maxWidth="900px" />
+            <HoverVideo src="/greet.mp4" maxWidth="900px" :playbackRate="1.5" />
           </div>
         </div>
       </div>
@@ -243,7 +243,7 @@ const footerLinks = {
             <span class="skir-rpc-tag">Works with curl</span>
           </div>
 
-          <HoverVideo src="/rpc-studio.mp4" maxWidth="900px" />
+          <HoverVideo src="/rpc-studio.mp4" maxWidth="900px" :playbackRate="1.5" />
           <p class="skir-video-caption">
             Every SkirRPC service ships with a built-in RPC Studio app for browsing and testing its
             methods.

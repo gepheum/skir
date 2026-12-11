@@ -1,24 +1,33 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
-defineProps<{
+const props = defineProps<{
   src: string
   maxWidth?: string
+  playbackRate?: number
 }>()
 
 const videoRef = ref<HTMLVideoElement | null>(null)
 const isPlaying = ref(false)
 
+function applyPlaybackRate() {
+  const v = videoRef.value
+  if (!v || props.playbackRate === undefined) return
+  v.defaultPlaybackRate = props.playbackRate
+  v.playbackRate = props.playbackRate
+}
+
+onMounted(applyPlaybackRate)
+
 function onMouseEnter() {
-  if (videoRef.current || videoRef.value) {
-    const v = videoRef.value
-    if (!v) return
-    const p = v.play()
-    if (p !== undefined) {
-      p.then(() => {
-        isPlaying.value = true
-      }).catch(() => {})
-    }
+  const v = videoRef.value
+  if (!v) return
+  applyPlaybackRate()
+  const p = v.play()
+  if (p !== undefined) {
+    p.then(() => {
+      isPlaying.value = true
+    }).catch(() => {})
   }
 }
 
@@ -47,6 +56,8 @@ function onMouseLeave() {
       controlslist="nofullscreen nodownload noremoteplayback"
       disablepictureinpicture
       class="hover-video-el"
+      @loadedmetadata="applyPlaybackRate"
+      @play="applyPlaybackRate"
     >
       <source :src="src" type="video/mp4" />
     </video>
