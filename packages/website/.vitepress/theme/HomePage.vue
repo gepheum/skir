@@ -408,8 +408,8 @@ const footerLinks = {
             </div>
             <h3 class="skir-feature-title">Prioritizes immutability</h3>
             <p class="skir-feature-desc">
-              Skir generates deeply immutable types with all fields required at construction
-              time—when you add a field, the compiler flags every call site that needs to set it.
+              Skir generates deeply immutable types with all fields required at construction time,
+              so you never forget one.
             </p>
           </div>
 
