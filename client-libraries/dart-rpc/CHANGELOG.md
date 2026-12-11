@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Replace typed `RpcError` details (`skir-error-details-bin`) with plain UTF-8 `detail` string and `skir-detail` header.
+
 ## 0.1.1
 
 - Add `exposeSchema` option to `RpcServer`.
