@@ -386,9 +386,9 @@ print(tarzan);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Shelf (`Service`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/standalone_server.dart).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-dart-example/blob/main/bin/call_service.dart).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/simple_client.dart), [StreamingRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/streaming_client.dart).
 
 ### Reflection
 

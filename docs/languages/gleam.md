@@ -290,9 +290,9 @@ io.println(skir_client.to_readable_json_code(
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Mist (`Service`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/standalone_server.gleam).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-gleam-example/blob/main/src/call_service.gleam).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/simple_client.gleam), [StreamingRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/streaming_client.gleam).
 
 ### Reflection
 

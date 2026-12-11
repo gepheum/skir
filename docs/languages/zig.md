@@ -353,9 +353,9 @@ std.debug.print("{d}\n", .{found_or_default.pets.len});
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded std.http.Server (`Service`)](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-zig-example/blob/main/src/standalone_server.zig).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-zig-example/blob/main/src/call_service.zig).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/simple_client.zig), [StreamingRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/streaming_client.zig).
 
 ### Reflection
 

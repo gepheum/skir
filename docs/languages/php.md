@@ -264,9 +264,9 @@ echo $tarzan . "\n";
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-php-example/blob/main/start_service.php).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded built-in server (`Service`)](https://github.com/gepheum/skir-php-example/blob/main/start_service.php), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-php-example/blob/main/standalone_server.php).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-php-example/blob/main/call_service.php).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-php-example/blob/main/simple_client.php), [StreamingRpcClient](https://github.com/gepheum/skir-php-example/blob/main/streaming_client.php).
 
 #### Starting a SkirRPC service
 
@@ -295,18 +295,20 @@ header('Content-Type: ' . $rawResponse->contentType);
 echo $rawResponse->data;
 ```
 
-#### Sending RPCs with `\SkirClient\ServiceClient`
+#### Sending RPCs with `\SkirClient\SimpleRpcClient`
 
 ```php
-use SkirClient\ServiceClient;
+use SkirClient\SimpleRpcClient;
 use Skirout\Service\GetUserRequest;
 use Skirout\Service\Methods;
 
-$client = new ServiceClient('http://localhost:8787/myapi');
+$client = new SimpleRpcClient(
+    serviceUrl: 'http://localhost:8787/myapi',
+    headers: ['Authorization' => 'Bearer token'],
+);
 $response = $client->invokeRemote(
     Methods::getUser(),
     new GetUserRequest(userId: 123),
-    ['Authorization' => 'Bearer token'],
 );
 ```
 

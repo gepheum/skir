@@ -237,9 +237,9 @@ Console.WriteLine(notFoundOrDefault == User.Default); // True
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-csharp-example/blob/main/StartService.cs).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded ASP.NET Core (`Service`)](https://github.com/gepheum/skir-csharp-example/blob/main/StartService.cs), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-csharp-example/blob/main/StandaloneServer.cs).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-csharp-example/blob/main/CallService.cs).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-csharp-example/blob/main/SimpleClient.cs), [StreamingRpcClient](https://github.com/gepheum/skir-csharp-example/blob/main/StreamingClient.cs).
 
 ### Reflection
 

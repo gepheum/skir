@@ -455,9 +455,9 @@ assert(jack.pets eq jade.pets)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded (`Service`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StandaloneServer.scala).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/CallService.scala).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/SimpleClient.scala), [StreamingRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StreamingClient.scala).
 
 ### Reflection
 

@@ -277,9 +277,9 @@ print(notFoundOrDefault.pets.count)  // 0
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Vapor (`Service`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StandaloneServer/main.swift).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-swift-example/blob/main/Sources/CallService/main.swift).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/SimpleClient/main.swift), [StreamingRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StreamingClient/main.swift).
 
 ### Reflection
 

@@ -346,9 +346,9 @@ puts TARZAN
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded WEBrick (`Service`)](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ruby-example/blob/main/standalone_server.rb).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-ruby-example/blob/main/call_service.rb).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/simple_client.rb), [StreamingRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/streaming_client.rb).
 
 #### Starting a SkirRPC service
 
@@ -365,14 +365,16 @@ raw_response = service.handle_request(request_body, request_headers)
 # Return raw_response.data with status raw_response.status_code and Content-Type raw_response.content_type
 ```
 
-#### Sending RPCs with `Skir::ServiceClient`
+#### Sending RPCs with `Skir::SimpleRpcClient`
 
 ```ruby
-client = Skir::ServiceClient.new("http://localhost:8080/api")
+client = Skir::SimpleRpcClient.new(
+  "http://localhost:8080/api",
+  headers: { "Authorization" => "Bearer token" }
+)
 response = client.invoke_remote(
   GetUser,
-  GetUserRequest.new(user_id: 42),
-  { "Authorization" => "Bearer token" }
+  GetUserRequest.new(user_id: 42)
 )
 ```
 

@@ -261,9 +261,9 @@ println(found_or_default.pets.length().to_string())
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded moonbit/async (`Service`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/standalone_server/main.mbt).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-moonbit-example/blob/main/src/call_service.mbt).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/simple_client/main.mbt), [StreamingRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/streaming_client/main.mbt).
 
 ### Reflection
 

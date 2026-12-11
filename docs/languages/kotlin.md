@@ -445,9 +445,9 @@ assert(jack.pets === jade.pets)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Ktor (`Service`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StandaloneServer.kt).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/callservice/CallService.kt).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/SimpleClient.kt), [StreamingRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StreamingClient.kt).
 
 ### Reflection
 

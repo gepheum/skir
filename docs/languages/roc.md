@@ -227,9 +227,9 @@ Stdout.line!(Str.inspect(tarzan))?
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded basic-webserver (`Service`)](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-roc-example/blob/main/standalone_server.roc).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc), [StreamingRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/streaming_client.roc).
 
 #### Starting a SkirRPC service
 
@@ -250,16 +250,16 @@ raw_resp = skir_service.handle_request!(req_body, request.headers())
 Ok(Server.respond(raw_resp.to_http_response()))
 ```
 
-#### Sending RPCs with `Skir.ServiceClient`
+#### Sending RPCs with `Skir.SimpleRpcClient`
 
 ```roc
-client = Skir.ServiceClient.new("http://localhost:8787/myapi") ? InvalidServiceUrl
+client = Skir.SimpleRpcClient.new("http://localhost:8787/myapi") ? InvalidServiceUrl
 
-resp = client.invoke!(
+resp = client.invoke_remote!(
 	|req| Http.send!(req, {}),
 	ServiceSkir.get_user,
 	ServiceSkir.GetUserRequest.new({ user_id: 123 }),
-	{ headers: [{ name: "Authorization", value: "Bearer token" }] },
+	{ headers: Skir.Headers.empty.set("Authorization", "Bearer token") },
 )?
 ```
 

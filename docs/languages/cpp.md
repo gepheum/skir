@@ -305,9 +305,9 @@ assert(tarzan.name == "Tarzan");
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded cpp-httplib (`Service`)](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-cc-example/blob/main/standalone_server.cc).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc), [StreamingRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/streaming_client.cc).
 
 ### Dynamic reflection
 

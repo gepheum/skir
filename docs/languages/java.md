@@ -383,9 +383,9 @@ System.out.println(Constants.TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Spring Boot (`Service`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StandaloneServer.java).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/CallService.java).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/SimpleClient.java), [StreamingRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StreamingClient.java).
 
 ### Reflection
 

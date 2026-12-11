@@ -56,28 +56,28 @@ Note: `outDir` can be a single string or an array of strings (all ending with `/
 
 ### Built-in generators, config options & runtime packages
 
-| Language | `mod` in `skir.yml` | `config` options | Runtime dependency |Language guide |
-| --- | --- | --- | --- | --- |
-| TypeScript | `skir-typescript-gen` | `importPathExtension?: "" \| ".js"` (default `".js"`), `clientModulePath?: string` | `npm i skir-client` | `https://skir.build/docs/typescript.md` |
-| Python | `skir-python-gen` | `packagePrefix?: string` (e.g. `"my_pkg."`) | `pip install skir-client` | `https://skir.build/docs/python.md` |
-| PHP | `skir-php-gen` | `namespacePrefix?: string` (e.g. `"MyApp\\\\"`) | `composer require gepheum/skir-client` + `classmap: ["skirout/"]` | `https://skir.build/docs/php.md` |
-| Ruby | `skir-ruby-gen` | `modulePrefix?: string` (e.g. `"MyApp::"`) | `gem install skir-client` | `https://skir.build/docs/ruby.md` |
-| Java | `skir-java-gen` | `packagePrefix?: string` (e.g. `"com.myproject."`) | `build.skir:skir-client:latest.release` | `https://skir.build/docs/java.md` |
-| Kotlin | `skir-kotlin-gen` | `packagePrefix?: string` (e.g. `"com.myproject."`) | `build.skir:skir-client:latest.release` | `https://skir.build/docs/kotlin.md` |
-| Scala | `skir-scala-gen` | `packagePrefix?: string` (e.g. `"com.myproject."`) | `build.skir:skir-client:latest.release` | `https://skir.build/docs/scala.md` |
-| C++ | `skir-cc-gen` | `writeGoogleTestHeaders?: boolean` | CMake `FetchContent` from `gepheum/skir-cc-gen` (`client` subdir) + `absl` | `https://skir.build/docs/cpp.md` |
-| C# | `skir-csharp-gen` | `{}` | `dotnet add package skir_client` | `https://skir.build/docs/csharp.md` |
-| F# | `skir-fsharp-gen` | `{}` | `dotnet add package skir_client` (plus `<Compile Include="skirout/Skirout.fs" />` in `.fsproj`) | `https://skir.build/docs/fsharp.md` |
-| Go | `skir-go-gen` | `goModuleName: string` (**required**, must match `go.mod`) | `go get github.com/gepheum/skir-go-client` | `https://skir.build/docs/go.md` |
-| Rust | `skir-rust-gen` | `{}` | `cargo add skir-client` (plus `src/skirout.rs` with `pub mod base;`) | `https://skir.build/docs/rust.md` |
-| Dart | `skir-dart-gen` | `importUriPrefix?: string` | `dart pub add skir_client` | `https://skir.build/docs/dart.md` |
-| Swift | `skir-swift-gen` | `public?: boolean` (default `false`) | SwiftPM `https://github.com/gepheum/skir-swift-client` (`SkirClient`) | `https://skir.build/docs/swift.md` |
-| Zig | `skir-zig-gen` | `{}` | `zig fetch` `https://github.com/gepheum/skir-zig-client` (`skir_client`) | `https://skir.build/docs/zig.md` |
-| Gleam | `skir-gleam-gen` | `importPathToSkirout?: string` (default `"skirout"`) | `gleam add skir_client` | `https://skir.build/docs/gleam.md` |
-| MoonBit | `skir-moonbit-gen` | `{}` | `moon add gepheum/skir-client` | `https://skir.build/docs/moonbit.md` |
-| OCaml | `skir-ocaml-gen` | `{}` | `skir_client` (`Skir` module via Dune `(include_subdirs unqualified)`) | `https://skir.build/docs/ocaml.md` |
-| Roc | `skir-roc-gen` | `{}` | `skir` bundle from `https://github.com/gepheum/skir-roc-client/releases` | `https://skir.build/docs/roc.md` |
-| Elixir | `skir-elixir-gen` | `namespace?: string` (default `"Skir.Generated"`) | `{:skir_elixir, "~> 1.0"}` | `https://skir.build/docs/elixir.md` |
+| Language | `mod` in `skir.yml` | `config` options | Runtime dependency | Streaming RPC package (`RpcServer` / `StreamingRpcClient`) | Language guide |
+| --- | --- | --- | --- | --- | --- |
+| TypeScript | `skir-typescript-gen` | `importPathExtension?: "" \| ".js"` (default `".js"`), `clientModulePath?: string` | `npm i skir-client` | `npm i skir-rpc` (includes `skir-rpc/web` for browser/Edge) | `https://skir.build/docs/typescript.md` |
+| Python | `skir-python-gen` | `packagePrefix?: string` (e.g. `"my_pkg."`) | `pip install skir-client` | `pip install skir-rpc` | `https://skir.build/docs/python.md` |
+| PHP | `skir-php-gen` | `namespacePrefix?: string` (e.g. `"MyApp\\\\"`) | `composer require gepheum/skir-client` + `classmap: ["skirout/"]` | `composer require gepheum/skir-rpc` | `https://skir.build/docs/php.md` |
+| Ruby | `skir-ruby-gen` | `modulePrefix?: string` (e.g. `"MyApp::"`) | `gem install skir-client` | `gem install skir-rpc` | `https://skir.build/docs/ruby.md` |
+| Java | `skir-java-gen` | `packagePrefix?: string` (e.g. `"com.myproject."`) | `build.skir:skir-client:latest.release` | `build.skir:skir-rpc:latest.release` | `https://skir.build/docs/java.md` |
+| Kotlin | `skir-kotlin-gen` | `packagePrefix?: string` (e.g. `"com.myproject."`) | `build.skir:skir-client:latest.release` | `build.skir:skir-rpc:latest.release` | `https://skir.build/docs/kotlin.md` |
+| Scala | `skir-scala-gen` | `packagePrefix?: string` (e.g. `"com.myproject."`) | `build.skir:skir-client:latest.release` | `build.skir:skir-rpc:latest.release` | `https://skir.build/docs/scala.md` |
+| C++ | `skir-cc-gen` | `writeGoogleTestHeaders?: boolean` | CMake `FetchContent` from `gepheum/skir-cc-gen` (`client` subdir) + `absl` | `client-libraries/cc-rpc` (`skir-rpc` CMake target + `libnghttp2`) | `https://skir.build/docs/cpp.md` |
+| C# | `skir-csharp-gen` | `{}` | `dotnet add package skir_client` | `dotnet add package skir_rpc` | `https://skir.build/docs/csharp.md` |
+| F# | `skir-fsharp-gen` | `{}` | `dotnet add package skir_client` (plus `<Compile Include="skirout/Skirout.fs" />` in `.fsproj`) | `dotnet add package skir_rpc` | `https://skir.build/docs/fsharp.md` |
+| Go | `skir-go-gen` | `goModuleName: string` (**required**, must match `go.mod`) | `go get github.com/gepheum/skir-go-client` | `go get github.com/gepheum/skir-go-rpc` | `https://skir.build/docs/go.md` |
+| Rust | `skir-rust-gen` | `{}` | `cargo add skir-client` (plus `src/skirout.rs` with `pub mod base;`) | `cargo add skir-rpc` | `https://skir.build/docs/rust.md` |
+| Dart | `skir-dart-gen` | `importUriPrefix?: string` | `dart pub add skir_client` | `dart pub add skir_rpc` | `https://skir.build/docs/dart.md` |
+| Swift | `skir-swift-gen` | `public?: boolean` (default `false`) | SwiftPM `https://github.com/gepheum/skir-swift-client` (`SkirClient`) | SwiftPM `https://github.com/gepheum/skir-swift-rpc` (`SkirRpc`) | `https://skir.build/docs/swift.md` |
+| Zig | `skir-zig-gen` | `{}` | `zig fetch` `https://github.com/gepheum/skir-zig-client` (`skir_client`) | `zig fetch` `https://github.com/gepheum/skir-zig-rpc` (`skir_rpc`) | `https://skir.build/docs/zig.md` |
+| Gleam | `skir-gleam-gen` | `importPathToSkirout?: string` (default `"skirout"`) | `gleam add skir_client` | `gleam add skir_gleam_rpc` | `https://skir.build/docs/gleam.md` |
+| MoonBit | `skir-moonbit-gen` | `{}` | `moon add gepheum/skir-client` | `moon add gepheum/skir-rpc` | `https://skir.build/docs/moonbit.md` |
+| OCaml | `skir-ocaml-gen` | `{}` | `skir_client` (`Skir` module via Dune `(include_subdirs unqualified)`) | `skir_rpc` (Dune/opam) | `https://skir.build/docs/ocaml.md` |
+| Roc | `skir-roc-gen` | `{}` | `skir` bundle from `https://github.com/gepheum/skir-roc-client/releases` | `skir_rpc` bundle from `https://github.com/gepheum/skir-roc-rpc/releases` | `https://skir.build/docs/roc.md` |
+| Elixir | `skir-elixir-gen` | `namespace?: string` (default `"Skir.Generated"`) | `{:skir_elixir, "~> 1.0"}` | `{:skir_elixir_rpc, "~> 1.0"}` | `https://skir.build/docs/elixir.md` |
 
 ## `.skir` schema language syntax
 
@@ -147,6 +147,9 @@ method GetUser(
   ok: User;
   not_found;
 } = ?;
+
+/// Streams user activity events (server streaming).
+method WatchUsers(struct { include_existing: bool; }): stream User = ?;
 ```
 
 ### Data types
@@ -181,6 +184,7 @@ method GetUser(
 - **Stable identifiers**:
   - Top-level persisted records can have a stable ID in parentheses: `struct User(500996846) { ... }` or `struct User(?) { ... }`.
   - Every `method` **must** have a stable numeric ID: `method Foo(Req): Resp = 12345;` or `= ?;`.
+  - Add `stream` before the request type, response type, or both to define client-streaming (`stream Req`), response-streaming (`stream Resp`), or bidirectional-streaming (`stream Req -> stream Resp`) RPCs.
   - **Tip**: Always write `?` for new record or method IDs and run `npx skir format` — the formatter replaces `?` with a random unique 32-bit integer automatically.
 - **Doc comments**:
   - Use `///` before records, fields, variants, methods, or constants.
@@ -218,6 +222,23 @@ Deserializers automatically accept both dense and readable JSON. When round-trip
   - Deleting a field/variant without `removed;`, or reusing a removed number.
   - Converting a wrapper enum variant into a constant variant.
   - Changing a method's `= <id>` number.
+
+## SkirRPC
+
+SkirRPC lets you choose between running a standalone HTTP/2 server or embedding a unary dispatcher inside an existing HTTP framework—and clients call both identically:
+
+- **Server models**:
+  - **Standalone `RpcServer`** (in each language's `-rpc` package): Single-port HTTP/2 (`h2` TLS/mTLS or cleartext `h2c`) and HTTP/1.1 server supporting all 4 streaming modes, Skir binary framing on HTTP/2 + automatic JSON fallback on HTTP/1.1, compression, interceptors, health checks (`skir.health.Check`, `skir.health.Watch`, `GET /healthz`), graceful `GOAWAY` draining, and RPC Studio.
+  - **Embedded `Service`** (in the core client package): Zero extra transport dependencies; mounts unary HTTP/1.1 JSON RPCs directly inside Express, FastAPI, Spring Boot, Ktor, Axum, `net/http`, Shelf, Vapor, or serverless handlers.
+- **Client ladder**:
+  - `SimpleRpcClient` (core package): Zero-dependency HTTP/1.1 unary client compatible with **both** `Service` and `RpcServer` (replaces deprecated `ServiceClient`).
+  - `StreamingRpcClient` (`-rpc` package): Multiplexed HTTP/2 client for `RpcServer` supporting all 4 streaming modes, `dns:///` load balancing, retries, keepalives, compression, TLS/mTLS, and interceptors.
+  - `WebStreamingRpcClient` (`skir-rpc/web` in TypeScript): Browser/Edge `fetch()` unary and response-streaming client directly against `RpcServer` without Envoy or a gRPC-Web proxy.
+- **Errors, deadlines & safe defaults**:
+  - `RpcError` (or `RpcException` on JVM) carries 16 canonical status codes and typed Skir error details (`withDetail` / `getDetail`). Unexpected server exceptions are masked by default (`canSendUnknownErrorMessage`).
+  - Deadlines and client cancellations propagate cleanly via `parentContext`.
+  - Safe defaults: `maxNestingDepth` (`128`), `maxReceiveMessageBytes` (`4 MiB` with decompression-bomb protection), and `exposeSchema` (default `true`; set `false` to disable `?studio` and `?list`).
+- **Tooling**: Built-in RPC Studio (`?studio`) for interactive browser testing and schema browsing, plus plain JSON `curl` for unary inspection. Full guide: `https://skir.build/docs/skirrpc.md`.
 
 ## Schema design best practices
 

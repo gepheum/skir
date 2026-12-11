@@ -216,18 +216,23 @@ users_by_id = UserRegistry.index_users(registry)
 
 The example uses Plug with Bandit to serve SkirRPC. Register handlers with the generated method helpers, then mount `Skir.RPC.Plug` in your router. Phoenix applications can also forward requests to this Plug.
 
-**Starting a SkirRPC service on an HTTP server** - full examples in [`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) and [`router.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Plug + Bandit (`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) & [`router.ex`)](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/standalone_server.exs).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/call_service.exs).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/simple_client.exs), [StreamingRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/streaming_client.exs).
 
 ```elixir
+alias Skir.SimpleRpcClient
 alias SkirExample.Protocol.ServiceSkir
 alias ServiceSkir.{GetUserRequest, GetUserResponse}
 
-client = Skir.RPC.ServiceClient.new!("http://127.0.0.1:8787/myapi")
+client = SimpleRpcClient.new!("http://127.0.0.1:8787/myapi")
 
 {:ok, %GetUserResponse{user: user}} =
-  ServiceSkir.get_user(client, GetUserRequest.new(user_id: 123))
+  SimpleRpcClient.invoke_remote(
+    client,
+    ServiceSkir.get_user_method(),
+    GetUserRequest.new(user_id: 123)
+  )
 
 # Optional response fields use nil when the user is absent.
 case user do

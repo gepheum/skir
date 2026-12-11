@@ -562,6 +562,7 @@ Supported by `Service` (in `skir-client`) **and** unconditionally on the same po
    - **Size Limits, Nesting Depth & Bomb Protection:**
      - Check `uncompressedBytes.length <= maxSendMessageBytes` (default 4 MiB) before sending (`RESOURCE_EXHAUSTED`).
      - Check wire `length <= maxReceiveMessageBytes` (default 4 MiB) before allocating, **and** bound streaming decompression (`gzip`, `deflate`, `br`, custom codecs) to `maxReceiveMessageBytes + 1` bytes so zip bombs abort immediately with `RESOURCE_EXHAUSTED`!
+     - Enforce `maxReceiveMessageBytes` in `RpcServer`'s HTTP/1.1 unary fallback as well (returning HTTP `413` on oversized POST bodies), and in custom/pure-language HTTP/2 server implementations enforce `MAX_CONCURRENT_STREAMS`, an idle/header-read timeout, and Rapid Reset (`RST_STREAM` flood) limits.
      - Expose an optional `maxNestingDepth` / `max_nesting_depth` option (default `-1` / disabled on `Serializer.fromJsonCode` / `fromBytes`; default `128` on `Service` and `RpcServer` with negative values disabling the check, plus a security/DoS doc comment) to reject maliciously nested payloads iteratively before recursive parsing (`INVALID_ARGUMENT` on framed calls, HTTP `400` on HTTP/1.1 unary calls).
      - Any leftover partial frame bytes at EOF (`1..4` header bytes or `< length` payload bytes) **must** raise `RpcError("data_loss", ...)`!
 

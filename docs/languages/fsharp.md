@@ -235,9 +235,9 @@ assert (notFoundOrDefault = User.Default)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-fsharp-example/blob/main/StartService.fs).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded ASP.NET Core (`Service`)](https://github.com/gepheum/skir-fsharp-example/blob/main/StartService.fs), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-fsharp-example/blob/main/StandaloneServer.fs).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-fsharp-example/blob/main/CallService.fs).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-fsharp-example/blob/main/SimpleClient.fs), [StreamingRpcClient](https://github.com/gepheum/skir-fsharp-example/blob/main/StreamingClient.fs).
 
 ### Reflection
 

@@ -138,6 +138,14 @@ method GetUserProfile(
 ): struct { profile: UserProfile?; } = 12345;
 ```
 
+Add the `stream` keyword before the request type, response type, or both to define streaming RPCs:
+
+```skir
+method WatchUsers(WatchUsersRequest): stream UserAddedEvent = 34567;
+method BatchAddUsers(stream User): BatchAddUsersSummary = 45678;
+method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
+```
+
 ### Inline records
 
 Structs and enums can be defined inline inside a field type. The compiler infers the type name from the field name (snake_case → PascalCase):
@@ -252,7 +260,7 @@ Because dense JSON uses positional indexes rather than field names, you can free
 
 ## SkirRPC in one line
 
-Define methods in schema, implement handlers in your web framework, and call them with generated typed clients. Contracts stay in sync by construction.
+Choose between a standalone HTTP/2 `RpcServer` (all 4 streaming modes, Skir binary framing on HTTP/2 + JSON on HTTP/1.1, deadlines, cancellation, compression, TLS/mTLS, health checks) or an embedded `Service` inside any existing HTTP framework—and call either with generated `SimpleRpcClient`, `StreamingRpcClient`, or browser `WebStreamingRpcClient`, plus built-in `?studio` UI and `curl` JSON support (`https://skir.build/docs/skirrpc.md`).
 
 ## Dependencies
 

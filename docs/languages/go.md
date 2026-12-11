@@ -327,9 +327,9 @@ fmt.Println(notFound.IsPresent()) // false
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded net/http (`Service`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/standalone-server/main.go).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go), [StreamingRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/streaming-client/main.go).
 
 ### Reflection
 

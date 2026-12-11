@@ -263,9 +263,9 @@ let () =
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full example [here](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml).
+**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded (`Service`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/standalone_server.ml).
 
-**Sending RPCs to a SkirRPC service** - full example [here](https://github.com/gepheum/skir-ocaml-example/blob/main/src/call_service.ml).
+**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/simple_client.ml), [StreamingRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/streaming_client.ml).
 
 #### Starting a SkirRPC service
 
