@@ -132,7 +132,7 @@ struct Inventory(990033) {
   /// Maximum number of item stacks allowed
   capacity: int32 = 0;
 
-  struct Item {
+  struct Entry {
     item: Item = 0;
     /// How many of this item (for stackable items)
     quantity: int32 = 1;
@@ -140,7 +140,7 @@ struct Inventory(990033) {
     slot: int32 = 2;
   }
   /// Items currently in inventory
-  items: [Item|slot] = 1;
+  items: [Entry|slot] = 1;
 
   /// Current total weight of all items
   total_weight: float32 = 2;

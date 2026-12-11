@@ -184,7 +184,7 @@ struct KeyedArrays {
 }
 
 struct RecStruct {
-  a: RecStruct;
+  a: RecStruct?;
   b: bool;
 }
 
@@ -2351,15 +2351,15 @@ const UNIT_TESTS: [UnitTest] = [
           },
         },
         expected_dense_json: [
-          "[[[],1],1]",
+          "[[null,1],1]",
         ],
         expected_readable_json: [
           "{\n  \"a\": {\n    \"b\": true\n  },\n  \"b\": true\n}",
         ],
         expected_bytes: [
-          "hex:736b6972f8f8f60101",
+          "hex:736b6972f8f8ff0101",
         ],
-        expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"record\",\n    \"value\": \"@gepheum/skir-golden-tests/goldens.skir:RecStruct\"\n  },\n  \"records\": [\n    {\n      \"kind\": \"struct\",\n      \"id\": \"@gepheum/skir-golden-tests/goldens.skir:RecStruct\",\n      \"fields\": [\n        {\n          \"name\": \"a\",\n          \"number\": 0,\n          \"type\": {\n            \"kind\": \"record\",\n            \"value\": \"@gepheum/skir-golden-tests/goldens.skir:RecStruct\"\n          }\n        },\n        {\n          \"name\": \"b\",\n          \"number\": 1,\n          \"type\": {\n            \"kind\": \"primitive\",\n            \"value\": \"bool\"\n          }\n        }\n      ]\n    }\n  ]\n}",
+        expected_type_descriptor: "{\n  \"type\": {\n    \"kind\": \"record\",\n    \"value\": \"@gepheum/skir-golden-tests/goldens.skir:RecStruct\"\n  },\n  \"records\": [\n    {\n      \"kind\": \"struct\",\n      \"id\": \"@gepheum/skir-golden-tests/goldens.skir:RecStruct\",\n      \"fields\": [\n        {\n          \"name\": \"a\",\n          \"number\": 0,\n          \"type\": {\n            \"kind\": \"optional\",\n            \"value\": {\n              \"kind\": \"record\",\n              \"value\": \"@gepheum/skir-golden-tests/goldens.skir:RecStruct\"\n            }\n          }\n        },\n        {\n          \"name\": \"b\",\n          \"number\": 1,\n          \"type\": {\n            \"kind\": \"primitive\",\n            \"value\": \"bool\"\n          }\n        }\n      ]\n    }\n  ]\n}",
       |},
     },
   },
