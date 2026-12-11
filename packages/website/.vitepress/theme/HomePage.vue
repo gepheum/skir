@@ -156,14 +156,8 @@ const footerLinks = {
       <div class="skir-hero-glow" aria-hidden="true" />
       <div class="skir-container">
         <div class="skir-hero-inner">
-          <a
-            href="https://github.com/gepheum/skir"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="skir-version-pill"
-          >
-            <span class="skir-version-tag">v1.2</span>
-            <span class="skir-version-motto">Types that travel.</span>
+          <a href="/docs/protobuf" class="skir-version-pill">
+            <span class="skir-version-motto">Skir vs Protobuf/gRPC →</span>
           </a>
 
           <h1 class="skir-hero-title">
@@ -765,7 +759,7 @@ const footerLinks = {
 }
 
 .skir-version-tag {
-  color: var(--vp-c-brand-1);
+  color: var(--vp-c-text-1);
   font-weight: 600;
 }
 
