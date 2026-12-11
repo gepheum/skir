@@ -1138,12 +1138,11 @@ If you have used gRPC, the mental model will feel immediately familiar: compact 
 | Feature | REST / OpenAPI | gRPC | SkirRPC |
 | --- | --- | --- | --- |
 | Streaming | SSE / WebSockets bolted on | Unary, server, client, bidi | Unary, server, client, bidi |
-| Browser support | Native `fetch()` | Needs Envoy / gRPC-Web proxy | Direct `fetch()` via `WebStreamingRpcClient` |
+| Browser support | Native `fetch()` | Needs Envoy / gRPC-Web proxy | Native `fetch()` via lightweight library |
 | Wire debugging | `curl` + Swagger UI | Requires `grpcurl` + reflection | Plain JSON `curl` + built-in `?studio` UI |
 | Wire format | JSON | Protobuf binary | Skir binary on HTTP/2, JSON on HTTP/1.1 |
 | Typed error details | Ad-hoc JSON | `google.protobuf.Any` packing | Any Skir type directly (`withDetail` / `getDetail`) |
 | Server hosting | Any HTTP framework | Dedicated gRPC server | Standalone HTTP/2 server (like gRPC) or embedded into any existing HTTP framework |
-| Schema evolution | Manual | Guidelines (`buf` for breaking checks) | Built-in rename-safe `skir snapshot` |
 
 ## Defining an API
 
