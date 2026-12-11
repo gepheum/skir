@@ -144,6 +144,7 @@ const footerLinks = {
     { name: 'Converter App', href: '/converter.html', external: true },
     { name: 'GitHub', href: 'https://github.com/gepheum/skir', external: true },
     { name: 'Discord', href: 'https://discord.gg/FsKrGwJ9AP', external: true },
+    { name: 'X (@gepheum)', href: 'https://x.com/gepheum', external: true },
     { name: 'hello@skir.build', href: 'mailto:hello@skir.build' },
   ],
 }
@@ -611,6 +612,25 @@ const footerLinks = {
                   <path d="M9 18c-4.51 2-5-2-7-2" />
                 </svg>
                 <span>gepheum/skir</span>
+              </a>
+              <a
+                href="https://x.com/gepheum"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="skir-footer-gh-link"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path
+                    d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
+                  />
+                </svg>
+                <span>@gepheum</span>
               </a>
               <a href="mailto:hello@skir.build" class="skir-footer-gh-link">
                 <svg

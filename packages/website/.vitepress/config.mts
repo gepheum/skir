@@ -376,6 +376,7 @@ export default defineConfig({
     ],
 
     socialLinks: [
+      { icon: 'x', link: 'https://x.com/gepheum' },
       { icon: 'discord', link: 'https://discord.gg/FsKrGwJ9AP' },
       { icon: 'github', link: 'https://github.com/gepheum/skir' },
     ],
