@@ -243,19 +243,16 @@ No two types in your Skir project can have the same stable identifier.
 Records can be recursive, meaning a record can contain a field of its own type, either directly or indirectly. This feature is essential for defining recursive data structures such as trees.
 
 ```skir
-struct DecisionNode {
-  question: string;
-  yes: DecisionTree;
-  no: DecisionTree;
+struct Folder {
+  name: string;
+  entries: [Entry];
 }
 
-enum DecisionTree {
-  result: string;
-  node: DecisionNode;
+enum Entry {
+  file: string;
+  folder: Folder;
 }
 ```
-
-To safeguard against infinite recursion, recursive cycles involving a struct must pass through an optional (`?`), an array (`[]`), or an `enum`. Direct or mutual non-optional struct cycles (for example `struct Foo { foo: Foo; }`) are compile-time errors because the struct's default value would reference itself infinitely. The generated code in all supported languages enforces compile-time constraints to prevent an instance of a recursive type from containing itself.
 
 ## Data types
 

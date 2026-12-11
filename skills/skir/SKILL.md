@@ -181,6 +181,9 @@ method WatchUsers(struct { include_existing: bool; }): stream User = ?;
   - Records can be nested inside a `struct` or `enum` and referenced with dot notation (`User.Pet`).
   - Inline record shorthand: `field_name: struct { ... }` or `variant_name: struct { ... }` or `field_name: enum { ... }` automatically defines a nested record named `PascalCase(field_name)`.
   - **Restriction**: Inline records **cannot** be wrapped in an array or optional (`[struct { ... }]` and `struct { ... }?` are syntax errors — define a named nested record instead).
+- **Recursive records**:
+  - Records can reference themselves directly or indirectly (for example, `struct Folder { name: string; entries: [Entry]; }` with `enum Entry { file: string; folder: Folder; }`).
+  - Recursive cycles through a `struct` must pass through an optional (`?`), an array (`[]`), or an `enum`; direct or mutual non-optional struct cycles (e.g. `struct Foo { foo: Foo; }`) are compile-time errors.
 - **Stable identifiers**:
   - Top-level persisted records can have a stable ID in parentheses: `struct User(500996846) { ... }` or `struct User(?) { ... }`.
   - Every `method` **must** have a stable numeric ID: `method Foo(Req): Resp = 12345;` or `= ?;`.

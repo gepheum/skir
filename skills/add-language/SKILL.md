@@ -362,11 +362,11 @@ Every `Serializer<T>` exposes `.typeDescriptor` returning a `TypeDescriptor` tha
    - `"removed_numbers"` on a struct or enum is **only** included when `removedNumbers.length > 0`!
    - `"key_extractor"` on an `"array"` type signature (`{"kind": "array", "value": {"item": ..., "key_extractor": "..."}}`) is **only** included when the array is a keyed array! And its value is the original `snake_case` path from `.skir` (e.g. `"sub_item.weekday.kind"`), **not** the target language's camelCase property names!
 2. **Preventing Infinite Recursion on Recursive Enums/Structs (Gleam Bug #2):**
-   - Consider `enum JsonValue` in `enums.skir`, which has `array: [JsonValue]` and `object: [JsonValue.Pair|name]` where `struct Pair` has `value: JsonValue`, or mutually recursive structs `RecA` and `RecB`.
+   - Consider `enum JsonValue` in `enums.skir`, which has `array: [JsonValue]` and `object: [JsonValue.Pair|name]` where `struct Pair` has `value: JsonValue`, or mutually recursive structs such as `struct A { b: B?; }` and `struct B { a: A?; }`.
    - When collecting the `"records"` list for `TypeDescriptor`, do **not** only check direct self-recursion (`vType.key === currentRecord.key`)!
    - Instead, traverse record dependencies using a **`visited: Set<string>` of record IDs**:
      - Before recursing into a struct's fields or an enum's wrapper variant types, check `if (visited.has(recordId)) return;`, add `recordId` to `visited`, and use a lazy thunk (`() => Serializer`) for record references so mutually recursive serializers don't infinite-loop during static initialization or `TypeDescriptor` construction!
-     - Ensure that both `RecA` and `RecB` appear in `"records"` when `RecA.serializer.typeDescriptor` is inspected.
+     - Ensure that both `A` and `B` appear in `"records"` when `A.serializer.typeDescriptor` is inspected.
 
 ---
 
