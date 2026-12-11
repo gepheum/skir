@@ -18,7 +18,7 @@ Write once in a `.skir` file - instantly generate clean, idiomatic, and fully ty
 - ⚡ **SkirRPC + Studio** - Lightweight HTTP RPC with a built-in Studio app for browsing and testing methods.
 - 📦 **GitHub imports** - Import types directly from GitHub repositories to share data structures across projects.
 - 🔁 **Serialization modes** - Dense JSON for APIs/DBs, readable JSON for debugging, and binary for raw performance.
-- 🧬 **Polymorphism done right** - Sum types let variants be constants or carry typed payloads for clean, explicit polymorphism.
+- 🧬 **Polymorphism done right** - Tagged unions let variants be constants or carry typed payloads for clean, explicit polymorphism.
 - 🕰️ **Safe schema evolution** - Built-in checks and clear rules so old and new data remain deserializable.
 - 🔒 **Prioritizes immutability** - Skir generates deeply immutable types with all fields required at construction time.
 - 🗂️ **Key-indexed arrays** - Declare arrays like `[User|user_id]` and get fast key-based lookup APIs.

@@ -378,8 +378,8 @@ const footerLinks = {
             </div>
             <h3 class="skir-feature-title">Polymorphism done right</h3>
             <p class="skir-feature-desc">
-              Model polymorphism clearly with sum types. Skir lets you attach typed data payloads to
-              individual <code>enum</code> variants.
+              Model polymorphism clearly with tagged unions. Skir lets you attach typed data
+              payloads to individual <code>enum</code> variants.
             </p>
           </div>
 
