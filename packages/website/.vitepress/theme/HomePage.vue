@@ -460,7 +460,7 @@ const footerLinks = {
             </div>
             <h3 class="skir-feature-title">First-class IDE support</h3>
             <p class="skir-feature-desc">
-              A powerful
+              A
               <a
                 href="https://marketplace.visualstudio.com/items?itemName=gepheum.skir-lang"
                 target="_blank"
@@ -475,16 +475,8 @@ const footerLinks = {
                 rel="noopener noreferrer"
                 class="skir-underline-link"
                 >Open VSX</a
-              >) and
-              <a
-                href="https://github.com/gepheum/skir/tree/main/packages/language-server"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="skir-underline-link"
-                >LSP</a
-              >
-              with all the features you need. Real-time validation, code completion, automatic code
-              formatting and more.
+              >) with all the features you need. Real-time validation, code completion, formatting
+              and more.
             </p>
           </div>
         </div>
