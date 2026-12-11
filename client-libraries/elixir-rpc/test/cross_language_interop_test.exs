@@ -79,9 +79,9 @@ defmodule SkirRpc.CrossLanguageInteropTest do
 
     server.addMethod(Fail, async (req, ctx) => {
       ctx.responseTrailers.set("x-err-origin", "ts");
-      throw new RpcError("permission_denied", `denied:${req}`)
-        .withDetail(strSer, "ts-detail-str")
-        .withDetail(intSer, 777);
+      throw new RpcError("permission_denied", `denied:${req}`, {
+        detail: "ts-detail-str",
+      });
     });
 
     server.addMethod(Count, async function* (n, ctx) {
@@ -108,7 +108,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
     server.addMethod(MidErr, async function* () {
       yield "one";
       yield "two";
-      throw new RpcError("aborted", "ts-mid-err").withDetail(strSer, "mid-info");
+      throw new RpcError("aborted", "ts-mid-err", { detail: "mid-info" });
     });
 
     server.addMethod(Infinite, async function* (_req, ctx) {
@@ -188,14 +188,13 @@ defmodule SkirRpc.CrossLanguageInteropTest do
     assert_receive {:ts_trailers, ts_trailers}
     assert Headers.get(ts_trailers, "x-ts-trailer") == "a, b"
 
-    # 2. Typed RpcError details cross-language
+    # 2. Structured RpcError detail cross-language
     assert {:error, %RpcError{} = err} =
              StreamingRpcClient.invoke_remote(client, @m_fail, "alice")
 
     assert err.code == :permission_denied
     assert err.message == "denied:alice"
-    assert RpcError.get_detail(err, :string) == "ts-detail-str"
-    assert RpcError.get_detail(err, :int32) == 777
+    assert err.detail == "ts-detail-str"
     assert Headers.get_first(err.trailers, "x-err-origin") == "ts"
 
     # 3. Response-streaming
@@ -226,7 +225,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
       end
 
     assert %RpcError{code: :aborted, message: "ts-mid-err"} = caught
-    assert RpcError.get_detail(caught, :string) == "mid-info"
+    assert caught.detail == "mid-info"
 
     # 7. Early cancellation on infinite stream
     {:ok, inf_stream} = StreamingRpcClient.invoke_remote(client, @m_infinite, "go")
@@ -262,8 +261,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
 
         err =
           RpcError.new(:not_found, "missing:#{req}")
-          |> RpcError.with_detail(:string, "ex-detail-str")
-          |> RpcError.with_detail(:int32, 999)
+          |> RpcError.with_detail("ex-detail-str")
 
         {:error, err}
       end)
@@ -284,7 +282,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
           StreamWriter.write(writer, "two")
 
           raise RpcError.new(:aborted, "ex-mid-err")
-                |> RpcError.with_detail(:string, "ex-mid-info")
+                |> RpcError.with_detail("ex-mid-info")
         end)
       )
       |> RpcServer.add_method(
@@ -347,7 +345,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
     assert.equal(gotHeaders.get("x-from-elixir"), "yes");
     assert.equal(gotTrailers.get("x-ex-trailer"), "x, y");
 
-    // 2. Typed RpcError details cross-language
+    // 2. Structured RpcError detail cross-language
     let caughtErr, errTrailers;
     try {
       await client.invokeRemote(Fail, "bob", {
@@ -359,8 +357,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
     assert.ok(caughtErr instanceof RpcError);
     assert.equal(caughtErr.code, "not_found");
     assert.equal(caughtErr.message, "missing:bob");
-    assert.equal(caughtErr.getDetail(strSer), "ex-detail-str");
-    assert.equal(caughtErr.getDetail(intSer), 999);
+    assert.equal(caughtErr.detail, "ex-detail-str");
     assert.equal(errTrailers.get("x-err-origin"), "elixir");
 
     // 3. Response-streaming
@@ -399,7 +396,7 @@ defmodule SkirRpc.CrossLanguageInteropTest do
     assert.deepEqual(midItems, ["one", "two"]);
     assert.ok(midErr instanceof RpcError);
     assert.equal(midErr.code, "aborted");
-    assert.equal(midErr.getDetail(strSer), "ex-mid-info");
+    assert.equal(midErr.detail, "ex-mid-info");
 
     // 7. Early cancellation on infinite stream
     const infItems = [];

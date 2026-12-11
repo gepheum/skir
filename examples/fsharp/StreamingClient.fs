@@ -81,7 +81,7 @@ let runAsync (serviceUrl: string) : Task =
 
             printfn "   Retrieved user: %s (total users trailer: %s)" fetchedName totalUsersTrailer
 
-            // 3. Structured `RpcException` with typed Skir detail payload
+            // 3. Structured `RpcException` with JSON detail payload
             try
                 let! _ =
                     client.InvokeRemoteAsync(
@@ -91,8 +91,11 @@ let runAsync (serviceUrl: string) : Task =
 
                 ()
             with :? RpcException as ex when ex.Code = RpcErrorCode.InvalidArgument ->
-                let mutable detail = InvalidUserDetail.Default
-                let _ = ex.TryGetDetail(InvalidUserDetail.Serializer, &detail)
+                let detail =
+                    if String.IsNullOrEmpty(ex.Detail) then
+                        InvalidUserDetail.Default
+                    else
+                        InvalidUserDetail.Serializer.FromJson(ex.Detail)
                 printfn "3. Caught expected %O: \"%s\" -> detail: field='%s', reason='%s'" ex.Code ex.Message detail.Field detail.Reason
 
             // 4. Request-streaming RPC (`BatchAddUsers`)

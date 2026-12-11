@@ -122,7 +122,8 @@ void main() {
             throw RpcError(
               RpcErrorCode.aborted,
               'mid-stream abort',
-            ).withDetail(Serializers.string, 'detail-mid');
+              detail: 'detail-mid',
+            );
           }
           yield 'reply:$msg';
         }
@@ -133,12 +134,11 @@ void main() {
           throw StateError('secret internal detail');
         }
         throw RpcError(
-              RpcErrorCode.resourceExhausted,
-              'Quota exceeded for $req',
-              headers: Headers.of({'x-retry-after': '500'}),
-            )
-            .withDetail(Serializers.string, 'subject:$req')
-            .withDetail(Serializers.int32, 42);
+          RpcErrorCode.resourceExhausted,
+          'Quota exceeded for $req',
+          detail: 'subject:$req (100% 🚀)',
+          headers: Headers.of({'x-retry-after': '500'}),
+        );
       });
 
       server.addMethod(_slowMethod, (ms, ctx) async {
@@ -266,52 +266,48 @@ void main() {
       }
       expect(items2, equals(['reply:ok']));
       expect(caught?.code, equals(RpcErrorCode.aborted));
-      expect(caught?.getDetail(Serializers.string), equals('detail-mid'));
+      expect(caught?.detail, equals('detail-mid'));
     });
 
-    test(
-      'typed RpcError details, auth failure, and masked unknown errors',
-      () async {
-        try {
-          await client.invokeRemote(_failMethod, 'bob');
-          fail('Expected RpcError');
-        } on RpcError catch (e) {
-          expect(e.code, equals(RpcErrorCode.resourceExhausted));
-          expect(e.message, equals('Quota exceeded for bob'));
-          expect(e.headers.getFirst('x-retry-after'), equals('500'));
-          expect(e.getDetail(Serializers.string), equals('subject:bob'));
-          expect(e.getDetail(Serializers.int32), equals(42));
-        }
+    test('RpcError detail, auth failure, and masked unknown errors', () async {
+      try {
+        await client.invokeRemote(_failMethod, 'bob');
+        fail('Expected RpcError');
+      } on RpcError catch (e) {
+        expect(e.code, equals(RpcErrorCode.resourceExhausted));
+        expect(e.message, equals('Quota exceeded for bob'));
+        expect(e.headers.getFirst('x-retry-after'), equals('500'));
+        expect(e.detail, equals('subject:bob (100% 🚀)'));
+      }
 
-        // Auth failure
-        await expectLater(
-          () => client.invokeRemote(
-            _echoMethod,
-            'hi',
-            options: CallOptions(
-              headers: Headers.of({'authorization': 'Bearer invalid'}),
-            ),
+      // Auth failure
+      await expectLater(
+        () => client.invokeRemote(
+          _echoMethod,
+          'hi',
+          options: CallOptions(
+            headers: Headers.of({'authorization': 'Bearer invalid'}),
           ),
-          throwsA(
-            isA<RpcError>().having(
-              (e) => e.code,
-              'code',
-              RpcErrorCode.unauthenticated,
-            ),
+        ),
+        throwsA(
+          isA<RpcError>().having(
+            (e) => e.code,
+            'code',
+            RpcErrorCode.unauthenticated,
           ),
-        );
+        ),
+      );
 
-        // Masked unknown error
-        await expectLater(
-          () => client.invokeRemote(_failMethod, 'unknown'),
-          throwsA(
-            isA<RpcError>()
-                .having((e) => e.code, 'code', RpcErrorCode.internal)
-                .having((e) => e.message, 'message', 'server error'),
-          ),
-        );
-      },
-    );
+      // Masked unknown error
+      await expectLater(
+        () => client.invokeRemote(_failMethod, 'unknown'),
+        throwsA(
+          isA<RpcError>()
+              .having((e) => e.code, 'code', RpcErrorCode.internal)
+              .having((e) => e.message, 'message', 'server error'),
+        ),
+      );
+    });
 
     test(
       'deadlines and early stream cancellation propagate RST_STREAM',
@@ -417,7 +413,7 @@ void main() {
           fail('Expected RpcError');
         } on RpcError catch (e) {
           expect(e.code, equals(RpcErrorCode.resourceExhausted));
-          expect(e.getDetail(Serializers.string), equals('subject:simple-bob'));
+          expect(e.detail, equals('subject:simple-bob (100% 🚀)'));
         }
 
         // ?list

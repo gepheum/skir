@@ -8,7 +8,7 @@
 #   - Standalone HTTP/2 `RpcServer` (`standalone_server.py` from `skir-rpc`)
 #
 # For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
-# headers, and typed `RpcError` details, see `streaming_client.py`.
+# headers, and structured `RpcError` details, see `streaming_client.py`.
 #
 # Run with:
 #   python simple_client.py

@@ -118,7 +118,7 @@ class RpcTest {
                 assertThat(fromSimple.user).isNotNull()
                 assertThat(fromSimple.user!!.name).isEqualTo("Jane")
 
-                // 4. Typed RpcException detail
+                // 4. Structured RpcException detail
                 val err =
                     assertThrows<RpcException> {
                         streamingClient.invokeRemote(
@@ -127,9 +127,9 @@ class RpcTest {
                         )
                     }
                 assertThat(err.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
-                val detail = err.getDetail(InvalidUserDetail.serializer)
-                assertThat(detail).isNotNull()
-                assertThat(detail!!.field).isEqualTo("user_id")
+                assertThat(err.detail).isNotEmpty()
+                val detail = InvalidUserDetail.serializer.fromJsonCode(err.detail)
+                assertThat(detail.field).isEqualTo("user_id")
 
                 // 5. Request-streaming (BatchAddUsers)
                 val batchSummary =

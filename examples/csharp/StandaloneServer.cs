@@ -7,7 +7,7 @@
 //
 // Demonstrates:
 //   1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
-//      typed `RpcException` validation details (`InvalidUserDetail`)
+//      structured `RpcException` validation details (`InvalidUserDetail`)
 //   2. Response-streaming RPC (`WatchUsers`) via `StreamWriters.UsingStreamWriter`
 //      pushing live user-creation events until the client cancels
 //   3. Request-streaming RPC (`BatchAddUsers`) consuming `IAsyncEnumerable<User>`
@@ -46,28 +46,26 @@ static class StandaloneServer
             {
                 throw new RpcException(
                     RpcErrorCode.InvalidArgument,
-                    "User name must not be empty")
-                    .WithDetail(
-                        InvalidUserDetail.Serializer,
+                    "User name must not be empty",
+                    detail: InvalidUserDetail.Serializer.ToJson(
                         new InvalidUserDetail
                         {
                             Field = "name",
                             Reason = "name must not be empty",
-                        });
+                        }));
             }
 
             if (user.UserId <= 0)
             {
                 throw new RpcException(
                     RpcErrorCode.InvalidArgument,
-                    $"Invalid user_id: {user.UserId}")
-                    .WithDetail(
-                        InvalidUserDetail.Serializer,
+                    $"Invalid user_id: {user.UserId}",
+                    detail: InvalidUserDetail.Serializer.ToJson(
                         new InvalidUserDetail
                         {
                             Field = "user_id",
                             Reason = "user_id must be a positive integer",
-                        });
+                        }));
             }
 
             users[user.UserId] = user;

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skir-rpc"
-version = "0.1.4"
+version = "0.1.5"
 description = "High-performance HTTP/2 SkirRPC server and streaming client for Python with unary, response-streaming, request-streaming, and bidirectional-streaming support."
 readme = "README.md"
 authors = [{ name = "Tyler Fibonacci", email = "gepheum@gmail.com" }]
@@ -16,7 +16,7 @@ classifiers = [
 ]
 keywords = ["skir", "rpc", "grpc", "http2", "streaming", "asyncio"]
 dependencies = [
-    "skir-client>=1.1.6",
+    "skir-client>=1.1.7",
     "h2>=4.1.0",
 ]
 requires-python = ">=3.10"

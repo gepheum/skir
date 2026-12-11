@@ -64,7 +64,7 @@ class RpcExampleTest < Minitest::Test
     assert_nil missing.user
   end
 
-  def test_typed_error_detail_on_invalid_user
+  def test_structured_error_detail_on_invalid_user
     err1 = assert_raises(Skir::RpcError) do
       @client.invoke_remote(
         Skirout::ServiceSkir::AddUser,
@@ -74,8 +74,8 @@ class RpcExampleTest < Minitest::Test
       )
     end
     assert_equal "invalid_argument", err1.code
-    detail1 = err1.get_detail(Skirout::ServiceSkir::InvalidUserDetail.serializer)
-    refute_nil detail1
+    refute_empty err1.detail
+    detail1 = Skirout::ServiceSkir::InvalidUserDetail.serializer.from_json_code(err1.detail)
     assert_equal "user_id", detail1.field
 
     err2 = assert_raises(Skir::RpcError) do
@@ -87,8 +87,8 @@ class RpcExampleTest < Minitest::Test
       )
     end
     assert_equal "invalid_argument", err2.code
-    detail2 = err2.get_detail(Skirout::ServiceSkir::InvalidUserDetail.serializer)
-    refute_nil detail2
+    refute_empty err2.detail
+    detail2 = Skirout::ServiceSkir::InvalidUserDetail.serializer.from_json_code(err2.detail)
     assert_equal "name", detail2.field
   end
 

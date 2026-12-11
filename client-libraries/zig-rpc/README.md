@@ -11,7 +11,7 @@ Full-featured HTTP/2 server and multiplexed streaming client for [Skir](https://
 - **Standalone single-port server (`RpcServer(AuthMeta)`):** Serves HTTP/2 (`h2` via ALPN or cleartext `h2c` prior knowledge) **and** HTTP/1.1 on a single TCP port with graceful `GOAWAY` connection draining, while remaining an unconditional wire superset of `skir_client.Service`.
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `Serializer.deserialize` (accepting both Skir `"skir"` binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode`: `.cancelled`, `.not_found`, `.invalid_argument`, `.unauthenticated`, …), initial & trailing `Headers`, and typed Skir error details (`err.withDetail` / `err.getDetail` / `err.getDetails`).
+- **Rich status & error details:** All 16 canonical error codes (`RpcErrorCode`: `.cancelled`, `.not_found`, `.invalid_argument`, `.unauthenticated`, …), initial & trailing `Headers`, and an optional UTF-8 `detail` string (`err.withDetail` / `err.detail`).
 - **Compression with zip-bomb protection:** Built-in `gzip` and `deflate` codecs with incremental bounded decompression enforcing `max_receive_message_bytes`, plus pluggable `CompressionCodec` registration.
 - **Built-in operational services:** Health checking (`checkHealth`, streaming `watchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -224,28 +224,32 @@ pub fn runClient(allocator: std.mem.Allocator) !void {
 
 ---
 
-## Errors & typed error details
+## Errors & error detail string
 
-Return `.{ .rpc_error = err }` from any handler using any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Return `.{ .rpc_error = err }` from any handler using any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and an optional UTF-8 `detail` string (for example, a JSON-serialized Skir struct):
 
 ```zig
 // Server side:
-var err = skir_rpc.RpcError.init(.resource_exhausted, "API quota exceeded");
-err = try err.withDetail(
+const detail_json = try errors_mod.QuotaFailure.serializer().serialize(
     ctx.allocator,
-    errors_mod.QuotaFailure.serializer(),
     .{ .limit = 100, .subject = "user:42" },
+    .{ .format = .denseJson },
 );
+var err = skir_rpc.RpcError.init(.resource_exhausted, "API quota exceeded");
+err = try err.withDetail(ctx.allocator, detail_json);
 return .{ .rpc_error = err };
 
 // Client side:
 switch (result) {
     .ok => |val| _ = val,
     .err => |err| {
-        if (err.code == .resource_exhausted) {
-            if (try err.getDetail(rpc_alloc, errors_mod.QuotaFailure.serializer(), true)) |quota| {
-                std.debug.print("Quota limit={d} subject={s}\n", .{ quota.limit, quota.subject });
-            }
+        if (err.code == .resource_exhausted and err.detail.len > 0) {
+            const quota = try errors_mod.QuotaFailure.serializer().deserialize(
+                rpc_alloc,
+                err.detail,
+                .{ .keepUnrecognizedValues = true },
+            );
+            std.debug.print("Quota limit={d} subject={s}\n", .{ quota.limit, quota.subject });
         }
     },
 }

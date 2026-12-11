@@ -26,7 +26,7 @@ struct AddUserResponse {}
 method AddUser(AddUserRequest): AddUserResponse = 23456;
 
 // =============================================================================
-// Streaming RPCs & typed error details (`RpcServer` in `skir_rpc`)
+// Streaming RPCs & structured error details (`RpcServer` in `skir_rpc`)
 // =============================================================================
 
 /// Request for [WatchUsers] (response-streaming).
@@ -62,7 +62,7 @@ struct ChatMessage {
 /// Full-duplex interactive support chat stream.
 method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 
-/// Structured validation detail attached to `RpcException` via `.WithDetail(...)`.
+/// Structured validation detail serialized as JSON into `RpcException.Detail`.
 struct InvalidUserDetail {
   field: string;
   reason: string;

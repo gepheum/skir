@@ -9,13 +9,13 @@ Example project demonstrating [Skir's C# code generator](https://skir.build/docs
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`Snippets.cs`](./Snippets.cs) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`StartService.cs`](./StartService.cs) | HTTP/1.1 SkirRPC `Service` (`skir_client`) embedded in an ASP.NET Core minimal API app |
 | [`CallService.cs`](./CallService.cs) | Legacy `ServiceClient` (`skir_client`) calling the embedded HTTP/1.1 service |
 | [`StandaloneServer.cs`](./StandaloneServer.cs) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir_rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
 | [`SimpleClient.cs`](./SimpleClient.cs) | `SimpleRpcClient` (`skir_client`) — HTTP/1.1 unary client compatible with both `Service` and `RpcServer` |
-| [`StreamingClient.cs`](./StreamingClient.cs) | `StreamingRpcClient` (`skir_rpc`) — HTTP/2 client covering all 4 streaming modes, health checks, and typed error details |
+| [`StreamingClient.cs`](./StreamingClient.cs) | `StreamingRpcClient` (`skir_rpc`) — HTTP/2 client covering all 4 streaming modes, health checks, and error details |
 | [`RpcTests.cs`](./RpcTests.cs) | Automated end-to-end tests for `RpcServer`, `StreamingRpcClient`, and `SimpleRpcClient` |
 
 ---

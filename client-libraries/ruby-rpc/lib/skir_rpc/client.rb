@@ -1034,7 +1034,10 @@ module SkirRpc
           rem_ms = [1.0, T.must(call.deadline_epoch_ms) - (Time.now.to_f * 1000.0)].max
           out_headers << ["skir-timeout", WireTimeout.format_timeout_header(rem_ms)]
         end
-        reserved_hdrs = %w[content-type te skir-accept-encoding skir-encoding skir-timeout host connection transfer-encoding content-length]
+        reserved_hdrs = %w[
+          content-type te skir-accept-encoding skir-encoding skir-timeout
+          skir-status skir-message skir-detail host connection transfer-encoding content-length
+        ]
         call.headers.multi_items.each do |k, v|
           next if k.start_with?(":") || reserved_hdrs.include?(k)
 
@@ -1171,10 +1174,9 @@ module SkirRpc
                     err = Skir::RpcError.new(
                       frame.envelope.code,
                       frame.envelope.message,
-                      headers: frame.envelope.trailers
+                      headers: frame.envelope.trailers,
+                      detail: frame.envelope.detail || ""
                     )
-                    details = frame.envelope.details
-                    err = err.with_packed_details(details) if details && !details.empty?
                     settle_failure.call(err)
                   end
                 end
@@ -1199,10 +1201,9 @@ module SkirRpc
                 err = Skir::RpcError.new(
                   end_envelope.code,
                   end_envelope.message,
-                  headers: final_trailers
+                  headers: final_trailers,
+                  detail: end_envelope.detail || ""
                 )
-                details = end_envelope.details
-                err = err.with_packed_details(details) if details && !details.empty?
                 settle_failure.call(err)
               else
                 should_finish = state_mutex.synchronize do
@@ -1252,11 +1253,9 @@ module SkirRpc
                 if code != "ok"
                   raw_msg = parsed_hdrs.get("skir-message")
                   decoded_msg = raw_msg ? Status.decode_status_message(raw_msg) : nil
-                  raw_details_b64 = parsed_hdrs.get("skir-status-details-bin") || parsed_hdrs.get("skir-error-details-bin")
-                  err = Skir::RpcError.new(code, decoded_msg, headers: parsed_hdrs)
-                  if raw_details_b64 && !raw_details_b64.empty?
-                    err = err.with_packed_details(Status.decode_error_details_base64(raw_details_b64))
-                  end
+                  raw_detail = parsed_hdrs.get("skir-detail")
+                  decoded_detail = raw_detail && !raw_detail.empty? ? Status.decode_status_message(raw_detail) : ""
+                  err = Skir::RpcError.new(code, decoded_msg, headers: parsed_hdrs, detail: decoded_detail)
                   settle_failure.call(err)
                 else
                   should_finish = state_mutex.synchronize do

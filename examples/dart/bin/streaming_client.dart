@@ -67,7 +67,7 @@ Future<void> runStreamingClientDemo([
       '(total users trailer: $totalUsersTrailer)',
     );
 
-    // 3. Structured `RpcError` with typed Skir detail payload
+    // 3. Structured `RpcError` with JSON detail payload
     try {
       await client.invokeRemote(
         addUserMethod,
@@ -75,7 +75,10 @@ Future<void> runStreamingClientDemo([
       );
     } on RpcError catch (err) {
       if (err.code == RpcErrorCode.invalidArgument) {
-        final detail = err.getDetail(InvalidUserDetail.serializer);
+        final detail =
+            err.detail.isNotEmpty
+                ? InvalidUserDetail.serializer.fromJsonCode(err.detail)
+                : null;
         print(
           '3. Caught expected ${err.code.code}: "${err.message}" -> '
           "detail: field='${detail?.field}', reason='${detail?.reason}'",

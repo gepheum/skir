@@ -29,22 +29,22 @@ module SkirRpc
     sig { returns(T.nilable(String)) }
     attr_reader :message
 
-    sig { returns(T.nilable(T::Array[Skir::PackedErrorDetail])) }
-    attr_reader :details
+    sig { returns(T.nilable(String)) }
+    attr_reader :detail
 
     sig do
       params(
         code: Status::RpcStatusCode,
         trailers: Skir::Headers,
         message: T.nilable(String),
-        details: T.nilable(T::Array[Skir::PackedErrorDetail])
+        detail: T.nilable(String)
       ).void
     end
-    def initialize(code:, trailers:, message: nil, details: nil)
+    def initialize(code:, trailers:, message: nil, detail: nil)
       @code = T.let(code, Status::RpcStatusCode)
       @trailers = T.let(trailers, Skir::Headers)
       @message = T.let(message, T.nilable(String))
-      @details = T.let(details, T.nilable(T::Array[Skir::PackedErrorDetail]))
+      @detail = T.let(detail, T.nilable(String))
       freeze
     end
   end
@@ -181,8 +181,8 @@ module SkirRpc
       )
       msg = envelope.message
       wire_obj["message"] = msg if !msg.nil? && !msg.empty?
-      details = envelope.details
-      wire_obj["details"] = Status.encode_error_details_base64(details) if !details.nil? && !details.empty?
+      detail = envelope.detail
+      wire_obj["detail"] = detail if !detail.nil? && !detail.empty?
       multi = headers_to_wire_multimap(envelope.trailers)
       wire_obj["trailers"] = multi unless multi.empty?
 
@@ -225,25 +225,14 @@ module SkirRpc
       raw_msg = parsed["message"]
       message = raw_msg.is_a?(String) ? raw_msg : nil
 
-      details = T.let(nil, T.nilable(T::Array[Skir::PackedErrorDetail]))
-      raw_details = parsed["details"]
-      if raw_details.is_a?(String) && !raw_details.empty?
-        begin
-          details = Status.decode_error_details_base64(raw_details)
-        rescue StandardError => e
-          raise Skir::RpcError.new(
-            "internal",
-            "Malformed error details in end-of-stream frame: #{e.message}",
-            cause: e
-          )
-        end
-      end
+      raw_detail = parsed["detail"]
+      detail = raw_detail.is_a?(String) && !raw_detail.empty? ? raw_detail : nil
 
       trailers = headers_from_wire_multimap(parsed["trailers"])
       EndStreamEnvelope.new(
         code: code,
         message: message,
-        details: details,
+        detail: detail,
         trailers: trailers
       )
     end

@@ -24,7 +24,7 @@ pub mod tls;
 // Re-export core `skir-client` RPC types for ergonomic single-crate imports.
 #[allow(deprecated)]
 pub use skir_client::{
-    AnyMethod, BidiStreamingMethod, Headers, Method, PackedErrorDetail, RequestStreamingMethod,
+    AnyMethod, BidiStreamingMethod, Headers, Method, RequestStreamingMethod,
     ResponseStreamingMethod, RpcError, RpcErrorCode, ServiceClient, SimpleCallOptions,
     SimpleRpcClient, SimpleRpcClientOptions,
 };

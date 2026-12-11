@@ -5,7 +5,7 @@
 //   - Standalone HTTP/2 `RpcServer` (`bin/standalone_server.dart` from `skir_rpc`)
 //
 // For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
-// headers, and typed `RpcError` details over streams, see `bin/streaming_client.dart`.
+// headers, and structured `RpcError` details over streams, see `bin/streaming_client.dart`.
 //
 // Run with:
 //   dart run bin/simple_client.dart

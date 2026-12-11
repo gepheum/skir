@@ -137,15 +137,14 @@ final class RpcServerAndClientE2eTest extends TestCase
             }
         });
 
-        $server->addMethod($failMethod, static function (string $req, ServerCallContext $ctx) use ($strSer, $fullNameSer): string {
+        $server->addMethod($failMethod, static function (string $req, ServerCallContext $ctx) use ($fullNameSer): string {
             $ctx->responseTrailers->set('x-server-trl', 'from-ctx');
-            throw (new RpcError(
+            throw new RpcError(
                 RpcErrorCode::ResourceExhausted,
                 "Quota 100% full 🚀 for {$req}",
                 headers: ['x-retry-ms' => '250'],
-            ))
-                ->withDetail($strSer, 'tier:free')
-                ->withDetail($fullNameSer, new TestFullName('Ada', 'Lovelace'));
+                detail: $fullNameSer->toJsonCode(new TestFullName('Ada', 'Lovelace')),
+            );
         });
 
         $server->addMethod($legacyErrMethod, static function (): string {
@@ -240,7 +239,7 @@ final class RpcServerAndClientE2eTest extends TestCase
             $duplex->end();
             self::assertNull($duplex->receiveNext());
 
-            // 5. Typed RpcError details & legacy ServiceError translation
+            // 5. Structured RpcError detail & legacy ServiceError translation
             try {
                 $client->invokeRemote($failMethod, 'job-9');
                 self::fail('Expected ResourceExhausted');
@@ -249,8 +248,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                 self::assertSame('Quota 100% full 🚀 for job-9', $e->getMessage());
                 self::assertSame('250', $e->headers->get('x-retry-ms'));
                 self::assertSame('from-ctx', $e->headers->get('x-server-trl'));
-                self::assertSame('tier:free', $e->getDetail($strSer));
-                self::assertEquals(new TestFullName('Ada', 'Lovelace'), $e->getDetail($fullNameSer));
+                self::assertEquals(new TestFullName('Ada', 'Lovelace'), $fullNameSer->fromJsonCode($e->detail));
             }
 
             try {
@@ -362,6 +360,8 @@ final class RpcServerAndClientE2eTest extends TestCase
         require $argv[1];
         use SkirClient\Method;
         use SkirClient\ResponseStreamingMethod;
+        use SkirClient\RpcError;
+        use SkirClient\RpcErrorCode;
         use SkirClient\Serializers;
         use SkirRpc\RpcServer;
         use SkirRpc\ServingStatus;
@@ -373,6 +373,13 @@ final class RpcServerAndClientE2eTest extends TestCase
         $server->setHealthStatus('billing', ServingStatus::Serving);
 
         $server->addMethod($echo, static function (string $req) use ($server): string {
+            if ($req === 'fail_detail') {
+                throw new RpcError(
+                    RpcErrorCode::InvalidArgument,
+                    'bad simple input',
+                    detail: '{"field":"user_id","note":"100% 🚀"}',
+                );
+            }
             if ($req === 'flip_health') {
                 $server->setHealthStatus('billing', ServingStatus::NotServing);
                 return 'flipped';
@@ -421,6 +428,14 @@ final class RpcServerAndClientE2eTest extends TestCase
             // 1. SimpleRpcClient (HTTP/1.1 POST) + raw HTTP/1.1 GET (browser TS compatibility) against RpcServer on the exact same port!
             $simple = new SimpleRpcClient($url);
             self::assertSame('sub:via-post', $simple->invokeRemote($echo, 'via-post'));
+            try {
+                $simple->invokeRemote($echo, 'fail_detail');
+                self::fail('Expected InvalidArgument RpcError via SimpleRpcClient');
+            } catch (RpcError $e) {
+                self::assertSame(RpcErrorCode::InvalidArgument, $e->errorCode);
+                self::assertSame('bad simple input', $e->getMessage());
+                self::assertSame('{"field":"user_id","note":"100% 🚀"}', $e->detail);
+            }
             $rawGetJson = \file_get_contents($url . '?' . \rawurlencode('SubEcho:301::"via-get"'));
             self::assertSame('"sub:via-get"', $rawGetJson);
 
@@ -490,6 +505,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                     @\fclose($p);
                 }
             }
+            @\proc_terminate($proc);
             @\proc_close($proc);
             @\unlink($tmpFile);
         }
@@ -810,6 +826,7 @@ final class RpcServerAndClientE2eTest extends TestCase
                     @\fclose($p);
                 }
             }
+            @\proc_terminate($proc);
             @\proc_close($proc);
             @\unlink($tmpFile);
         }

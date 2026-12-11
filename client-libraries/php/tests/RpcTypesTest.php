@@ -11,7 +11,6 @@ use SkirClient\Headers;
 use SkirClient\HeadersBuilder;
 use SkirClient\Method;
 use SkirClient\MethodErrorInfo;
-use SkirClient\PackedErrorDetail;
 use SkirClient\RequestStreamingMethod;
 use SkirClient\ResponseStreamingMethod;
 use SkirClient\RpcError;
@@ -134,7 +133,7 @@ final class RpcTypesTest extends TestCase
         self::assertSame(0, \count($builder));
     }
 
-    public function testRpcErrorCodeAndRpcErrorDetails(): void
+    public function testRpcErrorCodeAndRpcErrorDetail(): void
     {
         self::assertCount(16, RpcErrorCode::cases());
         for ($i = 1; $i <= 16; $i++) {
@@ -161,35 +160,25 @@ final class RpcTypesTest extends TestCase
         self::assertSame(RpcErrorCode::FailedPrecondition, RpcErrorCode::fromHttpStatus(418));
         self::assertSame(RpcErrorCode::Internal, RpcErrorCode::fromHttpStatus(500));
 
-        $strSer = Serializers::string();
-        $arrSer = Serializers::array($strSer);
-        self::assertSame('primitive:string', RpcError::getSerializerTypeId($strSer));
-        self::assertSame('array:{"item":{"kind":"primitive","value":"string"}}', RpcError::getSerializerTypeId($arrSer));
-
-        $err = (new RpcError(RpcErrorCode::ResourceExhausted, 'quota full', ['x-retry-after' => '5']))
-            ->withDetail($strSer, 'first')
-            ->withDetail($arrSer, ['a', 'b'])
-            ->withDetail($strSer, 'second');
+        $err = new RpcError(
+            RpcErrorCode::ResourceExhausted,
+            'quota full',
+            ['x-retry-after' => '5'],
+            detail: '{"limit":100,"subject":"user:42"}',
+        );
 
         self::assertInstanceOf(\RuntimeException::class, $err);
         self::assertSame(RpcErrorCode::ResourceExhausted, $err->errorCode);
         self::assertSame(RpcErrorCode::ResourceExhausted->wireNumber(), $err->getCode());
         self::assertSame('quota full', $err->getMessage());
         self::assertSame('5', $err->headers->get('X-Retry-After'));
-        self::assertSame('first', $err->getDetail($strSer));
-        self::assertSame(['first', 'second'], $err->getDetails($strSer));
-        self::assertSame(['a', 'b'], $err->getDetail($arrSer));
-        self::assertNull($err->getDetail(Serializers::int32()));
+        self::assertSame('{"limit":100,"subject":"user:42"}', $err->detail);
 
-        $packed = $err->packedDetails();
-        self::assertCount(3, $packed);
-        self::assertInstanceOf(PackedErrorDetail::class, $packed[0]);
-
-        $rehydrated = (new RpcError('not_found'))->withPackedDetails($packed);
-        self::assertSame(RpcErrorCode::NotFound, $rehydrated->errorCode);
-        self::assertSame(RpcErrorCode::NotFound->wireNumber(), $rehydrated->getCode());
-        self::assertSame('not_found', $rehydrated->getMessage());
-        self::assertSame(['first', 'second'], $rehydrated->getDetails($strSer));
+        $defaultErr = new RpcError('not_found');
+        self::assertSame(RpcErrorCode::NotFound, $defaultErr->errorCode);
+        self::assertSame(RpcErrorCode::NotFound->wireNumber(), $defaultErr->getCode());
+        self::assertSame('not_found', $defaultErr->getMessage());
+        self::assertSame('', $defaultErr->detail);
     }
 
     public function testServiceRpcErrorAndMetaTransformer(): void
@@ -335,6 +324,7 @@ final class RpcTypesTest extends TestCase
             $out = "HTTP/1.1 {$resp->statusCode} OK\r\n"
                 . "Content-Type: {$resp->contentType}\r\n"
                 . "X-Server-Tag: php-test\r\n"
+                . ($resp->statusCode === 404 ? "skir-detail: missing%20100%25%20%F0%9F%94%92\r\n" : '')
                 . 'Content-Length: ' . strlen($resp->data) . "\r\n"
                 . "Connection: close\r\n\r\n"
                 . $resp->data;
@@ -397,6 +387,7 @@ final class RpcTypesTest extends TestCase
             } catch (RpcError $e) {
                 self::assertSame(RpcErrorCode::NotFound, $e->errorCode);
                 self::assertSame('item missing', $e->getMessage());
+                self::assertSame('missing 100% 🔒', $e->detail);
                 self::assertSame('php-test', $e->headers->get('x-server-tag'));
             }
 

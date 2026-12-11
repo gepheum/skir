@@ -5,6 +5,7 @@ import gleam/option.{None, Some}
 import gleeunit/should
 import skir_client/headers
 import skir_client/rpc_error
+import skir_client/serializer
 import skir_client/service as service_
 import skir_client/simple_rpc_client
 import skir_rpc/client
@@ -99,7 +100,7 @@ pub fn standalone_rpc_server_end_to_end_test() {
   process.receive(header_subject, 1000)
   |> should.equal(Ok(Ok("gleam-rpc-server")))
 
-  // 2c. Typed error detail (InvalidUserDetail)
+  // 2c. Structured error detail (InvalidUserDetail JSON in RpcError.detail)
   let assert Error(err) =
     client.invoke_remote(
       c,
@@ -107,7 +108,10 @@ pub fn standalone_rpc_server_end_to_end_test() {
       service.add_user_request_new(user: make_user(0, "Zero")),
     )
   err.code |> should.equal(rpc_error.InvalidArgument)
-  rpc_error.get_detail(err, service.invalid_user_detail_serializer())
+  serializer.from_json_code(
+    service.invalid_user_detail_serializer(),
+    err.detail,
+  )
   |> should.equal(
     Ok(service.invalid_user_detail_new(
       field: "user_id",

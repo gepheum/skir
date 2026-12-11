@@ -96,15 +96,14 @@ server.addMethod(Chat, async function* (reqs, ctx) {
 
 server.addMethod(FailDetail, async (req) => {
   throw new RpcError("resource_exhausted", "ts quota: " + req, {
+    detail: "ts-detail:" + req,
     headers: { "x-retry-after": "250" },
-  })
-    .withDetail(strSer, "ts-detail:" + req)
-    .withDetail(intSer, 99);
+  });
 });
 
 server.addMethod(MidFail, async function* (n) {
   for (let i = 0; i < n; i++) yield "ts-ok-" + i;
-  throw new RpcError("aborted", "ts mid-stream abort").withDetail(strSer, "ts-abort-detail");
+  throw new RpcError("aborted", "ts mid-stream abort", { detail: "ts-abort-detail" });
 });
 
 const addr = await server.listen({ host: "127.0.0.1", port: 0 });
@@ -225,7 +224,7 @@ process.stdin.on("end", async () => {
 		t.Errorf("Go->TS bidi trailer = %q", bidi.Trailers().Get("x-chat"))
 	}
 
-	// Typed RpcError details
+	// Structured RpcError detail
 	_, err = InvokeRemote(ctx, client, mFailDetail, "alice")
 	var rpcErr *skir.RpcError
 	if !errors.As(err, &rpcErr) || rpcErr.Code != skir.RpcErrorCodeResourceExhausted {
@@ -234,11 +233,8 @@ process.stdin.on("end", async () => {
 	if rpcErr.Headers.Get("x-retry-after") != "250" {
 		t.Errorf("Go->TS error header = %q", rpcErr.Headers.Get("x-retry-after"))
 	}
-	if d, ok := skir.GetErrorDetail(rpcErr, skir.StringSerializer()); !ok || d != "ts-detail:alice" {
-		t.Errorf("Go->TS string detail = (%q, %v)", d, ok)
-	}
-	if n, ok := skir.GetErrorDetail(rpcErr, skir.Int32Serializer()); !ok || n != 99 {
-		t.Errorf("Go->TS int32 detail = (%d, %v)", n, ok)
+	if rpcErr.Detail != "ts-detail:alice" {
+		t.Errorf("Go->TS detail = %q, want %q", rpcErr.Detail, "ts-detail:alice")
 	}
 
 	// Mid-stream 0x02 error
@@ -261,8 +257,8 @@ process.stdin.on("end", async () => {
 	if !errors.As(midErr, &rpcErr) || rpcErr.Code != skir.RpcErrorCodeAborted {
 		t.Fatalf("Go->TS expected ABORTED mid-stream error, got %v", midErr)
 	}
-	if d, ok := skir.GetErrorDetail(rpcErr, skir.StringSerializer()); !ok || d != "ts-abort-detail" {
-		t.Errorf("Go->TS mid-stream detail = (%q, %v)", d, ok)
+	if rpcErr.Detail != "ts-abort-detail" {
+		t.Errorf("Go->TS mid-stream detail = %q, want %q", rpcErr.Detail, "ts-abort-detail")
 	}
 
 	// Health check
@@ -280,6 +276,14 @@ process.stdin.on("end", async () => {
 	simpleRes, err := skir.InvokeSimple(ctx, simpleClient, mUnary, "simple-go-to-ts")
 	if err != nil || simpleRes != "ts-echo:simple-go-to-ts" {
 		t.Fatalf("Go SimpleRpcClient -> TS RpcServer: (%q, %v)", simpleRes, err)
+	}
+	_, err = skir.InvokeSimple(ctx, simpleClient, mFailDetail, "café % bob")
+	var simpleErr *skir.RpcError
+	if !errors.As(err, &simpleErr) || simpleErr.Code != skir.RpcErrorCodeResourceExhausted {
+		t.Fatalf("Go SimpleRpcClient -> TS FailDetail: %v", err)
+	}
+	if simpleErr.Detail != "ts-detail:café % bob" {
+		t.Errorf("Go SimpleRpcClient -> TS detail = %q, want %q", simpleErr.Detail, "ts-detail:café % bob")
 	}
 }
 
@@ -349,15 +353,14 @@ try {
   for await (const r of duplex) replies.push(r);
   assert.deepEqual(replies, ["reply:m1", "reply:m2"]);
 
-  // Typed RpcError details
+  // Structured RpcError detail
   await assert.rejects(
     () => client.invokeRemote(FailDetail, "bob"),
     (err) => {
       assert.ok(err instanceof RpcError);
       assert.equal(err.code, "resource_exhausted");
       assert.equal(err.headers.get("x-retry-after"), "500");
-      assert.equal(err.getDetail(strSer), "detail:bob");
-      assert.equal(err.getDetail(intSer), 77);
+      assert.equal(err.detail, "detail:bob");
       return true;
     },
   );
@@ -371,7 +374,7 @@ try {
   }, (err) => {
     assert.ok(err instanceof RpcError);
     assert.equal(err.code, "aborted");
-    assert.equal(err.getDetail(strSer), "abort-detail");
+    assert.equal(err.detail, "abort-detail");
     return true;
   });
   assert.deepEqual(midItems, ["ok-0", "ok-1"]);
@@ -397,6 +400,10 @@ await webClient.close();
 const simpleClient = new SimpleRpcClient(url);
 assert.equal(await simpleClient.invokeRemote(Echo, "simple-post"), "echo:simple-post");
 assert.equal(await simpleClient.invokeRemote(Echo, "simple-get", { httpMethod: "GET" }), "echo:simple-get");
+await assert.rejects(
+  () => simpleClient.invokeRemote(FailDetail, "café %% ts"),
+  (err) => err instanceof RpcError && err.code === "resource_exhausted" && err.detail === "detail:café %% ts",
+);
 await simpleClient.close();
 
 console.log("ALL_TS_TO_GO_INTEROP_OK");

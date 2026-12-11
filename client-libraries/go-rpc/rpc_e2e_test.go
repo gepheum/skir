@@ -32,7 +32,7 @@ var (
 	mServerStr  = skir.NewResponseStreamingMethod("Count", 102, skir.Int32Serializer(), skir.StringSerializer(), "Server streaming count")
 	mClientStr  = skir.NewRequestStreamingMethod("Join", 103, skir.StringSerializer(), skir.StringSerializer(), "Client streaming join")
 	mBidiStr    = skir.NewBidiStreamingMethod("Chat", 104, skir.StringSerializer(), skir.StringSerializer(), "Bidi echo chat")
-	mFailDetail = skir.NewMethod("FailDetail", 105, skir.StringSerializer(), skir.StringSerializer(), "Returns RpcError with typed detail")
+	mFailDetail = skir.NewMethod("FailDetail", 105, skir.StringSerializer(), skir.StringSerializer(), "Returns RpcError with detail")
 	mMidFail    = skir.NewResponseStreamingMethod("MidFail", 106, skir.Int32Serializer(), skir.StringSerializer(), "Fails mid-stream")
 	mSlow       = skir.NewMethod("Slow", 107, skir.Int32Serializer(), skir.StringSerializer(), "Sleeps N ms")
 	mPushWriter = skir.NewResponseStreamingMethod("PushWriter", 108, skir.Int32Serializer(), skir.StringSerializer(), "Uses UsingStreamWriter")
@@ -110,9 +110,8 @@ func startFullTestServer(t *testing.T, opts RpcServerOptions[struct{}]) (*RpcSer
 
 	_ = AddMethod(srv, mFailDetail, func(req string, ctx *ServerCallContext[struct{}]) (string, error) {
 		rpcErr := skir.NewRpcError(skir.RpcErrorCodeResourceExhausted, "quota exceeded: "+req).
+			WithDetail("detail:" + req).
 			WithHeaders(skir.HeadersFromMap(map[string]string{"x-retry-after": "500"}))
-		skir.WithErrorDetail(rpcErr, skir.StringSerializer(), "detail:"+req)
-		skir.WithErrorDetail(rpcErr, skir.Int32Serializer(), int32(77))
 		return "", rpcErr
 	})
 
@@ -122,11 +121,8 @@ func startFullTestServer(t *testing.T, opts RpcServerOptions[struct{}]) (*RpcSer
 				return err
 			}
 		}
-		return skir.WithErrorDetail(
-			skir.NewRpcError(skir.RpcErrorCodeAborted, "mid-stream abort"),
-			skir.StringSerializer(),
-			"abort-detail",
-		)
+		return skir.NewRpcError(skir.RpcErrorCodeAborted, "mid-stream abort").
+			WithDetail("abort-detail")
 	})
 
 	_ = AddMethod(srv, mSlow, func(ms int32, ctx *ServerCallContext[struct{}]) (string, error) {
@@ -263,7 +259,7 @@ func TestE2E_AllFourModes_HeadersTrailersCompressionErrors(t *testing.T) {
 		t.Errorf("bidi trailer = %q", bidi.Trailers().Get("x-bidi-end"))
 	}
 
-	// 5. Typed RpcError details (unary)
+	// 5. Structured RpcError detail (unary)
 	_, err = InvokeRemote(ctx, client, mFailDetail, "u99")
 	var rpcErr *skir.RpcError
 	if !errors.As(err, &rpcErr) || rpcErr.Code != skir.RpcErrorCodeResourceExhausted {
@@ -272,11 +268,8 @@ func TestE2E_AllFourModes_HeadersTrailersCompressionErrors(t *testing.T) {
 	if rpcErr.Headers.Get("x-retry-after") != "500" {
 		t.Errorf("error header x-retry-after = %q", rpcErr.Headers.Get("x-retry-after"))
 	}
-	if d, ok := skir.GetErrorDetail(rpcErr, skir.StringSerializer()); !ok || d != "detail:u99" {
-		t.Errorf("string detail = (%q, %v)", d, ok)
-	}
-	if n, ok := skir.GetErrorDetail(rpcErr, skir.Int32Serializer()); !ok || n != 77 {
-		t.Errorf("int32 detail = (%d, %v)", n, ok)
+	if rpcErr.Detail != "detail:u99" {
+		t.Errorf("detail = %q, want %q", rpcErr.Detail, "detail:u99")
 	}
 
 	// 6. Mid-stream 0x02 error
@@ -299,8 +292,8 @@ func TestE2E_AllFourModes_HeadersTrailersCompressionErrors(t *testing.T) {
 	if !errors.As(midErr, &rpcErr) || rpcErr.Code != skir.RpcErrorCodeAborted {
 		t.Fatalf("expected ABORTED mid-stream error, got %v", midErr)
 	}
-	if d, ok := skir.GetErrorDetail(rpcErr, skir.StringSerializer()); !ok || d != "abort-detail" {
-		t.Errorf("mid-stream detail = (%q, %v)", d, ok)
+	if rpcErr.Detail != "abort-detail" {
+		t.Errorf("mid-stream detail = %q, want %q", rpcErr.Detail, "abort-detail")
 	}
 }
 
@@ -660,6 +653,14 @@ func TestE2E_Health_Reflection_Studio_Cors_SimpleClient(t *testing.T) {
 	simpleRes, err := skir.InvokeSimple(context.Background(), simpleClient, mUnary, "simple-hi")
 	if err != nil || simpleRes != "echo:simple-hi" {
 		t.Fatalf("SimpleRpcClient against RpcServer: (%q, %v)", simpleRes, err)
+	}
+	_, err = skir.InvokeSimple(context.Background(), simpleClient, mFailDetail, "café % 100\nline2")
+	var simpleRpcErr *skir.RpcError
+	if !errors.As(err, &simpleRpcErr) || simpleRpcErr.Code != skir.RpcErrorCodeResourceExhausted {
+		t.Fatalf("SimpleRpcClient FailDetail expected RESOURCE_EXHAUSTED, got %v", err)
+	}
+	if simpleRpcErr.Detail != "detail:café % 100\nline2" {
+		t.Errorf("SimpleRpcClient detail = %q, want %q", simpleRpcErr.Detail, "detail:café % 100\nline2")
 	}
 }
 

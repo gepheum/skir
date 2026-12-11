@@ -592,7 +592,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             await WriteEndStreamOnlyAsync(
                 http,
                 respCodec,
-                new EndStreamEnvelope(RpcErrorCode.Unimplemented, $"Method not found: '{segment}'", Array.Empty<PackedErrorDetail>(), Headers.Empty),
+                new EndStreamEnvelope(RpcErrorCode.Unimplemented, $"Method not found: '{segment}'", string.Empty, Headers.Empty),
                 FlushHeadersAsync).ConfigureAwait(false);
             return;
         }
@@ -602,7 +602,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             await WriteEndStreamOnlyAsync(
                 http,
                 respCodec,
-                new EndStreamEnvelope(RpcErrorCode.Unimplemented, $"Unsupported skir-encoding: '{reqEncoding}'", Array.Empty<PackedErrorDetail>(), Headers.Empty),
+                new EndStreamEnvelope(RpcErrorCode.Unimplemented, $"Unsupported skir-encoding: '{reqEncoding}'", string.Empty, Headers.Empty),
                 FlushHeadersAsync).ConfigureAwait(false);
             return;
         }
@@ -683,7 +683,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             endEnvelope = new EndStreamEnvelope(
                 Code: null,
                 Message: null,
-                Details: Array.Empty<PackedErrorDetail>(),
+                Detail: string.Empty,
                 Trailers: ctx.ResponseTrailers.Build());
         }
         catch (Exception ex)
@@ -762,7 +762,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             return new EndStreamEnvelope(
                 rpcEx.Code,
                 rpcEx.Message,
-                rpcEx.RawDetails,
+                rpcEx.Detail,
                 baseTrailers.OverriddenWith(rpcEx.Headers));
         }
 
@@ -772,7 +772,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
             return new EndStreamEnvelope(
                 RpcErrorCodeExtensions.FromHttpStatus((int)svcErr.StatusCode),
                 svcErr.Message,
-                Array.Empty<PackedErrorDetail>(),
+                string.Empty,
                 baseTrailers);
         }
 #pragma warning restore CS0618
@@ -784,13 +784,13 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
                 return new EndStreamEnvelope(
                     RpcErrorCode.DeadlineExceeded,
                     $"Deadline exceeded for '{method.Descriptor.Name}'",
-                    Array.Empty<PackedErrorDetail>(),
+                    string.Empty,
                     baseTrailers);
             }
             return new EndStreamEnvelope(
                 RpcErrorCode.Cancelled,
                 $"Call '{method.Descriptor.Name}' cancelled",
-                Array.Empty<PackedErrorDetail>(),
+                string.Empty,
                 baseTrailers);
         }
 
@@ -805,7 +805,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         return new EndStreamEnvelope(
             RpcErrorCode.Internal,
             expose ? $"server error: {ex.Message}" : "server error",
-            Array.Empty<PackedErrorDetail>(),
+            string.Empty,
             baseTrailers);
     }
 
@@ -1263,7 +1263,7 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         response.Headers["Access-Control-Allow-Headers"] =
             "content-type, skir-encoding, skir-accept-encoding, skir-timeout, authorization, *";
         response.Headers["Access-Control-Expose-Headers"] =
-            "content-type, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-error-details-bin, skir-status-details-bin";
+            "content-type, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-detail";
     }
 
     private static async Task WriteRpcExceptionHttpAsync(HttpContext http, RpcException rpcEx)
@@ -1272,8 +1272,8 @@ public class RpcServer<TAuthMeta> : IAsyncDisposable
         http.Response.ContentType = "text/plain; charset=utf-8";
         http.Response.Headers["skir-status"] = rpcEx.Code.ToWireNumber().ToString();
         http.Response.Headers["skir-message"] = RpcException.EncodeStatusMessage(rpcEx.Message);
-        if (rpcEx.RawDetails.Count > 0)
-            http.Response.Headers["skir-error-details-bin"] = RpcException.EncodeErrorDetailsBase64(rpcEx.RawDetails);
+        if (!string.IsNullOrEmpty(rpcEx.Detail))
+            http.Response.Headers["skir-detail"] = RpcException.EncodeStatusMessage(rpcEx.Detail);
         foreach (var kv in rpcEx.Headers.ToMultiMap())
         {
             if (!WireProtocol.ReservedProtocolHeaders.Contains(kv.Key))

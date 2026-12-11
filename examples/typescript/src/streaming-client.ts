@@ -69,7 +69,7 @@ export async function runStreamingClientDemo(
       `   Retrieved user: ${fetched.user?.name} (total users trailer: ${totalUsersTrailer})`,
     );
 
-    // 3. Structured `RpcError` with typed Skir detail payload
+    // 3. Structured `RpcError` with JSON detail payload
     try {
       await client.invokeRemote(
         AddUser,
@@ -79,7 +79,9 @@ export async function runStreamingClientDemo(
       );
     } catch (err) {
       if (err instanceof RpcError && err.code === "invalid_argument") {
-        const detail = err.getDetail(InvalidUserDetail.serializer);
+        const detail = err.detail
+          ? InvalidUserDetail.serializer.fromJsonCode(err.detail)
+          : undefined;
         console.log(
           `3. Caught expected ${err.code}: "${err.message}" -> detail: field='${detail?.field}', reason='${detail?.reason}'`,
         );

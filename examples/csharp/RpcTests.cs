@@ -81,9 +81,8 @@ static class RpcTests
             {
                 caughtInvalid = true;
                 Assert(ex.Code == RpcErrorCode.InvalidArgument, $"Expected InvalidArgument, got {ex.Code}");
-                Assert(
-                    ex.TryGetDetail(InvalidUserDetail.Serializer, out var detail),
-                    "Expected InvalidUserDetail on RpcException");
+                Assert(!string.IsNullOrEmpty(ex.Detail), "Expected InvalidUserDetail JSON in RpcException.Detail");
+                InvalidUserDetail detail = InvalidUserDetail.Serializer.FromJson(ex.Detail);
                 Assert(detail.Field == "name", $"Expected field='name', got '{detail.Field}'");
             }
             Assert(caughtInvalid, "Expected RpcException for empty user name");

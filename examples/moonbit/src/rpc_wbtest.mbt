@@ -36,10 +36,11 @@ fn build_test_rpc_server() -> @skir_rpc.RpcServer[Unit] {
         @client.RpcErrorCode::InvalidArgument,
         "user_id must be positive",
       ).with_detail(
-        @skirout_service.InvalidUserDetail::serializer(),
-        @skirout_service.InvalidUserDetail::new(
-          field="user_id",
-          reason="must be greater than 0",
+        @skirout_service.InvalidUserDetail::serializer().to_dense_json_code(
+          @skirout_service.InvalidUserDetail::new(
+            field="user_id",
+            reason="must be greater than 0",
+          ),
         ),
       )
     }
@@ -232,7 +233,7 @@ async test "standalone RpcServer with SimpleRpcClient and StreamingRpcClient" {
     assert_eq(got.user, Some(@skirout_user.tarzan_const))
     assert_eq(served_by, Some("moonbit-test"))
 
-    // 2c. Typed error detail (InvalidUserDetail)
+    // 2c. Structured error detail (InvalidUserDetail JSON in RpcError.detail)
     let mut got_invalid_detail : @skirout_service.InvalidUserDetail? = None
     let _ = client.invoke_remote(
       group,
@@ -241,9 +242,15 @@ async test "standalone RpcServer with SimpleRpcClient and StreamingRpcClient" {
     ) catch {
       @client.RpcError(..) as err => {
         assert_eq(err.code(), @client.RpcErrorCode::InvalidArgument)
-        got_invalid_detail = err.get_detail(
-          @skirout_service.InvalidUserDetail::serializer(),
-        )
+        if err.detail() != "" {
+          match
+            @skirout_service.InvalidUserDetail::serializer().from_json_code(
+              err.detail(),
+            ) {
+            Ok(d) => got_invalid_detail = Some(d)
+            Err(_) => ()
+          }
+        }
         @skirout_service.AddUserResponse::new()
       }
     }

@@ -1,7 +1,6 @@
 # typed: strict
 # frozen_string_literal: true
 
-require "base64"
 require "net/http"
 require "openssl"
 require "socket"
@@ -18,7 +17,7 @@ module Skir
   # Compatible with both HTTP/1.1 ({Service}) and HTTP/2 (`SkirRpc::RpcServer` in
   # the `skir-rpc` gem) SkirRPC services. For streaming RPCs, HTTP/2
   # multiplexing, `dns:///` load balancing, message compression, interceptors,
-  # trailing headers, and typed {RpcError} details, use
+  # trailing headers, and structured {RpcError} details, use
   # `SkirRpc::StreamingRpcClient` (in the `skir-rpc` gem).
   class SimpleRpcClient
     extend T::Sig
@@ -233,13 +232,9 @@ module Skir
             "HTTP status #{status_code}"
           end
 
-        err = RpcError.new(code, message, headers: resp_headers)
-        raw_details = resp_headers.get("skir-error-details-bin") || resp_headers.get("skir-status-details-bin")
-        if !raw_details.nil? && !raw_details.empty?
-          details = decode_error_details_base64(raw_details)
-          err = err.with_packed_details(details) unless details.empty?
-        end
-        raise err
+        raw_detail = resp_headers.get("skir-detail")
+        detail = !raw_detail.nil? && !raw_detail.empty? ? decode_status_message(raw_detail) : ""
+        raise RpcError.new(code, message, headers: resp_headers, detail: detail)
       end
     end
 
@@ -367,37 +362,6 @@ module Skir
       URI.decode_www_form_component(encoded.gsub("+", "%2B")).scrub("\uFFFD")
     rescue ArgumentError
       encoded
-    end
-
-    sig { params(b64: String).returns(T::Array[PackedErrorDetail]) }
-    def decode_error_details_base64(b64)
-      cleaned = b64.strip
-      pad_len = (4 - (cleaned.length % 4)) % 4
-      padded = pad_len.zero? ? cleaned : "#{cleaned}#{'=' * pad_len}"
-      raw = Base64.decode64(padded).b
-      return [] if raw.bytesize < 2
-
-      count = T.cast(raw.unpack1("n"), Integer)
-      offset = 2
-      out = T.let([], T::Array[PackedErrorDetail])
-      count.times do
-        break if offset + 2 > raw.bytesize
-
-        id_len = T.cast(T.must(raw.byteslice(offset, 2)).unpack1("n"), Integer)
-        offset += 2
-        break if offset + id_len + 4 > raw.bytesize
-
-        type_id = T.must(raw.byteslice(offset, id_len)).force_encoding(Encoding::UTF_8).scrub("\uFFFD")
-        offset += id_len
-        payload_len = T.cast(T.must(raw.byteslice(offset, 4)).unpack1("N"), Integer)
-        offset += 4
-        break if offset + payload_len > raw.bytesize
-
-        payload = T.must(raw.byteslice(offset, payload_len))
-        offset += payload_len
-        out << PackedErrorDetail.new(type_id: type_id, payload: payload)
-      end
-      out
     end
 
     sig { params(response: Net::HTTPResponse).returns(Headers) }

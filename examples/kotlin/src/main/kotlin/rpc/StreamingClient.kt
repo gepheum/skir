@@ -84,7 +84,7 @@ suspend fun runStreamingClientDemo(serviceUrl: String = "http://127.0.0.1:8787/m
                 "(total users trailer: $totalUsersTrailer)",
         )
 
-        // 3. Structured `RpcException` with typed Skir detail payload
+        // 3. Structured `RpcException` with JSON detail payload
         try {
             rpc.invokeRemote(
                 AddUser,
@@ -94,7 +94,7 @@ suspend fun runStreamingClientDemo(serviceUrl: String = "http://127.0.0.1:8787/m
             )
         } catch (err: RpcException) {
             if (err.code == RpcErrorCode.INVALID_ARGUMENT) {
-                val detail = err.getDetail(InvalidUserDetail.serializer)
+                val detail = if (err.detail.isNotEmpty()) InvalidUserDetail.serializer.fromJsonCode(err.detail) else null
                 println(
                     "3. Caught expected ${err.code.code}: \"${err.message}\" -> " +
                         "detail: field='${detail?.field}', reason='${detail?.reason}'",

@@ -164,7 +164,7 @@ class RpcTest {
       assertThat(fromSimple.user().isPresent()).isTrue();
       assertThat(fromSimple.user().get().name()).isEqualTo("Jane");
 
-      // 4. Typed RpcException detail
+      // 4. Structured RpcException detail
       RpcException err =
           assertThrows(
               RpcException.class,
@@ -181,8 +181,8 @@ class RpcTest {
                               CallOptions.DEFAULT,
                               cont)));
       assertThat(err.code()).isEqualTo(RpcErrorCode.INVALID_ARGUMENT);
-      InvalidUserDetail detail = err.getDetail(InvalidUserDetail.SERIALIZER);
-      assertThat(detail).isNotNull();
+      assertThat(err.detail()).isNotEmpty();
+      InvalidUserDetail detail = InvalidUserDetail.SERIALIZER.fromJsonCode(err.detail());
       assertThat(detail.field()).isEqualTo("user_id");
 
       // 5. Request-streaming (BatchAddUsers)

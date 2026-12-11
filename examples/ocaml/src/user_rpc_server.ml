@@ -54,31 +54,31 @@ end
 
 let validate_user (user : User_skir.User.t) =
   if user.user_id <= 0L then (
-    let detail =
-      Service_skir.InvalidUserDetail.make
-        ~field:"user_id"
-        ~reason:"must be greater than 0"
-        ()
+    let detail_json =
+      Skir.to_dense_json_code
+        (Service_skir.InvalidUserDetail.serializer ())
+        (Service_skir.InvalidUserDetail.make
+           ~field:"user_id"
+           ~reason:"must be greater than 0"
+           ())
     in
     let err =
       Rpc_error.create Skir.Invalid_argument "user_id must be positive"
-      |> Rpc_error.with_detail
-           (Service_skir.InvalidUserDetail.serializer ())
-           detail
+      |> Rpc_error.with_detail detail_json
     in
     raise (Rpc_error.Rpc_exn err))
   else if String.trim user.name = "" then (
-    let detail =
-      Service_skir.InvalidUserDetail.make
-        ~field:"name"
-        ~reason:"must not be blank"
-        ()
+    let detail_json =
+      Skir.to_dense_json_code
+        (Service_skir.InvalidUserDetail.serializer ())
+        (Service_skir.InvalidUserDetail.make
+           ~field:"name"
+           ~reason:"must not be blank"
+           ())
     in
     let err =
       Rpc_error.create Skir.Invalid_argument "name must not be empty"
-      |> Rpc_error.with_detail
-           (Service_skir.InvalidUserDetail.serializer ())
-           detail
+      |> Rpc_error.with_detail detail_json
     in
     raise (Rpc_error.Rpc_exn err))
 
@@ -92,7 +92,7 @@ let create_server (store : User_store.t) : unit Rpc_server.t =
       let user = User_store.get store req.user_id in
       Service_skir.GetUserResponse.make ~user ());
 
-  (* 2. Unary: AddUser (with typed InvalidUserDetail validation error) *)
+  (* 2. Unary: AddUser (with InvalidUserDetail JSON in Rpc_error.detail) *)
   Rpc_server.add_method server Service_skir.add_user_method (fun req _ctx ->
       validate_user req.user;
       User_store.put store req.user;

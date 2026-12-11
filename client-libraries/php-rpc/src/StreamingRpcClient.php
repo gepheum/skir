@@ -734,8 +734,12 @@ final class StreamingRpcClient
                     if ($endEnvelope->errorCode === null) {
                         $responseQueue->close();
                     } else {
-                        $err = (new RpcError($endEnvelope->errorCode, $endEnvelope->message, $trailers))
-                            ->withPackedDetails($endEnvelope->details);
+                        $err = new RpcError(
+                            $endEnvelope->errorCode,
+                            $endEnvelope->message,
+                            $trailers,
+                            detail: $endEnvelope->detail,
+                        );
                         $responseQueue->abort($err);
                     }
                     return;
@@ -759,22 +763,24 @@ final class StreamingRpcClient
                         return;
                     }
                     $msg = HeaderUtils::decodeStatusMessage($allMeta['skir-message'] ?? null);
-                    $details = [];
-                    $rawDet = $allMeta['skir-status-details-bin'] ?? $allMeta['skir-error-details-bin'] ?? null;
-                    if ($rawDet !== null && $rawDet !== '') {
-                        $details = Framing::decodeErrorDetailsBase64($rawDet);
-                    }
-                    $err = (new RpcError($wireCode, $msg !== '' ? $msg : null, $userTrailers))
-                        ->withPackedDetails($details);
+                    $detail = HeaderUtils::decodeStatusMessage($allMeta['skir-detail'] ?? null);
+                    $err = new RpcError(
+                        $wireCode,
+                        $msg !== '' ? $msg : null,
+                        $userTrailers,
+                        detail: $detail,
+                    );
                     $responseQueue->abort($err);
                     return;
                 }
 
                 if ($httpStatus < 200 || $httpStatus >= 300) {
+                    $detail = HeaderUtils::decodeStatusMessage($allMeta['skir-detail'] ?? null);
                     $responseQueue->abort(new RpcError(
                         RpcErrorCode::fromHttpStatus($httpStatus),
                         "HTTP status {$httpStatus}",
                         $headersDeferred->unwrap(),
+                        detail: $detail,
                     ));
                     return;
                 }

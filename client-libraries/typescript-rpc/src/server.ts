@@ -46,11 +46,10 @@ import {
   type WritableRpcStream,
 } from "./node-streams.js";
 import {
-  getPackedErrorDetails,
+  encodeStatusMessage,
   RpcError,
   rpcErrorCodeToHttpStatus,
   serviceErrorToRpcError,
-  type PackedErrorDetail,
   type RpcStatusCode,
 } from "./status.js";
 import { parseTimeoutHeader } from "./timeout.js";
@@ -1308,7 +1307,7 @@ export class RpcServer<AuthMeta = undefined> {
           outboundCodec,
           rpcErr.code,
           rpcErr.message,
-          getPackedErrorDetails(rpcErr),
+          rpcErr.detail,
           mergeHeaders(responseTrailers, rpcErr.headers),
         );
         return;
@@ -1452,7 +1451,7 @@ export class RpcServer<AuthMeta = undefined> {
           outboundCodec,
           rpcErr.code,
           rpcErr.message,
-          getPackedErrorDetails(rpcErr),
+          rpcErr.detail,
           mergedTrailers,
         );
       } finally {
@@ -1485,7 +1484,7 @@ export class RpcServer<AuthMeta = undefined> {
       IDENTITY_CODEC,
       err.code,
       err.message,
-      getPackedErrorDetails(err),
+      err.detail,
       err.headers,
     );
   }
@@ -1495,7 +1494,7 @@ export class RpcServer<AuthMeta = undefined> {
     codec: CompressionCodec,
     code: RpcStatusCode,
     message: string | undefined,
-    details: readonly PackedErrorDetail[] | undefined,
+    detail: string | undefined,
     trailers: Headers,
   ): Promise<void> {
     if (adapter.isClosed()) {
@@ -1506,7 +1505,7 @@ export class RpcServer<AuthMeta = undefined> {
         {
           code,
           message,
-          details,
+          detail,
           trailers,
         },
         {
@@ -1981,10 +1980,15 @@ export class RpcServer<AuthMeta = undefined> {
         registered.method,
         dummyCtx,
       );
+      const extraHeaders: OutgoingHeaderMap = {};
+      if (rpcErr.detail !== "") {
+        extraHeaders["skir-detail"] = encodeStatusMessage(rpcErr.detail);
+      }
       return {
         statusCode: rpcErrorCodeToHttpStatus(rpcErr.code),
         contentType: "text/plain; charset=utf-8",
         data: rpcErr.message,
+        extraHeaders,
       };
     } finally {
       this.onCallEnd();

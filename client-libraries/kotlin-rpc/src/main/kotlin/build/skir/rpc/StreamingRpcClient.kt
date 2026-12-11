@@ -1972,7 +1972,8 @@ private class H2ClientStreamHandler(
                                     code = errCode,
                                     message = f.envelope.message ?: errCode.code,
                                     headers = f.envelope.trailers,
-                                ).withPackedDetails(f.envelope.details),
+                                    detail = f.envelope.detail,
+                                ),
                             )
                             notifyClosedOnce()
                             return
@@ -2010,7 +2011,8 @@ private class H2ClientStreamHandler(
                         code = errCode,
                         message = env.message ?: errCode.code,
                         headers = finalTrailers,
-                    ).withPackedDetails(env.details),
+                        detail = env.detail,
+                    ),
                 )
             } else {
                 responseQueue.close()
@@ -2030,11 +2032,14 @@ private class H2ClientStreamHandler(
 
         if (rawStatus == null) {
             if (httpStatus != 200) {
+                val rawDetail = statusLookup["skir-detail"]
+                val detail = if (!rawDetail.isNullOrEmpty()) decodeStatusMessage(rawDetail) else ""
                 settleFailure(
                     RpcException(
                         RpcErrorCode.fromHttpStatus(httpStatus),
                         "HTTP status $httpStatus",
                         headers = parsedHdrs,
+                        detail = detail,
                     ),
                 )
             } else {
@@ -2054,14 +2059,15 @@ private class H2ClientStreamHandler(
         if (errCode != null) {
             val rawMsg = statusLookup["skir-message"]
             val msg = if (!rawMsg.isNullOrEmpty()) decodeStatusMessage(rawMsg) else errCode.code
-            val rawDetails = statusLookup["skir-error-details-bin"]
-            val details = if (!rawDetails.isNullOrEmpty()) decodeErrorDetailsBase64(rawDetails) else emptyList()
+            val rawDetail = statusLookup["skir-detail"]
+            val detail = if (!rawDetail.isNullOrEmpty()) decodeStatusMessage(rawDetail) else ""
             settleFailure(
                 RpcException(
                     code = errCode,
                     message = msg,
                     headers = parsedHdrs,
-                ).withPackedDetails(details),
+                    detail = detail,
+                ),
             )
         } else {
             responseQueue.close()

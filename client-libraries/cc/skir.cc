@@ -2924,89 +2924,23 @@ void MethodListAdapter::Append(const MethodList &input, ReadableJson &out) {
 
 namespace {
 
-absl::string_view PrimitiveTypeToName(skir::reflection::PrimitiveType prim) {
-  switch (prim) {
-  case skir::reflection::PrimitiveType::kBool:
-    return "bool";
-  case skir::reflection::PrimitiveType::kInt32:
-    return "int32";
-  case skir::reflection::PrimitiveType::kInt64:
-    return "int64";
-  case skir::reflection::PrimitiveType::kHash64:
-    return "hash64";
-  case skir::reflection::PrimitiveType::kFloat32:
-    return "float32";
-  case skir::reflection::PrimitiveType::kFloat64:
-    return "float64";
-  case skir::reflection::PrimitiveType::kTimestamp:
-    return "timestamp";
-  case skir::reflection::PrimitiveType::kString:
-    return "string";
-  case skir::reflection::PrimitiveType::kBytes:
-    return "bytes";
+std::string PercentEncodeStatusText(absl::string_view text) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(text.size() + 8);
+  for (unsigned char ch : text) {
+    if ((ch >= 0x20 && ch <= 0x24) || (ch >= 0x26 && ch <= 0x7E)) {
+      out.push_back(static_cast<char>(ch));
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[(ch >> 4) & 0x0F]);
+      out.push_back(kHex[ch & 0x0F]);
+    }
   }
-  return "unknown";
-}
-
-void AppendCompactReflectionTypeJson(const skir::reflection::Type &type,
-                                     std::string &out) {
-  struct Visitor {
-    std::string &out;
-    void operator()(skir::reflection::PrimitiveType prim) {
-      absl::StrAppend(&out, "{\"kind\":\"primitive\",\"value\":\"",
-                      PrimitiveTypeToName(prim), "\"}");
-    }
-    void operator()(const skir::reflection::RecordType &rec) {
-      out += "{\"kind\":\"record\",\"value\":";
-      StringAdapter::AppendJson(rec.record_id, out);
-      out += '}';
-    }
-    void operator()(const skir::reflection::OptionalType &opt) {
-      out += "{\"kind\":\"optional\",\"value\":";
-      AppendCompactReflectionTypeJson(*opt.other, out);
-      out += '}';
-    }
-    void operator()(const skir::reflection::ArrayType &arr) {
-      out += "{\"kind\":\"array\",\"value\":{\"item\":";
-      AppendCompactReflectionTypeJson(*arr.item, out);
-      if (!arr.key_extractor.empty()) {
-        out += ",\"key_extractor\":";
-        StringAdapter::AppendJson(arr.key_extractor, out);
-      }
-      out += "}}";
-    }
-  };
-  std::visit(Visitor{out}, type);
+  return out;
 }
 
 } // namespace
-
-std::string GetTypeIdFromReflectionType(const skir::reflection::Type &type) {
-  struct Visitor {
-    std::string operator()(skir::reflection::PrimitiveType prim) const {
-      return absl::StrCat("primitive:", PrimitiveTypeToName(prim));
-    }
-    std::string operator()(const skir::reflection::RecordType &rec) const {
-      return absl::StrCat("record:", rec.record_id);
-    }
-    std::string operator()(const skir::reflection::OptionalType &opt) const {
-      std::string out = "optional:";
-      AppendCompactReflectionTypeJson(*opt.other, out);
-      return out;
-    }
-    std::string operator()(const skir::reflection::ArrayType &arr) const {
-      std::string out = "array:{\"item\":";
-      AppendCompactReflectionTypeJson(*arr.item, out);
-      if (!arr.key_extractor.empty()) {
-        out += ",\"key_extractor\":";
-        StringAdapter::AppendJson(arr.key_extractor, out);
-      }
-      out += '}';
-      return out;
-    }
-  };
-  return std::visit(Visitor{}, type);
-}
 
 skir::service::RawResponse
 MakeRpcErrorRawResponse(const skir::service::RpcError &err) {
@@ -3014,9 +2948,8 @@ MakeRpcErrorRawResponse(const skir::service::RpcError &err) {
       MakeServerErrorResponse(err.message(), err.http_status());
   resp.headers = err.headers();
   resp.headers.Set("x-skir-rpc-code", std::string(err.code_name()));
-  if (!err.details().empty()) {
-    resp.headers.Set("skir-status-details-bin",
-                     skir::service::EncodeErrorDetailsBase64(err.details()));
+  if (!err.detail().empty()) {
+    resp.headers.Set("skir-detail", PercentEncodeStatusText(err.detail()));
   }
   return resp;
 }
@@ -3444,102 +3377,6 @@ absl::StatusCode RpcErrorCodeToAbslStatusCode(RpcErrorCode code) {
     return absl::StatusCode::kUnauthenticated;
   }
   return absl::StatusCode::kUnknown;
-}
-
-namespace {
-
-inline void AppendU16Be(uint16_t v, std::string &out) {
-  out.push_back(static_cast<char>((v >> 8) & 0xFF));
-  out.push_back(static_cast<char>(v & 0xFF));
-}
-
-inline void AppendU32Be(uint32_t v, std::string &out) {
-  out.push_back(static_cast<char>((v >> 24) & 0xFF));
-  out.push_back(static_cast<char>((v >> 16) & 0xFF));
-  out.push_back(static_cast<char>((v >> 8) & 0xFF));
-  out.push_back(static_cast<char>(v & 0xFF));
-}
-
-inline uint16_t ReadU16Be(const uint8_t *p) {
-  return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) |
-                               static_cast<uint16_t>(p[1]));
-}
-
-inline uint32_t ReadU32Be(const uint8_t *p) {
-  return (static_cast<uint32_t>(p[0]) << 24) |
-         (static_cast<uint32_t>(p[1]) << 16) |
-         (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
-}
-
-} // namespace
-
-std::string
-EncodeErrorDetailsWire(const std::vector<PackedErrorDetail> &details) {
-  const size_t count =
-      std::min<size_t>(details.size(), std::numeric_limits<uint16_t>::max());
-  size_t total = 2;
-  for (size_t i = 0; i < count; ++i) {
-    const size_t id_len = std::min<size_t>(
-        details[i].type_id.size(), std::numeric_limits<uint16_t>::max());
-    total += 2 + id_len + 4 + details[i].payload.size();
-  }
-  std::string out;
-  out.reserve(total);
-  AppendU16Be(static_cast<uint16_t>(count), out);
-  for (size_t i = 0; i < count; ++i) {
-    const size_t id_len = std::min<size_t>(
-        details[i].type_id.size(), std::numeric_limits<uint16_t>::max());
-    AppendU16Be(static_cast<uint16_t>(id_len), out);
-    out.append(details[i].type_id.data(), id_len);
-    AppendU32Be(static_cast<uint32_t>(details[i].payload.size()), out);
-    out.append(details[i].payload);
-  }
-  return out;
-}
-
-std::vector<PackedErrorDetail> DecodeErrorDetailsWire(absl::string_view wire) {
-  std::vector<PackedErrorDetail> out;
-  if (wire.size() < 2) {
-    return out;
-  }
-  const auto *raw = reinterpret_cast<const uint8_t *>(wire.data());
-  const uint16_t count = ReadU16Be(raw);
-  size_t offset = 2;
-  for (uint16_t i = 0; i < count; ++i) {
-    if (wire.size() - offset < 2) {
-      break;
-    }
-    const uint16_t id_len = ReadU16Be(raw + offset);
-    offset += 2;
-    if (wire.size() - offset < static_cast<size_t>(id_len) + 4) {
-      break;
-    }
-    std::string type_id(wire.data() + offset, id_len);
-    offset += id_len;
-    const uint32_t payload_len = ReadU32Be(raw + offset);
-    offset += 4;
-    if (wire.size() - offset < payload_len) {
-      break;
-    }
-    std::string payload(wire.data() + offset, payload_len);
-    offset += payload_len;
-    out.push_back(PackedErrorDetail{std::move(type_id), std::move(payload)});
-  }
-  return out;
-}
-
-std::string
-EncodeErrorDetailsBase64(const std::vector<PackedErrorDetail> &details) {
-  return absl::Base64Escape(EncodeErrorDetailsWire(details));
-}
-
-absl::optional<std::vector<PackedErrorDetail>>
-DecodeErrorDetailsBase64(absl::string_view b64) {
-  std::string decoded;
-  if (!absl::Base64Unescape(b64, &decoded)) {
-    return absl::nullopt;
-  }
-  return DecodeErrorDetailsWire(decoded);
 }
 
 // =============================================================================
@@ -4281,15 +4118,10 @@ SimpleRpcClient::InvokeRawJson(const MethodMetadata &method,
   }
 
   RpcError err(err_code, err_msg, resp.headers);
-  const absl::string_view raw_details_b64 =
-      resp.headers.Has("skir-status-details-bin")
-          ? resp.headers.GetFirst("skir-status-details-bin")
-          : resp.headers.GetFirst("skir-error-details-bin");
-  if (!raw_details_b64.empty()) {
-    if (absl::optional<std::vector<PackedErrorDetail>> details =
-            DecodeErrorDetailsBase64(raw_details_b64)) {
-      err = std::move(err).WithPackedDetails(std::move(*details));
-    }
+  if (resp.headers.Has("skir-detail")) {
+    const absl::string_view raw_detail = resp.headers.GetFirst("skir-detail");
+    err = std::move(err).WithDetail(
+        DecodeUrlQueryString(raw_detail).value_or(std::string(raw_detail)));
   }
   return err;
 }

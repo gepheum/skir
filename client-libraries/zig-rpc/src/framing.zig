@@ -3,7 +3,6 @@ const skir_client = @import("skir_client");
 const compression = @import("compression.zig");
 
 pub const Headers = skir_client.Headers;
-pub const PackedErrorDetail = skir_client.PackedErrorDetail;
 pub const RpcError = skir_client.RpcError;
 pub const RpcErrorCode = skir_client.RpcErrorCode;
 pub const CompressionCodec = compression.CompressionCodec;
@@ -50,7 +49,7 @@ pub fn isReservedProtocolHeader(name: []const u8) bool {
         "te",
         "skir-status",
         "skir-message",
-        "skir-error-details-bin",
+        "skir-detail",
         "skir-encoding",
         "skir-accept-encoding",
         "skir-timeout",
@@ -112,18 +111,15 @@ pub const EndStreamEnvelope = struct {
     /// `null` represents OK (`code == 0`); non-null represents an error code (`1..16`).
     error_code: ?RpcErrorCode = null,
     message: []const u8 = "",
-    details: []const PackedErrorDetail = &.{},
+    detail: []const u8 = "",
     trailers: Headers = .{},
 
     _owns_message: bool = false,
-    _owns_details: bool = false,
+    _owns_detail: bool = false,
 
     pub fn deinit(self: *EndStreamEnvelope, allocator: std.mem.Allocator) void {
         if (self._owns_message) allocator.free(self.message);
-        if (self._owns_details) {
-            for (self.details) |d| d.deinit(allocator);
-            allocator.free(self.details);
-        }
+        if (self._owns_detail) allocator.free(self.detail);
         self.trailers.deinit(allocator);
         self.* = .{};
     }
@@ -144,10 +140,10 @@ pub const EndStreamEnvelope = struct {
             break :blk d;
         };
 
-        const details = self.details;
-        const owns_details = self._owns_details;
-        self.details = &.{};
-        self._owns_details = false;
+        const detail = self.detail;
+        const owns_detail = self._owns_detail;
+        self.detail = "";
+        self._owns_detail = false;
 
         const trailers = self.trailers;
         self.trailers = .{};
@@ -157,9 +153,9 @@ pub const EndStreamEnvelope = struct {
             .code = code,
             .message = msg,
             .headers = trailers,
-            .details = details,
+            .detail = detail,
             ._owns_message = true,
-            ._owns_details = owns_details,
+            ._owns_detail = owns_detail,
         };
     }
 };
@@ -245,7 +241,7 @@ pub fn encodeEndStreamFrame(
     allocator: std.mem.Allocator,
     error_code: ?RpcErrorCode,
     message: []const u8,
-    details: []const PackedErrorDetail,
+    detail: []const u8,
     trailers: Headers,
     opts: FrameEncodeOptions,
 ) ![]u8 {
@@ -262,11 +258,9 @@ pub fn encodeEndStreamFrame(
         try appendJsonEscaped(&json_buf, allocator, message);
     }
 
-    if (details.len > 0) {
-        const b64 = try skir_client.encodeErrorDetailsBase64(allocator, details);
-        defer allocator.free(b64);
-        try json_buf.appendSlice(allocator, ",\"details\":");
-        try appendJsonEscaped(&json_buf, allocator, b64);
+    if (detail.len > 0) {
+        try json_buf.appendSlice(allocator, ",\"detail\":");
+        try appendJsonEscaped(&json_buf, allocator, detail);
     }
 
     try appendTrailersWireJson(&json_buf, allocator, trailers);
@@ -382,46 +376,15 @@ pub fn decodeEndStreamPayload(
     }
     errdefer if (owns_msg) allocator.free(msg_owned);
 
-    var details: []PackedErrorDetail = &.{};
-    var owns_details = false;
-    if (obj.get("details")) |d_val| {
+    var detail_owned: []const u8 = "";
+    var owns_detail = false;
+    if (obj.get("detail")) |d_val| {
         if (d_val == .string and d_val.string.len > 0) {
-            details = skir_client.decodeErrorDetailsBase64(allocator, d_val.string) catch {
-                if (owns_msg) allocator.free(msg_owned);
-                return .{ .rpc_err = try RpcError.initOwned(allocator, .internal, "Malformed error details in end-of-stream frame") };
-            };
-            owns_details = true;
-        } else if (d_val == .array) {
-            // Fallback for JSON array `[{"type_id":"...","bytes":"<base64>"}]`
-            var list: std.ArrayList(PackedErrorDetail) = .empty;
-            errdefer {
-                for (list.items) |it| it.deinit(allocator);
-                list.deinit(allocator);
-            }
-            for (d_val.array.items) |elem| {
-                if (elem != .object) continue;
-                const tid_v = elem.object.get("type_id") orelse continue;
-                const b_v = elem.object.get("bytes") orelse continue;
-                if (tid_v != .string or b_v != .string) continue;
-                const dec = std.base64.standard.Decoder;
-                const sz = dec.calcSizeForSlice(b_v.string) catch continue;
-                const raw_b = try allocator.alloc(u8, sz);
-                errdefer allocator.free(raw_b);
-                dec.decode(raw_b, b_v.string) catch {
-                    allocator.free(raw_b);
-                    continue;
-                };
-                const tid_copy = try allocator.dupe(u8, tid_v.string);
-                try list.append(allocator, .{ .type_id = tid_copy, .bytes = raw_b });
-            }
-            details = try list.toOwnedSlice(allocator);
-            owns_details = true;
+            detail_owned = try allocator.dupe(u8, d_val.string);
+            owns_detail = true;
         }
     }
-    errdefer if (owns_details) {
-        for (details) |d| d.deinit(allocator);
-        allocator.free(details);
-    };
+    errdefer if (owns_detail) allocator.free(detail_owned);
 
     var trailers: Headers = .{};
     errdefer trailers.deinit(allocator);
@@ -445,10 +408,10 @@ pub fn decodeEndStreamPayload(
     return .{ .ok = .{
         .error_code = error_code,
         .message = msg_owned,
-        .details = details,
+        .detail = detail_owned,
         .trailers = trailers,
         ._owns_message = owns_msg,
-        ._owns_details = owns_details,
+        ._owns_detail = owns_detail,
     } };
 }
 
@@ -677,14 +640,14 @@ test "5-byte framing, byte-by-byte split decoding, compression, zip-bomb rejecti
     defer trailers.deinit(alloc);
 
     var err_with_detail = RpcError.init(.permission_denied, "denied");
-    err_with_detail = try err_with_detail.withDetail(alloc, skir_client.stringSerializer(), "why-denied");
+    err_with_detail = try err_with_detail.withDetail(alloc, "why-denied ✅");
     defer err_with_detail.deinit(alloc);
 
     const eos = try encodeEndStreamFrame(
         alloc,
         err_with_detail.code,
         err_with_detail.message,
-        err_with_detail.details,
+        err_with_detail.detail,
         trailers,
         .{ .codec = compression.gzip_codec, .min_compression_bytes = 32 },
     );
@@ -729,9 +692,7 @@ test "5-byte framing, byte-by-byte split decoding, compression, zip-bomb rejecti
     const joined_trl = (try decoded_err.headers.get(alloc, "x-trl")).?;
     defer alloc.free(joined_trl);
     try std.testing.expectEqualStrings("v1, v2", joined_trl);
-    const det = (try decoded_err.getDetail(alloc, skir_client.stringSerializer(), true)).?;
-    defer alloc.free(det);
-    try std.testing.expectEqualStrings("why-denied", det);
+    try std.testing.expectEqualStrings("why-denied ✅", decoded_err.detail);
 
     // Truncated frame at EOF -> data_loss
     var trunc_dec = FrameDecoder.init(alloc, 4096, compression.identity_codec);

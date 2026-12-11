@@ -30,7 +30,7 @@ async test "Service and SimpleRpcClient round-trip with structured RpcError deta
       @client.RpcErrorCode::ResourceExhausted,
       "quota exceeded: " + req,
       headers=@client.Headers::of([("x-retry-after", "42")]),
-    ).with_detail(@client.string_serializer(), "detail:" + req)
+    ).with_detail("detail:" + req + "\n100% 🚀")
   })
   let slow_entry = MethodEntry::rpc(slow_method, (req, _meta : String) => {
     @async.sleep(500)
@@ -110,10 +110,7 @@ async test "Service and SimpleRpcClient round-trip with structured RpcError deta
         assert_eq(err.code(), @client.RpcErrorCode::ResourceExhausted)
         assert_eq(err.message(), "quota exceeded: u42")
         assert_eq(err.headers().get("x-retry-after"), Some("42"))
-        assert_eq(
-          err.get_detail(@client.string_serializer()),
-          Some("detail:u42"),
-        )
+        assert_eq(err.detail(), "detail:u42\n100% 🚀")
       }
       None => fail("expected RpcError")
     }

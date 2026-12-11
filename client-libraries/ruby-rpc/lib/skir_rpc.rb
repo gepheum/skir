@@ -25,7 +25,6 @@ module SkirRpc
   RpcError = Skir::RpcError
   RpcErrorCode = T.type_alias { Skir::RpcErrorCode }
   VALID_RPC_ERROR_CODES = Skir::VALID_RPC_ERROR_CODES
-  PackedErrorDetail = Skir::PackedErrorDetail
   Headers = Skir::Headers
   HeadersInit = T.type_alias { Skir::HeadersInit }
   AnyMethod = T.type_alias { Skir::AnyMethod }

@@ -1168,7 +1168,7 @@ let make_response_stream (c : t) ~(sess : h2_session) ~(st : stream_state)
                 in
                 let err =
                   Skir.Rpc_error.create ~headers:(get_headers ())
-                    ~trailers:eos.trailers ~raw_details:eos.raw_details code
+                    ~trailers:eos.trailers ~detail:eos.detail code
                     eos.message
                 in
                 eos_error := Some err;
@@ -1233,16 +1233,17 @@ let make_response_stream (c : t) ~(sess : h2_session) ~(st : stream_state)
                     (Skir.Rpc_error.code_of_string s)
               in
               let msg =
-                Option.value ~default:""
-                  (Skir.Headers.get_first "skir-message" hdrs)
+                match Skir.Headers.get_first "skir-message" hdrs with
+                | Some m -> Skir.Rpc_error.decode_status_message m
+                | None -> ""
               in
-              let raw_details =
-                match Skir.Headers.get_first "skir-status-details-bin" hdrs with
-                | Some b64 -> Skir.Rpc_error.decode_details_base64 b64
-                | None -> []
+              let detail =
+                match Skir.Headers.get_first "skir-detail" hdrs with
+                | Some d -> Skir.Rpc_error.decode_status_message d
+                | None -> ""
               in
               let err =
-                Skir.Rpc_error.create ~headers:hdrs ~raw_details code msg
+                Skir.Rpc_error.create ~headers:hdrs ~detail code msg
               in
               eos_error := Some err;
               Error err)

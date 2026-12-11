@@ -29,8 +29,8 @@ SkirRpc :: [].{
 	header_skir_message : Str
 	header_skir_message = "skir-message"
 
-	header_skir_error_details_bin : Str
-	header_skir_error_details_bin = "skir-error-details-bin"
+	header_skir_detail : Str
+	header_skir_detail = "skir-detail"
 
 	header_skir_timeout : Str
 	header_skir_timeout = "skir-timeout"
@@ -174,18 +174,18 @@ SkirRpc :: [].{
 	}
 
 	## Terminal End-Of-Stream envelope decoded from or encoded into a `0x02`
-	## SkirRPC frame (`{ code, message?, details?, trailers? }`).
+	## SkirRPC frame (`{ code, message?, detail?, trailers? }`).
 	EndStreamEnvelope := {
 		status : RpcStatus,
 		message : Str,
-		details : List(Skir.PackedErrorDetail),
+		detail : Str,
 		headers : Skir.Headers,
 	}.{
 		ok : EndStreamEnvelope
 		ok = {
 			status: OkStatus,
 			message: "",
-			details: [],
+			detail: "",
 			headers: Skir.Headers.empty,
 		}
 
@@ -193,7 +193,7 @@ SkirRpc :: [].{
 		ok_with_headers = |trailers| {
 			status: OkStatus,
 			message: "",
-			details: [],
+			detail: "",
 			headers: trailers,
 		}
 
@@ -201,7 +201,7 @@ SkirRpc :: [].{
 		from_error = |err| {
 			status: ErrorStatus(err.code),
 			message: err.message,
-			details: err.details,
+			detail: err.detail,
 			headers: err.headers,
 		}
 
@@ -209,7 +209,7 @@ SkirRpc :: [].{
 		from_error_with_headers = |err, trailers| {
 			status: ErrorStatus(err.code),
 			message: err.message,
-			details: err.details,
+			detail: err.detail,
 			headers: err.headers.overridden_with(trailers),
 		}
 
@@ -219,7 +219,7 @@ SkirRpc :: [].{
 			ErrorStatus(code) => Some({
 				code,
 				message: env.message,
-				details: env.details,
+				detail: env.detail,
 				headers: env.headers,
 			})
 		}
@@ -228,7 +228,7 @@ SkirRpc :: [].{
 		is_eq = |a, b|
 			a.status == b.status
 				and a.message == b.message
-				and a.details == b.details
+				and a.detail == b.detail
 				and a.headers == b.headers
 	}
 
@@ -273,9 +273,8 @@ SkirRpc :: [].{
 		if !Str.is_empty(env.message) {
 			$fields = List.append($fields, ("message", JString(env.message)))
 		}
-		if !List.is_empty(env.details) {
-			b64 = Skir.RpcError.encode_details_base64(env.details)
-			$fields = List.append($fields, ("details", JString(b64)))
+		if !Str.is_empty(env.detail) {
+			$fields = List.append($fields, ("detail", JString(env.detail)))
 		}
 		if !env.headers.is_empty() {
 			trailers_jv = headers_to_trailers_json(env.headers)
@@ -836,7 +835,7 @@ SkirRpc :: [].{
 
 	## Platform-agnostic SkirRPC framed client supporting all 4 RPC modes
 	## (`application/skir` 5-byte length-prefixed framing), interceptors,
-	## `skir-timeout`, trailing headers, typed `RpcError` details, and health
+	## `skir-timeout`, trailing headers, string `RpcError.detail`, and health
 	## checking (`check_health!`, `watch_health!`).
 	StreamingRpcClient :: {
 		service_url : Str,
@@ -1111,12 +1110,9 @@ parse_end_stream_envelope = |payload| {
 				Ok(JString(s)) => s
 				_ => ""
 			}
-			details = match SkirInternal.json_find_field(entries, "details") {
-				Ok(JString(b64)) => match Skir.RpcError.decode_details_base64(b64) {
-					Ok(ds) => ds
-					Err(_) => []
-				}
-				_ => []
+			detail = match SkirInternal.json_find_field(entries, "detail") {
+				Ok(JString(s)) => s
+				_ => ""
 			}
 			var $trailers = Skir.Headers.empty
 			match SkirInternal.json_find_field(entries, "trailers") {
@@ -1145,7 +1141,7 @@ parse_end_stream_envelope = |payload| {
 			Ok({
 				status,
 				message,
-				details,
+				detail,
 				headers: $trailers,
 			})
 		}
@@ -1244,7 +1240,7 @@ apply_cors_headers = |resp|
 		)
 		.add_header(
 			"access-control-expose-headers",
-			"skir-status, skir-message, skir-error-details-bin, skir-encoding",
+			"skir-status, skir-message, skir-detail, skir-encoding",
 		)
 
 handle_healthz : SkirRpc.RpcServer(meta), Str -> Response
@@ -1912,7 +1908,7 @@ expect {
 				} else {
 					Err(
 						Skir.RpcError.new(Unauthenticated, "missing or invalid x-auth header")
-							.with_detail(Skir.string_serializer(), "auth_required"),
+							.with_detail("auth_required\n100% 🚀"),
 					)
 				}
 		}
@@ -1926,7 +1922,15 @@ expect {
 			.set_health_status("billing", NotServing)
 			.add_unary_method(
 				m_unary,
-				|n, _ctx| Ok(("val:${I32.to_str(n * 2)}", Skir.Headers.empty.set("x-done", "yes"))),
+				|n, _ctx|
+					if n < 0 {
+						Err(
+							Skir.RpcError.new(InvalidArgument, "negative input")
+								.with_detail("negative\n100% 🚀"),
+						)
+					} else {
+						Ok(("val:${I32.to_str(n * 2)}", Skir.Headers.empty.set("x-done", "yes")))
+					},
 			)
 			.add_response_streaming_method(
 				m_server_stream,
@@ -2006,7 +2010,7 @@ expect {
 		Err(_) => False
 	}
 
-	# Unauthenticated interceptor error + typed detail round-trip
+	# Unauthenticated interceptor error + string detail round-trip
 	unauth_client = match SkirRpc.StreamingRpcClient.new("http://localhost:8787/rpc") {
 		Ok(c) => c
 		Err(e) => crash e
@@ -2015,7 +2019,7 @@ expect {
 		Ok(req) => match unauth_client.decode_unary_response(m_unary, dispatch(req), {}) {
 			Err(e) =>
 				e.code == Unauthenticated
-					and e.get_detail(Skir.string_serializer()) == Some("auth_required")
+					and e.detail == "auth_required\n100% 🚀"
 			Ok(_) => False
 		}
 		Err(_) => False
@@ -2050,6 +2054,13 @@ expect {
 	}
 	simple_req = simple_client.build_request(m_unary, 7, {})
 	simple_resp = Skir.SimpleRpcClient.decode_response(m_unary, dispatch(simple_req), True)
+	simple_err_req = simple_client.build_request(m_unary, -1, {})
+	simple_err_ok = match Skir.SimpleRpcClient.decode_response(m_unary, dispatch(simple_err_req), True) {
+		Err(e) =>
+			e.code == InvalidArgument
+				and e.detail == "negative\n100% 🚀"
+		Ok(_) => False
+	}
 
 	u_ok
 		and rs_ok
@@ -2067,6 +2078,7 @@ expect {
 		and !Str.contains(list_body, "skir.health")
 		and Str.contains(Str.from_utf8_lossy(Response.body(studio_resp)), "<skir-studio-app>")
 		and simple_resp == Ok("val:14")
+		and simple_err_ok
 }
 
 expect {

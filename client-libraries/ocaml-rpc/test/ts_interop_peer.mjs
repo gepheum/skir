@@ -117,9 +117,9 @@ if (mode === "server") {
 
   server.addMethod(EchoMethod, async (req, ctx) => {
     if (req === "error_detail") {
-      throw new RpcError("invalid_argument", "ts bad arg")
-        .withDetail(strSer, "ts-detail-str")
-        .withDetail(i32Ser, 99);
+      throw new RpcError("invalid_argument", "ts bad arg", {
+        detail: "ts-detail-str\n100% 🚀",
+      });
     }
     const hdr = ctx.requestHeaders.get("x-client-hdr") ?? "none";
     ctx.responseHeaders.set("x-ts-server", "hello");
@@ -204,7 +204,7 @@ if (mode === "server") {
       );
     }
 
-    // Typed error details (OCaml -> TS)
+    // String error detail (OCaml -> TS)
     let caughtDetailErr = null;
     try {
       await client.invokeRemote(EchoMethod, "error_detail");
@@ -217,14 +217,9 @@ if (mode === "server") {
     if (caughtDetailErr.code !== "invalid_argument") {
       throw new Error(`Unexpected error code: ${caughtDetailErr.code}`);
     }
-    if (caughtDetailErr.getDetail(strSer) !== "ocaml-detail-str") {
+    if (caughtDetailErr.detail !== "ocaml-detail-str\n100% 🚀") {
       throw new Error(
-        `Unexpected str detail: ${caughtDetailErr.getDetail(strSer)}`,
-      );
-    }
-    if (caughtDetailErr.getDetail(i32Ser) !== 42) {
-      throw new Error(
-        `Unexpected int32 detail: ${caughtDetailErr.getDetail(i32Ser)}`,
+        `Unexpected detail: ${JSON.stringify(caughtDetailErr.detail)}`,
       );
     }
 
@@ -320,6 +315,20 @@ if (mode === "server") {
     });
     if (simpleGet !== "ocaml:simple-g:from-simple") {
       throw new Error(`Unexpected simple GET: ${simpleGet}`);
+    }
+    let simpleErr = null;
+    try {
+      await simpleClient.invokeRemote(EchoMethod, "error_detail");
+    } catch (e) {
+      simpleErr = e;
+    }
+    if (!(simpleErr instanceof RpcError)) {
+      throw new Error("Expected SimpleRpcClient RpcError");
+    }
+    if (simpleErr.detail !== "ocaml-detail-str\n100% 🚀") {
+      throw new Error(
+        `Unexpected simple detail: ${JSON.stringify(simpleErr.detail)}`,
+      );
     }
 
     console.log("TS_CLIENT_INTEROP_OK");

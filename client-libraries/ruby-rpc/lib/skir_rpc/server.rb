@@ -1783,7 +1783,7 @@ module SkirRpc
               codec: outbound_codec,
               code: rpc_err.code,
               message: rpc_err.message,
-              details: rpc_err.packed_details,
+              detail: rpc_err.detail.empty? ? nil : rpc_err.detail,
               trailers: response_trailers.build.merged_with(rpc_err.headers)
             )
             return
@@ -1857,7 +1857,7 @@ module SkirRpc
             codec: outbound_codec,
             code: "ok",
             message: nil,
-            details: nil,
+            detail: nil,
             trailers: response_trailers.build
           )
         rescue StandardError => e
@@ -1869,7 +1869,7 @@ module SkirRpc
             codec: outbound_codec,
             code: rpc_err.code,
             message: rpc_err.message,
-            details: rpc_err.packed_details,
+            detail: rpc_err.detail.empty? ? nil : rpc_err.detail,
             trailers: response_trailers.build.merged_with(rpc_err.headers)
           )
         ensure
@@ -1904,7 +1904,7 @@ module SkirRpc
         codec: Compression::IDENTITY_CODEC,
         code: err.code,
         message: err.message,
-        details: err.packed_details,
+        detail: err.detail.empty? ? nil : err.detail,
         trailers: err.headers
       )
     end
@@ -1915,11 +1915,11 @@ module SkirRpc
         codec: CompressionCodec,
         code: Status::RpcStatusCode,
         message: T.nilable(String),
-        details: T.nilable(T::Array[Skir::PackedErrorDetail]),
+        detail: T.nilable(String),
         trailers: Skir::Headers
       ).void
     end
-    def write_terminal_status_frame(adapter:, codec:, code:, message:, details:, trailers:)
+    def write_terminal_status_frame(adapter:, codec:, code:, message:, detail:, trailers:)
       return if adapter.closed?
 
       begin
@@ -1927,7 +1927,7 @@ module SkirRpc
           EndStreamEnvelope.new(
             code: code,
             message: message,
-            details: details,
+            detail: detail,
             trailers: trailers
           ),
           codec: codec,
@@ -2125,11 +2125,15 @@ module SkirRpc
           [raw.status_code, raw.content_type, raw.data, []]
         rescue StandardError => e
           rpc_err = normalize_unknown_error(e, registered.method, ctx)
+          err_headers = headers_to_outgoing_pairs(rpc_err.headers)
+          unless rpc_err.detail.empty?
+            err_headers << ["skir-detail", Status.encode_status_message(rpc_err.detail)]
+          end
           [
             Skir::RpcError.rpc_error_code_to_http_status(rpc_err.code),
             "text/plain; charset=utf-8",
             rpc_err.message,
-            headers_to_outgoing_pairs(rpc_err.headers)
+            err_headers
           ]
         end
       ensure
@@ -2369,7 +2373,10 @@ module SkirRpc
 
     sig { params(headers: Skir::Headers).returns(T::Array[[String, String]]) }
     def headers_to_outgoing_pairs(headers)
-      reserved = %w[content-type content-length transfer-encoding connection host te]
+      reserved = %w[
+        content-type content-length transfer-encoding connection host te
+        skir-status skir-message skir-detail skir-encoding skir-accept-encoding skir-timeout
+      ]
       out = T.let([], T::Array[[String, String]])
       headers.multi_items.each do |k, v|
         next if k.start_with?(":") || reserved.include?(k)

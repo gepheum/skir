@@ -75,8 +75,8 @@ pub(all) struct EndStreamEnvelope {
   code : Int32
   /// Optional human-readable error message.
   message : String
-  /// Optional raw typed error details.
-  details : Array[@client.RawErrorDetail]
+  /// Optional plain UTF-8 string error detail.
+  detail : String
   /// Optional trailing response headers.
   trailers : @client.Headers
 }
@@ -90,13 +90,8 @@ pub fn encode_end_stream_frame(envelope : EndStreamEnvelope) -> Bytes {
   if envelope.message != "" {
     fields.push(("message", ToJson::to_json(envelope.message)))
   }
-  if !envelope.details.is_empty() {
-    fields.push(
-      (
-        "details",
-        ToJson::to_json(@client.encode_error_details_base64(envelope.details)),
-      ),
-    )
+  if envelope.detail != "" {
+    fields.push(("detail", ToJson::to_json(envelope.detail)))
   }
   if !envelope.trailers.is_empty() {
     let trailer_fields : Array[(String, Json)] = []
@@ -153,9 +148,9 @@ pub fn decode_end_stream_envelope(
     Some(Json::String(s)) => s
     _ => ""
   }
-  let details = match obj.get("details") {
-    Some(Json::String(b64)) => @client.decode_error_details_base64(b64)
-    _ => []
+  let detail = match obj.get("detail") {
+    Some(Json::String(s)) => s
+    _ => ""
   }
   let trailers = @client.Headers::empty()
   match obj.get("trailers") {
@@ -175,7 +170,7 @@ pub fn decode_end_stream_envelope(
       }
     _ => ()
   }
-  { code, message, details, trailers, }
+  { code, message, detail, trailers, }
 }
 
 ///|

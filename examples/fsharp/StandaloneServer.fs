@@ -36,8 +36,9 @@ let createServer (quiet: bool) : RpcServer<AuthContext> =
             raise (
                 RpcException(RpcErrorCode.InvalidArgument, "User name must not be empty")
                     .WithDetail(
-                        InvalidUserDetail.Serializer,
-                        InvalidUserDetail.Create(field = "name", reason = "name must not be empty")
+                        InvalidUserDetail.Serializer.ToJson(
+                            InvalidUserDetail.Create(field = "name", reason = "name must not be empty")
+                        )
                     )
             )
 
@@ -45,8 +46,9 @@ let createServer (quiet: bool) : RpcServer<AuthContext> =
             raise (
                 RpcException(RpcErrorCode.InvalidArgument, sprintf "Invalid user_id: %d" user.UserId)
                     .WithDetail(
-                        InvalidUserDetail.Serializer,
-                        InvalidUserDetail.Create(field = "user_id", reason = "user_id must be a positive integer")
+                        InvalidUserDetail.Serializer.ToJson(
+                            InvalidUserDetail.Create(field = "user_id", reason = "user_id must be a positive integer")
+                        )
                     )
             )
 

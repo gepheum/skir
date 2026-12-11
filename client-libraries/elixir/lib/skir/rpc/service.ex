@@ -450,12 +450,12 @@ defmodule Skir.RPC.Service do
     ]
 
     headers =
-      case error.details do
-        [] ->
+      case error.detail do
+        "" ->
           headers
 
-        details ->
-          headers ++ [{"skir-status-details-bin", RpcError.encode_details_base64(details)}]
+        detail ->
+          headers ++ [{"skir-detail", URI.encode(detail)}]
       end
 
     %RawResponse{

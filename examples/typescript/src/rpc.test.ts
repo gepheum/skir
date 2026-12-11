@@ -111,7 +111,7 @@ describe("SkirRPC examples (Service, RpcServer & RPC clients)", () => {
       );
       assert.equal(fromSimpleGet.user?.name, "Jane");
 
-      // 4. Typed `RpcError` detail
+      // 4. Structured `RpcError` detail
       await assert.rejects(
         () =>
           streamingClient.invokeRemote(
@@ -123,8 +123,9 @@ describe("SkirRPC examples (Service, RpcServer & RPC clients)", () => {
         (err: unknown) => {
           if (!(err instanceof RpcError)) return false;
           assert.equal(err.code, "invalid_argument");
-          const detail = err.getDetail(InvalidUserDetail.serializer);
-          assert.equal(detail?.field, "user_id");
+          assert.ok(err.detail);
+          const detail = InvalidUserDetail.serializer.fromJsonCode(err.detail);
+          assert.equal(detail.field, "user_id");
           return true;
         },
       );

@@ -93,11 +93,7 @@ pub fn all_four_modes_headers_trailers_auth_errors_test() {
         "fail-detail" ->
           Error(
             rpc_error.new(rpc_error.InvalidArgument, "invalid payload")
-            |> rpc_error.with_detail(
-              skir_client.string_serializer(),
-              "bad_field_name",
-            )
-            |> rpc_error.with_detail(skir_client.int32_serializer(), 99),
+            |> rpc_error.with_detail("bad_field_name\n100% 🚀"),
           )
         _ -> {
           let tag =
@@ -171,15 +167,12 @@ pub fn all_four_modes_headers_trailers_auth_errors_test() {
   headers.get_first(sys.cell_get(seen_t), "x-caller")
   |> should.equal(Ok("user-42"))
 
-  // 1b. Typed error details
+  // 1b. String error detail (including UTF-8 / percent-encoding characters)
   let assert Error(detail_err) =
     client.invoke_remote(c, echo_method(), "fail-detail")
   detail_err.code |> should.equal(rpc_error.InvalidArgument)
   detail_err.message |> should.equal("invalid payload")
-  rpc_error.get_detail(detail_err, skir_client.string_serializer())
-  |> should.equal(Ok("bad_field_name"))
-  rpc_error.get_detail(detail_err, skir_client.int32_serializer())
-  |> should.equal(Ok(99))
+  detail_err.detail |> should.equal("bad_field_name\n100% 🚀")
   headers.get_first(detail_err.trailers, "x-caller")
   |> should.equal(Ok("user-42"))
 
@@ -229,13 +222,12 @@ pub fn all_four_modes_headers_trailers_auth_errors_test() {
     simple_rpc_client.invoke_remote(sc, echo_method(), "via-http1")
   simple_reply |> should.equal("via-http1:user-42:none")
 
-  // SimpleRpcClient structured error + typed detail decoding!
+  // SimpleRpcClient structured error + skir-detail percent-decoding!
   let assert Error(simple_err) =
     simple_rpc_client.invoke_remote(sc, echo_method(), "fail-detail")
   simple_err.code |> should.equal(rpc_error.InvalidArgument)
   simple_err.message |> should.equal("invalid payload")
-  rpc_error.get_detail(simple_err, skir_client.string_serializer())
-  |> should.equal(Ok("bad_field_name"))
+  simple_err.detail |> should.equal("bad_field_name\n100% 🚀")
   let _ = simple_rpc_client.close(sc)
 
   client.close(c)

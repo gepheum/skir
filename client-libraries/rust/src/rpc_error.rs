@@ -1,5 +1,4 @@
 use super::headers::Headers;
-use super::serializer::{JsonFlavor, Serializer, UnrecognizedValues};
 
 /// Canonical error status codes for SkirRPC, aligned 1:1 with the 16 non-OK
 /// gRPC status codes (`1` through `16`).
@@ -204,23 +203,12 @@ impl std::fmt::Display for RpcErrorCode {
     }
 }
 
-/// Serialized error detail entry attached to an [`RpcError`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackedErrorDetail {
-    /// Stable cross-language Skir type identifier, e.g.
-    /// `"record:errors.skir:QuotaFailure"` or `"primitive:string"`.
-    pub type_id: String,
-    /// Encoded payload bytes of the detail value (UTF-8 dense JSON or Skir binary).
-    pub payload: Vec<u8>,
-}
-
 /// Structured error returned by SkirRPC method handlers on the server and
 /// surfaced to callers on the client.
 ///
 /// Supports all 16 canonical [`RpcErrorCode`] status codes, response/trailing
-/// [`Headers`], and zero or more typed Skir detail payloads via
-/// [`with_detail`][Self::with_detail], [`get_detail`][Self::get_detail], and
-/// [`get_details`][Self::get_details].
+/// [`Headers`], and an optional UTF-8 `detail` string (e.g. JSON serialized
+/// from a Skir type) via [`with_detail`][Self::with_detail].
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("rpc error ({code}): {message}")]
 pub struct RpcError {
@@ -231,9 +219,10 @@ pub struct RpcError {
     pub status_code: u16,
     /// Human-readable description of the error.
     pub message: String,
+    /// Optional structured error detail string (defaults to `""`).
+    pub detail: String,
     /// Response headers or trailing metadata attached to this error.
     pub headers: Headers,
-    details: Vec<PackedErrorDetail>,
 }
 
 impl RpcError {
@@ -245,14 +234,20 @@ impl RpcError {
             code,
             status_code: code.http_status(),
             message: message.into(),
+            detail: String::new(),
             headers: Headers::new(),
-            details: Vec::new(),
         }
     }
 
     /// Creates a new [`RpcError`] whose message defaults to `code.as_str()`.
     pub fn from_code(code: RpcErrorCode) -> Self {
         Self::new(code, code.as_str())
+    }
+
+    /// Attaches an optional error detail string to this error and returns `self`.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
     }
 
     /// Replaces the [`Headers`] attached to this error and returns `self`.
@@ -265,80 +260,5 @@ impl RpcError {
     pub fn with_status_code(mut self, status_code: u16) -> Self {
         self.status_code = status_code;
         self
-    }
-
-    /// Attaches a typed Skir detail payload to this error and returns `self`.
-    ///
-    /// Details are serialized as compact UTF-8 dense JSON for cross-language
-    /// wire compatibility across `skir-rpc` implementations.
-    pub fn with_detail<T: 'static>(mut self, serializer: &Serializer<T>, value: &T) -> Self {
-        let type_id = get_serializer_type_id(serializer);
-        let payload = serializer.to_json(value, JsonFlavor::Dense).into_bytes();
-        self.details.push(PackedErrorDetail { type_id, payload });
-        self
-    }
-
-    /// Decodes the first attached detail matching `serializer`, or `None` if no
-    /// matching detail is attached (or if decoding fails).
-    pub fn get_detail<T: 'static>(&self, serializer: &Serializer<T>) -> Option<T> {
-        let target_id = get_serializer_type_id(serializer);
-        for entry in &self.details {
-            if entry.type_id == target_id {
-                if let Ok(val) = serializer.from_bytes(&entry.payload, UnrecognizedValues::Keep) {
-                    return Some(val);
-                }
-            }
-        }
-        None
-    }
-
-    /// Decodes all attached details matching `serializer`.
-    pub fn get_details<T: 'static>(&self, serializer: &Serializer<T>) -> Vec<T> {
-        let target_id = get_serializer_type_id(serializer);
-        let mut out = Vec::new();
-        for entry in &self.details {
-            if entry.type_id == target_id {
-                if let Ok(val) = serializer.from_bytes(&entry.payload, UnrecognizedValues::Keep) {
-                    out.push(val);
-                }
-            }
-        }
-        out
-    }
-
-    /// Returns the raw [`PackedErrorDetail`] list attached to this error.
-    pub fn packed_details(&self) -> &[PackedErrorDetail] {
-        &self.details
-    }
-
-    /// Replaces the raw [`PackedErrorDetail`] list on this error and returns `self`.
-    pub fn with_packed_details(mut self, details: Vec<PackedErrorDetail>) -> Self {
-        self.details = details;
-        self
-    }
-}
-
-/// Computes the deterministic cross-language Skir type identifier for `serializer`
-/// (e.g. `"record:errors.skir:QuotaFailure"`, `"primitive:string"`,
-/// `"array:{\"item\":{\"kind\":\"primitive\",\"value\":\"int32\"}}"`).
-pub fn get_serializer_type_id<T: 'static>(serializer: &Serializer<T>) -> String {
-    let json_str = serializer.type_descriptor().as_json();
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(&json_str) else {
-        return "unknown".to_owned();
-    };
-    let Some(sig) = root.get("type").and_then(|v| v.as_object()) else {
-        return "unknown".to_owned();
-    };
-    let Some(kind) = sig.get("kind").and_then(|v| v.as_str()) else {
-        return "unknown".to_owned();
-    };
-    let Some(val) = sig.get("value") else {
-        return "unknown".to_owned();
-    };
-    if let Some(val_str) = val.as_str() {
-        format!("{kind}:{val_str}")
-    } else {
-        let compact = serde_json::to_string(val).unwrap_or_default();
-        format!("{kind}:{compact}")
     }
 }

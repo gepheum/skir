@@ -16,7 +16,9 @@ use skir_rpc::{
 };
 use tokio::sync::{broadcast, RwLock};
 
-use skir_rust_example::skir_client::{Service, ServiceBuilder, SimpleRpcClient};
+use skir_rust_example::skir_client::{
+    JsonFlavor, Service, ServiceBuilder, SimpleRpcClient, UnrecognizedValues,
+};
 use skir_rust_example::skirout::base::service::{
     add_user_method, batch_add_users_method, get_user_method, support_chat_method,
     watch_users_method, AddUserRequest, AddUserResponse, BatchAddUsersSummary, ChatMessage,
@@ -45,18 +47,19 @@ impl TestStore {
 
     async fn add(&self, user: User) -> Result<usize, RpcError> {
         if user.user_id <= 0 {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidArgument,
-                format!("Invalid user_id: {}", user.user_id),
-            )
-            .with_detail(
-                &InvalidUserDetail::serializer(),
+            let detail_json = InvalidUserDetail::serializer().to_json(
                 &InvalidUserDetail {
                     field: "user_id".to_owned(),
                     reason: "user_id must be a positive integer".to_owned(),
                     ..Default::default()
                 },
-            ));
+                JsonFlavor::Dense,
+            );
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidArgument,
+                format!("Invalid user_id: {}", user.user_id),
+            )
+            .with_detail(detail_json));
         }
         let mut guard = self.users.write().await;
         guard.insert(user.user_id, user.clone());
@@ -349,7 +352,7 @@ async fn standalone_rpc_server_end_to_end() {
         .unwrap();
     assert_eq!(fetched.user.unwrap().name, "Tarzan");
 
-    // Typed RpcError + InvalidUserDetail
+    // Structured RpcError + InvalidUserDetail
     let err = client
         .invoke_remote(
             add_user_method(),
@@ -365,7 +368,10 @@ async fn standalone_rpc_server_end_to_end() {
         .await
         .unwrap_err();
     assert_eq!(err.code, RpcErrorCode::InvalidArgument);
-    let detail = err.get_detail(&InvalidUserDetail::serializer()).unwrap();
+    assert!(!err.detail.is_empty());
+    let detail = InvalidUserDetail::serializer()
+        .from_json(&err.detail, UnrecognizedValues::Keep)
+        .unwrap();
     assert_eq!(detail.field, "user_id");
 
     // Request-streaming BatchAddUsers

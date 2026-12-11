@@ -14,7 +14,7 @@ Batteries-included pure-PHP HTTP/2 server and multiplexed streaming client for [
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`RpcServer`):** Demultiplexes TLS/mTLS ALPN `h2` + `http/1.1` (or cleartext `h2c` prior knowledge + `http/1.1`) on a single port with graceful `GOAWAY` connection draining, browser `WebStreamingRpcClient` chunked streaming support, and 100% backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `Serializer::fromBytes()` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode`: `Cancelled`, `NotFound`, `InvalidArgument`, `Unauthenticated`, …), initial & trailing `Headers`, and typed Skir error details (`$err->withDetail(...)` / `$err->getDetail(...)`).
+- **Rich status & structured error details:** All 16 canonical error codes (`RpcErrorCode`: `Cancelled`, `NotFound`, `InvalidArgument`, `Unauthenticated`, …), initial & trailing `Headers`, and an optional UTF-8 `$err->detail` string.
 - **Compression:** Built-in `gzip` and `deflate` with incremental `inflate_add` decompression-bomb protection (`$maxReceiveMessageBytes`), plus pluggable custom `CompressionCodec` implementations.
 - **Built-in operational services:** Health checking (`checkHealth`, streaming `watchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -191,22 +191,22 @@ $client->close();
 
 ---
 
-## Errors & typed error details
+## Errors & structured error details
 
-Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` enum cases (or string literals), optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` enum cases (or string literals), optional trailing `Headers`, and an optional UTF-8 `detail` string (e.g., a JSON-serialized Skir payload):
 
 ```php
 use SkirClient\RpcError;
 use SkirClient\RpcErrorCode;
 
 // Server side:
-throw (new RpcError(
+throw new RpcError(
     RpcErrorCode::ResourceExhausted,
     'API quota exceeded',
     headers: ['x-retry-after-ms' => '1000'],
-))->withDetail(
-    QuotaFailure::serializer(),
-    new QuotaFailure(limit: 100, subject: 'user:42'),
+    detail: QuotaFailure::serializer()->toJsonCode(
+        new QuotaFailure(limit: 100, subject: 'user:42'),
+    ),
 );
 
 // Client side:
@@ -214,7 +214,9 @@ try {
     $client->invokeRemote($getUserMethod, $req);
 } catch (RpcError $err) {
     if ($err->errorCode === RpcErrorCode::ResourceExhausted) {
-        $quota = $err->getDetail(QuotaFailure::serializer());
+        $quota = $err->detail !== ''
+            ? QuotaFailure::serializer()->fromJsonCode($err->detail)
+            : null;
         $retryAfter = $err->headers->get('x-retry-after-ms');
         error_log("{$err->errorCode->value}: {$err->getMessage()} (retry after {$retryAfter}ms)");
     }

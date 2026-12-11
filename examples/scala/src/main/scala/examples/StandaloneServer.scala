@@ -75,10 +75,11 @@ object StandaloneServer:
           RpcErrorCode.INVALID_ARGUMENT,
           s"Invalid user_id: ${user.userId}",
         ).withDetail(
-          InvalidUserDetail.serializer,
-          InvalidUserDetail(
-            field = "user_id",
-            reason = "user_id must be a positive integer",
+          InvalidUserDetail.serializer.toJsonCode(
+            InvalidUserDetail(
+              field = "user_id",
+              reason = "user_id must be a positive integer",
+            ),
           ),
         )
       users.put(user.userId, user)

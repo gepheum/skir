@@ -91,7 +91,7 @@ let test_ocaml_client_to_ts_server () =
           assert (Headers.get_first "x-ts-server" !got_hdrs = Some "hello");
           assert (Headers.get "x-ts-trailer" !got_trailers = Some "a, b");
 
-          (* Typed error details (TS -> OCaml) *)
+          (* String error detail (TS -> OCaml) *)
           let err =
             assert_err
               (Streaming_rpc_client.invoke_remote client echo_method
@@ -99,10 +99,7 @@ let test_ocaml_client_to_ts_server () =
           in
           assert (err.code = Skir.Invalid_argument);
           assert (err.message = "ts bad arg");
-          assert (
-            Rpc_error.get_detail Skir.string_serializer err
-            = Some "ts-detail-str");
-          assert (Rpc_error.get_detail Skir.int32_serializer err = Some 99l);
+          assert (err.detail = "ts-detail-str\n100% 🚀");
 
           (* Response streaming *)
           let rs =
@@ -173,7 +170,14 @@ let test_ocaml_client_to_ts_server () =
             assert_ok
               (Simple_rpc_client.invoke_remote simple echo_method "simple")
           in
-          assert (sr = "ts:simple:from-ocaml-simple")))
+          assert (sr = "ts:simple:from-ocaml-simple");
+          let s_err =
+            assert_err
+              (Simple_rpc_client.invoke_remote simple echo_method
+                 "error_detail")
+          in
+          assert (s_err.code = Skir.Invalid_argument);
+          assert (s_err.detail = "ts-detail-str\n100% 🚀")))
 
 (* Direction 2: TypeScript clients (StreamingRpcClient + WebStreamingRpcClient + SimpleRpcClient) -> OCaml Rpc_server *)
 let test_ts_client_to_ocaml_server () =
@@ -185,8 +189,7 @@ let test_ts_client_to_ocaml_server () =
       if req = "error_detail" then
         let err =
           Rpc_error.create Skir.Invalid_argument "ocaml bad arg"
-          |> Rpc_error.with_detail Skir.string_serializer "ocaml-detail-str"
-          |> Rpc_error.with_detail Skir.int32_serializer 42l
+          |> Rpc_error.with_detail "ocaml-detail-str\n100% 🚀"
         in
         raise (Rpc_error.Rpc_exn err)
       else

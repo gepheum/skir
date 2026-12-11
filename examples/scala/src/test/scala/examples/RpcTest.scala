@@ -161,7 +161,7 @@ class RpcTest:
       assertThat(fromSimple.user.isDefined).isEqualTo(true)
       assertThat(fromSimple.user.get.name).isEqualTo("Jane")
 
-      // 4. Typed RpcException detail
+      // 4. Structured RpcException detail
       val err = assertThrows(
         classOf[RpcException],
         () =>
@@ -177,8 +177,8 @@ class RpcTest:
           ),
       )
       assertThat(err.code()).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
-      val detail = err.getDetail(InvalidUserDetail.serializer)
-      assertThat(detail).isNotNull()
+      assertThat(err.detail()).isNotEmpty()
+      val detail = InvalidUserDetail.serializer.fromJsonCode(err.detail())
       assertThat(detail.field).isEqualTo("user_id")
 
       // 5. Request-streaming (BatchAddUsers)

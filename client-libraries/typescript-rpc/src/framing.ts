@@ -2,12 +2,9 @@ import type { Serializer } from "skir-client";
 import { decodeUtf8, encodeUtf8 } from "./base64.js";
 import { headersFromWireMultiMap, headersToWireMultiMap } from "./headers.js";
 import {
-  decodeErrorDetailsBase64,
-  encodeErrorDetailsBase64,
   parseRpcStatusCode,
   RpcError,
   rpcStatusCodeToWireNumber,
-  type PackedErrorDetail,
   type RpcStatusCode,
 } from "./status.js";
 import { IDENTITY_CODEC, type CompressionCodec } from "./web-compression.js";
@@ -23,7 +20,7 @@ export const FRAME_FLAG_COMPRESSED = 0x01;
 
 /**
  * Frame flag bit 1 (`0x02`): terminal End-Of-Stream status & trailing metadata
- * JSON envelope frame (`{ code, message?, details?, trailers? }`).
+ * JSON envelope frame (`{ code, message?, detail?, trailers? }`).
  */
 export const FRAME_FLAG_END_STREAM = 0x02;
 
@@ -34,7 +31,7 @@ export const CONTENT_TYPE_SKIR = "application/skir";
 export interface EndStreamEnvelope {
   readonly code: RpcStatusCode;
   readonly message?: string;
-  readonly details?: readonly PackedErrorDetail[];
+  readonly detail?: string;
   readonly trailers: Headers;
 }
 
@@ -149,8 +146,8 @@ export async function encodeEndStreamFrame(
   if (envelope.message !== undefined && envelope.message !== "") {
     wireObj.message = envelope.message;
   }
-  if (envelope.details && envelope.details.length > 0) {
-    wireObj.details = encodeErrorDetailsBase64(envelope.details);
+  if (envelope.detail !== undefined && envelope.detail !== "") {
+    wireObj.detail = envelope.detail;
   }
   const multi = headersToWireMultiMap(envelope.trailers);
   if (Object.keys(multi).length > 0) {
@@ -204,23 +201,15 @@ export function decodeEndStreamPayload(payload: Uint8Array): EndStreamEnvelope {
   const code = parseRpcStatusCode(parsed.code);
   const message =
     typeof parsed.message === "string" ? parsed.message : undefined;
-  let details: readonly PackedErrorDetail[] | undefined;
-  if (typeof parsed.details === "string" && parsed.details.length > 0) {
-    try {
-      details = decodeErrorDetailsBase64(parsed.details);
-    } catch (err) {
-      throw new RpcError(
-        "internal",
-        `Malformed error details in end-of-stream frame: ${err}`,
-        { cause: err },
-      );
-    }
-  }
+  const detail =
+    typeof parsed.detail === "string" && parsed.detail.length > 0
+      ? parsed.detail
+      : undefined;
   const trailers = headersFromWireMultiMap(parsed.trailers);
   return {
     code,
     message,
-    details,
+    detail,
     trailers,
   };
 }
@@ -553,7 +542,7 @@ const KNOWN_FRAME_FLAGS = FRAME_FLAG_COMPRESSED | FRAME_FLAG_END_STREAM;
 interface EndStreamWireJson {
   code?: number | string;
   message?: string;
-  details?: string;
+  detail?: string;
   trailers?: Record<string, string[]>;
 }
 

@@ -1,15 +1,14 @@
 import * as dns from "node:dns";
 import * as http2 from "node:http2";
 import {
-  ServiceClient,
-  SimpleRpcClient,
   type AnyMethod,
   type BidiStreamingMethod,
   type Method,
   type RequestStreamingMethod,
   type ResponseStreamingMethod,
+  ServiceClient,
+  SimpleRpcClient,
 } from "skir-client";
-import { base64ToBytes } from "./base64.js";
 import {
   collectSingleResponse,
   combineAbortSignals,
@@ -57,8 +56,6 @@ import {
 } from "./health.js";
 import { writeFrameWithBackpressure } from "./node-streams.js";
 import {
-  attachPackedErrorDetails,
-  decodeErrorDetailsWire,
   decodeStatusMessage,
   httpStatusToRpcErrorCode,
   parseRpcStatusCode,
@@ -835,16 +832,10 @@ export class StreamingRpcClient {
                     resolveTrailers(frame.envelope.trailers);
                   }
                   settleFailure(
-                    attachPackedErrorDetails(
-                      new RpcError(
-                        frame.envelope.code,
-                        frame.envelope.message,
-                        {
-                          headers: frame.envelope.trailers,
-                        },
-                      ),
-                      frame.envelope.details,
-                    ),
+                    new RpcError(frame.envelope.code, frame.envelope.message, {
+                      detail: frame.envelope.detail,
+                      headers: frame.envelope.trailers,
+                    }),
                   );
                 }
               }
@@ -901,15 +892,13 @@ export class StreamingRpcClient {
               }
               if (endStreamEnvelope.code !== "ok") {
                 settleFailure(
-                  attachPackedErrorDetails(
-                    new RpcError(
-                      endStreamEnvelope.code,
-                      endStreamEnvelope.message,
-                      {
-                        headers: finalTrailers,
-                      },
-                    ),
-                    endStreamEnvelope.details,
+                  new RpcError(
+                    endStreamEnvelope.code,
+                    endStreamEnvelope.message,
+                    {
+                      detail: endStreamEnvelope.detail,
+                      headers: finalTrailers,
+                    },
                   ),
                 );
                 return;
@@ -942,11 +931,15 @@ export class StreamingRpcClient {
 
             if (rawStatus === undefined) {
               if (httpStatus !== 200) {
+                const rawDetail =
+                  typeof statusSource["skir-detail"] === "string"
+                    ? decodeStatusMessage(statusSource["skir-detail"])
+                    : undefined;
                 settleFailure(
                   new RpcError(
                     httpStatusToRpcErrorCode(httpStatus),
                     `HTTP status ${httpStatus}`,
-                    { headers: parsedHeaders },
+                    { detail: rawDetail, headers: parsedHeaders },
                   ),
                 );
                 return;
@@ -967,20 +960,15 @@ export class StreamingRpcClient {
                 typeof statusSource["skir-message"] === "string"
                   ? decodeStatusMessage(statusSource["skir-message"])
                   : undefined;
-              const rawDetailsB64 =
-                typeof statusSource["skir-error-details-bin"] === "string"
-                  ? statusSource["skir-error-details-bin"]
+              const rawDetail =
+                typeof statusSource["skir-detail"] === "string"
+                  ? decodeStatusMessage(statusSource["skir-detail"])
                   : undefined;
-              const details = rawDetailsB64
-                ? decodeErrorDetailsWire(base64ToBytes(rawDetailsB64))
-                : undefined;
               settleFailure(
-                attachPackedErrorDetails(
-                  new RpcError(code, rawMsg, {
-                    headers: parsedHeaders,
-                  }),
-                  details,
-                ),
+                new RpcError(code, rawMsg, {
+                  detail: rawDetail,
+                  headers: parsedHeaders,
+                }),
               );
               return;
             }

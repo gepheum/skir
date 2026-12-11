@@ -128,7 +128,7 @@ object StreamingClient:
           s"(total users trailer: ${totalUsersTrailer.get})",
       )
 
-      // 3. Structured `RpcException` with typed Skir detail payload
+      // 3. Structured `RpcException` with JSON detail payload
       try
         BuildersKt.runBlocking(
           EmptyCoroutineContext.INSTANCE,
@@ -142,7 +142,10 @@ object StreamingClient:
         )
       catch
         case err: RpcException if err.code() == RpcErrorCode.INVALID_ARGUMENT =>
-          val detail = Option(err.getDetail(InvalidUserDetail.serializer))
+          val detail =
+            if err.detail().nonEmpty then
+              Some(InvalidUserDetail.serializer.fromJsonCode(err.detail()))
+            else None
           println(
             s"""3. Caught expected ${err.code().code()}: "${err.getMessage}" -> """ +
               s"detail: field='${detail.map(_.field).orNull}', reason='${detail.map(_.reason).orNull}'",

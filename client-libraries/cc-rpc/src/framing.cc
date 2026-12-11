@@ -365,10 +365,9 @@ RpcResult<std::string> EncodeEndStreamFrame(const EndStreamEnvelope &envelope,
     json += ",\"message\":";
     EscapeJsonStr(envelope.message, json);
   }
-  if (!envelope.details.empty()) {
-    json += ",\"details\":";
-    EscapeJsonStr(skir::service::EncodeErrorDetailsBase64(envelope.details),
-                  json);
+  if (!envelope.detail.empty()) {
+    json += ",\"detail\":";
+    EscapeJsonStr(envelope.detail, json);
   }
   if (!envelope.trailers.Empty()) {
     json += ",\"trailers\":{";
@@ -773,51 +772,10 @@ RpcResult<EndStreamEnvelope> DecodeEndStreamPayload(absl::string_view payload) {
       } else {
         skir_internal::SkipValue(tokenizer);
       }
-    } else if (field == "details") {
+    } else if (field == "detail") {
       if (tok == skir_internal::JsonTokenType::kString) {
-        const std::string b64 = tokenizer.state().string_value;
+        env.detail = tokenizer.state().string_value;
         tokenizer.Next();
-        if (!b64.empty()) {
-          auto unpacked = skir::service::DecodeErrorDetailsBase64(b64);
-          if (!unpacked.has_value()) {
-            return RpcError(RpcErrorCode::kInternal,
-                            "Malformed base64 error details in EOS frame");
-          }
-          env.details = std::move(*unpacked);
-        }
-      } else if (tok == skir_internal::JsonTokenType::kLeftSquareBracket) {
-        // Liberal fallback for `[{"type_id":"...","bytes":"<b64>"}]` format.
-        skir_internal::JsonArrayReader arr(&tokenizer);
-        while (arr.NextElement()) {
-          if (tokenizer.state().token_type !=
-              skir_internal::JsonTokenType::kLeftCurlyBracket) {
-            skir_internal::SkipValue(tokenizer);
-            continue;
-          }
-          std::string tid;
-          std::string bytes_b64;
-          skir_internal::JsonObjectReader item_obj(&tokenizer);
-          while (item_obj.NextEntry()) {
-            if (item_obj.name() == "type_id" &&
-                tokenizer.state().token_type ==
-                    skir_internal::JsonTokenType::kString) {
-              tid = tokenizer.state().string_value;
-              tokenizer.Next();
-            } else if (item_obj.name() == "bytes" &&
-                       tokenizer.state().token_type ==
-                           skir_internal::JsonTokenType::kString) {
-              bytes_b64 = tokenizer.state().string_value;
-              tokenizer.Next();
-            } else {
-              skir_internal::SkipValue(tokenizer);
-            }
-          }
-          std::string raw_bytes;
-          if (!tid.empty() && absl::Base64Unescape(bytes_b64, &raw_bytes)) {
-            env.details.push_back(
-                PackedErrorDetail{std::move(tid), std::move(raw_bytes)});
-          }
-        }
       } else {
         skir_internal::SkipValue(tokenizer);
       }

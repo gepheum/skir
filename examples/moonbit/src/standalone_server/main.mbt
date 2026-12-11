@@ -25,17 +25,18 @@ async fn main {
     @skirout_service.GetUserResponse::new(user~)
   })
 
-  // 2. Unary RPC: AddUser (with typed InvalidUserDetail validation error)
+  // 2. Unary RPC: AddUser (with InvalidUserDetail JSON in RpcError.detail)
   server.add_method(@skirout_service.add_user_method, (req, ctx) => {
     if req.user.user_id <= 0 {
       raise @client.RpcError::new(
         @client.RpcErrorCode::InvalidArgument,
         "user_id must be positive",
       ).with_detail(
-        @skirout_service.InvalidUserDetail::serializer(),
-        @skirout_service.InvalidUserDetail::new(
-          field="user_id",
-          reason="must be greater than 0",
+        @skirout_service.InvalidUserDetail::serializer().to_dense_json_code(
+          @skirout_service.InvalidUserDetail::new(
+            field="user_id",
+            reason="must be greater than 0",
+          ),
         ),
       )
     }
@@ -44,10 +45,11 @@ async fn main {
         @client.RpcErrorCode::InvalidArgument,
         "name must not be empty",
       ).with_detail(
-        @skirout_service.InvalidUserDetail::serializer(),
-        @skirout_service.InvalidUserDetail::new(
-          field="name",
-          reason="must not be empty",
+        @skirout_service.InvalidUserDetail::serializer().to_dense_json_code(
+          @skirout_service.InvalidUserDetail::new(
+            field="name",
+            reason="must not be empty",
+          ),
         ),
       )
     }
@@ -102,10 +104,11 @@ async fn main {
           @client.RpcErrorCode::InvalidArgument,
           "user_id must be positive",
         ).with_detail(
-          @skirout_service.InvalidUserDetail::serializer(),
-          @skirout_service.InvalidUserDetail::new(
-            field="user_id",
-            reason="must be greater than 0",
+          @skirout_service.InvalidUserDetail::serializer().to_dense_json_code(
+            @skirout_service.InvalidUserDetail::new(
+              field="user_id",
+              reason="must be greater than 0",
+            ),
           ),
         )
       }

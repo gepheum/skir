@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:skir_client/skir_client.dart';
 import 'package:skir_rpc/skir_rpc.dart';
 import 'package:test/test.dart';
 
@@ -71,15 +70,16 @@ void main() {
   });
 
   group('EndOfStreamEnvelope', () {
-    test('round-trips code, message, details, and trailers', () {
+    test('round-trips code, message, detail, and trailers', () {
       final err = RpcError(
         RpcErrorCode.notFound,
         'missing',
-      ).withDetail(Serializers.string, 'item-42');
+        detail: '{"item":"item-42","note":"100% missing 🚀"}',
+      );
       final env = EndOfStreamEnvelope(
         code: err.code.wireNumber,
         message: err.message,
-        details: err.rawDetails,
+        detail: err.detail,
         trailers: Headers.fromMultiMap({
           'x-trace': ['a', 'b'],
         }),
@@ -89,12 +89,10 @@ void main() {
       expect(parsed.code, equals(RpcErrorCode.notFound.wireNumber));
       expect(parsed.message, equals('missing'));
       expect(parsed.trailers.getAll('x-trace'), equals(['a', 'b']));
-      final restored = RpcError(
-        RpcErrorCode.fromWireNumber(parsed.code)!,
-        parsed.message!,
-        details: parsed.details,
+      expect(
+        parsed.detail,
+        equals('{"item":"item-42","note":"100% missing 🚀"}'),
       );
-      expect(restored.getDetail(Serializers.string), equals('item-42'));
     });
   });
 

@@ -11,7 +11,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`RpcServer`):** Pure Erlang/BEAM HTTP/2 (RFC 9113) + HPACK (RFC 7541) + HTTP/1.1 on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior-knowledge `"PRI "` peek + `http/1.1`) with graceful `GOAWAY` draining and unconditional wire compatibility with `SimpleRpcClient`, browser `WebStreamingRpcClient`, `?list`, `?studio`, `GET /healthz`, and CORS `OPTIONS`.
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding framed messages via `from_bytes_with_options()` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical `RpcErrorCode` variants (`Cancelled`..`Unauthenticated`), initial & trailing `Headers`, and cross-language typed Skir error details (`rpc_error.with_detail` / `rpc_error.get_detail` / `rpc_error.get_details`).
+- **Rich status & error details:** All 16 canonical `RpcErrorCode` variants (`Cancelled`..`Unauthenticated`), initial & trailing `Headers`, and a plain UTF-8 string `detail` field (`rpc_error.with_detail` / `err.detail`).
 - **Compression:** Built-in `gzip` and `deflate` backed by Erlang `:zlib` with streaming decompression-bomb protection (`max_receive_message_bytes`), plus pluggable custom codecs.
 - **Built-in operational services:** Health checking (`check_health`, streaming `watch_health`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -171,25 +171,27 @@ pub fn call_examples() {
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
 Both `Service` (`skir_client`) and `RpcServer` (`skir_gleam_rpc`) use the canonical `RpcError` and 16-variant `RpcErrorCode` (`Cancelled`, `Unknown`, `InvalidArgument`, `DeadlineExceeded`, `NotFound`, `AlreadyExists`, `PermissionDenied`, `ResourceExhausted`, `FailedPrecondition`, `Aborted`, `OutOfRange`, `Unimplemented`, `Internal`, `Unavailable`, `DataLoss`, `Unauthenticated`).
 
-Attach any Skir type as a typed error detail on the server and decode it on the client (even across languages like TypeScript, Python, Rust, Go, or Kotlin):
+Attach an optional UTF-8 string `detail` (for example a JSON-serialized Skir struct) on the server and read `err.detail` on the client:
 
 ```gleam
 // Server handler:
 Error(
   rpc_error.new(rpc_error.ResourceExhausted, "Rate limit exceeded")
-  |> rpc_error.with_detail(quota_failure_serializer(), failure),
+  |> rpc_error.with_detail(
+    serializer.to_dense_json_code(quota_failure_serializer(), failure),
+  ),
 )
 
 // Client caller:
 case client.invoke_remote(c, my_method(), req) {
   Error(err) ->
-    case rpc_error.get_detail(err, quota_failure_serializer()) {
-      Ok(failure) -> handle_quota_failure(failure)
-      Error(Nil) -> handle_generic_error(err)
+    case err.detail {
+      "" -> handle_generic_error(err)
+      raw -> handle_error_detail(err, raw)
     }
   Ok(res) -> handle_success(res)
 }

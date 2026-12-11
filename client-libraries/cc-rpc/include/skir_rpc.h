@@ -36,7 +36,6 @@ using ::skir::service::BidiStreamingMethod;
 using ::skir::service::CancellationSource;
 using ::skir::service::CancellationToken;
 using ::skir::service::FormatTimeoutHeader;
-using ::skir::service::GetSerializerTypeId;
 using ::skir::service::Headers;
 using ::skir::service::HttpHeaders;
 using ::skir::service::HttpStatusToRpcErrorCode;
@@ -44,7 +43,6 @@ using ::skir::service::MakeMethod;
 using ::skir::service::Method;
 using ::skir::service::MethodMetadata;
 using ::skir::service::MethodTraits;
-using ::skir::service::PackedErrorDetail;
 using ::skir::service::ParseRpcErrorCode;
 using ::skir::service::ParseTimeoutHeader;
 using ::skir::service::RequestStreamingMethod;
@@ -131,7 +129,7 @@ struct EndStreamEnvelope {
   // `absl::nullopt` indicates OK (`code == 0`).
   absl::optional<RpcErrorCode> error_code;
   std::string message;
-  std::vector<PackedErrorDetail> details;
+  std::string detail;
   Headers trailers;
 
   bool ok() const { return !error_code.has_value(); }

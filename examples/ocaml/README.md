@@ -9,13 +9,13 @@ Example project demonstrating [Skir's OCaml code generator](https://skir.build/d
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`src/snippets.ml`](./src/snippets.ml) | Walkthrough of generated records, variants, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/start_service.ml`](./src/start_service.ml) | HTTP/1.1 SkirRPC `Skir.Service` (`skir_client`) embedded in a raw `Unix` HTTP server |
 | [`src/user_rpc_server.ml`](./src/user_rpc_server.ml) | Shared thread-safe `User_store` and `Rpc_server` method registrations |
 | [`src/standalone_server.ml`](./src/standalone_server.ml) | Standalone HTTP/2 SkirRPC `Rpc_server` (`skir_rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
 | [`src/simple_client.ml`](./src/simple_client.ml) | `Skir.Simple_rpc_client` (`skir_client`) — zero-extra-dependency HTTP/1.1 unary client |
-| [`src/streaming_client.ml`](./src/streaming_client.ml) | `Skir_rpc.Streaming_rpc_client` (`skir_rpc`) — HTTP/2 client covering unary, typed error details, all 3 streaming modes, and health checks |
+| [`src/streaming_client.ml`](./src/streaming_client.ml) | `Skir_rpc.Streaming_rpc_client` (`skir_rpc`) — HTTP/2 client covering unary, error details, all 3 streaming modes, and health checks |
 | [`src/test_rpc.ml`](./src/test_rpc.ml) | Automated end-to-end tests for `Skir.Service`, `Rpc_server`, `Simple_rpc_client`, and `Streaming_rpc_client` |
 
 ---

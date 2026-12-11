@@ -50,7 +50,7 @@ pub struct Service[Meta] {
 ///
 /// Forward `response.headers` along with `Content-Type: response.content_type`
 /// so structured SkirRPC error headers (`skir-status`, `skir-message`,
-/// `skir-error-details-bin`) are preserved for `SimpleRpcClient`.
+/// `skir-detail`) are preserved for `SimpleRpcClient`.
 pub async fn[Meta] Service::handle_request(
   self : Service[Meta],
   body : String,
@@ -90,7 +90,7 @@ pub(all) struct RawResponse {
   status_text : String
   content_type : String
   /// Additional HTTP response headers (including `skir-status`, `skir-message`,
-  /// `skir-error-details-bin`, and any custom headers from `RpcError`).
+  /// `skir-detail`, and any custom headers from `RpcError`).
   headers : @client.Headers
 }
 
@@ -245,8 +245,8 @@ pub struct MethodEntry[Meta] {
 ///
 /// - Raised `@client.RpcError` values are never masked: they are mapped to
 ///   their canonical HTTP status code and include `skir-status`,
-///   percent-encoded `skir-message`, `skir-error-details-bin` (when details
-///   are attached), and any custom headers from the error.
+///   percent-encoded `skir-message`, percent-encoded `skir-detail` (when
+///   non-empty), and any custom headers from the error.
 /// - Any other raised `Error` is treated as an unexpected `500 Internal Server
 ///   Error`, governed by `can_send_unknown_error_message`.
 pub fn[Req, Resp, Meta] MethodEntry::rpc(
@@ -619,12 +619,9 @@ async fn[Meta] Service::invoke_entry(
       if msg != "" {
         headers.set("skir-message", @client.percent_encode_rpc_message(msg))
       }
-      let details = rpc_err.raw_details()
-      if !details.is_empty() {
-        headers.set(
-          "skir-error-details-bin",
-          @client.encode_error_details_base64(details),
-        )
+      let detail = rpc_err.detail()
+      if detail != "" {
+        headers.set("skir-detail", @client.percent_encode_rpc_message(detail))
       }
       {
         data: msg,

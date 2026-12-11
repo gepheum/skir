@@ -1629,7 +1629,7 @@ defmodule SkirRpc.RpcServer do
     trailers = ServerCallContext.response_trailers(ctx)
 
     {:ok, eos} =
-      Framing.encode_eos_frame(:ok, nil, [], trailers, resp_codec,
+      Framing.encode_eos_frame(:ok, nil, "", trailers, resp_codec,
         min_compression_bytes: config.min_compression_bytes
       )
 
@@ -1641,7 +1641,7 @@ defmodule SkirRpc.RpcServer do
     trailers = Headers.overridden_with(ServerCallContext.response_trailers(ctx), err.trailers)
 
     {:ok, eos} =
-      Framing.encode_eos_frame(err.code, err.message, err.details, trailers, resp_codec,
+      Framing.encode_eos_frame(err.code, err.message, err.detail, trailers, resp_codec,
         min_compression_bytes: config.min_compression_bytes
       )
 
@@ -1656,8 +1656,8 @@ defmodule SkirRpc.RpcServer do
         {"skir-status", Integer.to_string(RpcErrorCode.to_wire_number(err.code))},
         {"skir-message", URI.encode(err.message)}
       ] ++
-        if(err.details != [],
-          do: [{"skir-status-details-bin", RpcError.encode_details_base64(err.details)}],
+        if(err.detail != "",
+          do: [{"skir-detail", URI.encode(err.detail)}],
           else: []
         )
 
@@ -2180,7 +2180,7 @@ defmodule SkirRpc.RpcServer do
       {"access-control-allow-headers",
        "content-type, skir-encoding, skir-accept-encoding, skir-timeout, authorization, *"},
       {"access-control-expose-headers",
-       "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-status-details-bin, *"}
+       "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-detail, *"}
     ]
   end
 

@@ -9,7 +9,7 @@ Example project demonstrating [Skir's Rust code generator](https://skir.build/do
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and structured error details |
 | [`src/bin/snippets.rs`](./src/bin/snippets.rs) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/bin/start_service.rs`](./src/bin/start_service.rs) | HTTP/1.1 SkirRPC `Service` (`skir-client`) embedded in an Axum router |
 | [`src/bin/standalone_server.rs`](./src/bin/standalone_server.rs) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |

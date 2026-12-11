@@ -101,29 +101,16 @@ public class RpcCoreTests
     }
 
     [Fact]
-    public void RpcExceptionTypedDetailsAndWireRoundTrip()
+    public void RpcExceptionDetailAndStatusMessageRoundTrip()
     {
-        Assert.Equal("primitive:string", RpcException.GetSerializerTypeId(Serializers.String));
-        Assert.Equal("primitive:int32", RpcException.GetSerializerTypeId(Serializers.Int32));
+        var baseEx = new RpcException(RpcErrorCode.ResourceExhausted, "quota exceeded");
+        Assert.Equal(string.Empty, baseEx.Detail);
 
-        var ex = new RpcException(RpcErrorCode.ResourceExhausted, "quota exceeded")
-            .WithDetail(Serializers.String, "retry-soon")
-            .WithDetail(Serializers.Int32, 42)
-            .WithDetail(Serializers.String, "second-hint");
+        var ex = baseEx.WithDetail("{\"limit\":42,\"note\":\"retry-soon 🚀\"}");
+        Assert.Equal("{\"limit\":42,\"note\":\"retry-soon 🚀\"}", ex.Detail);
+        Assert.Equal(string.Empty, baseEx.Detail);
 
-        Assert.Equal("retry-soon", ex.GetDetail(Serializers.String));
-        Assert.True(ex.TryGetDetail(Serializers.Int32, out int n));
-        Assert.Equal(42, n);
-        Assert.Equal(["retry-soon", "second-hint"], ex.GetDetails(Serializers.String));
-        Assert.False(ex.TryGetDetail(Serializers.Bool, out _));
-
-        string b64 = RpcException.EncodeErrorDetailsBase64(ex.RawDetails);
-        var decoded = RpcException.DecodeErrorDetailsBase64(b64);
-        var restored = new RpcException(ex.Code, ex.Message, details: decoded);
-        Assert.Equal(["retry-soon", "second-hint"], restored.GetDetails(Serializers.String));
-        Assert.Equal(42, restored.GetDetail(Serializers.Int32));
-
-        string msg = "hello % world — résumé\nline2";
+        string msg = "hello % world — résumé 🚀\nline2";
         string enc = RpcException.EncodeStatusMessage(msg);
         Assert.Equal(msg, RpcException.DecodeStatusMessage(enc));
     }
@@ -151,7 +138,7 @@ public class RpcCoreTests
                 if (req == "rpc")
                 {
                     throw new RpcException(RpcErrorCode.NotFound, "missing item", Headers.Of(("x-err", "1")))
-                        .WithDetail(Serializers.String, "detail-val");
+                        .WithDetail("detail-val 100% 🚀");
                 }
                 throw new InvalidOperationException("secret-boom");
             })
@@ -165,7 +152,7 @@ public class RpcCoreTests
         Assert.Equal(404, rpcErrResp.StatusCode);
         Assert.Equal("missing item", rpcErrResp.Data);
         Assert.Equal("5", rpcErrResp.Headers.Get("skir-status"));
-        Assert.True(rpcErrResp.Headers.Has("skir-error-details-bin"));
+        Assert.Equal("detail-val 100% 🚀", RpcException.DecodeStatusMessage(rpcErrResp.Headers.Get("skir-detail")));
         Assert.Equal("1", rpcErrResp.Headers.Get("x-err"));
 
         var maskedResp = await service.HandleRequest("Fail:11::\"boom\"", "m1");
@@ -196,14 +183,14 @@ public class RpcCoreTests
             else
             {
                 var err = new RpcException(RpcErrorCode.PermissionDenied, "denied: café")
-                    .WithDetail(Serializers.Int32, 99);
+                    .WithDetail("{\"code\":99,\"note\":\"100% denied 🚀\"}");
                 var resp = new HttpResponseMessage(HttpStatusCode.Forbidden)
                 {
                     Content = new StringContent("fallback", Encoding.UTF8, "text/plain")
                 };
                 resp.Headers.Add("skir-status", err.Code.ToWireNumber().ToString());
                 resp.Headers.Add("skir-message", RpcException.EncodeStatusMessage(err.Message));
-                resp.Headers.Add("skir-error-details-bin", RpcException.EncodeErrorDetailsBase64(err.RawDetails));
+                resp.Headers.Add("skir-detail", RpcException.EncodeStatusMessage(err.Detail));
                 return resp;
             }
         });
@@ -232,7 +219,7 @@ public class RpcCoreTests
         var rpcEx = await Assert.ThrowsAsync<RpcException>(() => client.InvokeRemoteAsync(echo, "fail"));
         Assert.Equal(RpcErrorCode.PermissionDenied, rpcEx.Code);
         Assert.Equal("denied: café", rpcEx.Message);
-        Assert.Equal(99, rpcEx.GetDetail(Serializers.Int32));
+        Assert.Equal("{\"code\":99,\"note\":\"100% denied 🚀\"}", rpcEx.Detail);
 
         Assert.Throws<ArgumentException>(() => new SimpleRpcClient("http://localhost:8080/api?foo=bar"));
         Assert.Throws<ArgumentException>(() => new SimpleRpcClient("ftp://localhost:8080/api"));

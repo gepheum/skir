@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SkirRpc\Internal;
 
 use SkirClient\Headers;
-use SkirClient\PackedErrorDetail;
 use SkirClient\RpcErrorCode;
 
 /**
@@ -19,12 +18,11 @@ final readonly class EndStreamEnvelope
 {
     /**
      * @param ?RpcErrorCode $errorCode `null` for `OK` (`0`), or the canonical non-OK error code (`1..16`).
-     * @param list<PackedErrorDetail> $details
      */
     public function __construct(
         public ?RpcErrorCode $errorCode,
         public ?string $message = null,
-        public array $details = [],
+        public string $detail = '',
         public Headers $trailers = new Headers(),
     ) {}
 

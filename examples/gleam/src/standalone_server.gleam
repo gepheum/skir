@@ -15,6 +15,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import skir_client/rpc_error
+import skir_client/serializer
 import skir_client/timestamp
 import skir_rpc
 import skir_rpc/health
@@ -103,30 +104,30 @@ pub fn build_server() -> server.RpcServer(Nil) {
     let found = process.call_forever(store, GetUser(req.user_id, _))
     Ok(service.get_user_response_new(user: found))
   })
-  // 2. Unary RPC: AddUser (with typed InvalidUserDetail validation error)
+  // 2. Unary RPC: AddUser (with InvalidUserDetail JSON in RpcError.detail)
   |> server.add_method(service.add_user_method(), fn(req, ctx) {
     case req.user.user_id <= 0, req.user.name == "" {
       True, _ ->
         Error(
           rpc_error.new(rpc_error.InvalidArgument, "user_id must be positive")
-          |> rpc_error.with_detail(
+          |> rpc_error.with_detail(serializer.to_dense_json_code(
             service.invalid_user_detail_serializer(),
             service.invalid_user_detail_new(
               field: "user_id",
               reason: "must be greater than 0",
             ),
-          ),
+          )),
         )
       False, True ->
         Error(
           rpc_error.new(rpc_error.InvalidArgument, "name must not be empty")
-          |> rpc_error.with_detail(
+          |> rpc_error.with_detail(serializer.to_dense_json_code(
             service.invalid_user_detail_serializer(),
             service.invalid_user_detail_new(
               field: "name",
               reason: "must not be empty",
             ),
-          ),
+          )),
         )
       False, False -> {
         let count = process.call_forever(store, PutUser(req.user, _))
@@ -178,13 +179,13 @@ pub fn build_server() -> server.RpcServer(Nil) {
                   rpc_error.InvalidArgument,
                   "user_id must be positive",
                 )
-                |> rpc_error.with_detail(
+                |> rpc_error.with_detail(serializer.to_dense_json_code(
                   service.invalid_user_detail_serializer(),
                   service.invalid_user_detail_new(
                     field: "user_id",
                     reason: "must be greater than 0",
                   ),
-                ),
+                )),
               )
             False -> {
               let _ = process.call_forever(store, PutUser(u, _))

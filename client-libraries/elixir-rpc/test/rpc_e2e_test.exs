@@ -70,8 +70,7 @@ defmodule SkirRpc.RpcE2ETest do
 
         err =
           RpcError.new(:resource_exhausted, "quota hit for #{req}")
-          |> RpcError.with_detail(:string, "detail-a")
-          |> RpcError.with_detail(:int32, 42)
+          |> RpcError.with_detail("detail-a 世界\n100%")
 
         {:error, err}
       end)
@@ -113,7 +112,7 @@ defmodule SkirRpc.RpcE2ETest do
           StreamWriter.write(writer, "second")
 
           raise RpcError.new(:aborted, "mid-stream boom")
-                |> RpcError.with_detail(:string, "boom-detail")
+                |> RpcError.with_detail("boom-detail")
         end)
       )
       |> RpcServer.add_method(
@@ -148,7 +147,7 @@ defmodule SkirRpc.RpcE2ETest do
     {server, addr}
   end
 
-  test "all 4 RPC modes, using_stream_writer, headers, trailers, and typed error details" do
+  test "all 4 RPC modes, using_stream_writer, headers, trailers, and error details" do
     {_server, addr} = start_test_server()
 
     client =
@@ -173,12 +172,11 @@ defmodule SkirRpc.RpcE2ETest do
     assert_receive {:trailers, trailers}
     assert Headers.get_all(trailers, "x-trailer") == ["t1", "t2"]
 
-    # 2. Typed error details + trailers on error
+    # 2. Error detail + trailers on error
     assert {:error, %RpcError{} = err} = StreamingRpcClient.invoke_remote(client, @m_fail, "bob")
     assert err.code == :resource_exhausted
     assert err.message == "quota hit for bob"
-    assert RpcError.get_detail(err, :string) == "detail-a"
-    assert RpcError.get_detail(err, :int32) == 42
+    assert err.detail == "detail-a 世界\n100%"
     assert Headers.get_first(err.trailers, "x-err-trailer") == "yes"
 
     # 3. Response-streaming (Enumerable) + headers + trailers
@@ -231,7 +229,7 @@ defmodule SkirRpc.RpcE2ETest do
 
     assert collected == []
     assert %RpcError{code: :aborted, message: "mid-stream boom"} = caught
-    assert RpcError.get_detail(caught, :string) == "boom-detail"
+    assert caught.detail == "boom-detail"
   end
 
   test "gzip, deflate, and custom compression codecs" do
@@ -448,6 +446,16 @@ defmodule SkirRpc.RpcE2ETest do
     # HTTP/1.1 endpoints: SimpleRpcClient, GET /healthz, ?list, ?studio
     simple = SimpleRpcClient.new!(a1.url)
     assert {:ok, "s1"} = SimpleRpcClient.invoke_remote(simple, m_id, "x")
+
+    # SimpleRpcClient also decodes skir-detail from RpcServer HTTP/1.1 error responses
+    {_err_srv, err_addr} = start_test_server()
+    simple_err_client = SimpleRpcClient.new!(err_addr.url)
+
+    assert {:error, %RpcError{} = simple_err} =
+             SimpleRpcClient.invoke_remote(simple_err_client, @m_fail, "http1")
+
+    assert simple_err.code == :resource_exhausted
+    assert simple_err.detail == "detail-a 世界\n100%"
 
     {:ok, _} = Application.ensure_all_started(:inets)
 

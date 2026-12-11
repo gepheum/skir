@@ -40,11 +40,10 @@ class TestUserStore {
     if (user.user_id <= 0) {
       return RpcError(RpcErrorCode::kInvalidArgument,
                       absl::StrCat("Invalid user_id: ", user.user_id))
-          .WithDetail<skirout_service::InvalidUserDetail>(
-              skirout_service::InvalidUserDetail{
-                  .field = "user_id",
-                  .reason = "user_id must be a positive integer",
-              });
+          .WithDetail(skir::ToDenseJson(skirout_service::InvalidUserDetail{
+              .field = "user_id",
+              .reason = "user_id must be a positive integer",
+          }));
     }
     size_t total = 0;
     std::vector<std::shared_ptr<TestWatcherQueue>> watchers_copy;
@@ -307,15 +306,16 @@ TEST(RpcE2ETest, StandaloneRpcServerEndToEnd) {
   ASSERT_TRUE(get_res->user.has_value());
   EXPECT_EQ(get_res->user->name, "Tarzan");
 
-  // Typed RpcError + InvalidUserDetail
+  // Structured RpcError + InvalidUserDetail
   skirout_service::AddUserRequest bad_req;
   bad_req.user.user_id = 0;
   bad_req.user.name = "Bad";
   auto bad_res = client.InvokeRemote(skirout_service::AddUser{}, bad_req);
   ASSERT_FALSE(bad_res.ok());
   EXPECT_EQ(bad_res.error().code(), RpcErrorCode::kInvalidArgument);
-  auto detail = bad_res.error().GetDetail<skirout_service::InvalidUserDetail>();
-  ASSERT_TRUE(detail.has_value());
+  auto detail = skir::Parse<skirout_service::InvalidUserDetail>(
+      bad_res.error().detail(), skir::UnrecognizedValuesPolicy::kKeep);
+  ASSERT_TRUE(detail.ok()) << detail.status();
   EXPECT_EQ(detail->field, "user_id");
 
   // Request-streaming BatchAddUsers

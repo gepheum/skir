@@ -918,10 +918,10 @@ let cors_headers_list =
     ("access-control-allow-methods", "GET, POST, OPTIONS");
     ( "access-control-allow-headers",
       "content-type, skir-encoding, skir-accept-encoding, skir-timeout, \
-       skir-status, skir-message, skir-status-details-bin, *" );
+       skir-status, skir-message, skir-detail, *" );
     ( "access-control-expose-headers",
       "content-type, skir-encoding, skir-accept-encoding, skir-timeout, \
-       skir-status, skir-message, skir-status-details-bin, *" );
+       skir-status, skir-message, skir-detail, *" );
   ]
 
 let classify_error (s : 'auth t) ~(method_name : string)
@@ -1093,7 +1093,7 @@ let execute_framed_call (s : 'auth t) ~(rel_path : string)
             {
               code = Skir.Rpc_error.wire_number err.code;
               message = err.message;
-              raw_details = err.raw_details;
+              detail = err.detail;
               trailers;
             }
         in
@@ -1138,7 +1138,7 @@ let execute_framed_call (s : 'auth t) ~(rel_path : string)
                  let eos =
                    Framing.encode_end_stream_frame ~codec:resp_codec
                      ~min_compression_bytes:s.min_compression_bytes
-                     { code = 0; message = ""; raw_details = []; trailers }
+                     { code = 0; message = ""; detail = ""; trailers }
                  in
                  send_data eos true)
              with exn ->
@@ -1263,14 +1263,14 @@ let handle_simple_unary (s : 'auth t) ~(req_body : string)
             let hdrs =
               [
                 ("skir-status", Int.to_string (Skir.Rpc_error.wire_number err.code));
-                ("skir-message", percent_encode err.message);
+                ("skir-message", Skir.Rpc_error.encode_status_message err.message);
               ]
               @
-              if err.raw_details = [] then []
+              if err.detail = "" then []
               else
                 [
-                  ( "skir-status-details-bin",
-                    Skir.Rpc_error.encode_details_base64 err.raw_details );
+                  ( "skir-detail",
+                    Skir.Rpc_error.encode_status_message err.detail );
                 ]
             in
             ( Skir.Rpc_error.to_http_status err.code,
@@ -1296,14 +1296,14 @@ let handle_simple_unary (s : 'auth t) ~(req_body : string)
                 [
                   ( "skir-status",
                     Int.to_string (Skir.Rpc_error.wire_number err.code) );
-                  ("skir-message", percent_encode err.message);
+                  ("skir-message", Skir.Rpc_error.encode_status_message err.message);
                 ]
                 @
-                if err.raw_details = [] then []
+                if err.detail = "" then []
                 else
                   [
-                    ( "skir-status-details-bin",
-                      Skir.Rpc_error.encode_details_base64 err.raw_details );
+                    ( "skir-detail",
+                      Skir.Rpc_error.encode_status_message err.detail );
                   ]
               in
               ( Skir.Rpc_error.to_http_status err.code,

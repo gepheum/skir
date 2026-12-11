@@ -182,32 +182,21 @@ pub fn rpc_error_codes_roundtrip_test() {
   rpc_error.from_http_status(507) |> should.equal(rpc_error.Internal)
 }
 
-pub fn rpc_error_typed_details_and_packing_test() {
-  let str_ser = skir_client.string_serializer()
-  let int_ser = skir_client.int32_serializer()
-
-  rpc_error.type_id(str_ser) |> should.equal("primitive:string")
-  rpc_error.type_id(int_ser) |> should.equal("primitive:int32")
+pub fn rpc_error_detail_test() {
+  let empty_err = rpc_error.new(rpc_error.InvalidArgument, "bad input")
+  empty_err.detail |> should.equal("")
 
   let err =
-    rpc_error.new(rpc_error.InvalidArgument, "bad input")
-    |> rpc_error.with_detail(str_ser, "field_x")
-    |> rpc_error.with_detail(int_ser, 42)
-    |> rpc_error.with_detail(str_ser, "field_y")
+    empty_err
+    |> rpc_error.with_detail(
+      "{\"field\":\"user_id\",\"reason\":\"must be > 0\"}",
+    )
 
-  rpc_error.get_detail(err, str_ser) |> should.equal(Ok("field_x"))
-  rpc_error.get_details(err, str_ser) |> should.equal(["field_x", "field_y"])
-  rpc_error.get_detail(err, int_ser) |> should.equal(Ok(42))
-  rpc_error.get_detail(err, skir_client.bool_serializer())
-  |> should.equal(Error(Nil))
+  err.detail
+  |> should.equal("{\"field\":\"user_id\",\"reason\":\"must be > 0\"}")
 
-  // Pack & unpack Base64 wire format
-  let packed = rpc_error.pack_details_base64(err.details)
-  let assert Ok(unpacked) = rpc_error.unpack_details_base64(packed)
-  let restored = rpc_error.RpcError(..err, details: unpacked)
-  rpc_error.get_details(restored, str_ser)
-  |> should.equal(["field_x", "field_y"])
-  rpc_error.get_detail(restored, int_ser) |> should.equal(Ok(42))
+  let replaced = rpc_error.with_detail(err, "override")
+  replaced.detail |> should.equal("override")
 }
 
 pub fn rpc_error_status_message_percent_encoding_test() {

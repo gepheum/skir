@@ -81,7 +81,7 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
                 }),
                 _ => Err(
                     RpcError::new(RpcErrorCode::Unauthenticated, "missing bearer")
-                        .with_detail(&Serializer::string(), &"auth-required".to_owned()),
+                        .with_detail("auth-required"),
                 ),
             }
         })
@@ -106,8 +106,7 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
             ctx.response_trailers().set("x-ctx-trl", "from-ctx");
             return Err(RpcError::new(RpcErrorCode::ResourceExhausted, "rate limit")
                 .with_headers([("x-err-trl", "retry-5s")])
-                .with_detail(&Serializer::int32(), &429)
-                .with_detail(&Serializer::string(), &"bucket:api".to_owned()));
+                .with_detail(r#"{"limit":429,"bucket":"api"}"#));
         }
         ctx.response_headers().set("x-user", &ctx.auth().user_id);
         ctx.response_trailers().set("x-done", "true");
@@ -121,8 +120,9 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
             ctx.flush_response_headers();
             for i in 1..=n {
                 if i == 99 {
-                    return Err(RpcError::new(RpcErrorCode::Aborted, "stopped at 99")
-                        .with_detail(&Serializer::int32(), &99));
+                    return Err(
+                        RpcError::new(RpcErrorCode::Aborted, "stopped at 99").with_detail("99")
+                    );
                 }
                 writer.write(i).await?;
             }
@@ -152,17 +152,14 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
 
     let addr = server.listen("127.0.0.1", 0).await.unwrap();
 
-    // 1. Unauthenticated client rejected by auth_extractor with typed detail
+    // 1. Unauthenticated client rejected by auth_extractor with string detail
     let unauth_client = StreamingRpcClient::new(&addr.url).unwrap();
     let unauth_err = unauth_client
         .invoke_remote(&echo, "hi".to_owned())
         .await
         .unwrap_err();
     assert_eq!(unauth_err.code, RpcErrorCode::Unauthenticated);
-    assert_eq!(
-        unauth_err.get_detail(&Serializer::string()).as_deref(),
-        Some("auth-required")
-    );
+    assert_eq!(unauth_err.detail, "auth-required");
     unauth_client.close().await;
 
     // 2. Authenticated client with gzip request compression + client interceptor
@@ -210,17 +207,13 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
     assert_eq!(seen_hdr.lock().unwrap().get_first("x-server-ic"), Some("1"));
     assert_eq!(seen_trl.lock().unwrap().get_first("x-done"), Some("true"));
 
-    // Typed error details + merged trailers
+    // Structured error detail + merged trailers
     let quota_err = client
         .invoke_remote(&echo, "quota-err".to_owned())
         .await
         .unwrap_err();
     assert_eq!(quota_err.code, RpcErrorCode::ResourceExhausted);
-    assert_eq!(quota_err.get_detail(&Serializer::int32()), Some(429));
-    assert_eq!(
-        quota_err.get_detail(&Serializer::string()).as_deref(),
-        Some("bucket:api")
-    );
+    assert_eq!(quota_err.detail, r#"{"limit":429,"bucket":"api"}"#);
     assert_eq!(quota_err.headers.get_first("x-ctx-trl"), Some("from-ctx"));
     assert_eq!(quota_err.headers.get_first("x-err-trl"), Some("retry-5s"));
 
@@ -256,7 +249,7 @@ async fn all_four_modes_compression_headers_trailers_auth_interceptors_and_error
     assert_eq!(count_before_err, 98);
     let mid_e = terminal_err.unwrap();
     assert_eq!(mid_e.code, RpcErrorCode::Aborted);
-    assert_eq!(mid_e.get_detail(&Serializer::int32()), Some(99));
+    assert_eq!(mid_e.detail, "99");
 
     // Request-streaming via Vec AND via open_stream
     let sum1 = client.invoke_remote(&sum, vec![10, 20, 12]).await.unwrap();
@@ -426,6 +419,10 @@ async fn http1_simple_client_list_studio_healthz_cors_and_web_streaming_framed_h
     let range = range_method();
 
     server.add_method(&echo, |req, ctx| async move {
+        if req == "fail-simple" {
+            return Err(RpcError::new(RpcErrorCode::InvalidArgument, "simple bad")
+                .with_detail("café % detail\nline2"));
+        }
         ctx.response_headers().set("x-proto", ctx.protocol());
         Ok(format!("ok:{req}"))
     });
@@ -465,6 +462,14 @@ async fn http1_simple_client_list_studio_healthz_cors_and_web_streaming_framed_h
         "ok:via-post"
     );
     assert_eq!(*seen_proto.lock().unwrap(), "simple");
+
+    let simple_err = simple
+        .invoke_remote(&echo, &"fail-simple".to_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(simple_err.code, RpcErrorCode::InvalidArgument);
+    assert_eq!(simple_err.message, "simple bad");
+    assert_eq!(simple_err.detail, "café % detail\nline2");
 
     // 2. HTTP/1.1 GET query RPC (for browser TypeScript clients), ?list, ?studio, /healthz, OPTIONS CORS
     let http = reqwest::Client::new();

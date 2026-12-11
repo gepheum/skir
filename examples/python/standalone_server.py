@@ -7,7 +7,7 @@
 #
 # Demonstrates:
 #   1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
-#      typed `RpcError` validation details (`InvalidUserDetail`)
+#      structured `RpcError` validation details (`InvalidUserDetail`)
 #   2. Response-streaming RPC (`WatchUsers`) via `using_stream_writer` pushing
 #      live user-creation events until the client cancels (`ctx.cancelled`)
 #   3. Request-streaming RPC (`BatchAddUsers`) consuming `AsyncIterable[User]`
@@ -59,11 +59,11 @@ def create_user_rpc_server(*, quiet: bool = False) -> RpcServer[AuthContext]:
             raise RpcError(
                 "invalid_argument",
                 f"Invalid user_id: {user.user_id}",
-            ).with_detail(
-                service_skir.InvalidUserDetail.serializer,
-                service_skir.InvalidUserDetail(
-                    field="user_id",
-                    reason="user_id must be a positive integer",
+                detail=service_skir.InvalidUserDetail.serializer.to_json_code(
+                    service_skir.InvalidUserDetail(
+                        field="user_id",
+                        reason="user_id must be a positive integer",
+                    )
                 ),
             )
         users[user.user_id] = user

@@ -241,25 +241,15 @@ defmodule Skir.SimpleRpcClient do
           URI.decode(encoded_msg)
       end
 
-    raw_details =
-      Headers.get_first(resp_headers, "skir-status-details-bin") ||
-        Headers.get_first(resp_headers, "skir-error-details-bin")
-
-    details =
-      case raw_details do
-        nil ->
-          []
-
-        encoded ->
-          case RpcError.decode_details_base64(encoded) do
-            {:ok, parsed} -> parsed
-            {:error, _} -> []
-          end
+    detail =
+      case Headers.get_first(resp_headers, "skir-detail") do
+        nil -> ""
+        encoded -> URI.decode(encoded)
       end
 
     RpcError.new(code, message,
       headers: resp_headers,
-      details: details,
+      detail: detail,
       status_code: status
     )
   end

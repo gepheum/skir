@@ -3,7 +3,7 @@
 //
 // Demonstrates:
 //   1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
-//      typed `RpcError` validation details (`InvalidUserDetail`)
+//      structured `RpcError` validation details (`InvalidUserDetail`)
 //   2. Response-streaming RPC (`WatchUsers`) via `using_stream_writer` pushing
 //      live user-creation events until the client cancels (`ctx.cancelled()`)
 //   3. Request-streaming RPC (`BatchAddUsers`) consuming a `RequestStream<User>`
@@ -30,6 +30,7 @@ use skir_rpc::{
     using_stream_writer, BoxServerStream, RequestStream, RpcError, RpcErrorCode, RpcServer,
     RpcServerOptions, ServerCallContext, ServerInterceptorNext, ServingStatus,
 };
+use skir_rust_example::skir_client::JsonFlavor;
 use tokio::sync::{broadcast, RwLock};
 
 use skir_rust_example::skirout::base::service::{
@@ -60,18 +61,19 @@ impl UserStore {
 
     async fn add_user(&self, user: User) -> Result<usize, RpcError> {
         if user.user_id <= 0 {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidArgument,
-                format!("Invalid user_id: {}", user.user_id),
-            )
-            .with_detail(
-                &InvalidUserDetail::serializer(),
+            let detail_json = InvalidUserDetail::serializer().to_json(
                 &InvalidUserDetail {
                     field: "user_id".to_owned(),
                     reason: "user_id must be a positive integer".to_owned(),
                     ..Default::default()
                 },
-            ));
+                JsonFlavor::Dense,
+            );
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidArgument,
+                format!("Invalid user_id: {}", user.user_id),
+            )
+            .with_detail(detail_json));
         }
 
         let mut guard = self.users.write().await;

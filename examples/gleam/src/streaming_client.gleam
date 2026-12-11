@@ -11,7 +11,7 @@ import gleam/int
 import gleam/io
 import gleam/option.{None, Some}
 import skir_client/headers
-import skir_client/rpc_error
+import skir_client/serializer
 import skir_rpc/client
 import skir_rpc/health
 import skir_rpc/stream
@@ -64,7 +64,7 @@ pub fn main() {
     None -> io.println("Unary GetUser: not found")
   }
 
-  // 3. Catching RpcError and extracting typed InvalidUserDetail
+  // 3. Catching RpcError and decoding InvalidUserDetail JSON from detail
   let invalid_user =
     user.user_new(
       user_id: 0,
@@ -83,15 +83,17 @@ pub fn main() {
     Ok(_) -> io.println("Unexpected success for invalid user")
     Error(err) -> {
       io.println("Caught expected RpcError: " <> err.message)
-      case rpc_error.get_detail(err, service.invalid_user_detail_serializer()) {
+      case
+        serializer.from_json_code(
+          service.invalid_user_detail_serializer(),
+          err.detail,
+        )
+      {
         Ok(detail) ->
           io.println(
-            "  Typed detail -> field="
-            <> detail.field
-            <> ", reason="
-            <> detail.reason,
+            "  Detail -> field=" <> detail.field <> ", reason=" <> detail.reason,
           )
-        Error(Nil) -> io.println("  (no typed detail)")
+        Error(_) -> io.println("  (no detail)")
       }
     }
   }

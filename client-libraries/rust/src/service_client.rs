@@ -7,7 +7,7 @@ use super::serializer::{JsonFlavor, UnrecognizedValues};
 
 // Re-export RpcError from `service_client` for 100% backward compatibility with
 // callers importing `skir_client::service_client::RpcError`.
-pub use super::rpc_error::{PackedErrorDetail, RpcError, RpcErrorCode};
+pub use super::rpc_error::{RpcError, RpcErrorCode};
 
 /// Configuration options for [`SimpleRpcClient`].
 #[derive(Clone)]
@@ -159,7 +159,7 @@ impl SimpleCallOptions {
 /// and HTTP/2 SkirRPC services (`RpcServer` in `skir-rpc`).
 ///
 /// For streaming RPCs, single-connection HTTP/2 multiplexing, `dns:///` load
-/// balancing, message compression, interceptors, trailing headers, and typed
+/// balancing, message compression, interceptors, trailing headers, and structured
 /// [`RpcError`] details, use `StreamingRpcClient` in the `skir-rpc` crate.
 ///
 /// # Example
@@ -348,18 +348,15 @@ impl SimpleRpcClient {
                         detail_text
                     }
                 });
-            let details = resp_headers
-                .get_first("skir-error-details-bin")
-                .or_else(|| resp_headers.get_first("skir-status-details-bin"))
-                .and_then(decode_base64)
-                .map(|raw| decode_error_details_wire(&raw))
+            let detail = resp_headers
+                .get_first("skir-detail")
+                .filter(|d| !d.is_empty())
+                .map(percent_decode_status_message)
                 .unwrap_or_default();
-            let mut err = RpcError::new(code, message)
+            let err = RpcError::new(code, message)
                 .with_status_code(http_status)
+                .with_detail(detail)
                 .with_headers(resp_headers);
-            if !details.is_empty() {
-                err = err.with_packed_details(details);
-            }
             Err(err)
         }
     }
@@ -644,68 +641,4 @@ fn percent_decode_status_message(encoded: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap_or_else(|_| encoded.to_owned())
-}
-
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u8 = 0;
-    for b in input.bytes() {
-        if b.is_ascii_whitespace() {
-            continue;
-        }
-        if b == b'=' {
-            break;
-        }
-        let val: u32 = match b {
-            b'A'..=b'Z' => (b - b'A') as u32,
-            b'a'..=b'z' => (b - b'a' + 26) as u32,
-            b'0'..=b'9' => (b - b'0' + 52) as u32,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        buf = (buf << 6) | val;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xff) as u8);
-        }
-    }
-    Some(out)
-}
-
-fn decode_error_details_wire(buf: &[u8]) -> Vec<PackedErrorDetail> {
-    if buf.len() < 2 {
-        return Vec::new();
-    }
-    let count = u16::from_be_bytes([buf[0], buf[1]]) as usize;
-    let mut offset = 2usize;
-    let mut out = Vec::with_capacity(count.min(16));
-    for _ in 0..count {
-        if offset + 2 > buf.len() {
-            break;
-        }
-        let id_len = u16::from_be_bytes([buf[offset], buf[offset + 1]]) as usize;
-        offset += 2;
-        if offset + id_len + 4 > buf.len() {
-            break;
-        }
-        let type_id = String::from_utf8_lossy(&buf[offset..offset + id_len]).into_owned();
-        offset += id_len;
-        let payload_len = u32::from_be_bytes([
-            buf[offset],
-            buf[offset + 1],
-            buf[offset + 2],
-            buf[offset + 3],
-        ]) as usize;
-        offset += 4;
-        if offset + payload_len > buf.len() {
-            break;
-        }
-        let payload = buf[offset..offset + payload_len].to_vec();
-        offset += payload_len;
-        out.push(PackedErrorDetail { type_id, payload });
-    }
-    out
 }

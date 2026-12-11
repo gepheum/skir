@@ -9,7 +9,7 @@ Example project demonstrating [Skir's Go code generator](https://skir.build/docs
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and structured error details |
 | [`snippets.go`](./snippets.go) | Walkthrough of generated structs, enums, visitors, JSON/binary serialization, keyed lists, and reflection |
 | [`cmd/start-service/main.go`](./cmd/start-service/main.go) | HTTP/1.1 SkirRPC `Service` (`skir-go-client`) embedded in Go's standard `net/http` server |
 | [`cmd/standalone-server/main.go`](./cmd/standalone-server/main.go) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir-go-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |

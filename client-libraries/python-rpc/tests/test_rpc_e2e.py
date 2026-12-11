@@ -247,14 +247,17 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
         async def fail_handler(kind: str, ctx: ServerCallContext[str]) -> str:
             ctx.response_trailers.set("x-fail-stage", "handler")
             if kind == "typed":
-                raise (
-                    RpcError(
-                        "failed_precondition",
-                        "insufficient balance 💰",
-                        headers={"x-err-hdr": "e1"},
-                    )
-                    .with_detail(STR_SER, "wallet_locked")
-                    .with_detail(INT_SER, 99)
+                raise RpcError(
+                    "failed_precondition",
+                    "insufficient balance 💰",
+                    detail='{"reason":"wallet_locked","code":99}',
+                    headers={"x-err-hdr": "e1"},
+                )
+            if kind == "utf8":
+                raise RpcError(
+                    "invalid_argument",
+                    "bad input",
+                    detail='{"reason":"100% invalid 🚀"}',
                 )
             if kind == "service":
                 raise ServiceError("429: Too Many Requests", "slow down")
@@ -289,15 +292,14 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(captured_hdrs[0].get_list("x-multi"), ["h1", "h2"])
                     self.assertEqual(captured_trls[0].get("x-cost"), "42")
 
-            # Typed RpcError details + merged trailers
+            # Structured RpcError detail + merged trailers + HTTP/1.1 skir-detail header
             async with StreamingRpcClient(addr.url) as client:
                 with self.assertRaises(RpcError) as err_ctx:
                     await client.invoke_remote(FailMethod, "typed")
                 err = err_ctx.exception
                 self.assertEqual(err.code, "failed_precondition")
                 self.assertEqual(err.message, "insufficient balance 💰")
-                self.assertEqual(err.get_detail(STR_SER), "wallet_locked")
-                self.assertEqual(err.get_detail(INT_SER), 99)
+                self.assertEqual(err.detail, '{"reason":"wallet_locked","code":99}')
                 self.assertEqual(err.headers.get("x-fail-stage"), "handler")
                 self.assertEqual(err.headers.get("x-err-hdr"), "e1")
 
@@ -320,6 +322,15 @@ class TestRpcEndToEnd(unittest.IsolatedAsyncioTestCase):
                         EchoUnary, "hi", headers={"authorization": "reject"}
                     )
                 self.assertEqual(auth_ctx.exception.code, "unauthenticated")
+
+            # HTTP/1.1 SimpleRpcClient receives percent-decoded skir-detail
+            simple_client = SimpleRpcClient(addr.url)
+            with self.assertRaises(RpcError) as simple_err_ctx:
+                await simple_client.invoke_remote_async(FailMethod, "utf8")
+            self.assertEqual(simple_err_ctx.exception.code, "invalid_argument")
+            self.assertEqual(
+                simple_err_ctx.exception.detail, '{"reason":"100% invalid 🚀"}'
+            )
         finally:
             await server.shutdown()
 

@@ -1196,14 +1196,14 @@ fn handle_framed_rpc(
                       framing.EndOfStreamEnvelope(
                         code: rpc_error.wire_number(rpc_error.DeadlineExceeded),
                         message: Some("Deadline exceeded"),
-                        details: [],
+                        detail: None,
                         trailers: trailers,
                       )
                     False, Ok(Nil) ->
                       framing.EndOfStreamEnvelope(
                         code: 0,
                         message: None,
-                        details: [],
+                        detail: None,
                         trailers: trailers,
                       )
                     False, Error(err) -> {
@@ -1216,10 +1216,14 @@ fn handle_framed_rpc(
                       server.options.error_logger(info)
                       let merged_trailers =
                         headers.merged_with(trailers, err.trailers)
+                      let detail_opt = case err.detail {
+                        "" -> None
+                        d -> Some(d)
+                      }
                       framing.EndOfStreamEnvelope(
                         code: rpc_error.wire_number(err.code),
                         message: Some(err.message),
-                        details: err.details,
+                        detail: detail_opt,
                         trailers: merged_trailers,
                       )
                     }
@@ -1363,19 +1367,21 @@ fn send_framed_immediate_error(
         #("skir-status", int.to_string(rpc_error.wire_number(err.code))),
         #("skir-message", rpc_error.encode_status_message(err.message)),
       ],
-      case err.details {
-        [] -> []
-        ds -> [
-          #("skir-error-details-bin", rpc_error.pack_details_base64(ds)),
-        ]
+      case err.detail {
+        "" -> []
+        d -> [#("skir-detail", rpc_error.encode_status_message(d))]
       },
       cors_hdrs,
     ])
+  let detail_opt = case err.detail {
+    "" -> None
+    d -> Some(d)
+  }
   let eos =
     framing.EndOfStreamEnvelope(
       code: rpc_error.wire_number(err.code),
       message: Some(err.message),
-      details: err.details,
+      detail: detail_opt,
       trailers: err.trailers,
     )
   ffi_send_headers(handle, 200, hdrs, False)
@@ -1658,11 +1664,9 @@ fn send_simple_rpc_error(
         #("skir-status", int.to_string(rpc_error.wire_number(err.code))),
         #("skir-message", rpc_error.encode_status_message(err.message)),
       ],
-      case err.details {
-        [] -> []
-        ds -> [
-          #("skir-error-details-bin", rpc_error.pack_details_base64(ds)),
-        ]
+      case err.detail {
+        "" -> []
+        d -> [#("skir-detail", rpc_error.encode_status_message(d))]
       },
       cors_hdrs,
     ])
@@ -2094,7 +2098,7 @@ fn cors_headers() -> List(#(String, String)) {
     ),
     #(
       "access-control-expose-headers",
-      "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-error-details-bin, skir-status-details-bin, *",
+      "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-detail, *",
     ),
   ]
 }

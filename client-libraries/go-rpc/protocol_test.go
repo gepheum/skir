@@ -30,15 +30,10 @@ func TestFraming_RoundTripAndCompression(t *testing.T) {
 			trailers := skir.NewHeaders()
 			trailers.Append("x-trace", "a")
 			trailers.Append("x-trace", "b")
-			detailErr := skir.WithErrorDetail(
-				skir.NewRpcError(skir.RpcErrorCodeNotFound, "missing"),
-				skir.StringSerializer(),
-				"item-99",
-			)
 			eosFrame, err := EncodeEndStreamFrame(EndStreamEnvelope{
 				Code:     skir.RpcErrorCodeNotFound.WireNumber(),
 				Message:  "missing",
-				Details:  detailErr.RawDetails(),
+				Detail:   "item-99",
 				Trailers: trailers,
 			}, FrameEncodeOptions{Codec: codec, MinCompressionBytes: 256})
 			if err != nil {
@@ -69,10 +64,8 @@ func TestFraming_RoundTripAndCompression(t *testing.T) {
 			if got := f2.EndStream.Trailers.Get("x-trace"); got != "a, b" {
 				t.Errorf("trailers x-trace = %q, want %q", got, "a, b")
 			}
-			rebuilt := skir.NewRpcError(skir.RpcErrorCodeNotFound, f2.EndStream.Message).WithRawDetails(f2.EndStream.Details)
-			d, ok := skir.GetErrorDetail(rebuilt, skir.StringSerializer())
-			if !ok || d != "item-99" {
-				t.Errorf("error detail = (%q, %v), want (item-99, true)", d, ok)
+			if f2.EndStream.Detail != "item-99" {
+				t.Errorf("error detail = %q, want %q", f2.EndStream.Detail, "item-99")
 			}
 
 			if _, err := fr.Next(); err != io.EOF {

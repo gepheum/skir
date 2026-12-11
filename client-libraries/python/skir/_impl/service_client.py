@@ -8,7 +8,7 @@ import ssl
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Final, Mapping, Protocol, Union, cast, overload
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from skir._impl.headers import Headers, HeadersInit, override_headers
 from skir._impl.method import Method, Request, Response
@@ -39,7 +39,7 @@ class SimpleRpcClient:
     Compatible with both HTTP/1.1 (:class:`Service` / :class:`ServiceAsync`) and
     HTTP/2 (``RpcServer`` in ``skir-rpc``) SkirRPC services. For streaming RPCs,
     HTTP/2 multiplexing, ``dns:///`` load balancing, message compression,
-    interceptors, trailing headers, and typed :class:`RpcError` details, use
+    interceptors, trailing headers, and structured :class:`RpcError` details, use
     ``StreamingRpcClient`` (in the ``skir-rpc`` package).
 
     Zero third-party dependencies: supports synchronous :meth:`invoke_remote`
@@ -516,9 +516,12 @@ class SimpleRpcClient:
         message = f"HTTP status {status_code}"
         if re.match(r"text/plain\b", content_type) and response_data:
             message = f"{message}: {response_data}"
+        raw_detail = resp_headers.get("skir-detail")
+        detail = _decode_status_text(raw_detail) if raw_detail else ""
         raise RpcError(
             http_status_to_rpc_error_code(status_code),
             message,
+            detail=detail,
             headers=resp_headers,
         )
 
@@ -529,6 +532,13 @@ ServiceClient = SimpleRpcClient
 .. deprecated:: 1.1.2
     Use :class:`SimpleRpcClient` instead.
 """
+
+
+def _decode_status_text(encoded: str) -> str:
+    try:
+        return unquote(encoded, errors="strict")
+    except UnicodeDecodeError:
+        return unquote(encoded, errors="replace")
 
 
 def _ensure_unary_method(method: Any) -> None:

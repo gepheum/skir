@@ -11,7 +11,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`RpcServer` / `RpcServer<TAuthMeta>`):** Serves TLS/mTLS ALPN (`h2` + `http/1.1`) or cleartext prior-knowledge `h2c` + `http/1.1` on a single TCP port with graceful shutdown draining and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient`, browser `GET` query requests, `WebStreamingRpcClient`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and uses JSON for HTTP/1.1 unary calls) while decoding via `Serializer<T>.FromBytes()` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode.Cancelled` .. `RpcErrorCode.Unauthenticated`), immutable `Headers`, and typed Skir error details (`err.WithDetail` / `err.GetDetail` / `err.TryGetDetail` / `err.GetDetails`).
+- **Rich status & structured error detail:** All 16 canonical error codes (`RpcErrorCode.Cancelled` .. `RpcErrorCode.Unauthenticated`), immutable `Headers`, and optional string `err.Detail` (for passing serialized Skir JSON or plain text).
 - **Compression:** Built-in `gzip`, `deflate` (RFC 1950 zlib), and `br` (Brotli) with streaming zip-bomb protection (`MaxReceiveMessageBytes`), plus pluggable custom `ICompressionCodec` implementations.
 - **Built-in operational services:** Health checking (`CheckHealthAsync`, streaming `WatchHealthAsync`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -179,17 +179,18 @@ await foreach (var reply in duplex)
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
-Throw `RpcException` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` values, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Throw `RpcException` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` values, optional trailing `Headers`, and an optional string `detail` payload (e.g., JSON serialized from a Skir type):
 
 ```csharp
 // Server side:
 throw new RpcException(
     RpcErrorCode.ResourceExhausted,
     "API quota exceeded",
-    headers: Headers.Of(("x-retry-after-ms", "1000")))
-    .WithDetail(QuotaFailure.Serializer, new QuotaFailure { Limit = 100, Subject = "user:42" });
+    headers: Headers.Of(("x-retry-after-ms", "1000")),
+    detail: QuotaFailure.Serializer.ToJson(
+        new QuotaFailure { Limit = 100, Subject = "user:42" }));
 
 // Client side:
 try
@@ -198,8 +199,10 @@ try
 }
 catch (RpcException ex) when (ex.Code == RpcErrorCode.ResourceExhausted)
 {
-    if (ex.TryGetDetail(QuotaFailure.Serializer, out var quota))
-        Console.Error.WriteLine($"Quota limit={quota.Limit}, retryAfter={ex.Headers.Get("x-retry-after-ms")}");
+    var quota = !string.IsNullOrEmpty(ex.Detail)
+        ? QuotaFailure.Serializer.FromJson(ex.Detail)
+        : null;
+    Console.Error.WriteLine($"Quota limit={quota?.Limit}, retryAfter={ex.Headers.Get("x-retry-after-ms")}");
 }
 ```
 

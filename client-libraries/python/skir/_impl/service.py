@@ -311,7 +311,7 @@ class Service(Generic[RequestMeta]):
       ``StreamingRpcClient`` and browser ``WebStreamingRpcClient``),
       length-prefixed framing, message compression (``gzip``/``deflate``/``br``),
       deadlines & cooperative cancellation, interceptors, initial/trailing
-      headers, typed ``RpcError`` details, TLS/mTLS, built-in health checking
+      headers, structured ``RpcError`` codes/details, TLS/mTLS, built-in health checking
       (``Check``/``Watch``/``/healthz``), and graceful ``GOAWAY`` connection
       draining.
 

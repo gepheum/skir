@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "build.skir"
-version = "0.1.1"
+version = "0.1.2"
 
 kotlin {
     jvmToolchain(17)
@@ -21,7 +21,7 @@ repositories {
 val nettyVersion = "4.1.115.Final"
 
 dependencies {
-    api("build.skir:skir-client:1.1.7")
+    api("build.skir:skir-client:1.1.8")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.5.1")
     implementation("com.squareup.okio:okio:3.6.0")

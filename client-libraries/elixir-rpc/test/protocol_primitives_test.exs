@@ -17,9 +17,9 @@ defmodule SkirRpc.ProtocolPrimitivesTest do
 
       err =
         RpcError.new(:not_found, "missing item")
-        |> RpcError.with_detail(:string, "id-99")
+        |> RpcError.with_detail("id-99")
 
-      {:ok, f3} = Framing.encode_eos_frame(err.code, err.message, err.details, trailers, gzip)
+      {:ok, f3} = Framing.encode_eos_frame(err.code, err.message, err.detail, trailers, gzip)
 
       combined = f1 <> f2 <> f3
       # Feed 3 bytes at a time to stress incremental decoding
@@ -56,8 +56,11 @@ defmodule SkirRpc.ProtocolPrimitivesTest do
       assert eos.code == :not_found
       assert eos.message == "missing item"
       assert Headers.get_all(eos.trailers, "x-tag") == ["a", "b"]
-      restored = RpcError.new(eos.code, eos.message, details: eos.details)
-      assert RpcError.get_detail(restored, :string) == "id-99"
+      restored = RpcError.new(eos.code, eos.message, detail: eos.detail)
+      assert restored.detail == "id-99"
+
+      {:ok, empty_eos} = Framing.encode_eos_frame(:invalid_argument, "bad", "")
+      refute String.contains?(binary_part(empty_eos, 5, byte_size(empty_eos) - 5), ~s("detail"))
     end
 
     test "rejects unknown flag bits with :internal, oversized frames with :resource_exhausted, and truncated EOF with :data_loss" do

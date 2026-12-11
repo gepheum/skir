@@ -1,31 +1,11 @@
-import {
-  RpcError,
-  ServiceError,
-  type RpcErrorCode,
-  type Serializer,
-} from "skir-client";
-import {
-  base64ToBytes,
-  bytesToBase64,
-  decodeUtf8,
-  encodeUtf8,
-} from "./base64.js";
+import { RpcError, ServiceError, type RpcErrorCode } from "skir-client";
+import { encodeUtf8 } from "./base64.js";
 
 export { RpcError };
 export type { RpcErrorCode };
 
 /** Internal wire status code (`"ok"` or an {@link RpcErrorCode}). */
 export type RpcStatusCode = "ok" | RpcErrorCode;
-
-/**
- * Serialized error detail attached to an {@link RpcError}.
- */
-export interface PackedErrorDetail {
-  /** Stable Skir type identifier, e.g. `"record:errors.skir:QuotaFailure"` or `"primitive:string"`. */
-  readonly typeId: string;
-  /** Encoded representation of the detail value. */
-  readonly payload: Uint8Array;
-}
 
 const WIRE_NUMBER_TO_STATUS_CODE: readonly RpcStatusCode[] = [
   "ok",
@@ -178,142 +158,6 @@ export function rpcErrorCodeToHttpStatus(code: RpcErrorCode): number {
   }
 }
 
-/** Computes a deterministic type identifier for any Skir {@link Serializer}. */
-export function getSerializerTypeId<T>(serializer: Serializer<T>): string {
-  const desc = serializer.typeDescriptor.asJson() as {
-    readonly type?: {
-      readonly kind?: string;
-      readonly value?: unknown;
-    };
-  };
-  const sig = desc?.type;
-  if (sig && typeof sig.kind === "string") {
-    if (typeof sig.value === "string") {
-      return `${sig.kind}:${sig.value}`;
-    }
-    return `${sig.kind}:${JSON.stringify(sig.value)}`;
-  }
-  return "unknown";
-}
-
-/** Packs a typed Skir value into a {@link PackedErrorDetail} (serialized as dense JSON UTF-8; decoded via `fromBytes`). */
-export function packErrorDetail<T>(
-  serializer: Serializer<T>,
-  value: T,
-): PackedErrorDetail {
-  return {
-    typeId: getSerializerTypeId(serializer),
-    payload: encodeUtf8(serializer.toJsonCode(value)),
-  };
-}
-
-/**
- * Encodes a list of {@link PackedErrorDetail} entries into a compact binary
- * wire buffer.
- *
- * Wire layout:
- * `[count: u16 BE] ( [typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload] )*`
- */
-export function encodeErrorDetailsWire(
-  details: readonly PackedErrorDetail[],
-): Uint8Array {
-  const encodedIds = details.map((d) => encodeUtf8(d.typeId));
-  let totalBytes = 2;
-  for (let i = 0; i < details.length; i++) {
-    totalBytes +=
-      2 + encodedIds[i]!.byteLength + 4 + details[i]!.payload.byteLength;
-  }
-  const out = new Uint8Array(totalBytes);
-  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
-  let offset = 0;
-  view.setUint16(offset, details.length, false);
-  offset += 2;
-  for (let i = 0; i < details.length; i++) {
-    const idBytes = encodedIds[i]!;
-    const payload = details[i]!.payload;
-    view.setUint16(offset, idBytes.byteLength, false);
-    offset += 2;
-    out.set(idBytes, offset);
-    offset += idBytes.byteLength;
-    view.setUint32(offset, payload.byteLength, false);
-    offset += 4;
-    out.set(payload, offset);
-    offset += payload.byteLength;
-  }
-  return out;
-}
-
-/** Decodes a binary error-details buffer back into {@link PackedErrorDetail}s. */
-export function decodeErrorDetailsWire(
-  buf: Uint8Array,
-): readonly PackedErrorDetail[] {
-  if (buf.byteLength < 2) {
-    return [];
-  }
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const count = view.getUint16(0, false);
-  let offset = 2;
-  const result: PackedErrorDetail[] = [];
-  for (let i = 0; i < count; i++) {
-    if (offset + 2 > buf.byteLength) {
-      break;
-    }
-    const idLen = view.getUint16(offset, false);
-    offset += 2;
-    if (offset + idLen + 4 > buf.byteLength) {
-      break;
-    }
-    const typeId = decodeUtf8(buf.subarray(offset, offset + idLen));
-    offset += idLen;
-    const payloadLen = view.getUint32(offset, false);
-    offset += 4;
-    if (offset + payloadLen > buf.byteLength) {
-      break;
-    }
-    const payload = buf.slice(offset, offset + payloadLen);
-    offset += payloadLen;
-    result.push({ typeId, payload });
-  }
-  return result;
-}
-
-export function encodeErrorDetailsBase64(
-  details: readonly PackedErrorDetail[],
-): string {
-  return bytesToBase64(encodeErrorDetailsWire(details));
-}
-
-export function decodeErrorDetailsBase64(
-  b64: string,
-): readonly PackedErrorDetail[] {
-  return decodeErrorDetailsWire(base64ToBytes(b64));
-}
-
-export function attachPackedErrorDetails(
-  err: RpcError,
-  details: readonly PackedErrorDetail[] | undefined,
-): RpcError {
-  if (details && details.length > 0) {
-    Object.defineProperty(err, ERROR_DETAILS_SYMBOL, {
-      value: [...details],
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-  return err;
-}
-
-export function getPackedErrorDetails(
-  err: RpcError,
-): readonly PackedErrorDetail[] {
-  return (
-    (
-      err as unknown as Record<symbol, readonly PackedErrorDetail[] | undefined>
-    )[ERROR_DETAILS_SYMBOL] ?? []
-  );
-}
-
 /** Converts a {@link ServiceError} (`skir-client`) into an {@link RpcError}. */
 export function serviceErrorToRpcError(err: ServiceError): RpcError {
   return new RpcError(httpStatusToRpcErrorCode(err.statusCode), err.message, {
@@ -321,7 +165,7 @@ export function serviceErrorToRpcError(err: ServiceError): RpcError {
   });
 }
 
-/** Percent-encodes non-ASCII / control characters for HTTP/2 `skir-message` header/trailer safety. */
+/** Percent-encodes non-ASCII / control characters for HTTP/2 `skir-message` and `skir-detail` header/trailer safety. */
 export function encodeStatusMessage(message: string): string {
   return message.replace(/[^\x20-\x24\x26-\x7e]|%/gu, (ch) =>
     Array.from(encodeUtf8(ch)).reduce(
@@ -332,7 +176,7 @@ export function encodeStatusMessage(message: string): string {
   );
 }
 
-/** Decodes a percent-encoded `skir-message` header/trailer back into UTF-8. */
+/** Decodes a percent-encoded `skir-message` or `skir-detail` header/trailer back into UTF-8. */
 export function decodeStatusMessage(encoded: string | undefined): string {
   if (!encoded) {
     return "";
@@ -343,5 +187,3 @@ export function decodeStatusMessage(encoded: string | undefined): string {
     return encoded;
   }
 }
-
-const ERROR_DETAILS_SYMBOL = Symbol.for("skir.rpc.errorDetails");

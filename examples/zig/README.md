@@ -9,12 +9,12 @@ Example project demonstrating [Skir's Zig code generator](https://skir.build/doc
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`src/snippets.zig`](./src/snippets.zig) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/start_service.zig`](./src/start_service.zig) | HTTP/1.1 SkirRPC `Service` (`skir_client`) embedded in an `httpz` server |
 | [`src/standalone_server.zig`](./src/standalone_server.zig) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir_rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
 | [`src/simple_client.zig`](./src/simple_client.zig) | `SimpleRpcClient` (`skir_client`) — zero-dependency HTTP/1.1 unary client |
-| [`src/streaming_client.zig`](./src/streaming_client.zig) | `StreamingRpcClient` (`skir_rpc`) — HTTP/2 client covering unary, typed error details, all 3 streaming modes, and health checks |
+| [`src/streaming_client.zig`](./src/streaming_client.zig) | `StreamingRpcClient` (`skir_rpc`) — HTTP/2 client covering unary, error details, all 3 streaming modes, and health checks |
 | [`src/rpc_test.zig`](./src/rpc_test.zig) | Automated end-to-end tests for `Service`, `RpcServer`, `SimpleRpcClient`, and `StreamingRpcClient` |
 
 ---

@@ -3,7 +3,6 @@ package build.skir.rpc
 import build.skir.Serializers
 import build.skir.UnrecognizedValuesPolicy
 import build.skir.service.Headers
-import build.skir.service.PackedErrorDetail
 import build.skir.service.RpcErrorCode
 import build.skir.service.RpcException
 import com.google.common.truth.Truth.assertThat
@@ -29,14 +28,14 @@ class WireProtocolTest {
         val f2 = encodeEnvelopeFrame(payload2, codec = GzipCodec, minCompressionBytes = 32)
         assertThat(f2[0].toInt() and FRAME_FLAG_COMPRESSED).isEqualTo(0)
 
-        val details = listOf(PackedErrorDetail("primitive:string", "\"bad\"".toByteArray(StandardCharsets.UTF_8)))
+        val detail = "{\"field\":\"req\",\"reason\":\"bad\"}"
         val endFrame =
             encodeEndStreamFrame(
                 EndStreamEnvelope(
                     errorCode = RpcErrorCode.INVALID_ARGUMENT,
                     trailers = Headers.of("X-Trail" to "v1", "x-trail" to "v2", "skir-status" to "ignored"),
                     message = "Invalid input: 100%",
-                    details = details,
+                    detail = detail,
                 ),
                 codec = GzipCodec,
                 minCompressionBytes = 16,
@@ -58,7 +57,7 @@ class WireProtocolTest {
         assertThat(eos.message).isEqualTo("Invalid input: 100%")
         assertThat(eos.trailers.getAll("x-trail")).containsExactly("v1", "v2").inOrder()
         assertThat(eos.trailers.has("skir-status")).isFalse()
-        assertThat(eos.details).containsExactlyElementsIn(details)
+        assertThat(eos.detail).isEqualTo(detail)
     }
 
     @Test
@@ -83,7 +82,7 @@ class WireProtocolTest {
         assertThat(parseTimeoutHeader("1H")).isEqualTo(3_600_000L)
         assertThat(parseTimeoutHeader("1500u")).isEqualTo(2L)
 
-        val msg = "Error 50%: café\nline2"
+        val msg = "Error 50%: café 🚀\nline2"
         val encoded = encodeStatusMessage(msg)
         assertThat(encoded).doesNotContain("\n")
         assertThat(decodeStatusMessage(encoded)).isEqualTo(msg)

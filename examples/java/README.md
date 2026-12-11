@@ -9,7 +9,7 @@ Example project demonstrating [Skir's Java code generator](https://skir.build/do
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`src/main/java/examples/Snippets.java`](./src/main/java/examples/Snippets.java) | Walkthrough of generated structs, builders, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/main/java/examples/StartService.java`](./src/main/java/examples/StartService.java) | HTTP/1.1 SkirRPC `Service` (`build.skir:skir-client`) embedded in a Spring Boot app |
 | [`src/main/java/examples/StandaloneServer.java`](./src/main/java/examples/StandaloneServer.java) | Standalone HTTP/2 SkirRPC `RpcServer` (`build.skir:skir-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |

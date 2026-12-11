@@ -298,22 +298,21 @@ func InvokeSimple[Req, Resp any](
 		}
 	}
 
+	var detail string
+	if rawDetail, ok := respHeaders.GetFirst("skir-detail"); ok && rawDetail != "" {
+		if decoded, decErr := url.PathUnescape(rawDetail); decErr == nil {
+			detail = decoded
+		} else {
+			detail = rawDetail
+		}
+	}
+
 	rpcErr := &RpcError{
 		Code:       code,
 		StatusCode: httpResp.StatusCode,
 		Message:    msg,
+		Detail:     detail,
 		Headers:    respHeaders,
-	}
-
-	// Decode typed error details if present in skir-error-details-bin (or skir-status-details-bin).
-	rawDetails, hasDetails := respHeaders.GetFirst("skir-error-details-bin")
-	if !hasDetails || rawDetails == "" {
-		rawDetails, hasDetails = respHeaders.GetFirst("skir-status-details-bin")
-	}
-	if hasDetails && rawDetails != "" {
-		if details, decErr := DecodeErrorDetailsBase64(rawDetails); decErr == nil {
-			rpcErr.WithRawDetails(details)
-		}
 	}
 
 	return zero, rpcErr

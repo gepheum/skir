@@ -67,11 +67,11 @@ test "FrameDecoder handles split chunks, unknown flags, oversized frames, and tr
 }
 
 ///|
-test "EndStreamEnvelope round-trip with typed details and trailers" {
+test "EndStreamEnvelope round-trip with detail and trailers" {
   let err = @client.RpcError::new(
     @client.RpcErrorCode::PermissionDenied,
     "forbidden",
-  ).with_detail(@client.string_serializer(), "scope:admin")
+  ).with_detail("scope:admin\n100% 🚀")
   let trailers = @client.Headers::of([
     ("x-trace-id", "t1"),
     ("x-tag", "a"),
@@ -80,7 +80,7 @@ test "EndStreamEnvelope round-trip with typed details and trailers" {
   let frame = encode_end_stream_frame({
     code: err.code().wire_number(),
     message: err.message(),
-    details: err.raw_details(),
+    detail: err.detail(),
     trailers,
   })
   let dec = FrameDecoder::new()
@@ -91,17 +91,9 @@ test "EndStreamEnvelope round-trip with typed details and trailers" {
   let env = decode_end_stream_envelope(frames[0].payload)
   assert_eq(env.code, 7)
   assert_eq(env.message, "forbidden")
+  assert_eq(env.detail, "scope:admin\n100% 🚀")
   assert_eq(env.trailers.get("x-trace-id"), Some("t1"))
   assert_eq(env.trailers.get_all("x-tag"), ["a", "b"])
-  let reconstructed = @client.RpcError::new(
-    @client.RpcErrorCode::PermissionDenied,
-    env.message,
-    details=env.details,
-  )
-  assert_eq(
-    reconstructed.get_detail(@client.string_serializer()),
-    Some("scope:admin"),
-  )
 }
 
 ///|

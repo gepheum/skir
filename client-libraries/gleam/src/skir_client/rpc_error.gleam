@@ -1,13 +1,9 @@
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/int
-import gleam/json
-import gleam/list
 import gleam/result
 import gleam/string
 import skir_client/headers.{type Headers}
-import skir_client/serializer.{type Serializer}
-import skir_client/type_descriptor.{type PrimitiveType, type TypeSignature}
 
 /// Canonical SkirRPC error codes, aligned 1:1 with gRPC status codes `1..16`.
 pub type RpcErrorCode {
@@ -45,17 +41,6 @@ pub type RpcErrorCode {
   Unauthenticated
 }
 
-/// A serialized typed Skir error detail attached to an `RpcError`.
-pub type PackedErrorDetail {
-  PackedErrorDetail(
-    /// Deterministic cross-language Skir type identifier
-    /// (e.g. `"record:errors.skir:QuotaFailure"` or `"primitive:string"`).
-    type_id: String,
-    /// Encoded Skir payload bytes (UTF-8 dense JSON or Skir binary).
-    payload: BitArray,
-  )
-}
-
 /// Canonical SkirRPC error returned by both embedded HTTP/1.1 `Service` and
 /// standalone HTTP/2 `RpcServer` handlers, as well as `SimpleRpcClient` and
 /// `StreamingRpcClient`.
@@ -65,25 +50,31 @@ pub type RpcError {
     code: RpcErrorCode,
     /// Human-readable error message.
     message: String,
+    /// Optional plain UTF-8 string error detail (for example a JSON-serialized
+    /// Skir payload).
+    detail: String,
     /// Initial response headers received with the error, if any.
     headers: Headers,
     /// Trailing response headers received with the error, if any.
     trailers: Headers,
-    /// Attached typed Skir error details.
-    details: List(PackedErrorDetail),
   )
 }
 
-/// Constructs an `RpcError` with the given `code` and `message`, empty headers
-/// and trailers, and no details.
+/// Constructs an `RpcError` with the given `code` and `message`, empty
+/// `detail`, and empty headers and trailers.
 pub fn new(code: RpcErrorCode, message: String) -> RpcError {
   RpcError(
     code: code,
     message: message,
+    detail: "",
     headers: headers.empty(),
     trailers: headers.empty(),
-    details: [],
   )
+}
+
+/// Returns a copy of `err` with `detail` attached.
+pub fn with_detail(err: RpcError, detail: String) -> RpcError {
+  RpcError(..err, detail: detail)
 }
 
 /// Returns a copy of `err` with `headers` attached.
@@ -94,44 +85,6 @@ pub fn with_headers(err: RpcError, hdrs: Headers) -> RpcError {
 /// Returns a copy of `err` with `trailers` attached.
 pub fn with_trailers(err: RpcError, trls: Headers) -> RpcError {
   RpcError(..err, trailers: trls)
-}
-
-/// Attaches a typed Skir error detail to `err` using `serializer`.
-///
-/// The client can decode this detail via `get_detail` or `get_details` using
-/// the same Skir type's serializer (even across different programming languages).
-pub fn with_detail(err: RpcError, ser: Serializer(a), value: a) -> RpcError {
-  let tid = type_id(ser)
-  let payload = bit_array.from_string(serializer.to_dense_json_code(ser, value))
-  let detail = PackedErrorDetail(type_id: tid, payload: payload)
-  RpcError(..err, details: list.append(err.details, [detail]))
-}
-
-/// Decodes and returns the first error detail matching `serializer`, or
-/// `Error(Nil)` if no matching detail is present or decoding fails.
-pub fn get_detail(err: RpcError, ser: Serializer(a)) -> Result(a, Nil) {
-  case get_details(err, ser) {
-    [first, ..] -> Ok(first)
-    [] -> Error(Nil)
-  }
-}
-
-/// Decodes and returns all error details matching `serializer`.
-pub fn get_details(err: RpcError, ser: Serializer(a)) -> List(a) {
-  let expected = type_id(ser)
-  list.filter_map(err.details, fn(d) {
-    case d.type_id == expected {
-      False -> Error(Nil)
-      True ->
-        serializer.from_bytes_with_options(
-          ser,
-          d.payload,
-          keep_unrecognized_values: True,
-          max_nesting_depth: -1,
-        )
-        |> result.replace_error(Nil)
-    }
-  })
 }
 
 // =============================================================================
@@ -279,173 +232,11 @@ pub fn from_http_status(status: Int) -> RpcErrorCode {
 }
 
 // =============================================================================
-// Deterministic Cross-Language Type ID
-// =============================================================================
-
-/// Computes the deterministic cross-language type identifier for `ser` used
-/// when packing and matching typed `RpcError` details.
-pub fn type_id(ser: Serializer(a)) -> String {
-  let td = serializer.type_descriptor(ser)
-  type_signature_to_type_id(td.type_sig)
-}
-
-fn type_signature_to_type_id(sig: TypeSignature) -> String {
-  case sig {
-    type_descriptor.Primitive(p) -> "primitive:" <> primitive_name(p)
-    type_descriptor.Record(id) -> "record:" <> id
-    type_descriptor.Optional(inner) ->
-      "optional:" <> json.to_string(type_signature_to_compact_json(inner))
-    type_descriptor.Array(item_type, key_extractor) ->
-      "array:"
-      <> json.to_string(array_value_to_compact_json(item_type, key_extractor))
-  }
-}
-
-fn type_signature_to_compact_json(sig: TypeSignature) -> json.Json {
-  case sig {
-    type_descriptor.Primitive(p) ->
-      json.object([
-        #("kind", json.string("primitive")),
-        #("value", json.string(primitive_name(p))),
-      ])
-    type_descriptor.Record(id) ->
-      json.object([
-        #("kind", json.string("record")),
-        #("value", json.string(id)),
-      ])
-    type_descriptor.Optional(inner) ->
-      json.object([
-        #("kind", json.string("optional")),
-        #("value", type_signature_to_compact_json(inner)),
-      ])
-    type_descriptor.Array(item_type, key_extractor) ->
-      json.object([
-        #("kind", json.string("array")),
-        #("value", array_value_to_compact_json(item_type, key_extractor)),
-      ])
-  }
-}
-
-fn array_value_to_compact_json(
-  item_type: TypeSignature,
-  key_extractor: String,
-) -> json.Json {
-  case key_extractor {
-    "" -> json.object([#("item", type_signature_to_compact_json(item_type))])
-    key ->
-      json.object([
-        #("item", type_signature_to_compact_json(item_type)),
-        #("key_extractor", json.string(key)),
-      ])
-  }
-}
-
-fn primitive_name(p: PrimitiveType) -> String {
-  case p {
-    type_descriptor.Bool -> "bool"
-    type_descriptor.Int32 -> "int32"
-    type_descriptor.Int64 -> "int64"
-    type_descriptor.Hash64 -> "hash64"
-    type_descriptor.Float32 -> "float32"
-    type_descriptor.Float64 -> "float64"
-    type_descriptor.Timestamp -> "timestamp"
-    type_descriptor.StringType -> "string"
-    type_descriptor.Bytes -> "bytes"
-  }
-}
-
-// =============================================================================
-// Binary / Base64 Wire Packing for Error Details
-// =============================================================================
-
-/// Packs a list of `PackedErrorDetail` entries into the canonical SkirRPC
-/// binary wire format:
-/// `[count: u16 BE]([type_id_len: u16 BE][type_id_utf8][payload_len: u32 BE][payload])*`
-pub fn pack_details(details: List(PackedErrorDetail)) -> BitArray {
-  let count = list.length(details)
-  let init = bytes_tree.from_bit_array(<<count:16-big>>)
-  list.fold(details, init, fn(acc, d) {
-    let tid_bytes = bit_array.from_string(d.type_id)
-    let tid_len = bit_array.byte_size(tid_bytes)
-    let payload_len = bit_array.byte_size(d.payload)
-    acc
-    |> bytes_tree.append(<<tid_len:16-big>>)
-    |> bytes_tree.append(tid_bytes)
-    |> bytes_tree.append(<<payload_len:32-big>>)
-    |> bytes_tree.append(d.payload)
-  })
-  |> bytes_tree.to_bit_array()
-}
-
-/// Unpacks a list of `PackedErrorDetail` entries from the canonical SkirRPC
-/// binary wire format.
-pub fn unpack_details(
-  bytes: BitArray,
-) -> Result(List(PackedErrorDetail), String) {
-  case bytes {
-    <<>> -> Ok([])
-    <<count:16-big, rest:bits>> -> unpack_details_loop(rest, count, [])
-    _ -> Error("truncated error details header")
-  }
-}
-
-fn unpack_details_loop(
-  rest: BitArray,
-  remaining: Int,
-  acc: List(PackedErrorDetail),
-) -> Result(List(PackedErrorDetail), String) {
-  case remaining {
-    0 -> Ok(list.reverse(acc))
-    _ ->
-      case rest {
-        <<
-          tid_len:16-big,
-          tid_bytes:bytes-size(tid_len),
-          payload_len:32-big,
-          payload:bytes-size(payload_len),
-          tail:bits,
-        >> ->
-          case bit_array.to_string(tid_bytes) {
-            Ok(tid) ->
-              unpack_details_loop(tail, remaining - 1, [
-                PackedErrorDetail(type_id: tid, payload: payload),
-                ..acc
-              ])
-            Error(_) -> Error("invalid UTF-8 in error detail type_id")
-          }
-        _ -> Error("truncated error detail entry")
-      }
-  }
-}
-
-/// Packs a list of `PackedErrorDetail` entries and Base64-encodes the result
-/// for the `0x02` End-Of-Stream JSON envelope or `skir-error-details-bin` header.
-pub fn pack_details_base64(details: List(PackedErrorDetail)) -> String {
-  details
-  |> pack_details()
-  |> bit_array.base64_encode(True)
-}
-
-/// Decodes a Base64-encoded error details payload.
-pub fn unpack_details_base64(
-  encoded: String,
-) -> Result(List(PackedErrorDetail), String) {
-  case string.trim(encoded) {
-    "" -> Ok([])
-    trimmed ->
-      case bit_array.base64_decode(trimmed) {
-        Ok(bytes) -> unpack_details(bytes)
-        Error(_) -> Error("invalid base64 in error details")
-      }
-  }
-}
-
-// =============================================================================
-// Percent-Encoding for skir-message Header
+// Percent-Encoding for skir-message and skir-detail Headers
 // =============================================================================
 
 /// Percent-encodes non-printable-ASCII bytes and `%` for HTTP header safety
-/// in `skir-message`.
+/// in `skir-message` and `skir-detail`.
 pub fn encode_status_message(message: String) -> String {
   let bytes = bit_array.from_string(message)
   encode_status_bytes(bytes, bytes_tree.new())
@@ -499,7 +290,8 @@ fn nibble_to_hex(n: Int) -> String {
   }
 }
 
-/// Decodes a percent-encoded `skir-message` header value back into UTF-8.
+/// Decodes a percent-encoded `skir-message` or `skir-detail` header value back
+/// into UTF-8.
 pub fn decode_status_message(encoded: String) -> String {
   let bytes = bit_array.from_string(encoded)
   let decoded =

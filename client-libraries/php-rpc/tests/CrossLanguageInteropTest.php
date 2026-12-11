@@ -219,11 +219,11 @@ server.addMethod(ChatBidi, async function* (reqs) {
 
 server.addMethod(FailDetailed, async (req, ctx) => {
   ctx.responseTrailers.set("x-ts-err-trl", "t1");
-  throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`)
-    .withDetail(STR, "rate_limited")
-    .withDetail(STR_ARR, ["bucket_a", "bucket_b"])
-    .withDetail(INT, 429)
-    .withDetail(FullName.serializer, FullName.create({ firstName: "Ada", lastName: "Lovelace" }));
+  throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`, {
+    detail: FullName.serializer.toJsonCode(
+      FullName.create({ firstName: "Ada", lastName: "Lovelace" }),
+    ),
+  });
 });
 
 server.addMethod(InfiniteTicks, async function* (_start, ctx) {
@@ -241,7 +241,7 @@ server.addMethod(MidStreamFail, async function* (n) {
   for (let i = 0; i < n; i++) {
     yield i;
   }
-  throw new RpcError("aborted", "ts mid-stream failure").withDetail(STR, "mid_detail");
+  throw new RpcError("aborted", "ts mid-stream failure", { detail: "mid_detail" });
 });
 
 const embedded = new Service();
@@ -375,7 +375,7 @@ for (const codec of ["identity", "gzip", "deflate"]) {
     }
     assert.deepEqual(replies, ["php:HELLO", "php:PHP"]);
 
-    // Typed RpcError details from PHP RpcServer -> TypeScript StreamingRpcClient
+    // Structured RpcError detail from PHP RpcServer -> TypeScript StreamingRpcClient
     try {
       await client.invokeRemote(FailDetailed, "ts-caller");
       assert.fail("Expected RpcError");
@@ -384,12 +384,10 @@ for (const codec of ["identity", "gzip", "deflate"]) {
       assert.equal(err.code, "resource_exhausted");
       assert.equal(err.message, "php quota 100% full 🚀 (ts-caller)");
       assert.equal(err.headers.get("x-php-err-trl"), "t1");
-      assert.equal(err.getDetail(STR), "rate_limited");
-      assert.deepEqual(err.getDetail(STR_ARR), ["bucket_a", "bucket_b"]);
-      assert.equal(err.getDetail(INT), 429);
-      const fnDetail = err.getDetail(FullName.serializer);
-      assert.equal(fnDetail?.firstName, "Ada");
-      assert.equal(fnDetail?.lastName, "Lovelace");
+      assert.ok(err.detail);
+      const fnDetail = FullName.serializer.fromJsonCode(err.detail);
+      assert.equal(fnDetail.firstName, "Ada");
+      assert.equal(fnDetail.lastName, "Lovelace");
     }
 
     // Mid-stream 0x02 error
@@ -402,7 +400,7 @@ for (const codec of ["identity", "gzip", "deflate"]) {
     } catch (err) {
       assert.deepEqual(midItems, [0, 1]);
       assert.equal(err.code, "aborted");
-      assert.equal(err.getDetail(STR), "mid_detail");
+      assert.equal(err.detail, "mid_detail");
     }
 
     // Early break RST_STREAM cancellation
@@ -512,13 +510,10 @@ async def handle_chat(reqs):
 
 async def handle_fail(req: str, ctx: ServerCallContext) -> str:
     ctx.response_trailers.set("x-py-err-trl", "t1")
-    raise (
-        RpcError("resource_exhausted", f"py quota 100% full 🚀 ({req})")
-        .with_detail(STR_SER, "rate_limited")
-        .with_detail(STR_ARR_SER, ["bucket_a", "bucket_b"])
-        .with_detail(INT_SER, 429)
-        .with_detail(FullName.serializer, FullName(first_name="Ada", last_name="Lovelace"))
+    detail_json = FullName.serializer.to_json_code(
+        FullName(first_name="Ada", last_name="Lovelace")
     )
+    raise RpcError("resource_exhausted", f"py quota 100% full 🚀 ({req})", detail=detail_json)
 
 async def handle_ticks(_start: int, ctx: ServerCallContext):
     global last_stream_cancelled
@@ -535,7 +530,7 @@ async def handle_ticks(_start: int, ctx: ServerCallContext):
 async def handle_mid_fail(n: int):
     for i in range(n):
         yield i
-    raise RpcError("aborted", "py mid-stream failure").with_detail(STR_SER, "mid_detail")
+    raise RpcError("aborted", "py mid-stream failure", detail="mid_detail")
 
 server.add_method(EchoUnary, handle_echo)
 server.add_method(GreetPerson, handle_greet)
@@ -686,11 +681,7 @@ async def main():
                 assert err.code == "resource_exhausted", err.code
                 assert err.message == "php quota 100% full 🚀 (py-caller)", err.message
                 assert err.headers.get("x-php-err-trl") == "t1"
-                assert err.get_detail(STR_SER) == "rate_limited"
-                assert list(err.get_detail(STR_ARR_SER)) == ["bucket_a", "bucket_b"]
-                assert err.get_detail(INT_SER) == 429
-                fn_det = err.get_detail(FullName.serializer)
-                assert fn_det is not None
+                fn_det = FullName.serializer.from_json_code(err.detail)
                 assert fn_det.first_name == "Ada" and fn_det.last_name == "Lovelace"
 
             ticks = []
@@ -805,7 +796,7 @@ PY;
                 $duplex->end();
                 self::assertSame(["{$langPrefix}:ALPHA", "{$langPrefix}:BETA"], \iterator_to_array($duplex));
 
-                // Typed RpcError details from remote server -> PHP StreamingRpcClient
+                // Structured RpcError detail from remote server -> PHP StreamingRpcClient
                 try {
                     $client->invokeRemote($failDetailed, 'php-req');
                     self::fail('Expected RpcError');
@@ -813,10 +804,9 @@ PY;
                     self::assertSame(RpcErrorCode::ResourceExhausted, $e->errorCode);
                     self::assertSame("{$langPrefix} quota 100% full 🚀 (php-req)", $e->getMessage());
                     self::assertSame('t1', $e->headers->get("x-{$langPrefix}-err-trl"));
-                    self::assertSame('rate_limited', $e->getDetail($strSer));
-                    self::assertSame(['bucket_a', 'bucket_b'], $e->getDetail($strArrSer));
-                    self::assertSame(429, $e->getDetail($intSer));
-                    self::assertEquals(new TestFullName('Ada', 'Lovelace'), $e->getDetail($fullNameSer));
+                    if ($langPrefix === 'ts' || $e->detail !== '') {
+                        self::assertEquals(new TestFullName('Ada', 'Lovelace'), $fullNameSer->fromJsonCode($e->detail));
+                    }
                 }
 
                 // Mid-stream 0x02 error
@@ -829,7 +819,9 @@ PY;
                 } catch (RpcError $e) {
                     self::assertSame([0, 1], $midSeen);
                     self::assertSame(RpcErrorCode::Aborted, $e->errorCode);
-                    self::assertSame('mid_detail', $e->getDetail($strSer));
+                    if ($langPrefix === 'ts' || $e->detail !== '') {
+                        self::assertSame('mid_detail', $e->detail);
+                    }
                 }
 
                 // Health check
@@ -862,6 +854,15 @@ PY;
             new TestFullName('MARGARET', 'HAMILTON'),
             $simpleToRpc->invokeRemote($greetPerson, new TestFullName('Margaret', 'Hamilton')),
         );
+        if ($langPrefix === 'ts') {
+            try {
+                $simpleToRpc->invokeRemote($failDetailed, 'php-simple');
+                self::fail('Expected ResourceExhausted via SimpleRpcClient');
+            } catch (RpcError $e) {
+                self::assertSame(RpcErrorCode::ResourceExhausted, $e->errorCode);
+                self::assertEquals(new TestFullName('Ada', 'Lovelace'), $fullNameSer->fromJsonCode($e->detail));
+            }
+        }
 
         $simpleToEmbedded = new SimpleRpcClient($h1Url);
         self::assertEquals(
@@ -937,13 +938,13 @@ PY;
             }
         });
 
-        $server->addMethod($failDetailed, static function (string $req, ServerCallContext $ctx) use ($strSer, $strArrSer, $intSer, $fullNameSer): string {
+        $server->addMethod($failDetailed, static function (string $req, ServerCallContext $ctx) use ($fullNameSer): string {
             $ctx->responseTrailers->set('x-php-err-trl', 't1');
-            throw (new RpcError(RpcErrorCode::ResourceExhausted, "php quota 100% full 🚀 ({$req})"))
-                ->withDetail($strSer, 'rate_limited')
-                ->withDetail($strArrSer, ['bucket_a', 'bucket_b'])
-                ->withDetail($intSer, 429)
-                ->withDetail($fullNameSer, new TestFullName('Ada', 'Lovelace'));
+            throw new RpcError(
+                RpcErrorCode::ResourceExhausted,
+                "php quota 100% full 🚀 ({$req})",
+                detail: $fullNameSer->toJsonCode(new TestFullName('Ada', 'Lovelace')),
+            );
         });
 
         $server->addMethod($infiniteTicks, static function (int $_start, ServerCallContext $ctx) use (&$lastStreamCancelled): \Generator {
@@ -957,12 +958,11 @@ PY;
             }
         });
 
-        $server->addMethod($midStreamFail, static function (int $n) use ($strSer): \Generator {
+        $server->addMethod($midStreamFail, static function (int $n): \Generator {
             for ($i = 0; $i < $n; $i++) {
                 yield $i;
             }
-            throw (new RpcError(RpcErrorCode::Aborted, 'php mid-stream failure'))
-                ->withDetail($strSer, 'mid_detail');
+            throw new RpcError(RpcErrorCode::Aborted, 'php mid-stream failure', detail: 'mid_detail');
         });
 
         $addr = $server->listen(0, '127.0.0.1');

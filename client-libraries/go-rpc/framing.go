@@ -23,7 +23,7 @@ const (
 	FrameFlagCompressed byte = 0x01
 
 	// FrameFlagEndStream (bit 1) indicates a terminal End-Of-Stream JSON envelope
-	// frame carrying status code, optional message, optional Base64 error details,
+	// frame carrying status code, optional message, optional detail string,
 	// and trailing headers.
 	FrameFlagEndStream byte = 0x02
 
@@ -47,8 +47,8 @@ type EndStreamEnvelope struct {
 	Code int
 	// Message is the optional human-readable error message.
 	Message string
-	// Details holds any packed typed Skir error details.
-	Details []skir.PackedErrorDetail
+	// Detail holds an optional structured error detail string.
+	Detail string
 	// Trailers holds trailing headers sent by the server.
 	Trailers skir.Headers
 }
@@ -56,7 +56,7 @@ type EndStreamEnvelope struct {
 type endStreamWireJSON struct {
 	Code     int                 `json:"code"`
 	Message  string              `json:"message,omitempty"`
-	Details  string              `json:"details,omitempty"`
+	Detail   string              `json:"detail,omitempty"`
 	Trailers map[string][]string `json:"trailers,omitempty"`
 }
 
@@ -109,9 +109,7 @@ func EncodeEndStreamFrame(env EndStreamEnvelope, opts FrameEncodeOptions) ([]byt
 	wire := endStreamWireJSON{
 		Code:    env.Code,
 		Message: env.Message,
-	}
-	if len(env.Details) > 0 {
-		wire.Details = skir.EncodeErrorDetailsBase64(env.Details)
+		Detail:  env.Detail,
 	}
 	filteredTrailers := filterUserHeaders(env.Trailers)
 	if !filteredTrailers.Empty() {
@@ -166,22 +164,11 @@ func DecodeEndStreamPayload(payload []byte) (EndStreamEnvelope, error) {
 			"invalid JSON in SkirRPC end-of-stream frame: "+err.Error(),
 		).WithCause(err)
 	}
-	var details []skir.PackedErrorDetail
-	if wire.Details != "" {
-		d, err := skir.DecodeErrorDetailsBase64(wire.Details)
-		if err != nil {
-			return EndStreamEnvelope{}, skir.NewRpcError(
-				skir.RpcErrorCodeInternal,
-				"malformed error details in end-of-stream frame: "+err.Error(),
-			).WithCause(err)
-		}
-		details = d
-	}
 	trailers := filterUserHeaders(skir.HeadersFromMultiMap(wire.Trailers))
 	return EndStreamEnvelope{
 		Code:     wire.Code,
 		Message:  wire.Message,
-		Details:  details,
+		Detail:   wire.Detail,
 		Trailers: trailers,
 	}, nil
 }
@@ -322,22 +309,21 @@ func (fr *FrameReader) Next() (DecodedFrame, error) {
 // reservedProtocolHeaders are transport/protocol headers that are excluded from
 // user-facing header/trailer maps.
 var reservedProtocolHeaders = map[string]struct{}{
-	"content-type":            {},
-	"content-length":          {},
-	"content-encoding":        {},
-	"transfer-encoding":       {},
-	"connection":              {},
-	"keep-alive":              {},
-	"upgrade":                 {},
-	"host":                    {},
-	"te":                      {},
-	"skir-status":             {},
-	"skir-message":            {},
-	"skir-error-details-bin":  {},
-	"skir-status-details-bin": {},
-	"skir-encoding":           {},
-	"skir-accept-encoding":    {},
-	"skir-timeout":            {},
+	"content-type":         {},
+	"content-length":       {},
+	"content-encoding":     {},
+	"transfer-encoding":    {},
+	"connection":           {},
+	"keep-alive":           {},
+	"upgrade":              {},
+	"host":                 {},
+	"te":                   {},
+	"skir-status":          {},
+	"skir-message":         {},
+	"skir-detail":          {},
+	"skir-encoding":        {},
+	"skir-accept-encoding": {},
+	"skir-timeout":         {},
 }
 
 func isReservedProtocolHeader(key string) bool {

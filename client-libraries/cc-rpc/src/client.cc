@@ -1159,7 +1159,7 @@ public:
               } else {
                 RpcError err = RpcError(*f.end_stream.error_code,
                                         f.end_stream.message, merged_trls)
-                                   .WithPackedDetails(f.end_stream.details);
+                                   .WithDetail(f.end_stream.detail);
                 state_->terminal_error = NormalizeTimeoutError(err);
               }
             }
@@ -1212,14 +1212,9 @@ public:
                   ? DecodeStatusMessage(status_src.GetFirst("skir-message"))
                   : std::string(RpcErrorCodeToString(code));
           RpcError err(code, msg, status_src);
-          const absl::string_view det_b64 =
-              status_src.Has("skir-status-details-bin")
-                  ? status_src.GetFirst("skir-status-details-bin")
-                  : status_src.GetFirst("skir-error-details-bin");
-          if (!det_b64.empty()) {
-            if (auto dets = skir::service::DecodeErrorDetailsBase64(det_b64)) {
-              err = std::move(err).WithPackedDetails(std::move(*dets));
-            }
+          if (status_src.Has("skir-detail")) {
+            err = std::move(err).WithDetail(
+                DecodeStatusMessage(status_src.GetFirst("skir-detail")));
           }
           state_->terminal_error = NormalizeTimeoutError(err);
           MarkFinished();
@@ -1229,6 +1224,10 @@ public:
         if (http_status != 200) {
           RpcError err(HttpStatusToRpcErrorCode(http_status),
                        absl::StrCat("HTTP status ", http_status), status_src);
+          if (status_src.Has("skir-detail")) {
+            err = std::move(err).WithDetail(
+                DecodeStatusMessage(status_src.GetFirst("skir-detail")));
+          }
           state_->terminal_error = err;
           MarkFinished();
           return err;

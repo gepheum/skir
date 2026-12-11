@@ -3,7 +3,7 @@
 //
 // Demonstrates:
 //   1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
-//      typed `RpcError` validation details (`InvalidUserDetail`)
+//      structured `RpcError` validation details (`InvalidUserDetail`)
 //   2. Response-streaming RPC (`WatchUsers`) pushing live user-creation events
 //      until the client cancels (`ctx.cancel_token`)
 //   3. Request-streaming RPC (`BatchAddUsers`) consuming a stream of `User`s
@@ -65,11 +65,10 @@ class UserStore {
     if (user.user_id <= 0) {
       return RpcError(RpcErrorCode::kInvalidArgument,
                       absl::StrCat("Invalid user_id: ", user.user_id))
-          .WithDetail<skirout_service::InvalidUserDetail>(
-              skirout_service::InvalidUserDetail{
-                  .field = "user_id",
-                  .reason = "user_id must be a positive integer",
-              });
+          .WithDetail(skir::ToDenseJson(skirout_service::InvalidUserDetail{
+              .field = "user_id",
+              .reason = "user_id must be a positive integer",
+          }));
     }
 
     size_t total = 0;

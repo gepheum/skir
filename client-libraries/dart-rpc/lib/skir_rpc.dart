@@ -20,15 +20,9 @@ export 'package:skir_client/skir_client.dart'
         ResponseStreamingMethod,
         RpcError,
         RpcErrorCode,
-        RpcErrorDetail,
         Service,
         ServiceOptions,
-        SimpleRpcClient,
-        decodeErrorDetails,
-        decodeErrorDetailsBase64,
-        encodeErrorDetails,
-        encodeErrorDetailsBase64,
-        getSerializerTypeId;
+        SimpleRpcClient;
 
 export 'src/client.dart'
     show
@@ -83,10 +77,10 @@ export 'src/protocol.dart'
         frameFlagCompressed,
         frameFlagEndStream,
         headerSkirAcceptEncoding,
+        headerSkirDetail,
         headerSkirEncoding,
         headerSkirMessage,
         headerSkirStatus,
-        headerSkirStatusDetailsBin,
         headerSkirTimeout,
         parseSkirTimeout;
 export 'src/server.dart' show AuthExtractor, RpcServer;

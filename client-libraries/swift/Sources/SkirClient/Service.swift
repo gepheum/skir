@@ -45,7 +45,7 @@ import Foundation
 ///   runtime, only need unary RPCs, and want zero third-party networking dependencies.
 /// - **Use `RpcServer` (`SkirRpc`)** when you want a standalone HTTP/2 + HTTP/1.1 server
 ///   supporting all four RPC modes (unary, response-streaming, request-streaming, bidirectional
-///   streaming), per-message compression, trailing headers, typed `RpcError` details,
+///   streaming), per-message compression, trailing headers, structured `RpcError` details,
 ///   interceptors, health checking, and graceful shutdown. `RpcServer` is an unconditional wire
 ///   superset of `Service` and automatically serves HTTP/1.1 `SimpleRpcClient`, `?list`, and
 ///   `?studio` requests on the same port.
@@ -423,8 +423,8 @@ public final class Service<Meta>: @unchecked Sendable {
         if !rpcErr.message.isEmpty {
           headers.set("skir-message", encodeSkirStatusMessage(rpcErr.message))
         }
-        if !rpcErr.rawDetails.isEmpty {
-          headers.set("skir-status-details-bin", encodeRpcErrorDetailsBase64(rpcErr.rawDetails))
+        if !rpcErr.detail.isEmpty {
+          headers.set("skir-detail", encodeSkirStatusMessage(rpcErr.detail))
         }
         return ServiceRawResponse.serverError(msg, statusCode: httpStatus, headers: headers)
       } else if let svcErr = error as? _LegacyServiceError {
@@ -512,7 +512,7 @@ public struct ServiceRawResponse: Sendable {
   /// The value for the `Content-Type` response header.
   public let contentType: String
   /// Additional HTTP response headers (e.g. structured `skir-status` / `skir-message` /
-  /// `skir-status-details-bin` headers on ``RpcError`` responses).
+  /// `skir-detail` headers on ``RpcError`` responses).
   public let headers: Headers
 
   public init(

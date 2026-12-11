@@ -12,14 +12,6 @@ pub fn bool_serializer() -> Serializer[Bool]
 
 pub fn bytes_serializer() -> Serializer[Bytes]
 
-pub fn decode_error_details_base64(String) -> Array[RawErrorDetail]
-
-pub fn decode_error_details_bin(Bytes) -> Array[RawErrorDetail]
-
-pub fn encode_error_details_base64(Array[RawErrorDetail]) -> String
-
-pub fn encode_error_details_bin(Array[RawErrorDetail]) -> Bytes
-
 pub fn float32_serializer() -> Serializer[Float]
 
 pub fn float64_serializer() -> Serializer[Double]
@@ -40,8 +32,6 @@ pub fn percent_decode_rpc_message(String) -> String
 
 pub fn percent_encode_rpc_message(String) -> String
 
-pub fn[T] serializer_type_id(Serializer[T]) -> String
-
 pub fn string_serializer() -> Serializer[String]
 
 pub fn timestamp_serializer() -> Serializer[Timestamp]
@@ -50,16 +40,14 @@ pub fn[T] vector_serializer(Serializer[T]) -> Serializer[@vector.Vector[T]]
 
 // Errors
 pub suberror RpcError {
-  RpcError(code~ : RpcErrorCode, message~ : String, headers~ : Headers, details~ : Array[RawErrorDetail])
+  RpcError(code~ : RpcErrorCode, message~ : String, detail~ : String, headers~ : Headers)
 }
 pub fn RpcError::code(Self) -> RpcErrorCode
-pub fn[T] RpcError::get_detail(Self, Serializer[T]) -> T?
-pub fn[T] RpcError::get_details(Self, Serializer[T]) -> Array[T]
+pub fn RpcError::detail(Self) -> String
 pub fn RpcError::headers(Self) -> Headers
 pub fn RpcError::message(Self) -> String
-pub fn RpcError::new(RpcErrorCode, String, headers? : Headers, details? : Array[RawErrorDetail]) -> Self
-pub fn RpcError::raw_details(Self) -> Array[RawErrorDetail]
-pub fn[T] RpcError::with_detail(Self, Serializer[T], T) -> Self
+pub fn RpcError::new(RpcErrorCode, String, detail? : String, headers? : Headers) -> Self
+pub fn RpcError::with_detail(Self, String) -> Self
 pub impl Show for RpcError
 
 // Types and methods
@@ -218,12 +206,6 @@ pub enum PrimitiveType {
   Timestamp
   String
   Bytes
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct RawErrorDetail {
-  type_id : String
-  payload : Bytes
 }
 
 pub enum RecordDescriptor {

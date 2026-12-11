@@ -28,7 +28,6 @@ using ::skir::service::EncodeUrlQueryComponent;
 using ::skir::service::Error;
 using ::skir::service::ErrorOr;
 using ::skir::service::FormatTimeoutHeader;
-using ::skir::service::GetSerializerTypeId;
 using ::skir::service::Headers;
 using ::skir::service::HttpErrorCode;
 using ::skir::service::HttpHeaders;
@@ -75,8 +74,8 @@ struct GeneratedWatchTag {
   static constexpr bool kResponseStream = true;
 };
 
-// Minimal Skir struct with adapter so we can test record GetSerializerTypeId &
-// typed struct error details inside skir-client without external skirout files.
+// Minimal Skir struct with adapter so we can test serializing JSON error details
+// inside skir-client without external skirout files.
 struct QuotaDetail {
   int32_t limit = 0;
   std::string subject;
@@ -257,7 +256,7 @@ TEST(MethodDescriptorsTest, StaticTagsAndRuntimeDescriptors) {
   EXPECT_EQ(MethodTraits<decltype(chat)>::GetNumber(chat), 2002);
 }
 
-TEST(RpcErrorTest, All16ErrorCodesAndTypeIdsAndDetails) {
+TEST(RpcErrorTest, All16ErrorCodesAndDetail) {
   const std::vector<std::pair<RpcErrorCode, std::pair<const char *, int>>>
       kCases = {
           {RpcErrorCode::kCancelled, {"cancelled", 499}},
@@ -291,52 +290,21 @@ TEST(RpcErrorTest, All16ErrorCodesAndTypeIdsAndDetails) {
   EXPECT_EQ(HttpStatusToRpcErrorCode(418), RpcErrorCode::kFailedPrecondition);
   EXPECT_EQ(HttpStatusToRpcErrorCode(599), RpcErrorCode::kInternal);
 
-  // Verify canonical cross-language GetSerializerTypeId<T>()
-  EXPECT_EQ(GetSerializerTypeId<bool>(), "primitive:bool");
-  EXPECT_EQ(GetSerializerTypeId<int32_t>(), "primitive:int32");
-  EXPECT_EQ(GetSerializerTypeId<int64_t>(), "primitive:int64");
-  EXPECT_EQ(GetSerializerTypeId<uint64_t>(), "primitive:hash64");
-  EXPECT_EQ(GetSerializerTypeId<float>(), "primitive:float32");
-  EXPECT_EQ(GetSerializerTypeId<double>(), "primitive:float64");
-  EXPECT_EQ(GetSerializerTypeId<absl::Time>(), "primitive:timestamp");
-  EXPECT_EQ(GetSerializerTypeId<std::string>(), "primitive:string");
-  EXPECT_EQ(GetSerializerTypeId<skir::ByteString>(), "primitive:bytes");
-  EXPECT_EQ(GetSerializerTypeId<QuotaDetail>(),
-            "record:errors.skir:QuotaDetail");
-  EXPECT_EQ(GetSerializerTypeId<absl::optional<std::string>>(),
-            "optional:{\"kind\":\"primitive\",\"value\":\"string\"}");
-  EXPECT_EQ(GetSerializerTypeId<std::vector<int32_t>>(),
-            "array:{\"item\":{\"kind\":\"primitive\",\"value\":\"int32\"}}");
-  EXPECT_EQ(
-      (GetSerializerTypeId<skir::keyed_items<QuotaDetail, get_subject>>()),
-      "array:{\"item\":{\"kind\":\"record\",\"value\":"
-      "\"errors.skir:QuotaDetail\"},\"key_extractor\":\"subject\"}");
+  // String detail round-trip (including serialized JSON payload & default empty)
+  EXPECT_EQ(RpcError(RpcErrorCode::kNotFound).detail(), "");
 
-  // Typed detail packing & wire round-trip
-  RpcError err = RpcError(RpcErrorCode::kResourceExhausted, "Quota exceeded")
-                     .WithHeaders({{"x-retry-after", "5"}})
-                     .WithDetail<QuotaDetail>(QuotaDetail{100, "user:42"})
-                     .WithDetail<std::string>("extra-note")
-                     .WithDetail<QuotaDetail>(QuotaDetail{200, "org:7"});
+  RpcError err =
+      RpcError(RpcErrorCode::kResourceExhausted, "Quota exceeded")
+          .WithHeaders({{"x-retry-after", "5"}})
+          .WithDetail(skir::ToDenseJson(QuotaDetail{100, "user:42"}));
 
   EXPECT_EQ(err.code(), RpcErrorCode::kResourceExhausted);
   EXPECT_EQ(err.http_status(), 429);
   EXPECT_EQ(err.headers().GetFirst("x-retry-after"), "5");
-  EXPECT_EQ(err.GetDetail<QuotaDetail>(), (QuotaDetail{100, "user:42"}));
-  EXPECT_EQ(err.GetDetail<std::string>(), "extra-note");
-  EXPECT_EQ(err.GetDetail<int32_t>(), absl::nullopt);
-  EXPECT_EQ(err.GetDetails<QuotaDetail>(),
-            (std::vector<QuotaDetail>{{100, "user:42"}, {200, "org:7"}}));
-
-  const std::string b64 =
-      skir::service::EncodeErrorDetailsBase64(err.details());
-  const auto unpacked = skir::service::DecodeErrorDetailsBase64(b64);
-  ASSERT_TRUE(unpacked.has_value());
-  RpcError rebuilt =
-      RpcError(err.code(), err.message()).WithPackedDetails(*unpacked);
-  EXPECT_EQ(rebuilt.GetDetails<QuotaDetail>(),
-            (std::vector<QuotaDetail>{{100, "user:42"}, {200, "org:7"}}));
-  EXPECT_EQ(rebuilt.GetDetail<std::string>(), "extra-note");
+  absl::StatusOr<QuotaDetail> parsed_detail =
+      skir::Parse<QuotaDetail>(err.detail());
+  ASSERT_TRUE(parsed_detail.ok());
+  EXPECT_EQ(*parsed_detail, (QuotaDetail{100, "user:42"}));
 
   RpcResult<int> ok_res = 42;
   EXPECT_TRUE(ok_res.ok());
@@ -411,7 +379,8 @@ TEST(DynamicServiceTest, DispatchErrorMaskingAndMetaTransformer) {
                     const AuthMeta &meta) -> RpcResult<std::string> {
                    if (req == "rpc_err") {
                      return RpcError(RpcErrorCode::kNotFound, "item 99 missing")
-                         .WithDetail<QuotaDetail>(QuotaDetail{5, "u1"});
+                         .WithDetail(
+                             skir::ToDenseJson(QuotaDetail{5, "u1"}));
                    }
                    return absl::StrCat(meta.user, ":", req);
                  });
@@ -670,7 +639,7 @@ TEST(SimpleRpcClientTest, PostHeadersChunkedErrorsAndTimeouts) {
         if (req == "fail_aborted") {
           return RpcError(RpcErrorCode::kAborted, "optimistic lock failed")
               .WithHeaders({{"x-err-hdr", "conflict"}})
-              .WithDetail<QuotaDetail>(QuotaDetail{77, "acct:9"});
+              .WithDetail("café % detail\nline2");
         }
         return absl::StrCat(req, "|auth=", headers.GetFirst("authorization"),
                             "|call=", headers.GetFirst("x-call"));
@@ -706,15 +675,14 @@ TEST(SimpleRpcClientTest, PostHeadersChunkedErrorsAndTimeouts) {
   ASSERT_TRUE(special_res.ok()) << special_res.error();
   EXPECT_EQ(*special_res, "a?b=c&d=100% 🚀|auth=per-call|call=base");
 
-  // 3. Structured RpcError + typed detail + exact code (kAborted vs 409)
+  // 3. Structured RpcError + string detail + exact code (kAborted vs 409)
   RpcResult<std::string> err_res =
       client.InvokeRemote(GeneratedEchoTag{}, "fail_aborted");
   ASSERT_FALSE(err_res.ok());
   EXPECT_EQ(err_res.error().code(), RpcErrorCode::kAborted);
   EXPECT_EQ(err_res.error().message(), "optimistic lock failed");
   EXPECT_EQ(err_res.error().headers().GetFirst("x-err-hdr"), "conflict");
-  EXPECT_EQ(err_res.error().GetDetail<QuotaDetail>(),
-            (QuotaDetail{77, "acct:9"}));
+  EXPECT_EQ(err_res.error().detail(), "café % detail\nline2");
 
   // 4. URL with query string rejected
   SimpleRpcClient bad_client(absl::StrCat(server.url(), "?foo=bar"));

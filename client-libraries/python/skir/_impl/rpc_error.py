@@ -1,10 +1,6 @@
-import json
-from typing import Any, Final, Literal, TypeAlias, TypeVar, cast
+from typing import Final, Literal, TypeAlias, cast
 
 from skir._impl.headers import Headers, HeadersInit, to_headers
-from skir._impl.serializer import Serializer
-
-T = TypeVar("T")
 
 RpcErrorCode: TypeAlias = Literal[
     "cancelled",
@@ -50,21 +46,6 @@ VALID_RPC_ERROR_CODES: Final[frozenset[str]] = frozenset(
 )
 
 
-def get_serializer_type_id(serializer: Serializer[Any]) -> str:
-    """Computes a deterministic cross-language type identifier matching TypeScript's `getSerializerTypeId`."""
-    desc = serializer.type_descriptor.as_json()
-    if isinstance(desc, dict):
-        sig = desc.get("type")
-        if isinstance(sig, dict):
-            kind = sig.get("kind")
-            val = sig.get("value")
-            if isinstance(kind, str):
-                if isinstance(val, str):
-                    return f"{kind}:{val}"
-                return f"{kind}:{json.dumps(val, separators=(',', ':'))}"
-    return "unknown"
-
-
 class RpcError(RuntimeError):
     """Structured error raised by SkirRPC method handlers on the server and surfaced on the client.
 
@@ -77,16 +58,18 @@ class RpcError(RuntimeError):
     message: Final[str]
     """Human-readable error message (defaults to ``code`` when omitted)."""
 
+    detail: Final[str]
+    """Optional error detail string (defaults to ``""``)."""
+
     headers: Final[Headers]
     """Response headers or trailers associated with this error."""
-
-    _skir_error_details: list[tuple[str, bytes]]
 
     def __init__(
         self,
         code: RpcErrorCode,
         message: str | None = None,
         *,
+        detail: str = "",
         headers: HeadersInit = None,
         cause: BaseException | None = None,
     ) -> None:
@@ -99,52 +82,10 @@ class RpcError(RuntimeError):
         super().__init__(resolved_msg)
         self.code = resolved
         self.message = resolved_msg
+        self.detail = detail
         self.headers = to_headers(headers)
-        self._skir_error_details = []
         if cause is not None:
             self.__cause__ = cause
-
-    def with_detail(self, serializer: Serializer[T], value: T) -> "RpcError":
-        """Attaches a typed Skir detail payload to this error and returns `self`."""
-        type_id = get_serializer_type_id(serializer)
-        payload = serializer.to_json_code(value).encode("utf-8")
-        self._skir_error_details.append((type_id, payload))
-        return self
-
-    def get_detail(
-        self,
-        serializer: Serializer[T],
-        *,
-        keep_unrecognized_values: bool = True,
-    ) -> T | None:
-        """Decodes the first attached detail matching `serializer`, or `None`."""
-        target_id = get_serializer_type_id(serializer)
-        for entry_id, payload in self._skir_error_details:
-            if entry_id == target_id:
-                return serializer.from_bytes(
-                    payload,
-                    keep_unrecognized_values=keep_unrecognized_values,
-                )
-        return None
-
-    def get_details(
-        self,
-        serializer: Serializer[T],
-        *,
-        keep_unrecognized_values: bool = True,
-    ) -> list[T]:
-        """Decodes all attached details matching `serializer`."""
-        target_id = get_serializer_type_id(serializer)
-        out: list[T] = []
-        for entry_id, payload in self._skir_error_details:
-            if entry_id == target_id:
-                out.append(
-                    serializer.from_bytes(
-                        payload,
-                        keep_unrecognized_values=keep_unrecognized_values,
-                    )
-                )
-        return out
 
     def __repr__(self) -> str:
         return f"RpcError({self.code!r}, {self.message!r})"

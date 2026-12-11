@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use skir_client::{
-    get_serializer_type_id, AnyMethod, BidiStreamingMethod, Headers, Method,
-    RequestStreamingMethod, ResponseStreamingMethod, RpcError, RpcErrorCode, Serializer,
-    ServiceBuilder, SimpleCallOptions, SimpleRpcClient, SimpleRpcClientOptions,
+    AnyMethod, BidiStreamingMethod, Headers, Method, RequestStreamingMethod,
+    ResponseStreamingMethod, RpcError, RpcErrorCode, Serializer, ServiceBuilder, SimpleCallOptions,
+    SimpleRpcClient, SimpleRpcClientOptions,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -113,7 +113,7 @@ fn headers_case_insensitive_multivalue_operations() {
 }
 
 #[test]
-fn rpc_error_codes_and_typed_details() {
+fn rpc_error_codes_and_detail() {
     for (idx, code) in RpcErrorCode::ALL.iter().enumerate() {
         let wire = (idx + 1) as u8;
         assert_eq!(code.wire_number(), wire);
@@ -173,39 +173,18 @@ fn rpc_error_codes_and_typed_details() {
     );
     assert_eq!(RpcErrorCode::from_http_status(500), RpcErrorCode::Internal);
 
-    assert_eq!(
-        get_serializer_type_id(&Serializer::string()),
-        "primitive:string"
-    );
-    assert_eq!(
-        get_serializer_type_id(&Serializer::optional(Serializer::int32())),
-        r#"optional:{"kind":"primitive","value":"int32"}"#
-    );
-    assert_eq!(
-        get_serializer_type_id(&Serializer::array(Serializer::bool())),
-        r#"array:{"item":{"kind":"primitive","value":"bool"}}"#
-    );
+    let default_err = RpcError::new(RpcErrorCode::NotFound, "missing");
+    assert_eq!(default_err.detail, "");
 
     let err = RpcError::new(RpcErrorCode::ResourceExhausted, "quota exceeded")
         .with_headers([("x-retry-after", "5")])
-        .with_detail(&Serializer::string(), &"reason-1".to_owned())
-        .with_detail(&Serializer::int32(), &42)
-        .with_detail(&Serializer::string(), &"reason-2".to_owned());
+        .with_detail(r#"{"limit":100,"subject":"user:42"}"#);
 
     assert_eq!(err.code, RpcErrorCode::ResourceExhausted);
     assert_eq!(err.status_code, 429);
     assert_eq!(err.message, "quota exceeded");
     assert_eq!(err.headers.get_first("x-retry-after"), Some("5"));
-    assert_eq!(
-        err.get_detail(&Serializer::string()).as_deref(),
-        Some("reason-1")
-    );
-    assert_eq!(err.get_detail(&Serializer::int32()), Some(42));
-    assert_eq!(
-        err.get_details(&Serializer::string()),
-        vec!["reason-1".to_owned(), "reason-2".to_owned()]
-    );
-    assert_eq!(err.get_detail(&Serializer::bool()), None);
+    assert_eq!(err.detail, r#"{"limit":100,"subject":"user:42"}"#);
 }
 
 #[test]
@@ -418,49 +397,11 @@ async fn simple_rpc_client_post_headers_timeout_and_errors() {
     server_task.abort();
 }
 
-fn encode_base64_for_test(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 #[tokio::test]
 async fn simple_rpc_client_decodes_structured_http1_error_headers() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let url = format!("http://127.0.0.1:{}/api", addr.port());
-
-    // Wire-pack two typed details: ("primitive:string", "\"field:state\"") and ("primitive:int32", "42")
-    let mut wire = Vec::new();
-    wire.extend_from_slice(&2u16.to_be_bytes());
-    for (type_id, payload) in [
-        ("primitive:string", b"\"field:state\"".as_slice()),
-        ("primitive:int32", b"42".as_slice()),
-    ] {
-        wire.extend_from_slice(&(type_id.len() as u16).to_be_bytes());
-        wire.extend_from_slice(type_id.as_bytes());
-        wire.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        wire.extend_from_slice(payload);
-    }
-    let details_b64 = encode_base64_for_test(&wire);
 
     let server_task = tokio::spawn(async move {
         if let Ok((mut sock, _)) = listener.accept().await {
@@ -472,7 +413,7 @@ async fn simple_rpc_client_decodes_structured_http1_error_headers() {
                  Content-Type: text/plain; charset=utf-8\r\n\
                  skir-status: failed_precondition\r\n\
                  skir-message: state%20conflict%20100%25%20%F0%9F%94%92\r\n\
-                 skir-error-details-bin: {details_b64}\r\n\
+                 skir-detail: field%3Astate%20100%25%20caf%C3%A9\r\n\
                  Content-Length: {}\r\n\
                  Connection: close\r\n\r\n\
                  {body}",
@@ -492,11 +433,7 @@ async fn simple_rpc_client_decodes_structured_http1_error_headers() {
     assert_eq!(err.code, RpcErrorCode::FailedPrecondition);
     assert_eq!(err.status_code, 400);
     assert_eq!(err.message, "state conflict 100% 🔒");
-    assert_eq!(
-        err.get_detail(&Serializer::string()).as_deref(),
-        Some("field:state")
-    );
-    assert_eq!(err.get_detail(&Serializer::int32()), Some(42));
+    assert_eq!(err.detail, "field:state 100% café");
 
     server_task.abort();
 }

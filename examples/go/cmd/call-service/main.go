@@ -6,7 +6,7 @@
 //   - Standalone HTTP/2 `RpcServer` (`cmd/standalone-server`)
 //
 // For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
-// headers, and typed `RpcError` details, see `cmd/streaming-client`.
+// headers, and structured `RpcError` details, see `cmd/streaming-client`.
 //
 // Run with:
 //

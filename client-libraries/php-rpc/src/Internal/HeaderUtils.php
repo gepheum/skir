@@ -26,8 +26,7 @@ final class HeaderUtils
         'te' => true,
         'skir-status' => true,
         'skir-message' => true,
-        'skir-error-details-bin' => true,
-        'skir-status-details-bin' => true,
+        'skir-detail' => true,
         'skir-encoding' => true,
         'skir-accept-encoding' => true,
         'skir-timeout' => true,
@@ -129,7 +128,7 @@ final class HeaderUtils
     }
 
     /**
-     * Percent-encodes non-ASCII / control characters for `skir-message` header safety.
+     * Percent-encodes non-ASCII / control characters for `skir-message` and `skir-detail` header safety.
      */
     public static function encodeStatusMessage(string $message): string
     {
@@ -141,7 +140,7 @@ final class HeaderUtils
     }
 
     /**
-     * Decodes a percent-encoded `skir-message` header back into UTF-8.
+     * Decodes a percent-encoded `skir-message` or `skir-detail` header back into UTF-8.
      */
     public static function decodeStatusMessage(?string $encoded): string
     {

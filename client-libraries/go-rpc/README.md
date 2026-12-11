@@ -11,7 +11,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`RpcServer`):** Serves TLS/mTLS ALPN (`h2` + `http/1.1`) or cleartext (`h2c` prior knowledge + `http/1.1`) on a single TCP port with graceful `GOAWAY` draining and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient`, browser `GET` query calls, and `WebStreamingRpcClient`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `FromBytes()` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`skir.RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …), initial & trailing `skir.Headers`, and typed Skir error details (`skir.WithErrorDetail` / `skir.GetErrorDetail`).
+- **Rich status & structured error detail:** All 16 canonical error codes (`skir.RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …), initial & trailing `skir.Headers`, and optional string `err.Detail` (`err.WithDetail(...)`, e.g., for serialized Skir JSON or plain text).
 - **Compression:** Built-in `gzip` and `deflate` with decompression-bomb protection (`MaxReceiveMessageBytes`), plus pluggable custom `CompressionCodec`s.
 - **Built-in operational services:** Health checking (`CheckHealth`, streaming `WatchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -192,21 +192,23 @@ _ = duplex.End()
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
-Return `*skir.RpcError` inside handlers or interceptors with any of the 16 canonical `skir.RpcErrorCode` values, optional trailing `skir.Headers`, and zero or more typed Skir detail payloads:
+Return `*skir.RpcError` inside handlers or interceptors with any of the 16 canonical `skir.RpcErrorCode` values, optional trailing `skir.Headers`, and an optional string `Detail` payload (e.g., JSON serialized from a Skir type):
 
 ```go
 // Server side:
-err := skir.NewRpcError(skir.RpcErrorCodeResourceExhausted, "API quota exceeded").
+return zero, skir.NewRpcError(skir.RpcErrorCodeResourceExhausted, "API quota exceeded").
+	WithDetail(QuotaFailureSerializer().ToJson(quotaFailure)).
 	WithHeaders(skir.HeadersFromMap(map[string]string{"x-retry-after-ms": "1000"}))
-return zero, skir.WithErrorDetail(err, QuotaFailureSerializer(), quotaFailure)
 
 // Client side:
 var rpcErr *skir.RpcError
 if errors.As(err, &rpcErr) && rpcErr.Code == skir.RpcErrorCodeResourceExhausted {
-	if quota, ok := skir.GetErrorDetail(rpcErr, QuotaFailureSerializer()); ok {
-		fmt.Println("Quota detail:", quota)
+	if rpcErr.Detail != "" {
+		if quota, decErr := QuotaFailureSerializer().FromJson(rpcErr.Detail); decErr == nil {
+			fmt.Println("Quota detail:", quota)
+		}
 	}
 	fmt.Println("Retry after:", rpcErr.Headers.Get("x-retry-after-ms"))
 }

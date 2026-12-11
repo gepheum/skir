@@ -377,7 +377,7 @@ fn testCodeMethod() Method(i32, i32) {
     };
 }
 
-test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, interceptors, deadlines, ParentContext cascading, retries, and wait_for_ready" {
+test "All 16 RpcErrorCodes, string error detail, unknown error masking, interceptors, deadlines, ParentContext cascading, retries, and wait_for_ready" {
     const alloc = std.testing.allocator;
 
     const code_method = testCodeMethod();
@@ -404,8 +404,8 @@ test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, i
             if (req >= 1 and req <= 16) {
                 const code = RpcErrorCode.fromWireNumber(req).?;
                 var err = RpcError.init(code, code.asStr());
-                err = try err.withDetail(ctx.allocator, skir_client.int32Serializer(), req * 100);
-                err = try err.withDetail(ctx.allocator, skir_client.stringSerializer(), code.asStr());
+                const det = try std.fmt.allocPrint(ctx.allocator, "{s}:{d}", .{ code.asStr(), req * 100 });
+                err = try err.withDetail(ctx.allocator, det);
                 return .{ .rpc_error = err };
             }
             if (req == 99) {
@@ -494,7 +494,7 @@ test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, i
     var gw_client = try StreamingRpcClient.init(alloc, gw_url, .{});
     defer gw_client.deinit();
 
-    // 1. Verify all 16 RpcErrorCodes + typed binary details round-trip!
+    // 1. Verify all 16 RpcErrorCodes + string detail round-trip!
     var code_num: i32 = 1;
     while (code_num <= 16) : (code_num += 1) {
         var res = try down_client.invokeRemote(alloc, code_method, code_num, .{});
@@ -504,11 +504,9 @@ test "All 16 RpcErrorCodes, typed binary error details, unknown error masking, i
                 defer e.deinit(alloc);
                 const expected_code = RpcErrorCode.fromWireNumber(code_num).?;
                 try std.testing.expectEqual(expected_code, e.code);
-                const int_det = (try e.getDetail(alloc, skir_client.int32Serializer(), true)).?;
-                try std.testing.expectEqual(code_num * 100, int_det);
-                const str_det = (try e.getDetail(alloc, skir_client.stringSerializer(), true)).?;
-                defer alloc.free(str_det);
-                try std.testing.expectEqualStrings(expected_code.asStr(), str_det);
+                const expected_det = try std.fmt.allocPrint(alloc, "{s}:{d}", .{ expected_code.asStr(), code_num * 100 });
+                defer alloc.free(expected_det);
+                try std.testing.expectEqualStrings(expected_det, e.detail);
             },
         }
     }

@@ -3,7 +3,6 @@ package build.skir.rpc
 import build.skir.Serializer
 import build.skir.UnrecognizedValuesPolicy
 import build.skir.service.Headers
-import build.skir.service.PackedErrorDetail
 import build.skir.service.RpcErrorCode
 import build.skir.service.RpcException
 import kotlinx.coroutines.CompletableDeferred
@@ -16,14 +15,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.io.ByteArrayOutputStream
 import java.net.URLDecoder
-import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
 import java.util.ArrayDeque
-import java.util.Base64
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -53,7 +49,7 @@ internal val RESERVED_PROTOCOL_HEADERS =
         "te",
         "skir-status",
         "skir-message",
-        "skir-error-details-bin",
+        "skir-detail",
         "skir-encoding",
         "skir-accept-encoding",
         "skir-timeout",
@@ -115,66 +111,15 @@ internal fun headersFromWireJson(element: JsonElement?): Headers {
     return out.build()
 }
 
-internal fun encodeErrorDetailsWire(details: List<PackedErrorDetail>): ByteArray {
-    val out = ByteArrayOutputStream()
-    val count = details.size
-    out.write((count ushr 8) and 0xFF)
-    out.write(count and 0xFF)
-    for (item in details) {
-        val idBytes = item.typeId.toByteArray(StandardCharsets.UTF_8)
-        out.write((idBytes.size ushr 8) and 0xFF)
-        out.write(idBytes.size and 0xFF)
-        out.write(idBytes)
-        val len = item.payload.size
-        out.write((len ushr 24) and 0xFF)
-        out.write((len ushr 16) and 0xFF)
-        out.write((len ushr 8) and 0xFF)
-        out.write(len and 0xFF)
-        out.write(item.payload)
-    }
-    return out.toByteArray()
-}
-
-internal fun decodeErrorDetailsWire(raw: ByteArray): List<PackedErrorDetail> {
-    if (raw.size < 2) return emptyList()
-    val buf = ByteBuffer.wrap(raw)
-    val count = buf.short.toInt() and 0xFFFF
-    val out = ArrayList<PackedErrorDetail>(count)
-    repeat(count) {
-        if (buf.remaining() < 2) return out
-        val idLen = buf.short.toInt() and 0xFFFF
-        if (buf.remaining() < idLen + 4) return out
-        val idBytes = ByteArray(idLen)
-        buf.get(idBytes)
-        val typeId = String(idBytes, StandardCharsets.UTF_8)
-        val payloadLen = buf.int
-        if (payloadLen < 0 || buf.remaining() < payloadLen) return out
-        val payload = ByteArray(payloadLen)
-        buf.get(payload)
-        out.add(PackedErrorDetail(typeId, payload))
-    }
-    return out
-}
-
-internal fun encodeErrorDetailsBase64(details: List<PackedErrorDetail>): String =
-    Base64.getEncoder().encodeToString(encodeErrorDetailsWire(details))
-
-internal fun decodeErrorDetailsBase64(b64: String): List<PackedErrorDetail> {
-    val rem = b64.length % 4
-    val padded = if (rem == 0) b64 else b64 + "=".repeat(4 - rem)
-    return decodeErrorDetailsWire(Base64.getDecoder().decode(padded))
-}
-
 internal fun encodeStatusMessage(message: String): String {
-    val sb = StringBuilder(message.length)
-    for (ch in message) {
-        val code = ch.code
-        if ((code in 0x20..0x24) || (code in 0x26..0x7E)) {
-            sb.append(ch)
+    val bytes = message.toByteArray(StandardCharsets.UTF_8)
+    val sb = StringBuilder(bytes.size)
+    for (raw in bytes) {
+        val b = raw.toInt() and 0xFF
+        if ((b in 0x20..0x24) || (b in 0x26..0x7E)) {
+            sb.append(b.toChar())
         } else {
-            for (b in ch.toString().toByteArray(StandardCharsets.UTF_8)) {
-                sb.append(String.format("%%%02X", b.toInt() and 0xFF))
-            }
+            sb.append(String.format("%%%02X", b))
         }
     }
     return sb.toString()
@@ -298,7 +243,7 @@ internal data class EndStreamEnvelope(
     val errorCode: RpcErrorCode?,
     val trailers: Headers,
     val message: String? = null,
-    val details: List<PackedErrorDetail> = emptyList(),
+    val detail: String = "",
 )
 
 internal sealed class DecodedFrame {
@@ -354,8 +299,8 @@ internal fun encodeEndStreamFrame(
     if (!envelope.message.isNullOrEmpty()) {
         fields["message"] = JsonPrimitive(envelope.message)
     }
-    if (envelope.details.isNotEmpty()) {
-        fields["details"] = JsonPrimitive(encodeErrorDetailsBase64(envelope.details))
+    if (envelope.detail.isNotEmpty()) {
+        fields["detail"] = JsonPrimitive(envelope.detail)
     }
     val trailersJson = headersToWireJson(envelope.trailers)
     if (trailersJson != null) {
@@ -422,27 +367,14 @@ internal fun decodeEndStreamPayload(payload: ByteArray): EndStreamEnvelope {
     val errorCode = parseWireStatusErrorCode(parsed["code"])
     val msgElem = parsed["message"]
     val message = if (msgElem is JsonPrimitive && msgElem.isString) msgElem.content else null
-    val detailsElem = parsed["details"]
-    val details =
-        if (detailsElem is JsonPrimitive && detailsElem.isString && detailsElem.content.isNotEmpty()) {
-            try {
-                decodeErrorDetailsBase64(detailsElem.content)
-            } catch (e: Exception) {
-                throw RpcException(
-                    RpcErrorCode.INTERNAL,
-                    "Malformed error details in end-of-stream frame: ${e.message}",
-                    cause = e,
-                )
-            }
-        } else {
-            emptyList()
-        }
+    val detailElem = parsed["detail"]
+    val detail = if (detailElem is JsonPrimitive && detailElem.isString) detailElem.content else ""
     val trailers = headersFromWireJson(parsed["trailers"])
     return EndStreamEnvelope(
         errorCode = errorCode,
         trailers = trailers,
         message = message,
-        details = details,
+        detail = detail,
     )
 }
 

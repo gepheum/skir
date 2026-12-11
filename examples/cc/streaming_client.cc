@@ -3,7 +3,7 @@
 // Demonstrates all 4 RPC modes over a multiplexed HTTP/2 connection:
 //   1. Built-in health check (`CheckHealth`)
 //   2. Unary RPCs (`AddUser`, `GetUser`) with response headers & trailers
-//   3. Structured `RpcError` handling + typed `InvalidUserDetail` decoding
+//   3. Structured `RpcError` handling + JSON `InvalidUserDetail` decoding
 //   4. Request-streaming RPC (`BatchAddUsers`)
 //   5. Real-time response-streaming RPC (`WatchUsers`) with automatic RAII
 //   cancellation
@@ -77,7 +77,7 @@ int main() {
               << " (total users trailer: " << total_users_trailer << ")\n";
   }
 
-  // 3. Structured `RpcError` with typed `InvalidUserDetail` payload.
+  // 3. Structured `RpcError` with JSON `InvalidUserDetail` payload.
   skirout_service::AddUserRequest invalid_req;
   invalid_req.user.user_id = 0;
   invalid_req.user.name = "Invalid";
@@ -85,8 +85,14 @@ int main() {
       client.InvokeRemote(skirout_service::AddUser{}, invalid_req);
   if (!invalid_res.ok() &&
       invalid_res.error().code() == RpcErrorCode::kInvalidArgument) {
-    auto detail =
-        invalid_res.error().GetDetail<skirout_service::InvalidUserDetail>();
+    absl::optional<skirout_service::InvalidUserDetail> detail;
+    if (!invalid_res.error().detail().empty()) {
+      auto parsed = skir::Parse<skirout_service::InvalidUserDetail>(
+          invalid_res.error().detail(), skir::UnrecognizedValuesPolicy::kKeep);
+      if (parsed.ok()) {
+        detail = *parsed;
+      }
+    }
     std::cout << "3. Caught expected "
               << RpcErrorCodeToString(invalid_res.error().code()) << ": \""
               << invalid_res.error().message() << "\" -> detail: "

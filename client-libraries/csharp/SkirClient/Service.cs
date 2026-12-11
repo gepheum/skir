@@ -20,7 +20,7 @@ public sealed class RawResponse
 
     /// <summary>
     /// Optional structured HTTP headers (for example <c>skir-status</c>, <c>skir-message</c>,
-    /// and <c>skir-error-details-bin</c> on <see cref="RpcException"/> errors).
+    /// and <c>skir-detail</c> on <see cref="RpcException"/> errors).
     /// </summary>
     public Headers Headers { get; init; } = Headers.Empty;
 
@@ -399,9 +399,9 @@ public sealed class Service<TMeta>
                 var hdrs = rpcEx.Headers.ToBuilder()
                     .Set("skir-status", rpcEx.Code.ToWireNumber().ToString())
                     .Set("skir-message", RpcException.EncodeStatusMessage(msg));
-                if (rpcEx.RawDetails.Count > 0)
+                if (!string.IsNullOrEmpty(rpcEx.Detail))
                 {
-                    hdrs.Set("skir-error-details-bin", RpcException.EncodeErrorDetailsBase64(rpcEx.RawDetails));
+                    hdrs.Set("skir-detail", RpcException.EncodeStatusMessage(rpcEx.Detail));
                 }
                 return RawResponse.ServerError(msg, httpStatus, hdrs.Build());
             }

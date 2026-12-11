@@ -59,7 +59,7 @@ final class RpcTests: XCTestCase {
     let healthStatus = try await client.checkHealth(service: "users")
     XCTAssertEqual(healthStatus, .serving)
 
-    // Typed error detail on invalid user
+    // Structured error detail on invalid user
     do {
       _ = try await client.invokeRemote(
         Skir.AddUser,
@@ -68,8 +68,9 @@ final class RpcTests: XCTestCase {
       XCTFail("Expected RpcError(.invalidArgument)")
     } catch let err as RpcError {
       XCTAssertEqual(err.code, .invalidArgument)
-      let detail = err.getDetail(Skir.InvalidUserDetail.serializer)
-      XCTAssertEqual(detail?.field, "user_id")
+      XCTAssertFalse(err.detail.isEmpty)
+      let detail = try Skir.InvalidUserDetail.serializer.fromJson(err.detail)
+      XCTAssertEqual(detail.field, "user_id")
     }
 
     // Request-streaming BatchAddUsers

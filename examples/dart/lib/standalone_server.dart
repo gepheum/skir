@@ -20,20 +20,20 @@ RpcServer<AuthContext> createUserRpcServer({bool quiet = false}) {
       throw RpcError(
         RpcErrorCode.invalidArgument,
         'User name must not be empty',
-      ).withDetail(
-        InvalidUserDetail.serializer,
-        InvalidUserDetail(field: 'name', reason: 'name must not be empty'),
+        detail: InvalidUserDetail.serializer.toJsonCode(
+          InvalidUserDetail(field: 'name', reason: 'name must not be empty'),
+        ),
       );
     }
     if (user.userId <= 0) {
       throw RpcError(
         RpcErrorCode.invalidArgument,
         'Invalid user_id: ${user.userId}',
-      ).withDetail(
-        InvalidUserDetail.serializer,
-        InvalidUserDetail(
-          field: 'user_id',
-          reason: 'user_id must be a positive integer',
+        detail: InvalidUserDetail.serializer.toJsonCode(
+          InvalidUserDetail(
+            field: 'user_id',
+            reason: 'user_id must be a positive integer',
+          ),
         ),
       );
     }

@@ -33,7 +33,7 @@ RESERVED_PROTOCOL_HEADERS: Final[frozenset[str]] = frozenset(
         "te",
         "skir-status",
         "skir-message",
-        "skir-error-details-bin",
+        "skir-detail",
         "skir-encoding",
         "skir-accept-encoding",
         "skir-timeout",

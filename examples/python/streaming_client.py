@@ -5,7 +5,7 @@
 #   1. Built-in health check (`check_health`)
 #   2. Unary RPCs (`AddUser`, `GetUser`) with headers, timeouts, and
 #      `on_headers` / `on_trailers` callbacks
-#   3. Structured `RpcError` handling + typed `InvalidUserDetail` decoding
+#   3. Structured `RpcError` handling + JSON `InvalidUserDetail` decoding
 #   4. Request-streaming RPC (`BatchAddUsers`) via both `invoke_remote` and `open_stream`
 #   5. Real-time response-streaming RPC (`WatchUsers`) with automatic
 #      cancellation when breaking out of `async for`
@@ -65,7 +65,7 @@ async def run_streaming_client_demo(
             f"(total users trailer: {total_users_trailer})"
         )
 
-        # 3. Structured `RpcError` with typed Skir detail payload
+        # 3. Structured `RpcError` with JSON detail payload
         try:
             await client.invoke_remote(
                 service_skir.AddUser,
@@ -75,7 +75,11 @@ async def run_streaming_client_demo(
             )
         except RpcError as err:
             if err.code == "invalid_argument":
-                detail = err.get_detail(service_skir.InvalidUserDetail.serializer)
+                detail = (
+                    service_skir.InvalidUserDetail.serializer.from_json_code(err.detail)
+                    if err.detail
+                    else None
+                )
                 field = detail.field if detail else None
                 reason = detail.reason if detail else None
                 print(

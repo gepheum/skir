@@ -123,23 +123,10 @@ enum RpcErrorCode {
   }
 }
 
-/// A raw serialized error detail attached to an [RpcError].
-final class RpcErrorDetail {
-  /// The deterministic cross-language Skir type identifier (e.g.
-  /// `'record:errors.skir:QuotaFailure'` or `'primitive:string'`).
-  final String typeId;
-
-  /// The serialized payload bytes (UTF-8 dense JSON or Skir binary).
-  final Uint8List payload;
-
-  const RpcErrorDetail(this.typeId, this.payload);
-}
-
 /// An RPC error thrown by SkirRPC handlers, interceptors, or clients.
 ///
-/// Carries a canonical [RpcErrorCode], a human-readable [message], optional
-/// trailing [headers], and zero or more typed Skir detail payloads attached
-/// via [withDetail] and extracted via [getDetail] / [getDetails].
+/// Carries a canonical [RpcErrorCode], a human-readable [message], an optional
+/// UTF-8 [detail] string, and optional trailing [headers].
 class RpcError implements Exception {
   /// The canonical SkirRPC error code.
   final RpcErrorCode code;
@@ -147,176 +134,27 @@ class RpcError implements Exception {
   /// A human-readable description of the error.
   final String message;
 
+  /// Optional UTF-8 error detail string (defaults to `''`).
+  final String detail;
+
   /// Optional headers or trailers associated with the error.
   final Headers headers;
 
   /// Optional underlying cause of this error.
   final Object? cause;
 
-  final List<RpcErrorDetail> _details;
-
   /// Creates an [RpcError] with the given [code] and [message].
   RpcError(
     this.code,
     this.message, {
+    this.detail = '',
     Headers? headers,
     this.cause,
-    Iterable<RpcErrorDetail>? details,
-  })  : headers = headers ?? Headers.empty,
-        _details = details != null
-            ? List<RpcErrorDetail>.of(details)
-            : <RpcErrorDetail>[];
+  }) : headers = headers ?? Headers.empty;
 
   /// The HTTP status code corresponding to [code].
   int get httpStatus => code.httpStatus;
 
-  /// An unmodifiable view of the raw serialized details attached to this error.
-  List<RpcErrorDetail> get rawDetails =>
-      List<RpcErrorDetail>.unmodifiable(_details);
-
-  /// Attaches a typed Skir detail payload to this error and returns `this`
-  /// for fluent chaining.
-  RpcError withDetail<T>(Serializer<T> serializer, T value) {
-    final typeId = getSerializerTypeId(serializer);
-    final payload =
-        Uint8List.fromList(utf8.encode(serializer.toJsonCode(value)));
-    _details.add(RpcErrorDetail(typeId, payload));
-    return this;
-  }
-
-  /// Extracts the first detail matching [serializer]'s type, or returns `null`
-  /// if no matching detail is attached.
-  T? getDetail<T>(Serializer<T> serializer) {
-    final expectedTypeId = getSerializerTypeId(serializer);
-    for (final detail in _details) {
-      if (detail.typeId == expectedTypeId) {
-        return serializer.fromBytes(
-          detail.payload,
-          keepUnrecognizedValues: true,
-        );
-      }
-    }
-    return null;
-  }
-
-  /// Extracts all details matching [serializer]'s type.
-  List<T> getDetails<T>(Serializer<T> serializer) {
-    final expectedTypeId = getSerializerTypeId(serializer);
-    final results = <T>[];
-    for (final detail in _details) {
-      if (detail.typeId == expectedTypeId) {
-        results.add(
-          serializer.fromBytes(
-            detail.payload,
-            keepUnrecognizedValues: true,
-          ),
-        );
-      }
-    }
-    return results;
-  }
-
   @override
   String toString() => 'RpcError(${code.code}): $message';
-}
-
-/// Computes the deterministic cross-language type identifier for [serializer].
-///
-/// Examples:
-/// - `'record:errors.skir:QuotaFailure'`
-/// - `'primitive:string'`
-String getSerializerTypeId(Serializer<dynamic> serializer) {
-  final typeJson =
-      serializer.typeDescriptor.asJson['type'] as Map<String, dynamic>;
-  final kind = typeJson['kind'] as String;
-  final value = typeJson['value'];
-  if (value is String) {
-    return '$kind:$value';
-  }
-  return '$kind:${jsonEncode(value)}';
-}
-
-/// Packs a list of [RpcErrorDetail] entries into the canonical SkirRPC binary
-/// format: `[count: u16 BE]` followed by `count` entries of
-/// `[typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload bytes]`.
-Uint8List encodeErrorDetails(List<RpcErrorDetail> details) {
-  if (details.length > 0xFFFF) {
-    throw ArgumentError('Too many error details: ${details.length}');
-  }
-  final encodedTypeIds = <List<int>>[];
-  var totalLength = 2;
-  for (final detail in details) {
-    final typeIdBytes = utf8.encode(detail.typeId);
-    if (typeIdBytes.length > 0xFFFF) {
-      throw ArgumentError('Error detail typeId too long: ${detail.typeId}');
-    }
-    encodedTypeIds.add(typeIdBytes);
-    totalLength += 2 + typeIdBytes.length + 4 + detail.payload.length;
-  }
-
-  final out = Uint8List(totalLength);
-  final view = ByteData.sublistView(out);
-  var offset = 0;
-  view.setUint16(offset, details.length, Endian.big);
-  offset += 2;
-  for (var i = 0; i < details.length; i++) {
-    final typeIdBytes = encodedTypeIds[i];
-    final payload = details[i].payload;
-    view.setUint16(offset, typeIdBytes.length, Endian.big);
-    offset += 2;
-    out.setRange(offset, offset + typeIdBytes.length, typeIdBytes);
-    offset += typeIdBytes.length;
-    view.setUint32(offset, payload.length, Endian.big);
-    offset += 4;
-    out.setRange(offset, offset + payload.length, payload);
-    offset += payload.length;
-  }
-  return out;
-}
-
-/// Decodes [RpcErrorDetail] entries from the canonical SkirRPC binary packing.
-List<RpcErrorDetail> decodeErrorDetails(Uint8List bytes) {
-  if (bytes.length < 2) {
-    throw const FormatException('Truncated error details payload');
-  }
-  final view = ByteData.sublistView(bytes);
-  var offset = 0;
-  final count = view.getUint16(offset, Endian.big);
-  offset += 2;
-  final result = <RpcErrorDetail>[];
-  for (var i = 0; i < count; i++) {
-    if (offset + 2 > bytes.length) {
-      throw const FormatException('Truncated error detail typeId length');
-    }
-    final typeIdLen = view.getUint16(offset, Endian.big);
-    offset += 2;
-    if (offset + typeIdLen + 4 > bytes.length) {
-      throw const FormatException('Truncated error detail header');
-    }
-    final typeId = utf8.decode(bytes.sublist(offset, offset + typeIdLen));
-    offset += typeIdLen;
-    final payloadLen = view.getUint32(offset, Endian.big);
-    offset += 4;
-    if (offset + payloadLen > bytes.length) {
-      throw const FormatException('Truncated error detail payload');
-    }
-    final payload = Uint8List.fromList(
-      bytes.sublist(offset, offset + payloadLen),
-    );
-    offset += payloadLen;
-    result.add(RpcErrorDetail(typeId, payload));
-  }
-  return result;
-}
-
-/// Encodes [details] as Base64 of [encodeErrorDetails].
-String encodeErrorDetailsBase64(List<RpcErrorDetail> details) {
-  return base64Encode(encodeErrorDetails(details));
-}
-
-/// Decodes [RpcErrorDetail] entries from a Base64-encoded string (tolerating
-/// missing `=` padding).
-List<RpcErrorDetail> decodeErrorDetailsBase64(String encoded) {
-  final normalized = base64.normalize(encoded.trim());
-  return decodeErrorDetails(Uint8List.fromList(base64Decode(normalized)));
 }

@@ -8,7 +8,7 @@
  *
  * Demonstrates:
  *   1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
- *      typed `RpcException` validation details (`InvalidUserDetail`)
+ *      structured `RpcException` validation details (`InvalidUserDetail`)
  *   2. Response-streaming RPC (`WatchUsers`) via `usingStreamWriter` pushing
  *      live user-creation events until the client cancels (`ctx.awaitCancellation()`)
  *   3. Request-streaming RPC (`BatchAddUsers`) consuming `Flow<User>`
@@ -72,12 +72,13 @@ fun createUserRpcServer(quiet: Boolean = false): RpcServer<AuthContext> {
             throw RpcException(
                 code = RpcErrorCode.INVALID_ARGUMENT,
                 message = "Invalid user_id: ${user.userId}",
-            ).withDetail(
-                InvalidUserDetail.serializer,
-                InvalidUserDetail(
-                    field = "user_id",
-                    reason = "user_id must be a positive integer",
-                ),
+                detail =
+                    InvalidUserDetail.serializer.toJsonCode(
+                        InvalidUserDetail(
+                            field = "user_id",
+                            reason = "user_id must be a positive integer",
+                        ),
+                    ),
             )
         }
         users[user.userId] = user

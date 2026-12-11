@@ -1,5 +1,4 @@
 import type { Method } from "./method.js";
-import type { Serializer } from "./serializers/base.js";
 import type { Timestamp } from "./timestamp.js";
 
 /**
@@ -7,7 +6,7 @@ import type { Timestamp } from "./timestamp.js";
  * browsers, and edge runtimes.
  *
  * Compatible with HTTP/1.1 and HTTP/2 SkirRPC services. For streaming RPCs, message
- * compression, interceptors, trailing headers, and typed {@link RpcError} details,
+ * compression, interceptors, trailing headers, and structured {@link RpcError} details,
  * use `StreamingRpcClient` (in `skir-rpc` package) or `WebStreamingRpcClient`.
  */
 export class SimpleRpcClient {
@@ -200,14 +199,16 @@ export class SimpleRpcClient {
             )
           : method.responseSerializer.fromJsonCode(jsonCode);
       } else {
-        let detailText = "";
+        let errorText = "";
         if (/text\/plain\b/.test(responseData.type)) {
-          detailText = await responseData.text();
+          errorText = await responseData.text();
         }
+        const rawDetail = responseHeaders.get("skir-detail");
+        const detail = rawDetail ? decodeStatusText(rawDetail) : "";
         throw new RpcError(
           httpStatusToRpcErrorCode(httpResponse.status),
-          detailText || `HTTP status ${httpResponse.status}`,
-          { headers: responseHeaders },
+          errorText || `HTTP status ${httpResponse.status}`,
+          { detail, headers: responseHeaders },
         );
       }
     } finally {
@@ -277,6 +278,7 @@ export type HeadersInit =
  */
 export class RpcError extends Error {
   readonly code: RpcErrorCode;
+  readonly detail: string;
   readonly headers: Headers;
   readonly cause?: unknown;
 
@@ -284,6 +286,7 @@ export class RpcError extends Error {
     code: RpcErrorCode,
     message?: string,
     options?: {
+      readonly detail?: string;
       readonly headers?: HeadersInit;
       readonly cause?: unknown;
     },
@@ -294,62 +297,11 @@ export class RpcError extends Error {
     super(message ?? resolvedCode);
     this.name = "RpcError";
     this.code = resolvedCode;
+    this.detail = options?.detail ?? "";
     this.headers = toHeaders(options?.headers);
     if (options?.cause !== undefined) {
       this.cause = options.cause;
     }
-    Object.defineProperty(this, ERROR_DETAILS_SYMBOL, {
-      value: [] as PackedErrorDetail[],
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-
-  /** Attaches a typed Skir detail payload to this error and returns `this`. */
-  withDetail<T>(serializer: Serializer<T>, value: T): this {
-    getErrorDetailList(this).push({
-      typeId: getSerializerTypeId(serializer),
-      payload: UTF8_ENCODER.encode(serializer.toJsonCode(value)),
-    });
-    return this;
-  }
-
-  /** Decodes the first attached detail matching `serializer`, or `undefined`. */
-  getDetail<T>(
-    serializer: Serializer<T>,
-    keep?: "keep-unrecognized-values",
-  ): T | undefined {
-    const targetId = getSerializerTypeId(serializer);
-    for (const entry of getErrorDetailList(this)) {
-      if (entry.typeId === targetId) {
-        const ab = entry.payload.buffer.slice(
-          entry.payload.byteOffset,
-          entry.payload.byteOffset + entry.payload.byteLength,
-        ) as ArrayBuffer;
-        return serializer.fromBytes(ab, keep ?? "keep-unrecognized-values");
-      }
-    }
-    return undefined;
-  }
-
-  /** Decodes all attached details matching `serializer`. */
-  getDetails<T>(
-    serializer: Serializer<T>,
-    keep?: "keep-unrecognized-values",
-  ): T[] {
-    const targetId = getSerializerTypeId(serializer);
-    const out: T[] = [];
-    for (const entry of getErrorDetailList(this)) {
-      if (entry.typeId === targetId) {
-        const ab = entry.payload.buffer.slice(
-          entry.payload.byteOffset,
-          entry.payload.byteOffset + entry.payload.byteLength,
-        ) as ArrayBuffer;
-        out.push(serializer.fromBytes(ab, keep ?? "keep-unrecognized-values"));
-      }
-    }
-    return out;
   }
 }
 
@@ -398,15 +350,6 @@ export type RequestMeta = Omit<RequestInit, "body" | "method">;
 // Un-exported Implementation Details
 // =============================================================================
 
-interface PackedErrorDetail {
-  readonly typeId: string;
-  readonly payload: Uint8Array;
-}
-
-const ERROR_DETAILS_SYMBOL = Symbol.for("skir.rpc.errorDetails");
-
-const UTF8_ENCODER = new TextEncoder();
-
 const VALID_RPC_ERROR_CODES: ReadonlySet<string> = new Set<RpcErrorCode>([
   "cancelled",
   "unknown",
@@ -426,22 +369,12 @@ const VALID_RPC_ERROR_CODES: ReadonlySet<string> = new Set<RpcErrorCode>([
   "unauthenticated",
 ]);
 
-function getErrorDetailList(err: RpcError): PackedErrorDetail[] {
-  const carrier = err as unknown as Record<
-    symbol,
-    PackedErrorDetail[] | undefined
-  >;
-  let list = carrier[ERROR_DETAILS_SYMBOL];
-  if (!list) {
-    list = [];
-    Object.defineProperty(err, ERROR_DETAILS_SYMBOL, {
-      value: list,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
+function decodeStatusText(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
   }
-  return list;
 }
 
 function toHeaders(init?: HeadersInit): Headers {
@@ -560,23 +493,6 @@ export function rpcErrorCodeToHttpStatus(code: RpcErrorCode): number {
     case "unauthenticated":
       return 401;
   }
-}
-
-function getSerializerTypeId<T>(serializer: Serializer<T>): string {
-  const desc = serializer.typeDescriptor.asJson() as {
-    readonly type?: {
-      readonly kind?: string;
-      readonly value?: unknown;
-    };
-  };
-  const sig = desc?.type;
-  if (sig && typeof sig.kind === "string") {
-    if (typeof sig.value === "string") {
-      return `${sig.kind}:${sig.value}`;
-    }
-    return `${sig.kind}:${JSON.stringify(sig.value)}`;
-  }
-  return "unknown";
 }
 
 function resolveSimpleDeadlineMs(

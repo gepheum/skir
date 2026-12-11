@@ -153,27 +153,31 @@ fn validateUser(
     user: user_mod.User,
 ) !?skir_rpc.RpcError {
     if (user.user_id <= 0) {
-        var err = skir_rpc.RpcError.init(.invalid_argument, "user_id must be positive");
-        err = try err.withDetail(
+        const detail_json = try service_mod.InvalidUserDetail.serializer().serialize(
             allocator,
-            service_mod.InvalidUserDetail.serializer(),
             .{
                 .field = "user_id",
                 .reason = "must be greater than 0",
             },
+            .{ .format = .denseJson },
         );
+        defer allocator.free(detail_json);
+        var err = skir_rpc.RpcError.init(.invalid_argument, "user_id must be positive");
+        err = try err.withDetail(allocator, detail_json);
         return err;
     }
     if (std.mem.trim(u8, user.name, " \t\r\n").len == 0) {
-        var err = skir_rpc.RpcError.init(.invalid_argument, "name must not be empty");
-        err = try err.withDetail(
+        const detail_json = try service_mod.InvalidUserDetail.serializer().serialize(
             allocator,
-            service_mod.InvalidUserDetail.serializer(),
             .{
                 .field = "name",
                 .reason = "must not be blank",
             },
+            .{ .format = .denseJson },
         );
+        defer allocator.free(detail_json);
+        var err = skir_rpc.RpcError.init(.invalid_argument, "name must not be empty");
+        err = try err.withDetail(allocator, detail_json);
         return err;
     }
     return null;

@@ -1327,41 +1327,6 @@ RpcErrorCode HttpStatusToRpcErrorCode(int http_status);
 // Maps an `RpcErrorCode` to the matching `absl::StatusCode`.
 absl::StatusCode RpcErrorCodeToAbslStatusCode(RpcErrorCode code);
 
-// Wire-serialized typed error detail payload attached to an `RpcError`.
-struct PackedErrorDetail {
-  // Deterministic cross-language Skir type identifier (e.g.
-  // `"record:errors.skir:QuotaFailure"` or `"primitive:string"`).
-  std::string type_id;
-  // Encoded representation of the detail value (dense JSON UTF-8 or Skir binary
-  // bytes, decoded via `skir::Parse<T>`).
-  std::string payload;
-
-  bool operator==(const PackedErrorDetail &other) const {
-    return type_id == other.type_id && payload == other.payload;
-  }
-  bool operator!=(const PackedErrorDetail &other) const {
-    return !(*this == other);
-  }
-};
-
-// Encodes a list of `PackedErrorDetail` entries into the canonical compact
-// binary wire buffer:
-// `[count: u16 BE] ([typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32
-// BE][payload])*`
-std::string
-EncodeErrorDetailsWire(const std::vector<PackedErrorDetail> &details);
-
-// Decodes a binary error-details buffer back into `PackedErrorDetail` entries.
-std::vector<PackedErrorDetail> DecodeErrorDetailsWire(absl::string_view wire);
-
-// Base64-encodes `EncodeErrorDetailsWire(details)`.
-std::string
-EncodeErrorDetailsBase64(const std::vector<PackedErrorDetail> &details);
-
-// Decodes Base64-encoded binary error details into `PackedErrorDetail` entries.
-absl::optional<std::vector<PackedErrorDetail>>
-DecodeErrorDetailsBase64(absl::string_view b64);
-
 // Options for handling service requests (legacy tuple-based HandleRequest).
 struct ServiceOptions {
   // Whether to keep unrecognized values when deserializing requests.
@@ -2994,8 +2959,6 @@ template <typename Record, typename F> void ForEachVariant(F &&f) {
 
 namespace skir_internal {
 
-std::string GetTypeIdFromReflectionType(const skir::reflection::Type &type);
-
 template <typename M, typename = void>
 struct has_static_method_tag : std::false_type {};
 template <typename M>
@@ -3048,20 +3011,6 @@ struct MethodDescriptor {
 
 namespace skir {
 namespace service {
-
-// Computes a deterministic cross-language type identifier for any Skir type
-// `T`, matching TypeScript's `getSerializerTypeId`, Python's
-// `get_serializer_type_id`, and Kotlin's `RpcException.getSerializerTypeId`:
-//   - Primitive: `"primitive:bool"`, `"primitive:int32"`, `"primitive:string"`,
-//     etc.
-//   - Record (struct/enum): `"record:<module_path>:<QualifiedName>"` (e.g.
-//     `"record:methods.skir:User"`)
-//   - Optional: `"optional:<compact_inner_type_json>"`
-//   - Array: `"array:<compact_array_spec_json>"`
-template <typename T> std::string GetSerializerTypeId() {
-  return skir_internal::GetTypeIdFromReflectionType(
-      skir_internal::GetType<T>());
-}
 
 // Unified compile-time & runtime traits for both generated `.skir` method tag
 // structs (e.g. `skirout_methods::ListUsers`) and runtime method descriptors
@@ -3159,18 +3108,19 @@ public:
         message_(std::string(RpcErrorCodeToString(RpcErrorCode::kUnknown))) {}
 
   explicit RpcError(RpcErrorCode code, absl::string_view message = "",
-                    Headers headers = {})
+                    Headers headers = {}, std::string detail = "")
       : code_(code),
         message_(message.empty() ? std::string(RpcErrorCodeToString(code))
                                  : std::string(message)),
-        headers_(std::move(headers)) {}
+        headers_(std::move(headers)),
+        detail_(std::move(detail)) {}
 
   RpcErrorCode code() const { return code_; }
   absl::string_view code_name() const { return RpcErrorCodeToString(code_); }
   const std::string &message() const { return message_; }
   const Headers &headers() const { return headers_; }
   Headers &mutable_headers() { return headers_; }
-  const std::vector<PackedErrorDetail> &details() const { return details_; }
+  const std::string &detail() const { return detail_; }
   int http_status() const { return RpcErrorCodeToHttpStatus(code_); }
 
   // Replaces response headers / trailers attached to this error and returns a
@@ -3185,67 +3135,16 @@ public:
     return std::move(*this);
   }
 
-  // Attaches pre-packed wire error details to this error.
-  RpcError WithPackedDetails(std::vector<PackedErrorDetail> details) const & {
+  // Attaches an optional UTF-8 error detail string (e.g., JSON serialized from
+  // a Skir type) and returns the updated `RpcError` for fluent chaining.
+  RpcError WithDetail(std::string detail) const & {
     RpcError copy = *this;
-    copy.details_ = std::move(details);
+    copy.detail_ = std::move(detail);
     return copy;
   }
-  RpcError WithPackedDetails(std::vector<PackedErrorDetail> details) && {
-    details_ = std::move(details);
+  RpcError WithDetail(std::string detail) && {
+    detail_ = std::move(detail);
     return std::move(*this);
-  }
-
-  // Attaches a typed Skir detail payload to this error and returns the updated
-  // `RpcError` for fluent chaining.
-  template <typename T> RpcError WithDetail(const T &detail) const & {
-    RpcError copy = *this;
-    copy.details_.push_back(PackedErrorDetail{
-        GetSerializerTypeId<T>(),
-        skir::ToDenseJson(detail),
-    });
-    return copy;
-  }
-  template <typename T> RpcError WithDetail(const T &detail) && {
-    details_.push_back(PackedErrorDetail{
-        GetSerializerTypeId<T>(),
-        skir::ToDenseJson(detail),
-    });
-    return std::move(*this);
-  }
-
-  // Decodes the first attached detail matching Skir type `T`, or
-  // `absl::nullopt` if none match or decoding fails.
-  template <typename T>
-  absl::optional<T> GetDetail(
-      UnrecognizedValuesPolicy policy = UnrecognizedValuesPolicy::kKeep) const {
-    const std::string target_id = GetSerializerTypeId<T>();
-    for (const PackedErrorDetail &entry : details_) {
-      if (entry.type_id == target_id) {
-        absl::StatusOr<T> parsed = skir::Parse<T>(entry.payload, policy);
-        if (parsed.ok()) {
-          return *std::move(parsed);
-        }
-      }
-    }
-    return absl::nullopt;
-  }
-
-  // Decodes all attached details matching Skir type `T` in attachment order.
-  template <typename T>
-  std::vector<T> GetDetails(
-      UnrecognizedValuesPolicy policy = UnrecognizedValuesPolicy::kKeep) const {
-    const std::string target_id = GetSerializerTypeId<T>();
-    std::vector<T> out;
-    for (const PackedErrorDetail &entry : details_) {
-      if (entry.type_id == target_id) {
-        absl::StatusOr<T> parsed = skir::Parse<T>(entry.payload, policy);
-        if (parsed.ok()) {
-          out.push_back(*std::move(parsed));
-        }
-      }
-    }
-    return out;
   }
 
   // Converts this `RpcError` into an `absl::Status` with the matching status
@@ -3256,7 +3155,7 @@ public:
 
   bool operator==(const RpcError &other) const {
     return code_ == other.code_ && message_ == other.message_ &&
-           headers_ == other.headers_ && details_ == other.details_;
+           headers_ == other.headers_ && detail_ == other.detail_;
   }
   bool operator!=(const RpcError &other) const { return !(*this == other); }
 
@@ -3264,7 +3163,7 @@ private:
   RpcErrorCode code_;
   std::string message_;
   Headers headers_;
-  std::vector<PackedErrorDetail> details_;
+  std::string detail_;
 };
 
 inline std::ostream &operator<<(std::ostream &os, const RpcError &err) {
@@ -3729,8 +3628,8 @@ public:
 //   response-streaming, request-streaming, and bidirectional-streaming RPCs
 //   (for `StreamingRpcClient`), 5-byte length-prefixed framing, message
 //   compression (`gzip`/`deflate`/custom), deadlines & cooperative cancellation
-//   (`CancellationToken`), interceptors, initial/trailing headers, typed
-//   `RpcError` binary details, TLS/mTLS, built-in health checking
+//   (`CancellationToken`), interceptors, initial/trailing headers, structured
+//   `RpcError` details, TLS/mTLS, built-in health checking
 //   (`Check`/`Watch`/`/healthz`), and graceful `GOAWAY` connection draining.
 template <typename RequestMeta = HttpHeaders>
 class Service : public RequestHandler<RequestMeta> {
@@ -4121,7 +4020,7 @@ struct SimpleCallOptions {
 // Compatible with both HTTP/1.1 (`Service`) and HTTP/2 (`skir::rpc::RpcServer`)
 // SkirRPC services. For streaming RPCs, HTTP/2 connection multiplexing, message
 // compression, interceptors, trailing headers, TLS/mTLS, `dns:///` load
-// balancing, and full typed `RpcError` details over framed HTTP/2, use
+// balancing, and structured `RpcError` details over framed HTTP/2, use
 // `skir::rpc::StreamingRpcClient` (in `skir-rpc`).
 class SimpleRpcClient {
 public:

@@ -14,7 +14,6 @@ pub const CompressionCodec = compression.CompressionCodec;
 pub const Headers = skir_client.Headers;
 pub const Method = skir_client.Method;
 pub const OnHeadersCallback = skir_client.OnHeadersCallback;
-pub const PackedErrorDetail = skir_client.PackedErrorDetail;
 pub const RequestStreamingMethod = skir_client.RequestStreamingMethod;
 pub const ResponseStreamingMethod = skir_client.ResponseStreamingMethod;
 pub const RpcError = skir_client.RpcError;
@@ -183,6 +182,8 @@ const ActiveStreamState = struct {
 
     initial_headers: Headers = .{},
     trailing_headers: Headers = .{},
+    initial_detail: []const u8 = "",
+    _owns_initial_detail: bool = false,
     http_status: u16 = 200,
     headers_loaded: bool = false,
     headers_cb_fired: bool = false,
@@ -218,6 +219,7 @@ const ActiveStreamState = struct {
         self.decoder.deinit();
         self.initial_headers.deinit(self.allocator);
         self.trailing_headers.deinit(self.allocator);
+        if (self._owns_initial_detail) self.allocator.free(self.initial_detail);
         if (self.startup_error) |*se| se.deinit(self.allocator);
     }
 
@@ -343,6 +345,12 @@ const ActiveStreamState = struct {
         self.decoder.codec = inbound_codec;
 
         self.initial_headers = try framing.filterIncomingUserHeaders(self.allocator, raw_resp_hdrs);
+        if (raw_resp_hdrs.getFirst("skir-detail")) |sd| {
+            if (sd.len > 0) {
+                self.initial_detail = try skir_client.percentDecodeQuery(self.allocator, sd);
+                self._owns_initial_detail = true;
+            }
+        }
         self.headers_loaded = true;
 
         // Check for Trailers-Only `skir-status` in initial headers
@@ -393,18 +401,15 @@ const ActiveStreamState = struct {
             try self.allocator.dupe(u8, code.asStr());
         errdefer self.allocator.free(msg);
 
-        var details: []PackedErrorDetail = &.{};
-        var owns_details = false;
-        if (hdrs_src.getFirst("skir-error-details-bin")) |b64| {
-            if (skir_client.decodeErrorDetailsBase64(self.allocator, b64)) |d| {
-                details = d;
-                owns_details = true;
-            } else |_| {}
+        var detail: []const u8 = "";
+        var owns_detail = false;
+        if (hdrs_src.getFirst("skir-detail")) |sd| {
+            if (sd.len > 0) {
+                detail = try skir_client.percentDecodeQuery(self.allocator, sd);
+                owns_detail = true;
+            }
         }
-        errdefer if (owns_details) {
-            for (details) |d| d.deinit(self.allocator);
-            self.allocator.free(details);
-        };
+        errdefer if (owns_detail) self.allocator.free(detail);
 
         const user_trailers = try framing.filterIncomingUserHeaders(self.allocator, hdrs_src.*);
         self.trailing_headers.deinit(self.allocator);
@@ -417,9 +422,9 @@ const ActiveStreamState = struct {
             .status_code = code.toHttpStatus(),
             .message = msg,
             .headers = user_trailers,
-            .details = details,
+            .detail = detail,
             ._owns_message = true,
-            ._owns_details = owns_details,
+            ._owns_detail = owns_detail,
         };
     }
 
@@ -542,12 +547,18 @@ const ActiveStreamState = struct {
                 try self.allocator.dupe(u8, trimmed)
             else
                 try std.fmt.allocPrint(self.allocator, "HTTP status {d}", .{self.http_status});
+            const detail = self.initial_detail;
+            const owns_detail = self._owns_initial_detail;
+            self.initial_detail = "";
+            self._owns_initial_detail = false;
             return .{ .err = .{
                 .code = code,
                 .status_code = self.http_status,
                 .message = msg,
                 .headers = try self.initial_headers.clone(self.allocator),
+                .detail = detail,
                 ._owns_message = true,
+                ._owns_detail = owns_detail,
             } };
         }
 

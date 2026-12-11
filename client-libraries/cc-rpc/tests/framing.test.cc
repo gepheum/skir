@@ -20,7 +20,6 @@ using ::skir::rpc::IdentityCompressionCodec;
 using ::skir::rpc::kFrameFlagCompressed;
 using ::skir::rpc::kFrameFlagEndStream;
 using ::skir::rpc::MakeCompressionCodec;
-using ::skir::rpc::PackedErrorDetail;
 using ::skir::rpc::RpcError;
 using ::skir::rpc::RpcErrorCode;
 using ::skir::rpc::RpcResult;
@@ -190,13 +189,12 @@ TEST(FramingTest, MalformedFlagsTruncatedEofAndPostEosRejected) {
 TEST(FramingTest, EndStreamErrorCodesDetailsAndTrailersRoundTrip) {
   RpcError orig =
       RpcError(RpcErrorCode::kPermissionDenied, "denied: quotes \"\\")
-          .WithDetail<std::string>("policy:admin_only")
-          .WithDetail<int32_t>(403);
+          .WithDetail("policy:admin_only");
 
   EndStreamEnvelope env;
   env.error_code = orig.code();
   env.message = orig.message();
-  env.details = orig.details();
+  env.detail = orig.detail();
   env.trailers = Headers{{"x-request-id", "req-99"}};
 
   auto encoded =
@@ -215,11 +213,7 @@ TEST(FramingTest, EndStreamErrorCodesDetailsAndTrailersRoundTrip) {
   EXPECT_EQ(*out.error_code, RpcErrorCode::kPermissionDenied);
   EXPECT_EQ(out.message, "denied: quotes \"\\");
   EXPECT_EQ(out.trailers.GetFirst("x-request-id"), "req-99");
-
-  RpcError decoded_err = RpcError(*out.error_code, out.message, out.trailers)
-                             .WithPackedDetails(out.details);
-  EXPECT_EQ(decoded_err.GetDetail<std::string>(), "policy:admin_only");
-  EXPECT_EQ(decoded_err.GetDetail<int32_t>(), 403);
+  EXPECT_EQ(out.detail, "policy:admin_only");
 }
 
 } // namespace

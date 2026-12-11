@@ -28,8 +28,8 @@ use crate::framing::{
 use crate::health::{health_check_method, health_watch_method, ServingStatus};
 use crate::server::{BoxMessage, ServerCallContext};
 use crate::status::{
-    append_custom_headers_to_http_map, decode_error_details_base64, decode_status_message,
-    headers_from_http_map, parse_wire_status_str, percent_encode_uri_component, RpcStatus,
+    append_custom_headers_to_http_map, decode_status_message, headers_from_http_map,
+    parse_wire_status_str, percent_encode_uri_component, RpcStatus,
 };
 use crate::timeout::{format_timeout_header, now_epoch_ms, resolve_effective_deadline_epoch_ms};
 use crate::tls::TlsClientOptions;
@@ -2641,8 +2641,8 @@ impl StreamingRpcClient {
                         RpcStatus::Error(code) => {
                             let msg = env.message.unwrap_or_else(|| code.as_str().to_owned());
                             Err(RpcError::new(code, msg)
-                                .with_headers(final_trailers)
-                                .with_packed_details(env.details))
+                                .with_detail(env.detail)
+                                .with_headers(final_trailers))
                         }
                     };
                 }
@@ -2670,25 +2670,30 @@ impl StreamingRpcClient {
                                 .map(decode_status_message)
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or_else(|| code.as_str().to_owned());
-                            let details = status_source
-                                .get("skir-status-details-bin")
-                                .or_else(|| status_source.get("skir-error-details-bin"))
+                            let detail = status_source
+                                .get("skir-detail")
                                 .and_then(|v| v.to_str().ok())
-                                .and_then(|b64| decode_error_details_base64(b64).ok())
+                                .map(decode_status_message)
                                 .unwrap_or_default();
                             return Err(RpcError::new(code, msg)
-                                .with_headers(parsed_trailers)
-                                .with_packed_details(details));
+                                .with_detail(detail)
+                                .with_headers(parsed_trailers));
                         }
                     }
                 }
 
                 if http_status != 200 {
+                    let detail = status_source
+                        .get("skir-detail")
+                        .and_then(|v| v.to_str().ok())
+                        .map(decode_status_message)
+                        .unwrap_or_default();
                     return Err(RpcError::new(
                         RpcErrorCode::from_http_status(http_status),
                         format!("HTTP status {http_status}"),
                     )
                     .with_status_code(http_status)
+                    .with_detail(detail)
                     .with_headers(parsed_trailers));
                 }
 

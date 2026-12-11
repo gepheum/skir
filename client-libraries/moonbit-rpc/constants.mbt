@@ -50,4 +50,4 @@ pub let header_skir_status : String = "skir-status"
 pub let header_skir_message : String = "skir-message"
 
 ///|
-pub let header_skir_error_details_bin : String = "skir-error-details-bin"
+pub let header_skir_detail : String = "skir-detail"

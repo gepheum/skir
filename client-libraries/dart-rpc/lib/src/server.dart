@@ -1143,7 +1143,7 @@ class RpcServer<AuthMeta> {
               EndOfStreamEnvelope(
                 code: rpcErr.code.wireNumber,
                 message: rpcErr.message,
-                details: rpcErr.rawDetails,
+                detail: rpcErr.detail,
                 trailers: responseTrailersBuilder.build().mergedWith(
                   rpcErr.headers,
                 ),
@@ -1241,7 +1241,7 @@ class RpcServer<AuthMeta> {
           EndOfStreamEnvelope(
             code: rpcErr.code.wireNumber,
             message: rpcErr.message,
-            details: rpcErr.rawDetails,
+            detail: rpcErr.detail,
             trailers: responseTrailersBuilder.build().mergedWith(
               rpcErr.headers,
             ),
@@ -1693,10 +1693,10 @@ class RpcServer<AuthMeta> {
       'access-control-allow-methods': 'GET, POST, OPTIONS',
       'access-control-allow-headers':
           '*, content-type, skir-encoding, skir-accept-encoding, skir-timeout, '
-          'skir-status, skir-message, skir-status-details-bin',
+          'skir-status, skir-message, skir-detail',
       'access-control-expose-headers':
           'content-type, skir-encoding, skir-accept-encoding, skir-timeout, '
-          'skir-status, skir-message, skir-status-details-bin',
+          'skir-status, skir-message, skir-detail',
       'access-control-max-age': '86400',
     });
   }
@@ -1708,7 +1708,7 @@ class RpcServer<AuthMeta> {
         .withSet(
           'access-control-expose-headers',
           'content-type, skir-encoding, skir-accept-encoding, skir-timeout, '
-              'skir-status, skir-message, skir-status-details-bin',
+              'skir-status, skir-message, skir-detail',
         );
   }
 
@@ -1826,11 +1826,8 @@ final class _SimpleResponse {
           ..set('content-type', 'text/plain; charset=utf-8')
           ..set(headerSkirStatus, err.code.code)
           ..set(headerSkirMessage, Uri.encodeComponent(err.message));
-    if (err.rawDetails.isNotEmpty) {
-      hb.set(
-        headerSkirStatusDetailsBin,
-        encodeErrorDetailsBase64(err.rawDetails),
-      );
+    if (err.detail.isNotEmpty) {
+      hb.set(headerSkirDetail, encodeStatusMessage(err.detail));
     }
     for (final entry in err.headers.entries) {
       hb.append(entry.key, entry.value);

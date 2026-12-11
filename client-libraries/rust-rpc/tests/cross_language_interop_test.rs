@@ -69,7 +69,7 @@ async fn typescript_clients_interoperate_with_rust_rpc_server() {
             return Err(
                 RpcError::new(RpcErrorCode::InvalidArgument, "rust rejected")
                     .with_headers([("x-err-from", "rust")])
-                    .with_detail(&Serializer::string(), &"detail:from-rust".to_owned()),
+                    .with_detail("detail:from-rust"),
             );
         }
         ctx.response_headers().set("x-srv", "rust");
@@ -154,7 +154,7 @@ try {{
     (err) => {{
       assert(err instanceof RpcError);
       assert.equal(err.code, "invalid_argument");
-      assert.equal(err.getDetail(strSer), "detail:from-rust");
+      assert.equal(err.detail, "detail:from-rust");
       assert.equal(err.headers.get("x-err-from"), "rust");
       return true;
     }},
@@ -224,8 +224,9 @@ const server = new RpcServer({{ basePath: "/ts", responseCompression: "gzip", mi
 server.addMethod(Echo, async (req, ctx) => {{
   if (req === "fail") {{
     throw new RpcError("permission_denied", "ts denied", {{
+      detail: "detail:from-ts",
       headers: {{ "x-ts-err": "denied" }},
-    }}).withDetail(strSer, "detail:from-ts");
+    }});
   }}
   ctx.responseHeaders.set("x-srv", "ts-node");
   ctx.responseTrailers.set("x-trl", "ts-done");
@@ -284,7 +285,7 @@ process.stdin.on("end", async () => {{
         "ts:from-rust-simple"
     );
 
-    // 2. Rust StreamingRpcClient (deflate & br compression, all 4 modes, typed error details) -> TS RpcServer
+    // 2. Rust StreamingRpcClient (deflate & br compression, all 4 modes, error detail) -> TS RpcServer
     let client = StreamingRpcClient::with_options(
         &url,
         StreamingRpcClientOptions::new()
@@ -322,10 +323,7 @@ process.stdin.on("end", async () => {{
         .await
         .unwrap_err();
     assert_eq!(err.code, RpcErrorCode::PermissionDenied);
-    assert_eq!(
-        err.get_detail(&Serializer::string()).as_deref(),
-        Some("detail:from-ts")
-    );
+    assert_eq!(err.detail, "detail:from-ts");
     assert_eq!(err.headers.get_first("x-ts-err"), Some("denied"));
 
     // Early Drop cancellation on response stream
@@ -377,7 +375,7 @@ async fn rust_and_python_skir_rpc_interoperate_bidirectionally() {
     rust_server.add_method(&echo_method(), |req, _ctx| async move {
         if req == "fail" {
             return Err(RpcError::new(RpcErrorCode::NotFound, "missing in rust")
-                .with_detail(&Serializer::string(), &"detail:rs-to-py".to_owned()));
+                .with_detail("detail:rs-to-py"));
         }
         Ok(format!("rs:{req}"))
     });
@@ -434,7 +432,7 @@ async def main():
             raise AssertionError("expected RpcError")
         except skir.RpcError as e:
             assert e.code == "not_found"
-            assert e.get_detail(str_ser) == "detail:rs-to-py"
+            assert e.detail == "detail:rs-to-py"
 
         nums = [x async for x in c.invoke_remote(Range, 4)]
         assert nums == [1, 2, 3, 4], nums
@@ -488,7 +486,7 @@ async def main():
 
     async def handle_echo(req, ctx):
         if req == "fail":
-            raise skir.RpcError("already_exists", "py duplicate").with_detail(str_ser, "detail:py-to-rs")
+            raise skir.RpcError("already_exists", "py duplicate", detail="detail:py-to-rs")
         ctx.response_headers.set("x-py", "yes")
         ctx.response_trailers.set("x-py-trl", "done")
         return "py:" + req
@@ -571,10 +569,7 @@ asyncio.run(main())
         .await
         .unwrap_err();
     assert_eq!(py_err.code, RpcErrorCode::AlreadyExists);
-    assert_eq!(
-        py_err.get_detail(&Serializer::string()).as_deref(),
-        Some("detail:py-to-rs")
-    );
+    assert_eq!(py_err.detail, "detail:py-to-rs");
 
     let mut r_call = rs_h2.invoke_remote(&range, 4);
     let mut r_vals = Vec::new();

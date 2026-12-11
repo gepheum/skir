@@ -2,7 +2,6 @@ import gleam/bit_array
 import gleam/option.{None, Some}
 import gleam/string
 import gleeunit/should
-import skir_client
 import skir_client/headers
 import skir_client/rpc_error
 import skir_rpc/compression
@@ -88,14 +87,11 @@ pub fn framing_fragmented_decode_and_eos_test() {
   let assert Ok(f2) = framing.encode_message_frame(msg2, gzip, 256, 10_000)
   let assert <<1:8, _:bits>> = f2
 
-  let err_with_detail =
-    rpc_error.new(rpc_error.InvalidArgument, "bad field")
-    |> rpc_error.with_detail(skir_client.string_serializer(), "detail-payload")
   let eos_env =
     framing.EndOfStreamEnvelope(
       code: rpc_error.wire_number(rpc_error.InvalidArgument),
       message: Some("bad field"),
-      details: err_with_detail.details,
+      detail: Some("detail-payload\n🚀"),
       trailers: headers.of([#("x-trace", "t1"), #("x-trace", "t2")]),
     )
   let f3 = framing.encode_end_stream_frame(eos_env)
@@ -120,10 +116,8 @@ pub fn framing_fragmented_decode_and_eos_test() {
       p2 |> should.equal(msg2)
       env.code |> should.equal(3)
       env.message |> should.equal(Some("bad field"))
+      env.detail |> should.equal(Some("detail-payload\n🚀"))
       headers.get_all(env.trailers, "x-trace") |> should.equal(["t1", "t2"])
-      let restored = rpc_error.RpcError(..err_with_detail, details: env.details)
-      rpc_error.get_detail(restored, skir_client.string_serializer())
-      |> should.equal(Ok("detail-payload"))
     }
     _ -> should.fail()
   }

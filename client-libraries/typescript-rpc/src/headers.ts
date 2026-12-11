@@ -202,7 +202,7 @@ const RESERVED_PROTOCOL_HEADERS = new Set([
   "te",
   "skir-status",
   "skir-message",
-  "skir-error-details-bin",
+  "skir-detail",
   "skir-encoding",
   "skir-accept-encoding",
   "skir-timeout",

@@ -89,7 +89,7 @@ import type { AnyRecord } from "./serializers/records.js";
  *   `WebStreamingRpcClient`), length-prefixed framing,
  *   message compression (`gzip`/`br`/`deflate`), deadlines & cooperative
  *   cancellation (`AbortSignal`), interceptors, initial/trailing headers,
- *   typed `RpcError` details, TLS/mTLS, built-in health checking
+ *   structured `RpcError` codes/details, TLS/mTLS, built-in health checking
  *   (`Check`/`Watch`/`/healthz`), and graceful `GOAWAY` connection draining.
  */
 export class Service<

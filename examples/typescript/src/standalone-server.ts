@@ -60,12 +60,14 @@ export function createUserRpcServer(options?: {
       throw new RpcError(
         "invalid_argument",
         `Invalid user_id: ${user.userId}`,
-      ).withDetail(
-        InvalidUserDetail.serializer,
-        InvalidUserDetail.create({
-          field: "user_id",
-          reason: "user_id must be a positive integer",
-        }),
+        {
+          detail: InvalidUserDetail.serializer.toJsonCode(
+            InvalidUserDetail.create({
+              field: "user_id",
+              reason: "user_id must be a positive integer",
+            }),
+          ),
+        },
       );
     }
     users.set(user.userId, user);

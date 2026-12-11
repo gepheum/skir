@@ -11,7 +11,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`SkirRpc.RpcServer`):** Demultiplexes TLS/mTLS ALPN `["h2", "http/1.1"]` or cleartext `h2c` prior knowledge (`"PRI "` peek) + HTTP/1.1 on a single port, with graceful `GOAWAY` draining, HTTP/1.1 chunked `application/skir` for browser `WebStreamingRpcClient`, and full compatibility with HTTP/1.1 clients (`SimpleRpcClient`, `ServiceClient`, `?list`, `?studio`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `Skir.decode/3` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`Skir.RpcErrorCode`: `:cancelled`, `:not_found`, `:invalid_argument`, `:unauthenticated`, …), initial & trailing `Skir.Headers`, and typed Skir error details (`Skir.RpcError.with_detail/3` / `get_detail/2` / `get_details/2`).
+- **Rich status & structured error details:** All 16 canonical error codes (`Skir.RpcErrorCode`: `:cancelled`, `:not_found`, `:invalid_argument`, `:unauthenticated`, …), initial & trailing `Skir.Headers`, and an optional UTF-8 `detail` string (`err.detail` / `:detail` / `Skir.RpcError.with_detail/2`).
 - **Compression:** Built-in `gzip` and `deflate` with streaming decompression-bomb protection (`max_receive_message_bytes`), plus pluggable custom codecs (`SkirRpc.CompressionCodec`).
 - **Built-in operational services:** Health checking (`check_health`, streaming `watch_health`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -145,31 +145,30 @@ first_three = Enum.take(stream, 3)
 
 ---
 
-## Errors & typed error details
+## Errors & structured error details
 
 Both `Skir.Service` and `SkirRpc.RpcServer` share `Skir.RpcError` and the 16 canonical `Skir.RpcErrorCode` atoms (`:cancelled`, `:unknown`, `:invalid_argument`, `:deadline_exceeded`, `:not_found`, `:already_exists`, `:permission_denied`, `:resource_exhausted`, `:failed_precondition`, `:aborted`, `:out_of_range`, `:unimplemented`, `:internal`, `:unavailable`, `:data_loss`, `:unauthenticated`).
 
-Attach any Skir type as a structured error detail on the server:
+Attach an optional UTF-8 `detail` string (for example, a JSON-encoded Skir struct) on the server:
 
 ```elixir
 err =
   Skir.RpcError.new(:resource_exhausted, "Rate limit exceeded")
-  |> Skir.RpcError.with_detail(:string, "daily_quota")
+  |> Skir.RpcError.with_detail(Skir.encode_json!(QuotaFailure.type(), %QuotaFailure{limit: 100}))
 
 {:error, err}
 ```
 
-And decode it on the client (including across languages such as TypeScript, Python, Go, or Rust):
+And read or decode it on the client (including across languages such as TypeScript, Swift, Ruby, PHP, Python, Go, or Rust):
 
 ```elixir
 case StreamingRpcClient.invoke_remote(client, method, req) do
   {:ok, res} ->
     res
 
-  {:error, %Skir.RpcError{code: :resource_exhausted} = err} ->
-    detail = Skir.RpcError.get_detail(err, :string)
-    all_details = Skir.RpcError.get_details(err, :string)
-    {:rate_limited, detail, all_details}
+  {:error, %Skir.RpcError{code: :resource_exhausted, detail: detail}} ->
+    {:ok, quota} = if detail != "", do: Skir.decode_json(QuotaFailure.type(), detail), else: {:ok, nil}
+    {:rate_limited, quota}
 end
 ```
 

@@ -68,9 +68,8 @@ class RpcEndToEndTest {
                                 RpcErrorCode.INVALID_ARGUMENT,
                                 "bad echo input",
                                 headers = Headers.of("x-err-meta" to "invalid-echo"),
+                                detail = "{\"field\":\"req\",\"code\":400,\"note\":\"100% bad 🚀\"}",
                             )
-                                .withDetail(Serializers.string, "field:req")
-                                .withDetail(Serializers.int32, 400)
                         }
                         ctx.responseHeaders.set("x-handled-by", "kotlin-netty")
                         ctx.responseTrailers.set("x-caller", ctx.auth)
@@ -181,7 +180,7 @@ class RpcEndToEndTest {
                     ),
                 ).isEqualTo("simple-carol:via-override")
 
-                // 4. Structured RpcException + typed error details + error trailers
+                // 4. Structured RpcException + error detail + error trailers + HTTP/1.1 skir-detail
                 val rpcErr =
                     assertThrows<RpcException> {
                         client.invokeRemote(echoMethod, "bad")
@@ -189,8 +188,14 @@ class RpcEndToEndTest {
                 assertThat(rpcErr.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
                 assertThat(rpcErr.message).isEqualTo("bad echo input")
                 assertThat(rpcErr.headers.get("x-err-meta")).isEqualTo("invalid-echo")
-                assertThat(rpcErr.getDetail(Serializers.string)).isEqualTo("field:req")
-                assertThat(rpcErr.getDetail(Serializers.int32)).isEqualTo(400)
+                assertThat(rpcErr.detail).isEqualTo("{\"field\":\"req\",\"code\":400,\"note\":\"100% bad 🚀\"}")
+
+                val simpleErr =
+                    assertThrows<RpcException> {
+                        simpleClient.invokeRemote(echoMethod, "bad")
+                    }
+                assertThat(simpleErr.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
+                assertThat(simpleErr.detail).isEqualTo("{\"field\":\"req\",\"code\":400,\"note\":\"100% bad 🚀\"}")
 
                 // 5. Response-streaming with early break -> automatic HTTP/2 stream reset
                 val streamCall = client.invokeRemote(countdownMethod, 10)

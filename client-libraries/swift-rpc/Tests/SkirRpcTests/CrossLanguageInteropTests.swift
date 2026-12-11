@@ -112,13 +112,14 @@ final class CrossLanguageInteropTests: XCTestCase {
 
       server.addMethod(FailDetail, async (req) => {
         throw new RpcError("permission_denied", `denied:${req}`, {
+          detail: `ts-detail:${req}`,
           headers: { "x-err-src": "ts" },
-        }).withDetail(strSer, `ts-detail:${req}`).withDetail(i32Ser, 777);
+        });
       });
 
       server.addMethod(MidStreamFail, async function* () {
         yield "ts-chunk-1";
-        throw new RpcError("data_loss", "ts mid-stream failure").withDetail(strSer, "mid-ts");
+        throw new RpcError("data_loss", "ts mid-stream failure", { detail: "mid-ts" });
       });
 
       const addr = await server.listen({ port: 0, host: "127.0.0.1" });
@@ -202,7 +203,7 @@ final class CrossLanguageInteropTests: XCTestCase {
     }
     XCTAssertEqual(replies, ["ts-reply:alpha", "ts-reply:beta"])
 
-    // 5. Typed RpcError details (TS -> Swift)
+    // 5. Structured RpcError detail (TS -> Swift)
     do {
       _ = try await client.invokeRemote(failDetailMethod, request: "secret")
       XCTFail("Expected RpcError")
@@ -210,8 +211,7 @@ final class CrossLanguageInteropTests: XCTestCase {
       XCTAssertEqual(err.code, .permissionDenied)
       XCTAssertEqual(err.message, "denied:secret")
       XCTAssertEqual(err.headers.getFirst("x-err-src"), "ts")
-      XCTAssertEqual(err.getDetail(Serializers.string), "ts-detail:secret")
-      XCTAssertEqual(err.getDetail(Serializers.int32), 777)
+      XCTAssertEqual(err.detail, "ts-detail:secret")
     }
 
     // 6. Mid-stream error (TS -> Swift)
@@ -225,7 +225,7 @@ final class CrossLanguageInteropTests: XCTestCase {
     } catch let err as RpcError {
       XCTAssertEqual(midItems, ["ts-chunk-1"])
       XCTAssertEqual(err.code, .dataLoss)
-      XCTAssertEqual(err.getDetail(Serializers.string), "mid-ts")
+      XCTAssertEqual(err.detail, "mid-ts")
     }
 
     // 7. Health check (TS -> Swift)
@@ -296,15 +296,14 @@ final class CrossLanguageInteropTests: XCTestCase {
       )
       .addMethod(failDetailMethod) { req, _ in
         throw RpcError(.permissionDenied, "denied:\(req)", headers: ["x-err-src": "swift"])
-          .withDetail(Serializers.string, "swift-detail:\(req)")
-          .withDetail(Serializers.int32, 888)
+          .withDetail("swift-detail:\(req)")
       }
       .addMethod(
         midStreamFailMethod,
         handler: usingStreamWriter { _, writer, _ in
           writer.write("swift-chunk-1")
           throw RpcError(.dataLoss, "swift mid-stream failure")
-            .withDetail(Serializers.string, "mid-swift")
+            .withDetail("mid-swift")
         }
       )
 
@@ -371,8 +370,7 @@ final class CrossLanguageInteropTests: XCTestCase {
         (err) => {
           assert(err instanceof RpcError);
           assert.equal(err.code, "permission_denied");
-          assert.equal(err.getDetail(strSer), "swift-detail:top-secret");
-          assert.equal(err.getDetail(i32Ser), 888);
+          assert.equal(err.detail, "swift-detail:top-secret");
           return true;
         },
       );
@@ -387,7 +385,7 @@ final class CrossLanguageInteropTests: XCTestCase {
         (err) => {
           assert(err instanceof RpcError);
           assert.equal(err.code, "data_loss");
-          assert.equal(err.getDetail(strSer), "mid-swift");
+          assert.equal(err.detail, "mid-swift");
           return true;
         },
       );

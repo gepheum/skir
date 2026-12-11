@@ -641,7 +641,7 @@ public sealed class StreamingRpcClient : IDisposable, IAsyncDisposable
                         eos.Code!.Value,
                         eos.Message ?? eos.Code.Value.ToCanonicalName(),
                         headers: eos.Trailers,
-                        details: eos.Details);
+                        detail: eos.Detail);
                 }
             }
         }
@@ -1050,16 +1050,12 @@ public sealed class StreamingRpcClient : IDisposable, IAsyncDisposable
             ? RpcException.DecodeStatusMessage(rawMsg)
             : (string.IsNullOrWhiteSpace(bodyText) ? $"HTTP status {httpStatus}" : bodyText.Trim());
 
-        IReadOnlyList<PackedErrorDetail>? details = null;
-        string? detB64 = GetHeaderFirst(response, "skir-error-details-bin")
-            ?? GetHeaderFirst(response, "skir-status-details-bin");
-        if (!string.IsNullOrEmpty(detB64))
-        {
-            try { details = RpcException.DecodeErrorDetailsBase64(detB64); }
-            catch { /* ignore */ }
-        }
+        string? rawDetail = GetHeaderFirst(response, "skir-detail");
+        string detail = !string.IsNullOrEmpty(rawDetail)
+            ? RpcException.DecodeStatusMessage(rawDetail)
+            : string.Empty;
 
-        return new RpcException(code, msg, headers: filteredHeaders, details: details);
+        return new RpcException(code, msg, headers: filteredHeaders, detail: detail);
     }
 
     private static TimeSpan ApplyJitter(TimeSpan backoff, double jitter)

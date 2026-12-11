@@ -13,7 +13,6 @@ pub const CancelToken = skir_client.CancelToken;
 pub const CompressionCodec = compression.CompressionCodec;
 pub const Headers = skir_client.Headers;
 pub const Method = skir_client.Method;
-pub const PackedErrorDetail = skir_client.PackedErrorDetail;
 pub const RequestStreamingMethod = skir_client.RequestStreamingMethod;
 pub const ResponseStreamingMethod = skir_client.ResponseStreamingMethod;
 pub const RpcError = skir_client.RpcError;
@@ -36,7 +35,7 @@ pub const CorsConfig = struct {
 /// Result returned by SkirRPC server method handlers.
 ///
 /// - `.ok`: successful return value (`void` `{}` for streaming handlers using `ResponseStreamWriter`).
-/// - `.rpc_error`: structured `RpcError` (with any of the 16 `RpcErrorCode`s, optional trailing `Headers`, and typed Skir details).
+/// - `.rpc_error`: structured `RpcError` (with any of the 16 `RpcErrorCode`s, optional trailing `Headers`, and optional UTF-8 `detail` string).
 /// - `.service_error`: legacy `ServiceError` (automatically mapped to the corresponding `RpcErrorCode`).
 /// - `.unknown_error`: unexpected internal error message (mapped to `.internal` and masked unless `can_send_unknown_error_message` allows).
 pub fn HandlerResult(comptime T: type) type {
@@ -1881,6 +1880,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
 
                 var extra_resp_headers: Headers = .{};
                 var rpc_code_hdr: ?[]const u8 = null;
+                var rpc_detail_hdr: ?[]const u8 = null;
                 const raw_resp = self.executeSimpleProtocol(
                     a,
                     body_text,
@@ -1891,6 +1891,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                     &stream.peer_cancel_token,
                     &extra_resp_headers,
                     &rpc_code_hdr,
+                    &rpc_detail_hdr,
                 ) catch return;
 
                 var status_str_buf: [8]u8 = undefined;
@@ -1900,6 +1901,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 hdrs.append(a, .{ .name = "content-type", .value = raw_resp.content_type }) catch return;
                 if (rpc_code_hdr) |code_s| {
                     hdrs.append(a, .{ .name = "x-skir-rpc-code", .value = code_s }) catch {};
+                }
+                if (rpc_detail_hdr) |detail_s| {
+                    if (detail_s.len > 0) {
+                        const enc_detail = skir_client.percentEncodeComponent(a, detail_s) catch "";
+                        if (enc_detail.len > 0) {
+                            hdrs.append(a, .{ .name = "skir-detail", .value = enc_detail }) catch {};
+                        }
+                    }
                 }
                 for (extra_resp_headers.entries()) |eh| {
                     if (framing.isReservedProtocolHeader(eh.name)) continue;
@@ -2078,7 +2087,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             var hdr_end_opt: ?usize = std.mem.indexOf(u8, leftover.items, "\r\n\r\n");
             while (hdr_end_opt == null) {
                 if (leftover.items.len > 65536) {
-                    try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, .{}, "Request Header Fields Too Large", true);
+                    try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, null, .{}, "Request Header Fields Too Large", true);
                     return false;
                 }
                 if (self.shutting_down.load(.acquire)) return false;
@@ -2090,14 +2099,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 if (n == 0) return false;
                 try leftover.appendSlice(self.allocator, tmp[0..n]);
                 if (leftover.items.len > 65536) {
-                    try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, .{}, "Request Header Fields Too Large", true);
+                    try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, null, .{}, "Request Header Fields Too Large", true);
                     return false;
                 }
                 hdr_end_opt = std.mem.indexOf(u8, leftover.items, "\r\n\r\n");
             }
             const hdr_end = hdr_end_opt.?;
             if (hdr_end > 65536) {
-                try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, .{}, "Request Header Fields Too Large", true);
+                try self.writeHttp1SimpleResponse(a, ts, 431, "text/plain; charset=utf-8", null, null, .{}, "Request Header Fields Too Large", true);
                 return false;
             }
             const head_copy = try a.dupe(u8, leftover.items[0..hdr_end]);
@@ -2154,17 +2163,17 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const body_bytes: []u8 = if (is_chunked)
                 self.readHttp1ChunkedRequestBody(a, ts, leftover, max_body_bytes) catch |err| {
                     if (err == error.RequestTooLarge) {
-                        try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "Payload Too Large", true);
+                        try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", null, .{}, "Payload Too Large", true);
                         return false;
                     }
                     return err;
                 }
             else if (content_len_overflow) {
-                try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "Payload Too Large", true);
+                try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", null, .{}, "Payload Too Large", true);
                 return false;
             } else if (content_len) |cl| blk: {
                 if (cl > max_body_bytes) {
-                    try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", .{}, "Payload Too Large", true);
+                    try self.writeHttp1SimpleResponse(a, ts, 413, "text/plain; charset=utf-8", "resource_exhausted", null, .{}, "Payload Too Large", true);
                     return false;
                 }
                 while (leftover.items.len < cl) {
@@ -2181,7 +2190,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
 
             // 1. CORS OPTIONS preflight
             if (std.ascii.eqlIgnoreCase(verb, "OPTIONS") and self.options.cors.enabled) {
-                try self.writeHttp1SimpleResponse(a, ts, 204, "text/plain; charset=utf-8", null, .{}, "", want_close);
+                try self.writeHttp1SimpleResponse(a, ts, 204, "text/plain; charset=utf-8", null, null, .{}, "", want_close);
                 return !want_close;
             }
 
@@ -2191,7 +2200,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 const st_opt = self.health_registry.getStatus(svc);
                 const status_code: u16 = if (st_opt) |st| (if (st == .SERVING) 200 else 503) else 404;
                 const resp_body = if (st_opt) |st| st.asStr() else "SERVICE_UNKNOWN";
-                try self.writeHttp1SimpleResponse(a, ts, status_code, "text/plain; charset=utf-8", null, .{}, resp_body, want_close);
+                try self.writeHttp1SimpleResponse(a, ts, status_code, "text/plain; charset=utf-8", null, null, .{}, resp_body, want_close);
                 return !want_close;
             }
 
@@ -2235,13 +2244,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 else if (std.ascii.eqlIgnoreCase(verb, "POST"))
                     body_bytes
                 else {
-                    try self.writeHttp1SimpleResponse(a, ts, 405, "text/plain; charset=utf-8", null, .{}, "Method Not Allowed", want_close);
+                    try self.writeHttp1SimpleResponse(a, ts, 405, "text/plain; charset=utf-8", null, null, .{}, "Method Not Allowed", want_close);
                     return !want_close;
                 };
 
                 var peer_tok = CancelToken.init();
                 var extra_resp_headers: Headers = .{};
                 var rpc_code_hdr: ?[]const u8 = null;
+                var rpc_detail_hdr: ?[]const u8 = null;
                 const raw_resp = try self.executeSimpleProtocol(
                     a,
                     body_for_simple,
@@ -2252,6 +2262,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                     &peer_tok,
                     &extra_resp_headers,
                     &rpc_code_hdr,
+                    &rpc_detail_hdr,
                 );
                 try self.writeHttp1SimpleResponse(
                     a,
@@ -2259,6 +2270,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                     raw_resp.status_code,
                     raw_resp.content_type,
                     rpc_code_hdr,
+                    rpc_detail_hdr,
                     extra_resp_headers,
                     raw_resp.data,
                     want_close,
@@ -2266,7 +2278,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 return !want_close;
             }
 
-            try self.writeHttp1SimpleResponse(a, ts, 404, "text/plain; charset=utf-8", null, .{}, "Not Found", want_close);
+            try self.writeHttp1SimpleResponse(a, ts, 404, "text/plain; charset=utf-8", null, null, .{}, "Not Found", want_close);
             return !want_close;
         }
 
@@ -2418,6 +2430,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             status_code: u16,
             content_type: []const u8,
             rpc_code: ?[]const u8,
+            rpc_detail: ?[]const u8,
             extra_headers: Headers,
             body: []const u8,
             close_conn: bool,
@@ -2437,6 +2450,13 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             if (rpc_code) |rc| {
                 const rc_line = try std.fmt.allocPrint(allocator, "x-skir-rpc-code: {s}\r\n", .{rc});
                 try out.appendSlice(allocator, rc_line);
+            }
+            if (rpc_detail) |rd| {
+                if (rd.len > 0) {
+                    const enc_rd = try skir_client.percentEncodeComponent(allocator, rd);
+                    const rd_line = try std.fmt.allocPrint(allocator, "skir-detail: {s}\r\n", .{enc_rd});
+                    try out.appendSlice(allocator, rd_line);
+                }
             }
             if (close_conn) {
                 try out.appendSlice(allocator, "Connection: close\r\n");
@@ -2489,7 +2509,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             sink_state.response_headers_ptr = &empty_hdrs;
 
             if (self.shutting_down.load(.acquire)) {
-                const end_f = framing.encodeEndStreamFrame(allocator, .unavailable, "Server is shutting down", &.{}, .{}, .{}) catch return;
+                const end_f = framing.encodeEndStreamFrame(allocator, .unavailable, "Server is shutting down", "", .{}, .{}) catch return;
                 finish_fn(sink_state, end_f);
                 return;
             }
@@ -2501,7 +2521,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const registered = self.resolveFramedMethod(allocator, pathname) catch |err| {
                 const code: RpcErrorCode = if (err == error.MethodNotFound or err == error.InvalidEndpointPath) .unimplemented else .invalid_argument;
                 const msg = std.fmt.allocPrint(allocator, "Failed to resolve SkirRPC endpoint '{s}': {s}", .{ pathname, @errorName(err) }) catch "Method not found";
-                const end_f = framing.encodeEndStreamFrame(allocator, code, msg, &.{}, .{}, .{}) catch return;
+                const end_f = framing.encodeEndStreamFrame(allocator, code, msg, "", .{}, .{}) catch return;
                 finish_fn(sink_state, end_f);
                 return;
             };
@@ -2510,7 +2530,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             const req_enc = raw_headers.getFirst("skir-encoding");
             const inbound_codec = self.compression_registry.get(req_enc) orelse {
                 const msg = std.fmt.allocPrint(allocator, "Unsupported request compression encoding '{s}'", .{req_enc.?}) catch "Unsupported encoding";
-                const end_f = framing.encodeEndStreamFrame(allocator, .unimplemented, msg, &.{}, .{}, .{}) catch return;
+                const end_f = framing.encodeEndStreamFrame(allocator, .unimplemented, msg, "", .{}, .{}) catch return;
                 finish_fn(sink_state, end_f);
                 return;
             };
@@ -2684,7 +2704,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 allocator,
                 null,
                 "",
-                &.{},
+                "",
                 call_ctx.response_trailers,
                 .{
                     .codec = outbound_codec,
@@ -2709,7 +2729,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 allocator,
                 rpc_err.code,
                 rpc_err.message,
-                rpc_err.details,
+                rpc_err.detail,
                 merged_trailers,
                 .{
                     .codec = outbound_codec,
@@ -2767,6 +2787,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
             cancel_token: *CancelToken,
             out_resp_headers: *Headers,
             out_rpc_code: *?[]const u8,
+            out_rpc_detail: *?[]const u8,
         ) !skir_client.RawResponse {
             if (std.mem.eql(u8, body, "") or std.mem.eql(u8, body, "studio")) {
                 if (!self.options.expose_schema) {
@@ -2916,12 +2937,14 @@ pub fn RpcServer(comptime AuthMeta: type) type {
                 const auth_res = extractor.extract_fn(extractor.ctx, allocator, &call_ctx.request_headers, &call_ctx) catch |err| {
                     const rpc_err = try self.normalizeUnexpectedZigError(err, &call_ctx);
                     out_rpc_code.* = rpc_err.code.asStr();
+                    out_rpc_detail.* = if (rpc_err.detail.len > 0) rpc_err.detail else null;
                     return simpleErrorResponse(rpc_err);
                 };
                 switch (auth_res) {
                     .ok => |a_val| call_ctx.auth = a_val,
                     .rpc_error => |re| {
                         out_rpc_code.* = re.code.asStr();
+                        out_rpc_detail.* = if (re.detail.len > 0) re.detail else null;
                         out_resp_headers.* = try re.headers.clone(allocator);
                         return simpleErrorResponse(re);
                     },
@@ -2968,6 +2991,7 @@ pub fn RpcServer(comptime AuthMeta: type) type {
 
             if (maybe_err) |re| {
                 out_rpc_code.* = re.code.asStr();
+                out_rpc_detail.* = if (re.detail.len > 0) re.detail else null;
                 if (!re.headers.isEmpty()) {
                     out_resp_headers.* = try out_resp_headers.mergedWith(allocator, re.headers);
                 }

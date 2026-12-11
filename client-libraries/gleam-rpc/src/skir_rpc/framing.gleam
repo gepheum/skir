@@ -8,7 +8,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import skir_client/headers.{type Headers}
-import skir_client/rpc_error.{type PackedErrorDetail, type RpcError}
+import skir_client/rpc_error.{type RpcError}
 import skir_rpc/compression.{type CompressionCodec}
 
 /// Frame flag bit 0 (`0x01`): payload is compressed with the negotiated
@@ -34,8 +34,8 @@ pub type EndOfStreamEnvelope {
     code: Int,
     /// Optional error message.
     message: Option(String),
-    /// Optional packed typed Skir error details.
-    details: List(PackedErrorDetail),
+    /// Optional plain UTF-8 string error detail.
+    detail: Option(String),
     /// Response trailers.
     trailers: Headers,
   )
@@ -211,12 +211,9 @@ pub fn encode_eos_json(env: EndOfStreamEnvelope) -> String {
       list.append(fields, [#("message", json.string(msg))])
     _ -> fields
   }
-  let fields = case env.details {
-    [] -> fields
-    ds ->
-      list.append(fields, [
-        #("details", json.string(rpc_error.pack_details_base64(ds))),
-      ])
+  let fields = case env.detail {
+    Some(d) if d != "" -> list.append(fields, [#("detail", json.string(d))])
+    _ -> fields
   }
   let fields = case headers.is_empty(env.trailers) {
     True -> fields
@@ -262,8 +259,8 @@ pub fn decode_eos_json(text: String) -> Result(EndOfStreamEnvelope, RpcError) {
       None,
       decode.optional(decode.string),
     )
-    use details_b64 <- decode.optional_field(
-      "details",
+    use detail_opt <- decode.optional_field(
+      "detail",
       None,
       decode.optional(decode.string),
     )
@@ -272,7 +269,7 @@ pub fn decode_eos_json(text: String) -> Result(EndOfStreamEnvelope, RpcError) {
       headers.empty(),
       trailers_decoder,
     )
-    decode.success(#(code, message, details_b64, trailers))
+    decode.success(#(code, message, detail_opt, trailers))
   }
 
   case json.parse(text, eos_decoder) {
@@ -281,17 +278,15 @@ pub fn decode_eos_json(text: String) -> Result(EndOfStreamEnvelope, RpcError) {
         rpc_error.DataLoss,
         "Malformed End-Of-Stream JSON envelope",
       ))
-    Ok(#(code, message, details_b64, trailers)) -> {
-      let details = case details_b64 {
-        None -> []
-        Some(b64) ->
-          rpc_error.unpack_details_base64(b64)
-          |> result.unwrap([])
+    Ok(#(code, message, detail_opt, trailers)) -> {
+      let detail = case detail_opt {
+        Some(d) if d != "" -> Some(d)
+        _ -> None
       }
       Ok(EndOfStreamEnvelope(
         code: code,
         message: message,
-        details: details,
+        detail: detail,
         trailers: trailers,
       ))
     }

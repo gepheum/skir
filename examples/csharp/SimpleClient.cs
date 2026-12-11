@@ -5,7 +5,7 @@
 //   - Standalone HTTP/2 `RpcServer` (`StandaloneServer` from `skir_rpc`)
 //
 // For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
-// headers, and typed `RpcException` details over streams, see `StreamingClient.cs`.
+// headers, and structured `RpcException` details over streams, see `StreamingClient.cs`.
 //
 // Run with:
 //   dotnet run -- simple-client

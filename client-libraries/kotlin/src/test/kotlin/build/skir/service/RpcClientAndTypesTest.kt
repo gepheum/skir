@@ -81,22 +81,18 @@ class RpcClientAndTypesTest {
     }
 
     @Test
-    fun `RpcException attaches and decodes typed Skir error details`() {
-        val err =
-            RpcException(RpcErrorCode.INVALID_ARGUMENT, "bad input")
-                .withDetail(Serializers.string, "field:user_id")
-                .withDetail(Serializers.int32, 42)
-                .withDetail(Serializers.string, "reason:must be positive")
+    fun `RpcException stores plain string detail and supports withDetail copy`() {
+        val base = RpcException(RpcErrorCode.INVALID_ARGUMENT, "bad input")
+        assertThat(base.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
+        assertThat(base.code.code).isEqualTo("invalid_argument")
+        assertThat(base.code.wireNumber).isEqualTo(3)
+        assertThat(base.detail).isEqualTo("")
 
+        val err = base.withDetail("{\"field\":\"user_id\"}")
         assertThat(err.code).isEqualTo(RpcErrorCode.INVALID_ARGUMENT)
-        assertThat(err.code.code).isEqualTo("invalid_argument")
-        assertThat(err.code.wireNumber).isEqualTo(3)
-        assertThat(err.getDetail(Serializers.string)).isEqualTo("field:user_id")
-        assertThat(err.getDetail(Serializers.int32)).isEqualTo(42)
-        assertThat(err.getDetail(Serializers.bool)).isNull()
-        assertThat(err.getDetails(Serializers.string))
-            .containsExactly("field:user_id", "reason:must be positive")
-            .inOrder()
+        assertThat(err.message).isEqualTo("bad input")
+        assertThat(err.detail).isEqualTo("{\"field\":\"user_id\"}")
+        assertThat(base.detail).isEqualTo("")
     }
 
     @Test
@@ -139,6 +135,14 @@ class RpcClientAndTypesTest {
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             server.createContext("/myapi") { exchange ->
                 val body = exchange.requestBody.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
+                if (body.endsWith("\"DETAIL_HDR\"")) {
+                    val bytes = "rate limited".toByteArray(StandardCharsets.UTF_8)
+                    exchange.responseHeaders.set("Content-Type", "text/plain; charset=utf-8")
+                    exchange.responseHeaders.set("skir-detail", "quota%20100%25%20%F0%9F%9A%80")
+                    exchange.sendResponseHeaders(429, bytes.size.toLong())
+                    exchange.responseBody.use { it.write(bytes) }
+                    return@createContext
+                }
                 val reqHeaders = Headers.fromMultiMap(exchange.requestHeaders)
                 val raw = runBlocking { svc.handleRequest(body, reqHeaders) }
                 val bytes = raw.data.toByteArray(StandardCharsets.UTF_8)
@@ -181,6 +185,14 @@ class RpcClientAndTypesTest {
                     }
                 assertThat(rpcErr.code).isEqualTo(RpcErrorCode.PERMISSION_DENIED)
                 assertThat(rpcErr.message).isEqualTo("no access")
+                assertThat(rpcErr.detail).isEqualTo("")
+
+                val detailErr =
+                    assertThrows<RpcException> {
+                        client.invokeRemote(echoMethod, "DETAIL_HDR")
+                    }
+                assertThat(detailErr.code).isEqualTo(RpcErrorCode.RESOURCE_EXHAUSTED)
+                assertThat(detailErr.detail).isEqualTo("quota 100% 🚀")
 
                 val expiredErr =
                     assertThrows<RpcException> {

@@ -14,7 +14,7 @@ Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](htt
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`SkirRpc::RpcServer`):** Serves TLS/mTLS ALPN (`h2` + `http/1.1`) or cleartext (`h2c` prior-knowledge `"PRI "` peek + `http/1.1`) on a single TCP port with graceful `GOAWAY` connection draining, browser `WebStreamingRpcClient` compatibility over HTTP/1.1 chunked `application/skir`, and unconditional backward compatibility with `Skir::SimpleRpcClient` / `Skir::ServiceClient`.
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `from_bytes` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`Skir::RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …; also accepts Ruby symbols like `:not_found`), initial & trailing `Skir::Headers`, and typed Skir error details (`err.with_detail` / `err.get_detail`).
+- **Rich status & structured error details:** All 16 canonical error codes (`Skir::RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …; also accepts Ruby symbols like `:not_found`), initial & trailing `Skir::Headers`, and an optional UTF-8 `detail` string (`err.detail` / `detail:` / `err.with_detail(...)`).
 - **Compression:** Built-in `gzip` and `deflate` with streaming `Zlib::Inflate` decompression-bomb protection (`max_receive_message_bytes`), plus pluggable custom codecs (`SkirRpc::CompressionCodec` / `SkirRpc::CustomCompressionCodec`).
 - **Built-in operational services:** Health checking (`check_health`, streaming `watch_health`, HTTP `GET /healthz`), `?list` schema reflection, and interactive Skir Studio (`?studio`).
 
@@ -190,9 +190,9 @@ client.close
 
 ---
 
-## Errors & typed error details
+## Errors & structured error details
 
-Raise `Skir::RpcError` inside handlers or interceptors with any of the 16 canonical `Skir::RpcErrorCode` strings (or Ruby symbols such as `:resource_exhausted`), optional trailing `Skir::Headers`, and zero or more typed Skir detail payloads:
+Raise `Skir::RpcError` inside handlers or interceptors with any of the 16 canonical `Skir::RpcErrorCode` strings (or Ruby symbols such as `:resource_exhausted`), optional trailing `Skir::Headers`, and an optional UTF-8 `detail` string (e.g., a JSON-serialized Skir payload):
 
 ```ruby
 require "skir"
@@ -202,10 +202,10 @@ require_relative "skirout/errors_skir"
 raise Skir::RpcError.new(
   :resource_exhausted,
   "API quota exceeded",
-  headers: { "x-retry-after-ms" => "1000" }
-).with_detail(
-  Skirout::ErrorsSkir::QuotaFailure.serializer,
-  Skirout::ErrorsSkir::QuotaFailure.new(limit: 100, subject: "user:42")
+  headers: { "x-retry-after-ms" => "1000" },
+  detail: Skirout::ErrorsSkir::QuotaFailure.serializer.to_json_code(
+    Skirout::ErrorsSkir::QuotaFailure.new(limit: 100, subject: "user:42")
+  )
 )
 
 # Client side:
@@ -213,7 +213,7 @@ begin
   client.invoke_remote(Skirout::ServiceSkir::GetUser, req)
 rescue Skir::RpcError => err
   if err.code == "resource_exhausted"
-    quota = err.get_detail(Skirout::ErrorsSkir::QuotaFailure.serializer)
+    quota = err.detail.empty? ? nil : Skirout::ErrorsSkir::QuotaFailure.serializer.from_json_code(err.detail)
     retry_after = err.headers.get("x-retry-after-ms")
     warn "#{err.code}: #{err.message} (#{quota.inspect}, retry=#{retry_after})"
   end

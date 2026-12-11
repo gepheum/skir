@@ -11,7 +11,7 @@ app [main!] {
 #   - Embedded `Skir.Service` + `Skir.SimpleRpcClient`
 #   - `SkirRpc.RpcServer` + `Skir.SimpleRpcClient` (HTTP/1.1 backward compat)
 #   - `SkirRpc.RpcServer` + `SkirRpc.StreamingRpcClient` across all 4 RPC modes
-#   - Typed error details (`InvalidUserDetail`)
+#   - Error details (`InvalidUserDetail` serialized as JSON in `RpcError.detail`)
 #   - Built-in health checking (`skir.health.Check`, `skir.health.Watch`, `GET /healthz`)
 #   - Server reflection (`?list`) and interactive Skir Studio (`?studio`)
 #
@@ -72,11 +72,12 @@ build_rpc_server = ||
 					Err(
 						Skir.RpcError.new(InvalidArgument, "user_id must be positive")
 							.with_detail(
-								ServiceSkir.InvalidUserDetail.serializer(),
-								ServiceSkir.InvalidUserDetail.new({
-									field: "user_id",
-									reason: "must be greater than 0",
-								}),
+								ServiceSkir.InvalidUserDetail.serializer().to_dense_json(
+									ServiceSkir.InvalidUserDetail.new({
+										field: "user_id",
+										reason: "must be greater than 0",
+									}),
+								),
 							),
 					)
 				} else {
@@ -204,7 +205,7 @@ expect {
 		Err(_) => False
 	}
 
-	# Typed error detail (InvalidUserDetail)
+	# Structured error detail (InvalidUserDetail JSON in RpcError.detail)
 	err_detail_ok = match client.build_unary_request(
 		ServiceSkir.add_user,
 		ServiceSkir.AddUserRequest.new({
@@ -215,8 +216,8 @@ expect {
 		Ok(req) => match client.decode_unary_response(ServiceSkir.add_user, dispatch(req), {}) {
 			Err(e) =>
 				e.code == InvalidArgument
-					and e.get_detail(ServiceSkir.InvalidUserDetail.serializer())
-						== Some(
+					and ServiceSkir.InvalidUserDetail.serializer().from_json(e.detail)
+						== Ok(
 							ServiceSkir.InvalidUserDetail.new({
 								field: "user_id",
 								reason: "must be greater than 0",

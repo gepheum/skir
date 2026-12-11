@@ -887,7 +887,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
       ),
       (
         "access-control-expose-headers",
-        "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-status-details-bin"
+        "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-detail"
       )
     )
   }
@@ -1079,8 +1079,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
         EndOfStreamPayload(
           code: rpcErr.code.wireNumber,
           message: rpcErr.message,
-          details: rpcErr.rawDetails.isEmpty
-            ? nil : encodeRpcErrorDetailsBase64(rpcErr.rawDetails),
+          detail: rpcErr.detail.isEmpty ? nil : rpcErr.detail,
           trailers: rpcErr.headers
         ),
         .empty
@@ -1254,8 +1253,7 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
         EndOfStreamPayload(
           code: rpcErr.code.wireNumber,
           message: rpcErr.message,
-          details: rpcErr.rawDetails.isEmpty
-            ? nil : encodeRpcErrorDetailsBase64(rpcErr.rawDetails),
+          detail: rpcErr.detail.isEmpty ? nil : rpcErr.detail,
           trailers: trailers
         ),
         ctx.responseHeaders
@@ -1482,8 +1480,8 @@ public final class RpcServer<AuthMeta: Sendable>: @unchecked Sendable {
     if !rpcErr.message.isEmpty {
       hdrs.set("skir-message", encodeSkirStatusMessage(rpcErr.message))
     }
-    if !rpcErr.rawDetails.isEmpty {
-      hdrs.set("skir-status-details-bin", encodeRpcErrorDetailsBase64(rpcErr.rawDetails))
+    if !rpcErr.detail.isEmpty {
+      hdrs.set("skir-detail", encodeSkirStatusMessage(rpcErr.detail))
     }
     let body = rpcErr.message.isEmpty ? rpcErr.code.rawValue : rpcErr.message
     return (rpcErr.code.httpStatus, "text/plain; charset=utf-8", hdrs, Array(body.utf8))

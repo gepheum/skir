@@ -258,14 +258,13 @@ public final class SimpleRpcClient: @unchecked Sendable {
       }
     }
 
-    var details: [RpcErrorDetail] = []
-    if let detailsB64 = responseHeaders.getFirst("skir-status-details-bin")
-      ?? responseHeaders.getFirst("skir-error-details-bin"),
-      !detailsB64.isEmpty
-    {
-      details = decodeRpcErrorDetailsBase64(detailsB64)
+    let detail: String
+    if let rawDetail = responseHeaders.getFirst("skir-detail"), !rawDetail.isEmpty {
+      detail = decodeSkirStatusMessage(rawDetail)
+    } else {
+      detail = ""
     }
 
-    return RpcError(code, message, headers: responseHeaders, details: details)
+    return RpcError(code, message, headers: responseHeaders, detail: detail)
   }
 }

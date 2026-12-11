@@ -2,7 +2,7 @@ import asyncio
 import json
 import struct
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Generic, Literal, TypeVar, Union
 
@@ -16,10 +16,7 @@ from skir_rpc._compression import (
 )
 from skir_rpc._headers import headers_from_wire_multimap, headers_to_wire_multimap
 from skir_rpc._status import (
-    PackedErrorDetail,
     RpcStatusCode,
-    decode_error_details_base64,
-    encode_error_details_base64,
     parse_rpc_status_code,
     rpc_status_code_to_wire_number,
 )
@@ -40,7 +37,7 @@ class EndStreamEnvelope:
     code: RpcStatusCode
     trailers: Headers
     message: str | None = None
-    details: Sequence[PackedErrorDetail] | None = None
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -126,8 +123,8 @@ async def encode_end_stream_frame(
     wire_obj: dict[str, Any] = {"code": rpc_status_code_to_wire_number(envelope.code)}
     if envelope.message:
         wire_obj["message"] = envelope.message
-    if envelope.details:
-        wire_obj["details"] = encode_error_details_base64(envelope.details)
+    if envelope.detail:
+        wire_obj["detail"] = envelope.detail
     multi = headers_to_wire_multimap(envelope.trailers)
     if multi:
         wire_obj["trailers"] = multi
@@ -163,23 +160,14 @@ def decode_end_stream_payload(payload: bytes) -> EndStreamEnvelope:
     raw_msg = parsed.get("message")
     message = raw_msg if isinstance(raw_msg, str) else None
 
-    details: list[PackedErrorDetail] | None = None
-    raw_details = parsed.get("details")
-    if isinstance(raw_details, str) and raw_details:
-        try:
-            details = decode_error_details_base64(raw_details)
-        except Exception as exc:
-            raise RpcError(
-                "internal",
-                f"Malformed error details in end-of-stream frame: {exc}",
-                cause=exc,
-            ) from exc
+    raw_detail = parsed.get("detail")
+    detail = raw_detail if isinstance(raw_detail, str) and raw_detail else ""
 
     trailers = headers_from_wire_multimap(parsed.get("trailers"))
     return EndStreamEnvelope(
         code=code,
         message=message,
-        details=details,
+        detail=detail,
         trailers=trailers,
     )
 

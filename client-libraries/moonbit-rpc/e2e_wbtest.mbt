@@ -33,7 +33,7 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
     number: 1005,
     request_serializer: @client.string_serializer(),
     response_serializer: @client.string_serializer(),
-    doc: "Raises RpcError with typed detail",
+    doc: "Raises RpcError with string detail",
   }
   let mid_stream_fail_m : @client.ResponseStreamingMethod[String, String] = {
     name: "MidStreamFail",
@@ -118,7 +118,7 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
       @client.RpcErrorCode::ResourceExhausted,
       "quota hit for " + req,
       headers=@client.Headers::of([("x-retry-after", "500")]),
-    ).with_detail(@client.string_serializer(), "detail:" + req)
+    ).with_detail("detail:" + req + "\n100% 🚀")
   })
 
   server.add_response_streaming_method(mid_stream_fail_m, (req, writer, _ctx) => {
@@ -126,7 +126,7 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
     raise @client.RpcError::new(
       @client.RpcErrorCode::Aborted,
       "stream aborted mid-way",
-    ).with_detail(@client.int32_serializer(), 42)
+    ).with_detail("mid-detail:42")
   })
 
   server.add_response_streaming_method(slow_stream_m, (_req, writer, ctx) => {
@@ -204,7 +204,7 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
     bidi.end()
     assert_eq(bidi.next(), None)
 
-    // 5. Typed RpcError details (unary)
+    // 5. String RpcError detail (unary)
     let mut unary_err : @client.RpcError? = None
     let _ : String? = Some(client.invoke_remote(group, fail_m, "u99")) catch {
       e => {
@@ -217,7 +217,7 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
         assert_eq(e.code(), @client.RpcErrorCode::ResourceExhausted)
         assert_eq(e.message(), "quota hit for u99")
         assert_eq(e.headers().get("x-retry-after"), Some("500"))
-        assert_eq(e.get_detail(@client.string_serializer()), Some("detail:u99"))
+        assert_eq(e.detail(), "detail:u99\n100% 🚀")
       }
       None => fail("expected RpcError")
     }
@@ -235,7 +235,7 @@ async test "RpcServer and StreamingRpcClient full E2E: all 4 modes, compression,
     match mid_err {
       Some(e) => {
         assert_eq(e.code(), @client.RpcErrorCode::Aborted)
-        assert_eq(e.get_detail(@client.int32_serializer()), Some(42))
+        assert_eq(e.detail(), "mid-detail:42")
       }
       None => fail("expected mid-stream RpcError")
     }

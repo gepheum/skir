@@ -60,26 +60,26 @@ function createUserRpcServer(bool $quiet = false): RpcServer
 
     $storeUser = static function (User $user) use (&$users, &$watchers): void {
         if ($user->userId <= 0) {
-            throw (new RpcError(
+            throw new RpcError(
                 RpcErrorCode::InvalidArgument,
                 "Invalid user_id: {$user->userId}",
-            ))->withDetail(
-                InvalidUserDetail::serializer(),
-                new InvalidUserDetail(
-                    field: 'user_id',
-                    reason: 'user_id must be a positive integer',
+                detail: InvalidUserDetail::serializer()->toJsonCode(
+                    new InvalidUserDetail(
+                        field: 'user_id',
+                        reason: 'user_id must be a positive integer',
+                    ),
                 ),
             );
         }
         if (\trim($user->name) === '') {
-            throw (new RpcError(
+            throw new RpcError(
                 RpcErrorCode::InvalidArgument,
                 'User name must not be empty',
-            ))->withDetail(
-                InvalidUserDetail::serializer(),
-                new InvalidUserDetail(
-                    field: 'name',
-                    reason: 'name must not be empty',
+                detail: InvalidUserDetail::serializer()->toJsonCode(
+                    new InvalidUserDetail(
+                        field: 'name',
+                        reason: 'name must not be empty',
+                    ),
                 ),
             );
         }

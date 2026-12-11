@@ -14,7 +14,7 @@ Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](htt
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`RpcServer`):** Serves TLS/mTLS (ALPN `h2` + `http/1.1`) or cleartext (`h2c` prior knowledge + `http/1.1`) on a single TCP port with graceful `GOAWAY` draining, browser `WebStreamingRpcClient` compatibility (`0x02` End-Of-Stream frames over HTTP/1.1 chunked & HTTP/2), and 100% backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding via `Serializer::from_bytes()` (accepting both Skir `"skir"` binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode`: `Cancelled`, `NotFound`, `InvalidArgument`, `Unauthenticated`, …), initial & trailing `Headers`, and typed Skir error details (`err.with_detail(...)` / `err.get_detail(...)`).
+- **Rich status & structured error detail:** All 16 canonical error codes (`RpcErrorCode`: `Cancelled`, `NotFound`, `InvalidArgument`, `Unauthenticated`, …), initial & trailing `Headers`, and optional string `err.detail` (`err.with_detail(...)`).
 - **Compression:** Built-in `gzip`, `deflate`, and `br` (Brotli) with streaming decompression-bomb protection (`max_receive_message_bytes`), plus pluggable custom `CompressionCodec` implementations.
 - **Built-in operational services:** Health checking (`check_health`, streaming `watch_health`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -232,32 +232,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
-Return `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Return `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and an optional string `detail` payload (e.g., JSON serialized from a Skir type):
 
 ```rust
-use skir_client::{RpcError, RpcErrorCode};
+use skir_client::{JsonFlavor, RpcError, RpcErrorCode, UnrecognizedValues};
 
 // Server side:
+let quota_json = QuotaFailure::serializer().to_json(
+    &QuotaFailure {
+        limit: 100,
+        subject: "user:42".to_owned(),
+        ..Default::default()
+    },
+    JsonFlavor::Dense,
+);
 return Err(
     RpcError::new(RpcErrorCode::ResourceExhausted, "API quota exceeded")
-        .with_headers([("x-retry-after-ms", "1000")])
-        .with_detail(
-            &QuotaFailure::serializer(),
-            &QuotaFailure {
-                limit: 100,
-                subject: "user:42".to_owned(),
-                ..Default::default()
-            },
-        ),
+        .with_detail(quota_json)
+        .with_headers([("x-retry-after-ms", "1000")]),
 );
 
 // Client side:
 match client.invoke_remote(get_user_method(), &req).await {
     Ok(resp) => { /* ... */ }
     Err(err) if err.code == RpcErrorCode::ResourceExhausted => {
-        let quota = err.get_detail(&QuotaFailure::serializer());
+        let quota = (!err.detail.is_empty())
+            .then(|| QuotaFailure::serializer().from_json(&err.detail, UnrecognizedValues::Keep).ok())
+            .flatten();
         let retry_after = err.headers.get("x-retry-after-ms");
         eprintln!("{} {}: {:?} {:?}", err.code, err.message, quota, retry_after);
     }

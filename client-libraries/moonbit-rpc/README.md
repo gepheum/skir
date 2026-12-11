@@ -11,7 +11,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **Self-hosted single-port HTTP/2 + HTTP/1.1 server (`RpcServer`):** Demultiplexes cleartext HTTP/2 (`h2c` prior knowledge via `"PRI "` peek) and HTTP/1.1 (or TLS `h2` / `http/1.1`) on a single port, with graceful `GOAWAY` draining and full backward compatibility with `SimpleRpcClient`, browser `WebStreamingRpcClient` (chunked `application/skir`), and Skir Studio.
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding framed messages via `from_bytes()` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode`: `Cancelled`, `NotFound`, `InvalidArgument`, `Unauthenticated`, ...), initial & trailing `Headers`, and typed Skir error details (`err.with_detail` / `err.get_detail` / `err.get_details`).
+- **Rich status & error details:** All 16 canonical error codes (`RpcErrorCode`: `Cancelled`, `NotFound`, `InvalidArgument`, `Unauthenticated`, ...), initial & trailing `Headers`, and a plain UTF-8 string `detail` field (`err.with_detail(...)` / `err.detail()`).
 - **Compression:** Built-in `gzip` with streaming decompression-bomb protection (`max_receive_message_bytes`), plus pluggable custom `CompressionCodec`s.
 - **Built-in operational services:** Health checking (`check_health`, streaming `watch_health`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -179,9 +179,9 @@ let client = @skir_rpc.StreamingRpcClient::new(
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
-Raise `@client.RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Raise `@client.RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` variants, optional trailing `Headers`, and an optional plain UTF-8 string `detail` (for example a JSON-serialized Skir struct):
 
 ```moonbit
 // Server side:
@@ -190,15 +190,21 @@ raise @client.RpcError::new(
   "API quota exceeded",
   headers=@client.Headers::of([("x-retry-after-ms", "1000")]),
 ).with_detail(
-  QuotaFailure::serializer(),
-  QuotaFailure::new(limit=100, subject="user:42"),
+  QuotaFailure::serializer().to_dense_json_code(
+    QuotaFailure::new(limit=100, subject="user:42"),
+  ),
 )
 
 // Client side:
 let _ = client.invoke_remote(group, get_user_method, req) catch {
   @client.RpcError(..) as err => {
     if err.code() == @client.RpcErrorCode::ResourceExhausted {
-      let quota = err.get_detail(QuotaFailure::serializer())
+      if err.detail() != "" {
+        match QuotaFailure::serializer().from_json_code(err.detail()) {
+          Ok(quota) => println(quota.subject)
+          Err(_) => ()
+        }
+      }
       let retry_after = err.headers().get("x-retry-after-ms")
       println(err.message() + " " + retry_after.to_string())
     }

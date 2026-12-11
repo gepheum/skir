@@ -139,32 +139,28 @@ class RpcCoreStrictTest < Minitest::Test
   end
 
   sig { void }
-  def test_rpc_error_and_details
-    str_ser = Skir.primitive_serializer("string")
-    int_ser = Skir.primitive_serializer("int32")
-    arr_ser = Skir.array_serializer(str_ser)
+  def test_rpc_error_and_detail
+    empty_err = Skir::RpcError.new(:not_found, "Missing")
+    assert_equal "", empty_err.detail
 
-    err = Skir::RpcError.new(:resource_exhausted, "Quota exceeded", headers: { "x-retry" => "100" })
-      .with_detail(str_ser, "first")
-      .with_detail(int_ser, 42)
-      .with_detail(str_ser, "second")
-      .with_detail(arr_ser, %w[a b])
+    err = Skir::RpcError.new(:resource_exhausted, "Quota exceeded", headers: { "x-retry" => "100" }, detail: '{"limit":100}')
 
     assert_kind_of RuntimeError, err
     assert_equal "resource_exhausted", err.code
     assert_equal "Quota exceeded", err.message
     assert_equal "100", err.headers["X-Retry"]
-    assert_equal "first", err.get_detail(str_ser)
-    assert_equal %w[first second], err.get_details(str_ser)
-    assert_equal 42, err.get_detail(int_ser)
-    assert_equal %w[a b], err.get_detail(arr_ser)
+    assert_equal '{"limit":100}', err.detail
+    assert err.detail.frozen?
 
-    assert_equal "primitive:string", Skir::RpcError.get_serializer_type_id(str_ser)
-    assert_equal 'array:{"item":{"kind":"primitive","value":"string"}}', Skir::RpcError.get_serializer_type_id(arr_ser)
+    with_d = err.with_detail('{"limit":200}')
+    assert_equal '{"limit":100}', err.detail
+    assert_equal '{"limit":200}', with_d.detail
+    assert with_d.detail.frozen?
 
     unknown_err = Skir::RpcError.new("not_a_valid_code")
     assert_equal "unknown", unknown_err.code
     assert_equal "unknown", unknown_err.message
+    assert_equal "", unknown_err.detail
 
     assert_equal 404, Skir::RpcError.rpc_error_code_to_http_status("not_found")
     assert_equal 429, Skir::RpcError.rpc_error_code_to_http_status(:resource_exhausted)
@@ -352,16 +348,6 @@ class RpcCoreStrictTest < Minitest::Test
       response_serializer: Skir.primitive_serializer("string")
     )
 
-    wire = +[2].pack("n")
-    [
-      ["primitive:string", '"field:state"'],
-      ["primitive:int32", "42"]
-    ].each do |type_id, payload|
-      wire << [type_id.bytesize].pack("n") << type_id.b
-      wire << [payload.bytesize].pack("N") << payload.b
-    end
-    details_b64 = Base64.strict_encode64(wire)
-
     server = TCPServer.new("127.0.0.1", 0)
     port = server.addr[1]
     thread = Thread.new do
@@ -374,7 +360,7 @@ class RpcCoreStrictTest < Minitest::Test
       sock.write("Content-Type: text/plain; charset=utf-8\r\n")
       sock.write("skir-status: failed_precondition\r\n")
       sock.write("skir-message: state%20conflict%20100%25%20%F0%9F%94%92\r\n")
-      sock.write("skir-error-details-bin: #{details_b64}\r\n")
+      sock.write("skir-detail: %7B%22field%22%3A%22state%22%2C%22note%22%3A%22100%25%20%F0%9F%94%92%22%7D\r\n")
       sock.write("Content-Length: #{body.bytesize}\r\n")
       sock.write("Connection: close\r\n\r\n")
       sock.write(body)
@@ -392,8 +378,7 @@ class RpcCoreStrictTest < Minitest::Test
       refute_nil err
       assert_equal "failed_precondition", T.must(err).code
       assert_equal "state conflict 100% 🔒", T.must(err).message
-      assert_equal "field:state", T.must(err).get_detail(Skir.primitive_serializer("string"))
-      assert_equal 42, T.must(err).get_detail(Skir.primitive_serializer("int32"))
+      assert_equal '{"field":"state","note":"100% 🔒"}', T.must(err).detail
     ensure
       server.close
       thread.join(2)
@@ -402,13 +387,10 @@ class RpcCoreStrictTest < Minitest::Test
 
   sig { void }
   def test_rpc_error_immutability_http_status_and_with_headers
-    str_ser = Skir.primitive_serializer("string")
-    int_ser = Skir.primitive_serializer("int32")
-
     base = Skir::RpcError.new(:resource_exhausted, "rate limited", headers: { "x-a" => "1" })
     assert_equal 429, base.http_status
-    assert base.packed_details.frozen?
-    assert_equal [], base.packed_details
+    assert base.detail.frozen?
+    assert_equal "", base.detail
 
     with_h = base.with_headers({ "x-b" => "2" })
     refute_same base, with_h
@@ -417,23 +399,19 @@ class RpcCoreStrictTest < Minitest::Test
     assert_equal "2", with_h.headers.get("x-b")
     assert_equal 429, with_h.http_status
 
-    with_d1 = with_h.with_detail(str_ser, "bucket")
-    with_d2 = with_d1.with_detail(int_ser, 429)
+    with_d1 = with_h.with_detail("bucket")
+    with_d2 = with_d1.with_detail("bucket-2")
     refute_same with_h, with_d1
     refute_same with_d1, with_d2
-    assert_equal [], with_h.packed_details
-    assert_equal 1, with_d1.packed_details.length
-    assert_equal 2, with_d2.packed_details.length
-    assert with_d2.packed_details.frozen?
-    assert_equal "bucket", with_d2.get_detail(str_ser)
-    assert_equal 429, with_d2.get_detail(int_ser)
+    assert_equal "", with_h.detail
+    assert_equal "bucket", with_d1.detail
+    assert_equal "bucket-2", with_d2.detail
+    assert with_d2.detail.frozen?
     assert_equal "2", with_d2.headers.get("x-b")
 
-    replaced = base.with_packed_details(with_d2.packed_details)
-    refute_same base, replaced
-    assert_equal [], base.packed_details
-    assert_equal 2, replaced.packed_details.length
-    assert replaced.packed_details.frozen?
+    with_h2 = with_d2.with_headers({ "x-c" => "3" })
+    assert_equal "bucket-2", with_h2.detail
+    assert_equal "3", with_h2.headers.get("x-c")
   end
 
   sig { void }

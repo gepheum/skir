@@ -9,7 +9,7 @@ Example project demonstrating [Skir's Python code generator](https://skir.build/
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`snippets.py`](./snippets.py) | Walkthrough of generated frozen/mutable structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`embedded_service_flask.py`](./embedded_service_flask.py) | HTTP/1.1 SkirRPC `Service` (`skir-client`) embedded in a Flask app |
 | [`embedded_service_fastapi.py`](./embedded_service_fastapi.py) | HTTP/1.1 SkirRPC `ServiceAsync` (`skir-client`) embedded in a FastAPI app |

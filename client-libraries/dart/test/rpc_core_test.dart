@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:skir_client/skir_client.dart';
 import 'package:test/test.dart';
@@ -177,46 +176,21 @@ void main() {
       expect(RpcErrorCode.fromHttpStatus(599), equals(RpcErrorCode.internal));
     });
 
-    test('typed error details encode and decode across wire packing', () {
+    test('stores plain string detail defaulting to empty string', () {
+      final plain = RpcError(RpcErrorCode.internal, 'oops');
+      expect(plain.detail, equals(''));
+
       final err = RpcError(
         RpcErrorCode.resourceExhausted,
         'Quota exceeded',
+        detail: '{"limit":100,"subject":"user:42"}',
         headers: Headers.of({'x-retry-after': '1000'}),
-      )
-          .withDetail(Serializers.string, 'user:42')
-          .withDetail(Serializers.int32, 100)
-          .withDetail(Serializers.string, 'plan:free');
-
-      expect(err.getDetail(Serializers.string), equals('user:42'));
-      expect(
-          err.getDetails(Serializers.string), equals(['user:42', 'plan:free']));
-      expect(err.getDetail(Serializers.int32), equals(100));
-      expect(err.getDetail(Serializers.bool), isNull);
-
-      final encoded = encodeErrorDetailsBase64(err.rawDetails);
-      final decoded = decodeErrorDetailsBase64(encoded);
-      final restored = RpcError(
-        err.code,
-        err.message,
-        headers: err.headers,
-        details: decoded,
       );
 
-      expect(restored.getDetail(Serializers.string), equals('user:42'));
-      expect(
-        restored.getDetails(Serializers.string),
-        equals(['user:42', 'plan:free']),
-      );
-      expect(restored.getDetail(Serializers.int32), equals(100));
-      expect(
-          getSerializerTypeId(Serializers.string), equals('primitive:string'));
-    });
-
-    test('decodeErrorDetails rejects truncated payloads', () {
-      expect(
-        () => decodeErrorDetails(Uint8List(1)),
-        throwsFormatException,
-      );
+      expect(err.code, equals(RpcErrorCode.resourceExhausted));
+      expect(err.message, equals('Quota exceeded'));
+      expect(err.detail, equals('{"limit":100,"subject":"user:42"}'));
+      expect(err.headers.getFirst('x-retry-after'), equals('1000'));
     });
   });
 
@@ -304,18 +278,16 @@ void main() {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest req) async {
         if (req.uri.path == '/structured-error') {
-          final details = encodeErrorDetailsBase64(
-            RpcError(RpcErrorCode.resourceExhausted, 'limit')
-                .withDetail(Serializers.string, 'quota-detail')
-                .rawDetails,
-          );
           req.response.statusCode = 429;
           req.response.headers.set('skir-status', 'resource_exhausted');
           req.response.headers.set(
             'skir-message',
             Uri.encodeComponent('Quota exceeded: 100%'),
           );
-          req.response.headers.set('skir-error-details-bin', details);
+          req.response.headers.set(
+            'skir-detail',
+            Uri.encodeComponent('quota-detail: 100% 🚀'),
+          );
           req.response.headers.set('x-server-header', 'custom-val');
           req.response.write('fallback body');
           await req.response.close();
@@ -411,7 +383,7 @@ void main() {
         expect(e.code, equals(RpcErrorCode.resourceExhausted));
         expect(e.message, equals('Quota exceeded: 100%'));
         expect(e.headers.getFirst('x-server-header'), equals('custom-val'));
-        expect(e.getDetail(Serializers.string), equals('quota-detail'));
+        expect(e.detail, equals('quota-detail: 100% 🚀'));
       }
     });
 

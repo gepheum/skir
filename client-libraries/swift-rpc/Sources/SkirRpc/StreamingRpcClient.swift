@@ -1536,13 +1536,12 @@ private final class H2ClientStreamHandler: ChannelInboundHandler, @unchecked Sen
               inbound.finish()
             } else {
               let code = RpcErrorCode.fromWireNumber(eos.code) ?? .unknown
-              let details = eos.details.map { decodeRpcErrorDetailsBase64($0) } ?? []
               inbound.finish(
                 throwing: RpcError(
                   code,
                   eos.message ?? code.rawValue,
                   headers: eos.trailers,
-                  details: details
+                  detail: eos.detail ?? ""
                 )
               )
             }
@@ -1588,11 +1587,8 @@ private final class H2ClientStreamHandler: ChannelInboundHandler, @unchecked Sen
       let msg =
         headers.getFirst("skir-message").map { decodeSkirStatusMessage($0) }
         ?? (bodyText.isEmpty ? "HTTP \(httpStatus)" : bodyText)
-      let details =
-        (headers.getFirst("skir-status-details-bin")
-        ?? headers.getFirst("skir-error-details-bin"))
-        .map { decodeRpcErrorDetailsBase64($0) } ?? []
-      inbound.finish(throwing: RpcError(code, msg, headers: headers, details: details))
+      let detail = headers.getFirst("skir-detail").map { decodeSkirStatusMessage($0) } ?? ""
+      inbound.finish(throwing: RpcError(code, msg, headers: headers, detail: detail))
       return
     }
     if httpStatus != 200 {

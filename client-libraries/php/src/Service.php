@@ -90,7 +90,7 @@ use SkirClient\Internal\TransformedRequestHandler;
  *   unary, response-streaming, request-streaming, and bidirectional-streaming RPCs
  *   (for `StreamingRpcClient` and browser `WebStreamingRpcClient`), length-prefixed
  *   framing, message compression (`gzip`/`deflate`), deadlines & cooperative
- *   cancellation, interceptors, initial/trailing headers, typed {@see RpcError}
+ *   cancellation, interceptors, initial/trailing headers, structured {@see RpcError}
  *   details, TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`), and
  *   graceful `GOAWAY` connection draining.
  *

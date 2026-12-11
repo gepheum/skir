@@ -200,41 +200,16 @@ func TestRpcErrorCode_CanonicalMappings(t *testing.T) {
 	}
 }
 
-func TestRpcError_TypedDetailsRoundTrip(t *testing.T) {
-	if got := SerializerTypeId(StringSerializer()); got != "primitive:string" {
-		t.Errorf("SerializerTypeId(string) = %q, want %q", got, "primitive:string")
-	}
-	if got := SerializerTypeId(Int32Serializer()); got != "primitive:int32" {
-		t.Errorf("SerializerTypeId(int32) = %q, want %q", got, "primitive:int32")
+func TestRpcError_Detail(t *testing.T) {
+	defaultErr := NewRpcError(RpcErrorCodeNotFound, "missing")
+	if defaultErr.Detail != "" {
+		t.Errorf("default Detail = %q, want empty", defaultErr.Detail)
 	}
 
-	err := NewRpcError(RpcErrorCodeResourceExhausted, "quota exceeded")
-	WithErrorDetail(err, StringSerializer(), "first-detail")
-	WithErrorDetail(err, Int32Serializer(), int32(42))
-	WithErrorDetail(err, StringSerializer(), "second-detail")
-
-	b64 := EncodeErrorDetailsBase64(err.RawDetails())
-	decoded, decErr := DecodeErrorDetailsBase64(b64)
-	if decErr != nil {
-		t.Fatalf("DecodeErrorDetailsBase64 failed: %v", decErr)
-	}
-
-	rebuilt := NewRpcError(RpcErrorCodeResourceExhausted, "quota exceeded").WithRawDetails(decoded)
-
-	s, ok := GetErrorDetail(rebuilt, StringSerializer())
-	if !ok || s != "first-detail" {
-		t.Errorf("GetErrorDetail(string) = (%q, %v), want (first-detail, true)", s, ok)
-	}
-	allS := GetErrorDetails(rebuilt, StringSerializer())
-	if !reflect.DeepEqual(allS, []string{"first-detail", "second-detail"}) {
-		t.Errorf("GetErrorDetails(string) = %v", allS)
-	}
-	n, ok := GetErrorDetail(rebuilt, Int32Serializer())
-	if !ok || n != 42 {
-		t.Errorf("GetErrorDetail(int32) = (%d, %v), want (42, true)", n, ok)
-	}
-	if _, ok := GetErrorDetail(rebuilt, BoolSerializer()); ok {
-		t.Errorf("expected no bool detail")
+	err := NewRpcError(RpcErrorCodeResourceExhausted, "quota exceeded").
+		WithDetail(`{"limit":100,"subject":"user:42"}`)
+	if err.Detail != `{"limit":100,"subject":"user:42"}` {
+		t.Errorf("Detail = %q", err.Detail)
 	}
 }
 
@@ -270,8 +245,10 @@ func TestSimpleRpcClient_StructuredRpcErrorAndDetails(t *testing.T) {
 	})
 	AddMethod(b, rpcErrMethod, func(_ context.Context, req string, _ struct{}) (string, error) {
 		h := HeadersFromMap(map[string]string{"x-retry-after": "1000"})
-		err := NewRpcError(RpcErrorCodeResourceExhausted, "quota exceeded: "+req).WithHeaders(h)
-		return "", WithErrorDetail(err, StringSerializer(), "detail:"+req)
+		err := NewRpcError(RpcErrorCodeResourceExhausted, "quota exceeded: "+req).
+			WithDetail("café % detail: " + req).
+			WithHeaders(h)
+		return "", err
 	})
 	AddMethod(b, optMethod, func(_ context.Context, req Optional[string], _ struct{}) (Optional[string], error) {
 		return req, nil
@@ -324,7 +301,7 @@ func TestSimpleRpcClient_StructuredRpcErrorAndDetails(t *testing.T) {
 		t.Errorf("unexpected response content-type: %q", gotHeaders.Get("content-type"))
 	}
 
-	// 2. Structured RpcError with code, headers, and typed detail
+	// 2. Structured RpcError with code, headers, and string detail
 	_, err = InvokeSimple(context.Background(), client, rpcErrMethod, "user42")
 	if err == nil {
 		t.Fatalf("expected error")
@@ -342,8 +319,7 @@ func TestSimpleRpcClient_StructuredRpcErrorAndDetails(t *testing.T) {
 	if rpcErr.Headers.Get("x-retry-after") != "1000" {
 		t.Errorf("x-retry-after = %q, want 1000", rpcErr.Headers.Get("x-retry-after"))
 	}
-	detail, ok := GetErrorDetail(rpcErr, StringSerializer())
-	if !ok || detail != "detail:user42" {
-		t.Errorf("GetErrorDetail = (%q, %v), want (detail:user42, true)", detail, ok)
+	if rpcErr.Detail != "café % detail: user42" {
+		t.Errorf("Detail = %q, want %q", rpcErr.Detail, "café % detail: user42")
 	}
 }

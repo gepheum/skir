@@ -55,7 +55,7 @@ static class StreamingClient
         Console.WriteLine(
             $"   Retrieved user: {fetched.User?.Name} (total users trailer: {totalUsersTrailer})");
 
-        // 3. Structured `RpcException` with typed Skir detail payload
+        // 3. Structured `RpcException` with JSON detail payload
         try
         {
             await client.InvokeRemoteAsync(
@@ -74,10 +74,12 @@ static class StreamingClient
         }
         catch (RpcException ex) when (ex.Code == RpcErrorCode.InvalidArgument)
         {
-            ex.TryGetDetail(InvalidUserDetail.Serializer, out var detail);
+            InvalidUserDetail? detail = !string.IsNullOrEmpty(ex.Detail)
+                ? InvalidUserDetail.Serializer.FromJson(ex.Detail)
+                : null;
             Console.WriteLine(
                 $"3. Caught expected {ex.Code}: \"{ex.Message}\" -> " +
-                $"detail: field='{detail.Field}', reason='{detail.Reason}'");
+                $"detail: field='{detail?.Field}', reason='{detail?.Reason}'");
         }
 
         // 4. Request-streaming RPC (`BatchAddUsers`)

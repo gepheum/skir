@@ -277,7 +277,7 @@ fn MethodEntry(comptime Meta: type) type {
 ///   response-streaming, request-streaming, and bidirectional-streaming RPCs
 ///   (for `StreamingRpcClient`), 5-byte length-prefixed `application/skir`
 ///   framing, message compression (`gzip`/`deflate`), deadlines & cooperative
-///   cancellation, interceptors, initial/trailing headers, typed `RpcError`
+///   cancellation, interceptors, initial/trailing headers, structured `RpcError`
 ///   details, TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`),
 ///   and graceful `GOAWAY` connection draining.
 pub fn Service(comptime Meta: type) type {

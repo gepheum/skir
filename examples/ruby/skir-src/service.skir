@@ -61,7 +61,7 @@ struct ChatMessage {
 /// Full-duplex interactive support chat stream.
 method SupportChat(stream ChatMessage): stream ChatMessage = 56789;
 
-/// Structured validation detail attached to `Skir::RpcError` via `.with_detail(...)`.
+/// Structured validation detail serialized as JSON into `Skir::RpcError#detail`.
 struct InvalidUserDetail {
   field: string;
   reason: string;

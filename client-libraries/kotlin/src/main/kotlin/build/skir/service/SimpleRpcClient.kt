@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.net.URI
+import java.net.URLDecoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -22,7 +23,7 @@ import kotlin.math.min
  * Compatible with both HTTP/1.1 ([Service]) and HTTP/2 (`RpcServer` in
  * `build.skir:skir-rpc`) SkirRPC services. For streaming RPCs, HTTP/2
  * multiplexing, `dns:///` load balancing, message compression, interceptors,
- * trailing headers, and typed [RpcException] details, use `StreamingRpcClient`
+ * trailing headers, and structured [RpcException] details, use `StreamingRpcClient`
  * (in `build.skir:skir-rpc`).
  *
  * @param serviceUrl Base HTTP/HTTPS URL of the SkirRPC service endpoint (must
@@ -147,7 +148,9 @@ open class SimpleRpcClient
                     val code = RpcErrorCode.fromHttpStatus(status)
                     val bodyText = httpResponse.body().trim()
                     val msg = bodyText.ifEmpty { "HTTP status $status" }
-                    throw RpcException(code, msg, headers = responseHeaders)
+                    val rawDetail = responseHeaders["skir-detail"]
+                    val detail = if (!rawDetail.isNullOrEmpty()) decodeStatusText(rawDetail) else ""
+                    throw RpcException(code, msg, headers = responseHeaders, detail = detail)
                 }
             }
         }
@@ -180,6 +183,13 @@ open class SimpleRpcClient
         override fun close() {}
 
         companion object {
+            private fun decodeStatusText(encoded: String): String =
+                try {
+                    URLDecoder.decode(encoded.replace("+", "%2B"), StandardCharsets.UTF_8)
+                } catch (_: Exception) {
+                    encoded
+                }
+
             private val DISALLOWED_JDK_HEADERS =
                 setOf(
                     "connection",

@@ -247,10 +247,6 @@ pub type RpcError =
 pub type RpcErrorCode =
   rpc_error.RpcErrorCode
 
-/// Serialized typed Skir error detail.
-pub type PackedErrorDetail =
-  rpc_error.PackedErrorDetail
-
 /// Zero-dependency HTTP/1.1 unary SkirRPC client.
 pub type SimpleRpcClient =
   simple_rpc_client.SimpleRpcClient

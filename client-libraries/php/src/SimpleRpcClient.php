@@ -203,10 +203,13 @@ final readonly class SimpleRpcClient
             $detailText = $respBody;
         }
         $errMessage = $detailText !== '' ? $detailText : "HTTP status {$statusCode}";
+        $rawDetail = $responseHeaders->get('skir-detail');
+        $detail = $rawDetail !== null && $rawDetail !== '' ? \rawurldecode($rawDetail) : '';
         throw new RpcError(
             RpcErrorCode::fromHttpStatus($statusCode),
             $errMessage,
             headers: $responseHeaders,
+            detail: $detail,
         );
     }
 

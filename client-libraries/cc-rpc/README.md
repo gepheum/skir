@@ -12,7 +12,7 @@ Batteries-included C++17 HTTP/2 server and multiplexed streaming client for [Ski
 - **Single-port HTTP/2 + HTTP/1.1 `RpcServer`:** Serves TLS/mTLS (ALPN `"h2"` and `"http/1.1"`) or cleartext (`h2c` prior knowledge via 4-byte `"PRI "` auto-detection + HTTP/1.1) on one port with graceful `GOAWAY` connection draining and 100% backward compatibility with HTTP/1.1 `SimpleRpcClient` (`POST`), browser `GET` queries, and browser `WebStreamingRpcClient`.
 - **Compact framing (`application/skir`):** 5-byte length-prefixed frames (`[flags: u8][length: u32 BE][payload]`) serializing compact Skir binary (`skir::ToBytes`) for framed `application/skir` payloads (and JSON for HTTP/1.1 unary calls), while transparently decoding both Skir binary and UTF-8 JSON payloads via `skir::Parse<T>()`.
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed binary error details:** All 16 canonical `RpcErrorCode` status codes (`kCancelled`..`kUnauthenticated`), initial & trailing `Headers`, and typed Skir error details (`err.WithDetail<T>(detail)` / `err.GetDetail<T>()`).
+- **Rich status & structured error detail:** All 16 canonical `RpcErrorCode` status codes (`kCancelled`..`kUnauthenticated`), initial & trailing `Headers`, and optional string `err.detail()` (`err.WithDetail(...)`).
 - **Streaming compression with zip-bomb protection:** Built-in `gzip` and `deflate` via `zlib` enforcing `max_receive_message_bytes` incrementally during streaming `inflate()`, plus pluggable custom `CompressionCodec`s.
 - **Built-in operational endpoints:** Health checking (`CheckHealth`, streaming `WatchHealth`, HTTP `GET /healthz`), `?list` schema reflection, CORS preflight, and interactive Skir Studio (`?studio`).
 
@@ -241,22 +241,28 @@ void RunClient() {
 
 ---
 
-## Errors & typed binary error details
+## Errors & error details
 
-Return `RpcError` from any handler or interceptor with any of the 16 canonical `RpcErrorCode` enum values, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Return `RpcError` from any handler or interceptor with any of the 16 canonical `RpcErrorCode` enum values, optional trailing `Headers`, and an optional string `detail` payload (e.g., JSON serialized from a Skir type):
 
 ```cpp
 // Server side:
 return RpcError(RpcErrorCode::kResourceExhausted, "API quota exceeded")
-    .WithHeaders({{"x-retry-after-ms", "1000"}})
-    .WithDetail<skirout_errors::QuotaFailure>(
-        skirout_errors::QuotaFailure{.limit = 100, .subject = "user:42"});
+    .WithDetail(skir::ToDenseJson(
+        skirout_errors::QuotaFailure{.limit = 100, .subject = "user:42"}))
+    .WithHeaders({{"x-retry-after-ms", "1000"}});
 
 // Client side:
 RpcResult<User> res = client.InvokeRemote(GetUser{}, req);
 if (!res.ok() && res.error().code() == RpcErrorCode::kResourceExhausted) {
-  absl::optional<skirout_errors::QuotaFailure> quota =
-      res.error().GetDetail<skirout_errors::QuotaFailure>();
+  absl::optional<skirout_errors::QuotaFailure> quota;
+  if (!res.error().detail().empty()) {
+    auto parsed = skir::Parse<skirout_errors::QuotaFailure>(
+        res.error().detail(), skir::UnrecognizedValuesPolicy::kKeep);
+    if (parsed.ok()) {
+      quota = *parsed;
+    }
+  }
   absl::string_view retry_after =
       res.error().headers().GetFirst("x-retry-after-ms");
 }

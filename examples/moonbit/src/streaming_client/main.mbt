@@ -38,7 +38,7 @@ async fn main {
       "Unary GetUser: " + got.user.map(fn(u) { u.name }).unwrap_or("none"),
     )
 
-    // 3. Catching RpcError and extracting typed InvalidUserDetail
+    // 3. Catching RpcError and decoding InvalidUserDetail JSON from detail
     let invalid_user = @skirout_user.User::new(
       user_id=0,
       name="Invalid",
@@ -53,15 +53,20 @@ async fn main {
     ) catch {
       @client.RpcError(..) as err => {
         println("Caught expected RpcError: " + err.message())
-        match err.get_detail(@skirout_service.InvalidUserDetail::serializer()) {
-          Some(detail) =>
-            println(
-              "  Typed detail -> field=" +
-              detail.field +
-              ", reason=" +
-              detail.reason,
-            )
-          None => println("  (no typed detail)")
+        if err.detail() != "" {
+          match
+            @skirout_service.InvalidUserDetail::serializer().from_json_code(
+              err.detail(),
+            ) {
+            Ok(detail) =>
+              println(
+                "  Detail -> field=" +
+                detail.field +
+                ", reason=" +
+                detail.reason,
+              )
+            Err(_) => println("  (invalid detail)")
+          }
         }
         @skirout_service.AddUserResponse::new()
       }

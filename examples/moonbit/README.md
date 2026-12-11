@@ -9,12 +9,12 @@ Example project demonstrating [Skir's MoonBit code generator](https://skir.build
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`src/snippets.mbt`](./src/snippets.mbt) | Walkthrough of generated immutable structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/start_service.mbt`](./src/start_service.mbt) | Embedded HTTP/1.1 SkirRPC `Service` (`gepheum/skir-client-async`) |
 | [`src/standalone_server/main.mbt`](./src/standalone_server/main.mbt) | Standalone HTTP/2 SkirRPC `RpcServer` (`gepheum/skir-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
 | [`src/simple_client/main.mbt`](./src/simple_client/main.mbt) | `SimpleRpcClient` (`gepheum/skir-client-async`) — lightweight HTTP/1.1 unary client |
-| [`src/streaming_client/main.mbt`](./src/streaming_client/main.mbt) | `StreamingRpcClient` (`gepheum/skir-rpc`) — multiplexed HTTP/2 client covering all 4 RPC modes, typed error details, and health checks |
+| [`src/streaming_client/main.mbt`](./src/streaming_client/main.mbt) | `StreamingRpcClient` (`gepheum/skir-rpc`) — multiplexed HTTP/2 client covering all 4 RPC modes, error details, and health checks |
 | [`src/rpc_wbtest.mbt`](./src/rpc_wbtest.mbt) | Automated end-to-end tests for `Service`, `RpcServer`, `SimpleRpcClient`, and `StreamingRpcClient` |
 
 ---

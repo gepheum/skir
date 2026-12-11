@@ -9,14 +9,14 @@ Example project demonstrating [Skir's Dart code generator](https://skir.build/do
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`bin/snippets.dart`](./bin/snippets.dart) | Walkthrough of generated frozen/mutable structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`bin/start_service.dart`](./bin/start_service.dart) | HTTP/1.1 SkirRPC `Service` (`skir_client`) embedded in a Shelf server |
 | [`bin/call_service.dart`](./bin/call_service.dart) | Legacy `ServiceClient` (`skir_client`) calling the embedded HTTP/1.1 service |
 | [`lib/standalone_server.dart`](./lib/standalone_server.dart) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir_rpc`) factory supporting unary and all 3 streaming modes |
 | [`bin/standalone_server.dart`](./bin/standalone_server.dart) | Entrypoint launching the standalone HTTP/2 `RpcServer` on port `8787` (backward-compatible with HTTP/1.1 clients) |
 | [`bin/simple_client.dart`](./bin/simple_client.dart) | `SimpleRpcClient` (`skir_client`) — HTTP/1.1 unary client compatible with both `Service` and `RpcServer` |
-| [`bin/streaming_client.dart`](./bin/streaming_client.dart) | `StreamingRpcClient` (`skir_rpc`) — HTTP/2 client covering all 4 streaming modes, health checks, and typed error details |
+| [`bin/streaming_client.dart`](./bin/streaming_client.dart) | `StreamingRpcClient` (`skir_rpc`) — HTTP/2 client covering all 4 streaming modes, health checks, and error details |
 | [`test/rpc_test.dart`](./test/rpc_test.dart) | Automated end-to-end tests for `RpcServer`, `StreamingRpcClient`, and `SimpleRpcClient` |
 
 ---

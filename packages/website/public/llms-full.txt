@@ -1139,7 +1139,7 @@ If you have used gRPC, the mental model will feel immediately familiar: compact 
 | Browser support | Native `fetch()` | Needs Envoy / gRPC-Web proxy | Native `fetch()` via lightweight library |
 | Wire debugging | `curl` + Swagger UI | Requires `grpcurl` + reflection | Plain JSON `curl` + built-in `?studio` UI |
 | Wire format | JSON | Protobuf binary | Skir binary on HTTP/2, JSON on HTTP/1.1 |
-| Typed error details | Ad-hoc JSON | `google.protobuf.Any` packing | Any Skir type directly (`withDetail` / `getDetail`) |
+| Typed error details | Ad-hoc JSON | `google.protobuf.Any` packing | Tagged union responses or optional `err.detail` string (e.g., Skir JSON) |
 | Server hosting | Any HTTP framework | Dedicated gRPC server | Standalone HTTP/2 server (like gRPC) or embedded into any existing HTTP framework |
 
 ## Defining an API
@@ -1183,13 +1183,14 @@ import {
 
 const server = new RpcServer({ basePath: "/myapi", responseCompression: "gzip" });
 
-// 1. Unary RPC with typed error details
+// 1. Unary RPC with structured error detail
 server.addMethod(GetUser, async (req) => {
   if (req.userId <= 0) {
-    throw new RpcError("invalid_argument", "Invalid user_id").withDetail(
-      InvalidUserDetail.serializer,
-      InvalidUserDetail.create({ field: "user_id", reason: "must be positive" }),
-    );
+    throw new RpcError("invalid_argument", "Invalid user_id", {
+      detail: InvalidUserDetail.serializer.toJsonCode(
+        InvalidUserDetail.create({ field: "user_id", reason: "must be positive" }),
+      ),
+    });
   }
   return GetUserResponse.create({ user: users.get(req.userId) ?? null });
 });
@@ -1254,13 +1255,15 @@ const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", {
   defaultTimeoutMs: 5_000,
 });
 
-// Unary call + typed error handling
+// Unary call + structured error handling
 try {
   const res = await client.invokeRemote(GetUser, GetUserRequest.create({ userId: 42 }));
   console.log(res.user?.name);
 } catch (err) {
   if (err instanceof RpcError) {
-    const detail = err.getDetail(InvalidUserDetail.serializer);
+    const detail = err.detail
+      ? InvalidUserDetail.serializer.fromJsonCode(err.detail)
+      : undefined;
     console.error(err.code, detail?.field, detail?.reason);
   }
 }
@@ -1274,7 +1277,7 @@ for await (const event of client.invokeRemote(WatchUsers, WatchUsersRequest.crea
 
 ## Built for production
 
-- **Canonical errors & typed details**: 16 standard status codes (`invalid_argument`, `not_found`, `permission_denied`, `unavailable`, …) with strongly-typed Skir error payloads that decode identically across languages. Unexpected server exceptions are masked by default (`canSendUnknownErrorMessage`).
+- **Canonical errors & structured details**: 16 standard status codes (`invalid_argument`, `not_found`, `permission_denied`, `unavailable`, …) with an optional UTF-8 `detail` string (e.g., serialized Skir JSON) for cross-cutting or mid-stream errors—while tagged union return types remain ideal for method-specific domain errors. Unexpected server exceptions are masked by default (`canSendUnknownErrorMessage`).
 - **Deadlines & cascading cancellation**: Set per-call timeouts or deadlines, and pass `parentContext` on downstream calls so tighter deadlines propagate automatically and client cancellations abort downstream HTTP/2 streams.
 - **Right format for each transport**: Framed HTTP/2 calls serialize in compact Skir binary while HTTP/1.1 unary endpoints accept and emit JSON on the same port—fast service-to-service, human-readable from `curl`.
 - **Safe defaults out of the box**: Inbound payloads enforce `maxNestingDepth` (default `128`) and `maxReceiveMessageBytes` (default `4 MiB`) with decompression-bomb protection, custom HTTP/2 servers cap concurrent streams and Rapid Reset floods, and `exposeSchema: false` hides `?list` and `?studio` behind HTTP `404` when desired.

@@ -369,14 +369,14 @@ defmodule SkirRpc.StreamReader do
               state = %{state | eos_received: true, response_trailers: merged_trailers}
               {:done, finish_ok(state)}
 
-            {:ok, %{code: code, message: msg, details: details, trailers: trailers}} ->
+            {:ok, %{code: code, message: msg, detail: detail, trailers: trailers}} ->
               merged_trailers = Headers.overridden_with(state.response_trailers, trailers)
 
               err =
                 RpcError.new(code, msg,
                   headers: state.response_headers,
                   trailers: merged_trailers,
-                  details: details,
+                  detail: detail,
                   status_code: state.http_status
                 )
 
@@ -481,23 +481,13 @@ defmodule SkirRpc.StreamReader do
         encoded -> URI.decode(encoded)
       end
 
-    raw_details =
-      Headers.get_first(headers, "skir-status-details-bin") ||
-        Headers.get_first(headers, "skir-error-details-bin")
-
-    details =
-      case raw_details do
-        nil ->
-          []
-
-        encoded ->
-          case RpcError.decode_details_base64(encoded) do
-            {:ok, d} -> d
-            {:error, _} -> []
-          end
+    detail =
+      case Headers.get_first(headers, "skir-detail") do
+        nil -> ""
+        encoded -> URI.decode(encoded)
       end
 
-    RpcError.new(code, message, headers: headers, details: details, status_code: status)
+    RpcError.new(code, message, headers: headers, detail: detail, status_code: status)
   end
 
   defp push_item(state, item) do

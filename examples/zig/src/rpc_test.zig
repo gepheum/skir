@@ -126,7 +126,7 @@ test "RpcServer end-to-end: SimpleRpcClient, StreamingRpcClient, error details, 
         .err => return error.TestUnexpectedError,
     }
 
-    // Typed error detail on invalid user
+    // Error detail on invalid user (JSON-serialized InvalidUserDetail)
     var invalid_user = user_mod.User.default;
     invalid_user.user_id = 0;
     invalid_user.name = "Bad";
@@ -140,9 +140,14 @@ test "RpcServer end-to-end: SimpleRpcClient, StreamingRpcClient, error details, 
         .ok => return error.TestUnexpectedError,
         .err => |err| {
             try std.testing.expectEqual(skir_rpc.RpcErrorCode.invalid_argument, err.code);
-            const detail = try err.getDetail(rpc_alloc, service_mod.InvalidUserDetail.serializer(), true);
-            try std.testing.expect(detail != null);
-            try std.testing.expectEqualStrings("user_id", detail.?.field);
+            try std.testing.expect(err.detail.len > 0);
+            const detail = try service_mod.InvalidUserDetail.serializer().deserialize(
+                rpc_alloc,
+                err.detail,
+                .{ .keepUnrecognizedValues = true },
+            );
+            try std.testing.expectEqualStrings("user_id", detail.field);
+            try std.testing.expectEqualStrings("must be greater than 0", detail.reason);
         },
     }
 

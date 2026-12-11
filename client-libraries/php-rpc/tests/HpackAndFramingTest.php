@@ -6,7 +6,6 @@ namespace SkirRpc\Tests;
 
 use PHPUnit\Framework\TestCase;
 use SkirClient\Headers;
-use SkirClient\PackedErrorDetail;
 use SkirClient\RpcError;
 use SkirClient\RpcErrorCode;
 use SkirRpc\DeflateCodec;
@@ -125,15 +124,11 @@ final class HpackAndFramingTest extends TestCase
         $msg1 = '{"hello":"world"}';
         $msg2 = \str_repeat('{"big":"payload-for-gzip"}', 30);
 
-        $details = [
-            new PackedErrorDetail('primitive:string', '"quota_detail"'),
-            new PackedErrorDetail('record:err.skir:Info', '[42,"limit"]'),
-        ];
         $trailers = Headers::from(['x-trl' => ['v1', 'v2']]);
         $endEnv = new EndStreamEnvelope(
             errorCode: RpcErrorCode::ResourceExhausted,
             message: 'Quota exceeded 🚀',
-            details: $details,
+            detail: '{"limit":100,"subject":"quota_detail"}',
             trailers: $trailers,
         );
 
@@ -162,9 +157,10 @@ final class HpackAndFramingTest extends TestCase
         self::assertSame(RpcErrorCode::ResourceExhausted, $decoded[2]->envelope->errorCode);
         self::assertSame('Quota exceeded 🚀', $decoded[2]->envelope->message);
         self::assertSame(['v1', 'v2'], $decoded[2]->envelope->trailers->getAll('x-trl'));
-        self::assertCount(2, $decoded[2]->envelope->details);
-        self::assertSame('record:err.skir:Info', $decoded[2]->envelope->details[1]->typeId);
-        self::assertSame('[42,"limit"]', $decoded[2]->envelope->details[1]->payload);
+        self::assertSame('{"limit":100,"subject":"quota_detail"}', $decoded[2]->envelope->detail);
+
+        $emptyEndFrame = Framing::encodeEndStreamFrame(new EndStreamEnvelope(RpcErrorCode::InvalidArgument, 'bad'));
+        self::assertStringNotContainsString('"detail"', \substr($emptyEndFrame, 5));
 
         // Truncated EOF bytes must raise DataLoss
         $truncDecoder = new FrameDecoder();

@@ -141,19 +141,37 @@ class ProtocolPrimitivesTest < Minitest::Test
   end
 
   sig { void }
-  def test_error_details_wire_and_timeout_grammar
-    str_ser = Skir.primitive_serializer("string")
-    int_ser = Skir.primitive_serializer("int32")
+  def test_error_detail_eos_and_status_encoding_and_timeout_grammar
+    env_with_detail = SkirRpc::EndStreamEnvelope.new(
+      code: "already_exists",
+      message: "duplicate",
+      detail: '{"id":99}',
+      trailers: Skir::Headers.new({ "x-t" => "1" })
+    )
+    frame = SkirRpc::Framing.encode_end_stream_frame(env_with_detail)
+    decoder = SkirRpc::FrameDecoder.new
+    decoded = decoder.push(frame)
+    decoder.finish
+    assert_equal 1, decoded.length
+    decoded_env = T.cast(decoded[0], SkirRpc::EndStreamFrame).envelope
+    assert_equal "already_exists", decoded_env.code
+    assert_equal "duplicate", decoded_env.message
+    assert_equal '{"id":99}', decoded_env.detail
+    assert_equal "1", decoded_env.trailers.get("x-t")
 
-    orig = Skir::RpcError.new(:already_exists, "duplicate")
-      .with_detail(str_ser, "id:99")
-      .with_detail(int_ser, 99)
+    env_empty_detail = SkirRpc::EndStreamEnvelope.new(
+      code: "already_exists",
+      message: "duplicate",
+      detail: "",
+      trailers: Skir::Headers.empty
+    )
+    raw_frame = SkirRpc::Framing.encode_end_stream_frame(env_empty_detail)
+    raw_json = T.must(raw_frame.byteslice(5, raw_frame.bytesize - 5)).force_encoding(Encoding::UTF_8)
+    refute raw_json.include?('"detail"')
 
-    b64 = SkirRpc::Status.encode_error_details_base64(orig.packed_details)
-    restored = Skir::RpcError.new("already_exists", "duplicate")
-      .with_packed_details(SkirRpc::Status.decode_error_details_base64(b64))
-    assert_equal "id:99", restored.get_detail(str_ser)
-    assert_equal 99, restored.get_detail(int_ser)
+    tricky = "hello 世界\n100%!"
+    enc = SkirRpc::Status.encode_status_message(tricky)
+    assert_equal tricky, SkirRpc::Status.decode_status_message(enc)
 
     assert_equal "250m", SkirRpc::WireTimeout.format_timeout_header(250)
     assert_equal 250.0, SkirRpc::WireTimeout.parse_timeout_header("250m")

@@ -282,7 +282,7 @@ pub struct MethodErrorInfo<'a, Meta> {
 ///   bidirectional-streaming RPCs (for `StreamingRpcClient` and browser
 ///   `WebStreamingRpcClient`), length-prefixed framing, message compression
 ///   (`gzip`/`br`/`deflate`), deadlines & cooperative cancellation,
-///   interceptors, initial/trailing headers, typed [`RpcError`] details,
+///   interceptors, initial/trailing headers, structured [`RpcError`] details,
 ///   TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`), and
 ///   graceful `GOAWAY` connection draining.
 pub struct Service<Meta> {

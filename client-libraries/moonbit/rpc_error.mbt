@@ -173,19 +173,9 @@ pub impl Show for RpcErrorCode with fn output(self, logger) {
 }
 
 ///|
-/// Raw wire representation of a typed Skir error detail attached to an `RpcError`.
-#derive(Eq, Debug)
-pub(all) struct RawErrorDetail {
-  /// Deterministic cross-language type identifier (e.g. `"record:errors.skir:QuotaFailure"`).
-  type_id : String
-  /// Serialized Skir payload bytes (UTF-8 dense JSON or Skir binary).
-  payload : Bytes
-}
-
-///|
 /// Structured SkirRPC error carrying a canonical `RpcErrorCode`, human-readable
-/// message, optional trailing `Headers`, and zero or more typed Skir detail
-/// payloads.
+/// message, optional plain UTF-8 string `detail`, and optional trailing
+/// `Headers`.
 ///
 /// Can be raised directly from RPC handlers and interceptors, or returned as a
 /// value.
@@ -193,8 +183,8 @@ pub suberror RpcError {
   RpcError(
     code~ : RpcErrorCode,
     message~ : String,
+    detail~ : String,
     headers~ : Headers,
-    details~ : Array[RawErrorDetail],
   )
 }
 
@@ -203,10 +193,10 @@ pub suberror RpcError {
 pub fn RpcError::new(
   code : RpcErrorCode,
   message : String,
+  detail~ : String = "",
   headers~ : Headers = Headers::empty(),
-  details~ : Array[RawErrorDetail] = [],
 ) -> RpcError {
-  RpcError(code~, message~, headers~, details~)
+  RpcError(code~, message~, detail~, headers~)
 }
 
 ///|
@@ -226,6 +216,14 @@ pub fn RpcError::message(self : RpcError) -> String {
 }
 
 ///|
+/// Returns the optional plain UTF-8 string error detail.
+pub fn RpcError::detail(self : RpcError) -> String {
+  match self {
+    RpcError(detail~, ..) => detail
+  }
+}
+
+///|
 /// Returns the response/trailing `Headers` attached to this error.
 pub fn RpcError::headers(self : RpcError) -> Headers {
   match self {
@@ -234,83 +232,12 @@ pub fn RpcError::headers(self : RpcError) -> Headers {
 }
 
 ///|
-/// Returns the raw detail entries attached to this error.
-pub fn RpcError::raw_details(self : RpcError) -> Array[RawErrorDetail] {
+/// Attaches a plain UTF-8 string error detail and returns a new `RpcError`.
+pub fn RpcError::with_detail(self : RpcError, detail : String) -> RpcError {
   match self {
-    RpcError(details~, ..) => details.copy()
+    RpcError(code~, message~, headers~, ..) =>
+      RpcError(code~, message~, detail~, headers~)
   }
-}
-
-///|
-/// Attaches a typed Skir error detail payload and returns a new `RpcError`
-/// with the detail appended.
-pub fn[T] RpcError::with_detail(
-  self : RpcError,
-  serializer : Serializer[T],
-  detail : T,
-) -> RpcError {
-  match self {
-    RpcError(code~, message~, headers~, details~) => {
-      let next_details = details.copy()
-      let type_id = serializer_type_id(serializer)
-      let payload = @utf8.encode(serializer.to_dense_json_code(detail))
-      next_details.push({ type_id, payload, })
-      RpcError(code~, message~, headers~, details=next_details)
-    }
-  }
-}
-
-///|
-/// Returns the first typed error detail matching `serializer`, or `None` if no
-/// matching detail is attached or decoding fails.
-pub fn[T] RpcError::get_detail(
-  self : RpcError,
-  serializer : Serializer[T],
-) -> T? {
-  let target_id = serializer_type_id(serializer)
-  match self {
-    RpcError(details~, ..) => {
-      for d in details {
-        if d.type_id == target_id {
-          match
-            serializer.from_bytes(
-              d.payload,
-              unrecognized_values=UnrecognizedValues::Keep,
-            ) {
-            Ok(v) => return Some(v)
-            Err(_) => ()
-          }
-        }
-      }
-      None
-    }
-  }
-}
-
-///|
-/// Returns all typed error details matching `serializer`.
-pub fn[T] RpcError::get_details(
-  self : RpcError,
-  serializer : Serializer[T],
-) -> Array[T] {
-  let target_id = serializer_type_id(serializer)
-  let out : Array[T] = []
-  match self {
-    RpcError(details~, ..) =>
-      for d in details {
-        if d.type_id == target_id {
-          match
-            serializer.from_bytes(
-              d.payload,
-              unrecognized_values=UnrecognizedValues::Keep,
-            ) {
-            Ok(v) => out.push(v)
-            Err(_) => ()
-          }
-        }
-      }
-  }
-  out
 }
 
 ///|
@@ -326,156 +253,6 @@ pub impl Show for RpcError with fn output(self, logger) {
       logger.write_string(")")
     }
   }
-}
-
-///|
-/// Computes the deterministic cross-language `type_id` for a `Serializer[T]`.
-///
-/// Matches the SkirRPC specification: inspects `typeDescriptor.asJson()["type"]`
-/// (`{"kind": k, "value": v}`):
-/// - If `v` is a JSON string, returns `"{k}:{v}"` (e.g. `"record:errors.skir:QuotaFailure"`,
-///   `"primitive:string"`).
-/// - Otherwise returns `"{k}:{compactJson(v)}"`.
-pub fn[T] serializer_type_id(serializer : Serializer[T]) -> String {
-  let td = serializer.type_descriptor()
-  type_signature_to_type_id(td.root_type)
-}
-
-///|
-fn type_signature_to_type_id(sig : TypeSignature) -> String {
-  match sig {
-    TypeSignature::Primitive(p) => "primitive:" + primitive_type_to_string(p)
-    TypeSignature::Record(record_id) => "record:" + record_id
-    TypeSignature::Optional(inner) =>
-      "optional:" + compact_type_signature_json(inner)
-    TypeSignature::Array(arr) => "array:" + compact_array_value_json(arr)
-  }
-}
-
-///|
-fn compact_type_signature_json(sig : TypeSignature) -> String {
-  match sig {
-    TypeSignature::Primitive(p) =>
-      "{\"kind\":\"primitive\",\"value\":" +
-      json_quoted_string(primitive_type_to_string(p)) +
-      "}"
-    TypeSignature::Record(record_id) =>
-      "{\"kind\":\"record\",\"value\":" + json_quoted_string(record_id) + "}"
-    TypeSignature::Optional(inner) =>
-      "{\"kind\":\"optional\",\"value\":" +
-      compact_type_signature_json(inner) +
-      "}"
-    TypeSignature::Array(arr) =>
-      "{\"kind\":\"array\",\"value\":" + compact_array_value_json(arr) + "}"
-  }
-}
-
-///|
-fn compact_array_value_json(arr : ArraySignature) -> String {
-  if arr.key_extractor != "" {
-    "{\"item\":" +
-    compact_type_signature_json(arr.item_type) +
-    ",\"key_extractor\":" +
-    json_quoted_string(arr.key_extractor) +
-    "}"
-  } else {
-    "{\"item\":" + compact_type_signature_json(arr.item_type) + "}"
-  }
-}
-
-///|
-/// Encodes a list of `RawErrorDetail` entries into the canonical SkirRPC
-/// binary wire format:
-/// `[count: u16 BE]` followed by `count` entries of
-/// `[typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload]`.
-pub fn encode_error_details_bin(details : Array[RawErrorDetail]) -> Bytes {
-  let out : Array[Byte] = []
-  let count = details.length()
-  out.push(((count >> 8) & 0xFF).to_byte())
-  out.push((count & 0xFF).to_byte())
-  for d in details {
-    let id_bytes = @utf8.encode(d.type_id)
-    let id_len = id_bytes.length()
-    out.push(((id_len >> 8) & 0xFF).to_byte())
-    out.push((id_len & 0xFF).to_byte())
-    for i in 0..<id_len {
-      out.push(id_bytes[i])
-    }
-    let payload_len = d.payload.length()
-    out.push(((payload_len >> 24) & 0xFF).to_byte())
-    out.push(((payload_len >> 16) & 0xFF).to_byte())
-    out.push(((payload_len >> 8) & 0xFF).to_byte())
-    out.push((payload_len & 0xFF).to_byte())
-    for i in 0..<payload_len {
-      out.push(d.payload[i])
-    }
-  }
-  Bytes::from_array(out)
-}
-
-///|
-/// Decodes a binary error-details blob produced by `encode_error_details_bin`.
-///
-/// Returns an empty array if `data` is malformed or truncated.
-pub fn decode_error_details_bin(data : Bytes) -> Array[RawErrorDetail] {
-  if data.length() < 2 {
-    return []
-  }
-  let count = (data[0].to_int() << 8) | data[1].to_int()
-  let mut offset = 2
-  let out : Array[RawErrorDetail] = []
-  for _ in 0..<count {
-    if offset + 2 > data.length() {
-      return out
-    }
-    let id_len = (data[offset].to_int() << 8) | data[offset + 1].to_int()
-    offset = offset + 2
-    if offset + id_len > data.length() {
-      return out
-    }
-    let type_id = @utf8.decode(data[offset:offset + id_len]) catch {
-      _ => return out
-    }
-    offset = offset + id_len
-    if offset + 4 > data.length() {
-      return out
-    }
-    let payload_len = (data[offset].to_int() << 24) |
-      (data[offset + 1].to_int() << 16) |
-      (data[offset + 2].to_int() << 8) |
-      data[offset + 3].to_int()
-    offset = offset + 4
-    if payload_len < 0 || offset + payload_len > data.length() {
-      return out
-    }
-    let payload_arr : Array[Byte] = []
-    for i in 0..<payload_len {
-      payload_arr.push(data[offset + i])
-    }
-    offset = offset + payload_len
-    out.push({ type_id, payload: Bytes::from_array(payload_arr), })
-  }
-  out
-}
-
-///|
-/// Encodes `details` to Base64 for the `0x02` End-Of-Stream JSON envelope
-/// `"details"` field and `skir-error-details-bin` header.
-pub fn encode_error_details_base64(details : Array[RawErrorDetail]) -> String {
-  if details.is_empty() {
-    return ""
-  }
-  @base64.encode(encode_error_details_bin(details)[:])
-}
-
-///|
-/// Decodes a Base64-encoded error details string into `Array[RawErrorDetail]`.
-pub fn decode_error_details_base64(encoded : String) -> Array[RawErrorDetail] {
-  if encoded == "" {
-    return []
-  }
-  let bytes = @base64.decode(encoded[:]) catch { _ => return [] }
-  decode_error_details_bin(bytes)
 }
 
 ///|
@@ -515,7 +292,7 @@ fn hex_nibble_value(b : Byte) -> Int32? {
 
 ///|
 /// Percent-encodes non-ASCII, `%`, and control characters for HTTP/2
-/// `skir-message` header safety.
+/// `skir-message` and `skir-detail` header safety.
 pub fn percent_encode_rpc_message(message : String) -> String {
   let bytes = @utf8.encode(message)
   let sb = StringBuilder()
@@ -533,7 +310,7 @@ pub fn percent_encode_rpc_message(message : String) -> String {
 }
 
 ///|
-/// Decodes a percent-encoded `skir-message` header back into a UTF-8 `String`.
+/// Decodes a percent-encoded `skir-message` or `skir-detail` header back into a UTF-8 `String`.
 pub fn percent_decode_rpc_message(encoded : String) -> String {
   let bytes = @utf8.encode(encoded)
   let out : Array[Byte] = []

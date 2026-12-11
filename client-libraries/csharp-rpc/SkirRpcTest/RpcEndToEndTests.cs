@@ -147,7 +147,7 @@ public class RpcEndToEndTests
     }
 
     [Fact]
-    public async Task TypedErrorDetailsMidStreamErrorsAndCancellation()
+    public async Task ErrorDetailsMidStreamErrorsAndCancellation()
     {
         var serverCancelledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -158,22 +158,25 @@ public class RpcEndToEndTests
                 throw new RpcException(
                     RpcErrorCode.ResourceExhausted,
                     $"quota:{req}",
-                    headers: Headers.Of(("x-retry-after", "500")))
-                    .WithDetail(Serializers.String, "quota-detail")
-                    .WithDetail(Serializers.Int32, 100);
+                    headers: Headers.Of(("x-retry-after", "500")),
+                    detail: "{\"reason\":\"quota-detail 100% 🚀\",\"code\":100}");
             })
             .AddMethod(SlowStreamMethod, (delayMs, ctx) => EmitUntilCancelledAsync(delayMs, ctx, serverCancelledTcs));
 
         var addr = await server.ListenAsync();
         await using var client = new StreamingRpcClient(addr.Url);
+        using var simpleClient = new SimpleRpcClient(addr.Url);
 
-        // Structured error details
+        // Structured error detail (HTTP/2 StreamingRpcClient + HTTP/1.1 SimpleRpcClient)
         var err = await Assert.ThrowsAsync<RpcException>(() => client.InvokeRemoteAsync(FailMethod, "u1"));
         Assert.Equal(RpcErrorCode.ResourceExhausted, err.Code);
         Assert.Equal("quota:u1", err.Message);
         Assert.Equal("500", err.Headers.Get("x-retry-after"));
-        Assert.Equal("quota-detail", err.GetDetail(Serializers.String));
-        Assert.Equal(100, err.GetDetail(Serializers.Int32));
+        Assert.Equal("{\"reason\":\"quota-detail 100% 🚀\",\"code\":100}", err.Detail);
+
+        var simpleErr = await Assert.ThrowsAsync<RpcException>(() => simpleClient.InvokeRemoteAsync(FailMethod, "u1"));
+        Assert.Equal(RpcErrorCode.ResourceExhausted, simpleErr.Code);
+        Assert.Equal("{\"reason\":\"quota-detail 100% 🚀\",\"code\":100}", simpleErr.Detail);
 
         // Client early break -> RST_STREAM -> cancels server handler
         await using (var call = client.InvokeRemoteAsync(SlowStreamMethod, 20))

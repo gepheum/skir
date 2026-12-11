@@ -161,8 +161,9 @@ server.addMethod(Sum, async (reqs, ctx) => {
 server.addMethod(Chat, async function* (reqs) {
   for await (const msg of reqs) {
     if (msg === "BOOM") {
-      throw new RpcError("aborted", "ts mid-stream boom")
-        .withDetail(primitiveSerializer("string"), "ts-mid-detail");
+      throw new RpcError("aborted", "ts mid-stream boom", {
+        detail: "ts-mid-detail",
+      });
     }
     yield `ts-reply:\${msg}`;
   }
@@ -170,8 +171,9 @@ server.addMethod(Chat, async function* (reqs) {
 
 server.addMethod(Fail, async (req) => {
   throw new RpcError("resource_exhausted", `ts quota: \${req}`, {
+    detail: `ts-detail:\${req}`,
     headers: { "x-retry-ms": "250" },
-  }).withDetail(primitiveSerializer("string"), `ts-detail:\${req}`);
+  });
 });
 
 const addr = await server.listen({ port: 0, host: "127.0.0.1" });
@@ -269,9 +271,9 @@ console.log("READY:" + addr.url);
         }
         expect(replies, equals(['ts-reply:ping']));
         expect(midErr?.code, equals(RpcErrorCode.aborted));
-        expect(midErr?.getDetail(Serializers.string), equals('ts-mid-detail'));
+        expect(midErr?.detail, equals('ts-mid-detail'));
 
-        // 5. Typed RpcError details
+        // 5. RpcError detail
         try {
           await client.invokeRemote(_failMethod, 'alice');
           fail('Expected RpcError');
@@ -279,7 +281,7 @@ console.log("READY:" + addr.url);
           expect(e.code, equals(RpcErrorCode.resourceExhausted));
           expect(e.message, equals('ts quota: alice'));
           expect(e.headers.getFirst('x-retry-ms'), equals('250'));
-          expect(e.getDetail(Serializers.string), equals('ts-detail:alice'));
+          expect(e.detail, equals('ts-detail:alice'));
         }
 
         // 6. Health check
@@ -338,7 +340,8 @@ console.log("READY:" + addr.url);
               throw RpcError(
                 RpcErrorCode.aborted,
                 'dart mid-stream boom',
-              ).withDetail(Serializers.string, 'dart-mid-detail');
+                detail: 'dart-mid-detail',
+              );
             }
             yield 'dart-reply:$msg';
           }
@@ -348,8 +351,9 @@ console.log("READY:" + addr.url);
           throw RpcError(
             RpcErrorCode.resourceExhausted,
             'dart quota: $req',
+            detail: 'dart-detail:$req',
             headers: Headers.of({'x-retry-ms': '300'}),
-          ).withDetail(Serializers.string, 'dart-detail:$req');
+          );
         });
 
         final addr = await server.listen();
@@ -454,9 +458,9 @@ try {
 assert.deepEqual(replies, ["dart-reply:hello"]);
 assert.ok(midErr instanceof RpcError);
 assert.equal(midErr.code, "aborted");
-assert.equal(midErr.getDetail(primitiveSerializer("string")), "dart-mid-detail");
+assert.equal(midErr.detail, "dart-mid-detail");
 
-// Typed error detail
+// Structured error detail
 let failErr;
 try {
   await client.invokeRemote(Fail, "bob");
@@ -467,7 +471,7 @@ assert.ok(failErr instanceof RpcError);
 assert.equal(failErr.code, "resource_exhausted");
 assert.equal(failErr.message, "dart quota: bob");
 assert.equal(failErr.headers.get("x-retry-ms"), "300");
-assert.equal(failErr.getDetail(primitiveSerializer("string")), "dart-detail:bob");
+assert.equal(failErr.detail, "dart-detail:bob");
 
 // Health check
 const health = await client.checkHealth("");
@@ -496,7 +500,7 @@ try {
 }
 assert.ok(webFailErr instanceof RpcError);
 assert.equal(webFailErr.code, "resource_exhausted");
-assert.equal(webFailErr.getDetail(primitiveSerializer("string")), "dart-detail:web-bob");
+assert.equal(webFailErr.detail, "dart-detail:web-bob");
 
 // 3. SimpleRpcClient (HTTP/1.1 POST & GET)
 const simpleClient = new SimpleRpcClient(targetUrl, {

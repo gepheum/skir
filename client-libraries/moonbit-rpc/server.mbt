@@ -1256,7 +1256,7 @@ async fn[Auth] RpcServer::handle_h2_framed_rpc(
       let eos = encode_end_stream_frame({
         code: 0,
         message: "",
-        details: [],
+        detail: "",
         trailers: response_trailers,
       })
       stream.send_data(eos, end_stream=true) catch {
@@ -1270,7 +1270,7 @@ async fn[Auth] RpcServer::handle_h2_framed_rpc(
       let eos = encode_end_stream_frame({
         code: rpc_err.code().wire_number(),
         message: rpc_err.message(),
-        details: rpc_err.raw_details(),
+        detail: rpc_err.detail(),
         trailers: merged_trailers,
       })
       stream.send_data(eos, end_stream=true) catch {
@@ -1296,7 +1296,7 @@ async fn[Auth] RpcServer::handle_h2_framed_rpc(
       let eos = encode_end_stream_frame({
         code: @client.RpcErrorCode::Internal.wire_number(),
         message: public_msg,
-        details: [],
+        detail: "",
         trailers: response_trailers,
       })
       stream.send_data(eos, end_stream=true) catch {
@@ -1327,7 +1327,7 @@ async fn[Auth] RpcServer::send_h2_framed_error(
   let eos = encode_end_stream_frame({
     code: rpc_err.code().wire_number(),
     message: rpc_err.message(),
-    details: rpc_err.raw_details(),
+    detail: rpc_err.detail(),
     trailers: rpc_err.headers(),
   })
   stream.send_data(eos, end_stream=true) catch {
@@ -1649,7 +1649,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: @client.RpcErrorCode::Unimplemented.wire_number(),
         message: "method not found: " + path_only,
-        details: [],
+        detail: "",
         trailers: @client.Headers::empty(),
       })
       let hdrs : Array[(String, String)] = [("Content-Type", skir_content_type)]
@@ -1671,7 +1671,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: @client.RpcErrorCode::Unimplemented.wire_number(),
         message: "unsupported skir-encoding: " + req_encoding,
-        details: [],
+        detail: "",
         trailers: @client.Headers::empty(),
       })
       let hdrs : Array[(String, String)] = [("Content-Type", skir_content_type)]
@@ -1693,7 +1693,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: rpc_err.code().wire_number(),
         message: rpc_err.message(),
-        details: rpc_err.raw_details(),
+        detail: rpc_err.detail(),
         trailers: rpc_err.headers(),
       })
       let hdrs : Array[(String, String)] = [("Content-Type", skir_content_type)]
@@ -1707,7 +1707,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: @client.RpcErrorCode::Unauthenticated.wire_number(),
         message: err.to_string(),
-        details: [],
+        detail: "",
         trailers: @client.Headers::empty(),
       })
       let hdrs : Array[(String, String)] = [("Content-Type", skir_content_type)]
@@ -1862,7 +1862,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: 0,
         message: "",
-        details: [],
+        detail: "",
         trailers: response_trailers,
       })
       write_chunk(eos)
@@ -1871,7 +1871,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: rpc_err.code().wire_number(),
         message: rpc_err.message(),
-        details: rpc_err.raw_details(),
+        detail: rpc_err.detail(),
         trailers: response_trailers.overridden_with(rpc_err.headers()),
       })
       write_chunk(eos)
@@ -1880,7 +1880,7 @@ async fn[Auth] RpcServer::handle_http1_framed_rpc(
       let eos = encode_end_stream_frame({
         code: @client.RpcErrorCode::Internal.wire_number(),
         message: err.to_string(),
-        details: [],
+        detail: "",
         trailers: response_trailers,
       })
       write_chunk(eos)
@@ -2147,12 +2147,9 @@ fn format_simple_rpc_error(
       @client.percent_encode_rpc_message(rpc_err.message()),
     )
   }
-  let details = rpc_err.raw_details()
-  if !details.is_empty() {
-    hdrs.set(
-      header_skir_error_details_bin,
-      @client.encode_error_details_base64(details),
-    )
+  let detail = rpc_err.detail()
+  if detail != "" {
+    hdrs.set(header_skir_detail, @client.percent_encode_rpc_message(detail))
   }
   (http_status, "text/plain; charset=utf-8", hdrs, rpc_err.message())
 }
@@ -2258,7 +2255,7 @@ fn[Auth] RpcServer::cors_headers_list(
       "access-control-allow-headers", "content-type, skir-encoding, skir-accept-encoding, skir-timeout, authorization, *",
     ),
     (
-      "access-control-expose-headers", "content-type, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-error-details-bin, *",
+      "access-control-expose-headers", "content-type, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-detail, *",
     ),
   ]
 }

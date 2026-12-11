@@ -57,7 +57,7 @@ export async function runWebStreamingClientDemo(
   );
   console.log(`WebStreamingRpcClient found user: ${res.user?.name}`);
 
-  // 2. Typed `RpcError` detail over `fetch()`
+  // 2. Structured `RpcError` detail over `fetch()`
   try {
     await client.invokeRemote(
       AddUser,
@@ -67,7 +67,9 @@ export async function runWebStreamingClientDemo(
     );
   } catch (err) {
     if (err instanceof RpcError && err.code === "invalid_argument") {
-      const detail = err.getDetail(InvalidUserDetail.serializer);
+      const detail = err.detail
+        ? InvalidUserDetail.serializer.fromJsonCode(err.detail)
+        : undefined;
       console.log(
         `WebStreamingRpcClient caught ${err.code}: ${detail?.field} (${detail?.reason})`,
       );

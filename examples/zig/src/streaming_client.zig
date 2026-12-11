@@ -66,8 +66,8 @@ pub fn main() !void {
         .err => return error.GetUserFailed,
     }
 
-    // 3. Typed error detail (InvalidUserDetail)
-    std.debug.print("\n=== 3. Typed error detail ===\n", .{});
+    // 3. Error detail (JSON-serialized InvalidUserDetail)
+    std.debug.print("\n=== 3. Error detail ===\n", .{});
     var bad_user = user_mod.User.default;
     bad_user.user_id = 0;
     bad_user.name = "Invalid";
@@ -81,7 +81,12 @@ pub fn main() !void {
         .ok => return error.ExpectedInvalidArgument,
         .err => |err| {
             std.debug.print("Caught RpcError ({s}): {s}\n", .{ err.code.asStr(), err.message });
-            if (try err.getDetail(rpc_alloc, service_mod.InvalidUserDetail.serializer(), true)) |detail| {
+            if (err.detail.len > 0) {
+                const detail = try service_mod.InvalidUserDetail.serializer().deserialize(
+                    rpc_alloc,
+                    err.detail,
+                    .{ .keepUnrecognizedValues = true },
+                );
                 std.debug.print(
                     "  InvalidUserDetail: field={s}, reason={s}\n",
                     .{ detail.field, detail.reason },

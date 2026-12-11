@@ -101,28 +101,20 @@ final class RpcCoreTests: XCTestCase {
     XCTAssertEqual(RpcErrorCode.fromHttpStatus(500), .internal)
   }
 
-  func testRpcErrorTypedDetails() {
-    XCTAssertEqual(skirErrorDetailTypeId(for: Serializers.string), "primitive:string")
-    XCTAssertEqual(skirErrorDetailTypeId(for: Serializers.int32), "primitive:int32")
+  func testRpcErrorDetail() {
+    let emptyErr = RpcError(.notFound, "missing")
+    XCTAssertEqual(emptyErr.detail, "")
 
     let err = RpcError(.resourceExhausted, "quota exceeded", headers: ["x-retry": "1000"])
-      .withDetail(Serializers.string, "user:42")
-      .withDetail(Serializers.int32, 100)
-      .withDetail(Serializers.string, "second")
+      .withDetail("{\"limit\":100,\"subject\":\"user:42\"}")
 
-    XCTAssertEqual(err.getDetail(Serializers.string), "user:42")
-    XCTAssertEqual(err.getDetails(Serializers.string), ["user:42", "second"])
-    XCTAssertEqual(err.getDetail(Serializers.int32), 100)
-    XCTAssertNil(err.getDetail(Serializers.bool))
+    XCTAssertEqual(err.detail, "{\"limit\":100,\"subject\":\"user:42\"}")
+    XCTAssertEqual(err.headers.getFirst("x-retry"), "1000")
 
-    // Wire round-trip
-    let encoded = encodeRpcErrorDetailsBase64(err.rawDetails)
-    let decoded = decodeRpcErrorDetailsBase64(encoded)
-    let reconstructed = RpcError(err.code, err.message, headers: err.headers, details: decoded)
-    XCTAssertEqual(reconstructed.getDetails(Serializers.string), ["user:42", "second"])
-    XCTAssertEqual(reconstructed.getDetail(Serializers.int32), 100)
+    let reconstructed = RpcError(err.code, err.message, headers: err.headers, detail: err.detail)
+    XCTAssertEqual(reconstructed.detail, "{\"limit\":100,\"subject\":\"user:42\"}")
 
-    // Message percent encoding
+    // Message & detail percent encoding
     let tricky = "hello 世界\n100%!"
     let encMsg = encodeSkirStatusMessage(tricky)
     XCTAssertEqual(decodeSkirStatusMessage(encMsg), tricky)
@@ -155,7 +147,7 @@ final class RpcCoreTests: XCTestCase {
         },
         .init(failRpcMethod) { req, _ in
           throw RpcError(.notFound, "missing \(req)")
-            .withDetail(Serializers.string, "detail-\(req)")
+            .withDetail("detail-\(req) 世界\n100%")
         },
         .init(failUnknownMethod) { _, _ in
           throw SkirError("secret internal failure")
@@ -189,7 +181,9 @@ final class RpcCoreTests: XCTestCase {
     XCTAssertEqual(rpcErrResp.statusCode, 404)
     XCTAssertEqual(rpcErrResp.data, "missing abc")
     XCTAssertEqual(rpcErrResp.headers.getFirst("skir-status"), "5")
-    XCTAssertNotNil(rpcErrResp.headers.getFirst("skir-status-details-bin"))
+    let rawDetailHdr = rpcErrResp.headers.getFirst("skir-detail")
+    XCTAssertNotNil(rawDetailHdr)
+    XCTAssertEqual(decodeSkirStatusMessage(rawDetailHdr ?? ""), "detail-abc 世界\n100%")
 
     // Unknown error is masked by default
     let unknownErrResp = await service.handleRequest("FailUnknown:12::\"x\"", meta: "u1")

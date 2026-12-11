@@ -3,7 +3,7 @@
 //
 // Demonstrates:
 //  1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
-//     typed `RpcError` validation details (`InvalidUserDetail`)
+//     structured `RpcError` validation details (`InvalidUserDetail`)
 //  2. Response-streaming RPC (`WatchUsers`) pushing live user-creation events
 //     until the client cancels (`ctx.Context().Done()`)
 //  3. Request-streaming RPC (`BatchAddUsers`) consuming a stream of `User`s
@@ -60,15 +60,14 @@ func newUserStore() *userStore {
 
 func (s *userStore) addUser(u user.User) (int, error) {
 	if u.UserId() <= 0 {
-		err := skir.NewRpcError(
-			skir.RpcErrorCodeInvalidArgument,
-			fmt.Sprintf("Invalid user_id: %d", u.UserId()),
-		)
 		detail := svc.InvalidUserDetail_builder().
 			SetField("user_id").
 			SetReason("user_id must be a positive integer").
 			Build()
-		return 0, skir.WithErrorDetail(err, svc.InvalidUserDetail_serializer(), detail)
+		return 0, skir.NewRpcError(
+			skir.RpcErrorCodeInvalidArgument,
+			fmt.Sprintf("Invalid user_id: %d", u.UserId()),
+		).WithDetail(svc.InvalidUserDetail_serializer().ToJson(detail))
 	}
 
 	s.mu.Lock()

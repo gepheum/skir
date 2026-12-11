@@ -39,15 +39,14 @@ func newTestUserStore() *testUserStore {
 
 func (s *testUserStore) add(u user.User) (int, error) {
 	if u.UserId() <= 0 {
-		err := skir.NewRpcError(
-			skir.RpcErrorCodeInvalidArgument,
-			fmt.Sprintf("Invalid user_id: %d", u.UserId()),
-		)
 		detail := svc.InvalidUserDetail_builder().
 			SetField("user_id").
 			SetReason("user_id must be a positive integer").
 			Build()
-		return 0, skir.WithErrorDetail(err, svc.InvalidUserDetail_serializer(), detail)
+		return 0, skir.NewRpcError(
+			skir.RpcErrorCodeInvalidArgument,
+			fmt.Sprintf("Invalid user_id: %d", u.UserId()),
+		).WithDetail(svc.InvalidUserDetail_serializer().ToJson(detail))
 	}
 	s.mu.Lock()
 	s.users[u.UserId()] = u
@@ -313,7 +312,7 @@ func TestStandaloneRpcServerEndToEnd(t *testing.T) {
 		t.Fatalf("expected Tarzan, got %v", fetched)
 	}
 
-	// Typed RpcError + InvalidUserDetail
+	// Structured RpcError + InvalidUserDetail
 	_, err = skirrpc.InvokeRemote(
 		ctx,
 		client,
@@ -326,9 +325,12 @@ func TestStandaloneRpcServerEndToEnd(t *testing.T) {
 	if !errors.As(err, &rpcErr) || rpcErr.Code != skir.RpcErrorCodeInvalidArgument {
 		t.Fatalf("expected invalid_argument RpcError, got %v", err)
 	}
-	detail, ok := skir.GetErrorDetail(rpcErr, svc.InvalidUserDetail_serializer())
-	if !ok || detail.Field() != "user_id" {
-		t.Fatalf("expected InvalidUserDetail(user_id), got ok=%v detail=%v", ok, detail)
+	if rpcErr.Detail == "" {
+		t.Fatalf("expected non-empty Detail on RpcError")
+	}
+	detail, decErr := svc.InvalidUserDetail_serializer().FromJson(rpcErr.Detail)
+	if decErr != nil || detail.Field() != "user_id" {
+		t.Fatalf("expected InvalidUserDetail(user_id), got err=%v detail=%v", decErr, detail)
 	}
 
 	// Request-streaming BatchAddUsers

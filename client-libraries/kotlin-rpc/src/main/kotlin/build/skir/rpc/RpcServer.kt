@@ -954,7 +954,7 @@ class RpcServer<AuthMeta>(
                         codec = outboundCodec,
                         errorCode = rpcErr.code,
                         message = rpcErr.message,
-                        details = rpcErr.packedDetails,
+                        detail = rpcErr.detail,
                         trailers = responseTrailers.build().mergedWith(rpcErr.headers),
                     )
                     return
@@ -1045,7 +1045,7 @@ class RpcServer<AuthMeta>(
                     codec = outboundCodec,
                     errorCode = null,
                     message = null,
-                    details = emptyList(),
+                    detail = "",
                     trailers = responseTrailers.build(),
                 )
             } catch (err: Throwable) {
@@ -1058,7 +1058,7 @@ class RpcServer<AuthMeta>(
                     codec = outboundCodec,
                     errorCode = rpcErr.code,
                     message = rpcErr.message,
-                    details = rpcErr.packedDetails,
+                    detail = rpcErr.detail,
                     trailers = responseTrailers.build().mergedWith(rpcErr.headers),
                 )
             }
@@ -1085,7 +1085,7 @@ class RpcServer<AuthMeta>(
             codec = IdentityCodec,
             errorCode = err.code,
             message = err.message,
-            details = err.packedDetails,
+            detail = err.detail,
             trailers = err.headers,
         )
     }
@@ -1095,7 +1095,7 @@ class RpcServer<AuthMeta>(
         codec: CompressionCodec,
         errorCode: RpcErrorCode?,
         message: String?,
-        details: List<build.skir.service.PackedErrorDetail>,
+        detail: String,
         trailers: Headers,
     ) {
         if (adapter.isClosed()) return
@@ -1107,7 +1107,7 @@ class RpcServer<AuthMeta>(
                             errorCode = errorCode,
                             trailers = trailers,
                             message = message,
-                            details = details,
+                            detail = detail,
                         ),
                     codec = codec,
                     minCompressionBytes = minCompressionBytes,
@@ -1312,7 +1312,18 @@ class RpcServer<AuthMeta>(
                     null
                 }
             val rpcErr = normalizeUnknownError(err, registered.method, ctx, abort)
-            return SimpleHttpResult(rpcErr.code.httpStatus, "text/plain; charset=utf-8", rpcErr.message)
+            val extraHeaders =
+                if (rpcErr.detail.isNotEmpty()) {
+                    listOf("skir-detail" to encodeStatusMessage(rpcErr.detail))
+                } else {
+                    emptyList()
+                }
+            return SimpleHttpResult(
+                statusCode = rpcErr.code.httpStatus,
+                contentType = "text/plain; charset=utf-8",
+                body = rpcErr.message,
+                extraHeaders = extraHeaders,
+            )
         } finally {
             deadlineJob?.cancel()
             onCallEnd()

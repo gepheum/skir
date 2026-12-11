@@ -4,7 +4,7 @@
 ///
 /// Always sends `POST` requests with compact dense JSON bodies and decodes
 /// structured SkirRPC error headers (`skir-status`, `skir-message`,
-/// `skir-error-details-bin`) into `@client.RpcError`.
+/// `skir-detail`) into `@client.RpcError`.
 ///
 /// For streaming RPCs (response-streaming, request-streaming, bidirectional),
 /// HTTP/2 multiplexing, message compression, interceptors, trailing headers,
@@ -270,14 +270,10 @@ fn decode_http_rpc_error(
     None => body_text
   }
 
-  let details = match resp_headers.get_first("skir-error-details-bin") {
-    Some(b64) => @client.decode_error_details_base64(b64)
-    None =>
-      match resp_headers.get_first("skir-status-details-bin") {
-        Some(b64) => @client.decode_error_details_base64(b64)
-        None => []
-      }
+  let detail = match resp_headers.get_first("skir-detail") {
+    Some(enc) => @client.percent_decode_rpc_message(enc)
+    None => ""
   }
 
-  @client.RpcError::new(code, message, headers=resp_headers, details~)
+  @client.RpcError::new(code, message, detail~, headers=resp_headers)
 }

@@ -138,9 +138,9 @@ public class CrossLanguageInteropTests
               });
               server.addMethod(Fail, async (req) => {
                 throw new RpcError("permission_denied", "ts-denied:" + req, {
+                  detail: "ts-detail-str",
                   headers: { "x-ts-err": "yes" },
-                }).withDetail(primitiveSerializer("string"), "ts-detail-str")
-                  .withDetail(primitiveSerializer("int32"), 777);
+                });
               });
               server.addMethod(MidStreamFail, async function* (n) {
                 yield 1;
@@ -210,13 +210,12 @@ public class CrossLanguageInteropTests
             bidi.End();
             Assert.False(await e.MoveNextAsync());
 
-            // Typed error details across TS -> C#
+            // Error detail across TS -> C#
             var err = await Assert.ThrowsAsync<RpcException>(() => client.InvokeRemoteAsync(FailMethod, "x"));
             Assert.Equal(RpcErrorCode.PermissionDenied, err.Code);
             Assert.Equal("ts-denied:x", err.Message);
             Assert.Equal("yes", err.Headers.Get("x-ts-err"));
-            Assert.Equal("ts-detail-str", err.GetDetail(Serializers.String));
-            Assert.Equal(777, err.GetDetail(Serializers.Int32));
+            Assert.Equal("ts-detail-str", err.Detail);
 
             // Mid-stream 0x02 error
             var received = new List<int>();
@@ -276,9 +275,8 @@ public class CrossLanguageInteropTests
                 throw new RpcException(
                     RpcErrorCode.NotFound,
                     $"cs-missing:{req}",
-                    headers: Headers.Of(("x-cs-err", "yes")))
-                    .WithDetail(Serializers.String, "cs-detail-str")
-                    .WithDetail(Serializers.Int32, 321);
+                    headers: Headers.Of(("x-cs-err", "yes")),
+                    detail: "cs-detail-str");
             })
             .AddMethod(MidStreamFailMethod, (n, _) => MidFailAsync(n));
 
@@ -330,7 +328,7 @@ public class CrossLanguageInteropTests
               duplex.end();
               assert.equal((await it.next()).done, true);
 
-              // Typed error details C# -> TS
+              // Error detail C# -> TS
               await assert.rejects(
                 () => client.invokeRemote(Fail, "item-1"),
                 (err) => {
@@ -338,8 +336,7 @@ public class CrossLanguageInteropTests
                   assert.equal(err.code, "not_found");
                   assert.equal(err.message, "cs-missing:item-1");
                   assert.equal(err.headers.get("x-cs-err"), "yes");
-                  assert.equal(err.getDetail(primitiveSerializer("string")), "cs-detail-str");
-                  assert.equal(err.getDetail(primitiveSerializer("int32")), 321);
+                  assert.equal(err.detail, "cs-detail-str");
                   return true;
                 }
               );

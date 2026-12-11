@@ -1,13 +1,10 @@
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use skir_client::{
-    DeserializeOptions, Headers, PackedErrorDetail, RpcError, RpcErrorCode, Serializer,
-    UnrecognizedValues,
+    DeserializeOptions, Headers, RpcError, RpcErrorCode, Serializer, UnrecognizedValues,
 };
 
 use crate::compression::CompressionCodec;
-use crate::status::{
-    decode_error_details_base64, encode_error_details_base64, parse_wire_status_value, RpcStatus,
-};
+use crate::status::{parse_wire_status_value, RpcStatus};
 
 /// Default maximum uncompressed message payload size (`4 MiB`, matching gRPC).
 pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -21,7 +18,7 @@ pub const DEFAULT_MIN_COMPRESSION_BYTES: usize = 256;
 pub const FRAME_FLAG_COMPRESSED: u8 = 0x01;
 
 /// Frame flag bit 1 (`0x02`): terminal End-Of-Stream JSON status & trailing
-/// metadata envelope (`{ code, message?, details?, trailers? }`).
+/// metadata envelope (`{ code, message?, detail?, trailers? }`).
 pub const FRAME_FLAG_END_STREAM: u8 = 0x02;
 
 const KNOWN_FRAME_FLAGS: u8 = FRAME_FLAG_COMPRESSED | FRAME_FLAG_END_STREAM;
@@ -89,8 +86,8 @@ pub struct EndStreamEnvelope {
     pub status: RpcStatus,
     /// Optional human-readable error message.
     pub message: Option<String>,
-    /// Optional packed binary error details.
-    pub details: Vec<PackedErrorDetail>,
+    /// Optional structured error detail string.
+    pub detail: String,
     /// Trailing response headers.
     pub trailers: Headers,
 }
@@ -147,10 +144,10 @@ pub fn encode_end_stream_frame(
             obj.insert("message".to_owned(), serde_json::Value::String(msg.clone()));
         }
     }
-    if !envelope.details.is_empty() {
+    if !envelope.detail.is_empty() {
         obj.insert(
-            "details".to_owned(),
-            serde_json::Value::String(encode_error_details_base64(&envelope.details)),
+            "detail".to_owned(),
+            serde_json::Value::String(envelope.detail.clone()),
         );
     }
     if !envelope.trailers.is_empty() {
@@ -219,15 +216,11 @@ pub fn decode_end_stream_payload(payload: &[u8]) -> Result<EndStreamEnvelope, Rp
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
 
-    let details = match obj.get("details").and_then(|v| v.as_str()) {
-        Some(b64) if !b64.is_empty() => decode_error_details_base64(b64).map_err(|e| {
-            RpcError::new(
-                RpcErrorCode::Internal,
-                format!("Malformed error details in end-of-stream frame: {e}"),
-            )
-        })?,
-        _ => Vec::new(),
-    };
+    let detail = obj
+        .get("detail")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
 
     let mut trailers = Headers::new();
     if let Some(trailers_obj) = obj.get("trailers").and_then(|v| v.as_object()) {
@@ -247,7 +240,7 @@ pub fn decode_end_stream_payload(payload: &[u8]) -> Result<EndStreamEnvelope, Rp
     Ok(EndStreamEnvelope {
         status,
         message,
-        details,
+        detail,
         trailers,
     })
 }

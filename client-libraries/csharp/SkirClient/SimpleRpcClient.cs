@@ -57,7 +57,7 @@ public sealed class SimpleCallOptions
 /// <para>
 /// Compatible with both HTTP/1.1 (<see cref="Service{TMeta}"/>) and HTTP/2 (<c>RpcServer</c> in
 /// <c>SkirRpc</c>) SkirRPC services. For streaming RPCs, HTTP/2 multiplexing, message compression,
-/// interceptors, trailing headers, and typed <see cref="RpcException"/> details over streaming
+/// interceptors, trailing headers, and structured <see cref="RpcException"/> details over streaming
 /// calls, use <c>StreamingRpcClient</c> in <c>SkirRpc</c>.
 /// </para>
 /// </summary>
@@ -305,22 +305,12 @@ public sealed class SimpleRpcClient : IDisposable
             message = trimmed.Length > 0 ? trimmed : $"HTTP status {httpStatus}";
         }
 
-        IReadOnlyList<PackedErrorDetail>? details = null;
-        string? detailsB64 = responseHeaders.GetFirst("skir-error-details-bin")
-            ?? responseHeaders.GetFirst("skir-status-details-bin");
-        if (!string.IsNullOrEmpty(detailsB64))
-        {
-            try
-            {
-                details = RpcException.DecodeErrorDetailsBase64(detailsB64);
-            }
-            catch
-            {
-                // Ignore malformed error details header.
-            }
-        }
+        string? rawDetail = responseHeaders.GetFirst("skir-detail");
+        string detail = !string.IsNullOrEmpty(rawDetail)
+            ? RpcException.DecodeStatusMessage(rawDetail)
+            : string.Empty;
 
-        return new RpcException(code, message, headers: responseHeaders, details: details);
+        return new RpcException(code, message, headers: responseHeaders, detail: detail);
     }
 
     private static Headers ExtractResponseHeaders(HttpResponseMessage response)

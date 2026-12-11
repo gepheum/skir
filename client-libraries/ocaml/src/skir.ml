@@ -3152,22 +3152,17 @@ type rpc_error_code =
   | Data_loss
   | Unauthenticated
 
-(** Canonical SkirRPC error with status code, message, headers, trailers, and
-    typed Skir error details. *)
+(** Canonical SkirRPC error with status code, message, plain UTF-8 string
+    detail, headers, and trailers. *)
 module Rpc_error = struct
   type code = rpc_error_code
-
-  type raw_detail = {
-    type_id : string;
-    payload : string;
-  }
 
   type t = {
     code : rpc_error_code;
     message : string;
+    detail : string;
     headers : Headers.t;
     trailers : Headers.t;
-    raw_details : raw_detail list;
   }
 
   exception Rpc_exn of t
@@ -3282,126 +3277,58 @@ module Rpc_error = struct
     | s when s >= 500 && s < 600 -> Internal
     | _ -> Unknown
 
-  (* Deterministic cross-language type ID derived from the TypeDescriptor JSON. *)
-  let type_id_of_serializer (ser : 'a serializer) : string =
-    let td_json = Type_descriptor.to_json (type_descriptor ser) in
-    match td_json with
-    | Json.Object fields -> (
-      match List.assoc_opt "type" fields with
-      | Some (Json.Object type_fields) -> (
-        let kind =
-          match List.assoc_opt "kind" type_fields with
-          | Some (Json.String k) -> k
-          | _ -> "unknown"
-        in
-        match List.assoc_opt "value" type_fields with
-        | Some (Json.String v) -> kind ^ ":" ^ v
-        | Some v -> kind ^ ":" ^ Json.to_string ~pretty:false v
-        | None -> kind ^ ":null")
-      | _ -> "unknown")
-    | _ -> "unknown"
+  (** Percent-encodes non-printable-ASCII bytes and [%] for HTTP header safety
+      in [skir-message] and [skir-detail]. *)
+  let encode_status_message (s : string) : string =
+    let buf = Buffer.create (String.length s) in
+    String.iter
+      (fun c ->
+        let code = Char.code c in
+        if code >= 0x20 && code <= 0x7E && code <> 0x25 then
+          Buffer.add_char buf c
+        else Buffer.add_string buf (Printf.sprintf "%%%02X" code))
+      s;
+    Buffer.contents buf
 
-  let encode_u16_be buf n =
-    Buffer.add_char buf (Char.chr ((n lsr 8) land 0xFF));
-    Buffer.add_char buf (Char.chr (n land 0xFF))
-
-  let encode_u32_be buf n =
-    Buffer.add_char buf (Char.chr ((n lsr 24) land 0xFF));
-    Buffer.add_char buf (Char.chr ((n lsr 16) land 0xFF));
-    Buffer.add_char buf (Char.chr ((n lsr 8) land 0xFF));
-    Buffer.add_char buf (Char.chr (n land 0xFF))
-
-  let decode_u16_be s off =
-    ((Char.code (String.unsafe_get s off)) lsl 8)
-    lor (Char.code (String.unsafe_get s (off + 1)))
-
-  let decode_u32_be s off =
-    ((Char.code (String.unsafe_get s off)) lsl 24)
-    lor ((Char.code (String.unsafe_get s (off + 1))) lsl 16)
-    lor ((Char.code (String.unsafe_get s (off + 2))) lsl 8)
-    lor (Char.code (String.unsafe_get s (off + 3)))
-
-  (** Binary wire packing of typed error details:
-      [[count: u16 BE]] followed by [count] entries of
-      [[typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload]]. *)
-  let encode_details_bin (details : raw_detail list) : string =
-    if details = [] then ""
-    else
-      let buf = Buffer.create 64 in
-      encode_u16_be buf (List.length details);
-      List.iter
-        (fun d ->
-          encode_u16_be buf (String.length d.type_id);
-          Buffer.add_string buf d.type_id;
-          encode_u32_be buf (String.length d.payload);
-          Buffer.add_string buf d.payload)
-        details;
-      Buffer.contents buf
-
-  let decode_details_bin (raw : string) : raw_detail list =
-    let len = String.length raw in
-    if len < 2 then []
-    else
-      let count = decode_u16_be raw 0 in
-      let rec loop idx acc remaining =
-        if remaining <= 0 || idx + 2 > len then List.rev acc
-        else
-          let tid_len = decode_u16_be raw idx in
-          let idx = idx + 2 in
-          if idx + tid_len + 4 > len then List.rev acc
-          else
-            let type_id = String.sub raw idx tid_len in
-            let idx = idx + tid_len in
-            let payload_len = decode_u32_be raw idx in
-            let idx = idx + 4 in
-            if payload_len < 0 || idx + payload_len > len then List.rev acc
-            else
-              let payload = String.sub raw idx payload_len in
-              loop (idx + payload_len) ({ type_id; payload } :: acc)
-                (remaining - 1)
-      in
-      loop 2 [] count
-
-  let encode_details_base64 (details : raw_detail list) : string =
-    if details = [] then "" else Base64.encode (encode_details_bin details)
-
-  let decode_details_base64 (b64 : string) : raw_detail list =
-    if String.trim b64 = "" then []
-    else
-      match Base64.decode b64 with
-      | Ok raw -> decode_details_bin raw
-      | Error _ -> []
+  (** Decodes a percent-encoded [skir-message] or [skir-detail] header value
+      back into UTF-8. *)
+  let decode_status_message (s : string) : string =
+    let len = String.length s in
+    let buf = Buffer.create len in
+    let hex_val c =
+      match c with
+      | '0' .. '9' -> Some (Char.code c - Char.code '0')
+      | 'a' .. 'f' -> Some (Char.code c - Char.code 'a' + 10)
+      | 'A' .. 'F' -> Some (Char.code c - Char.code 'A' + 10)
+      | _ -> None
+    in
+    let i = ref 0 in
+    while !i < len do
+      if s.[!i] = '%' && !i + 2 < len then
+        match (hex_val s.[!i + 1], hex_val s.[!i + 2]) with
+        | Some h1, Some h2 ->
+          Buffer.add_char buf (Char.chr ((h1 lsl 4) lor h2));
+          i := !i + 3
+        | _ ->
+          Buffer.add_char buf s.[!i];
+          incr i
+      else (
+        Buffer.add_char buf s.[!i];
+        incr i)
+    done;
+    Buffer.contents buf
 
   let create ?(headers = Headers.empty) ?(trailers = Headers.empty)
-      ?(raw_details = []) (code : rpc_error_code) (message : string) : t =
-    { code; message; headers; trailers; raw_details }
+      ?(detail = "") (code : rpc_error_code) (message : string) : t =
+    { code; message; detail; headers; trailers }
 
-  (** Attach a typed Skir error detail to this error (returns a new error). *)
-  let with_detail (ser : 'a serializer) (detail : 'a) (err : t) : t =
-    let type_id = type_id_of_serializer ser in
-    let payload = to_dense_json_code ser detail in
-    { err with raw_details = err.raw_details @ [ { type_id; payload } ] }
+  let make = create
 
-  (** Extract all typed error details matching [ser]. *)
-  let get_details (ser : 'a serializer) (err : t) : 'a list =
-    let target_id = type_id_of_serializer ser in
-    List.filter_map
-      (fun d ->
-        if d.type_id = target_id then
-          match from_bytes ~unrecognized_values:Keep ser d.payload with
-          | Ok v -> Some v
-          | Error _ -> None
-        else None)
-      err.raw_details
+  (** Attach a plain UTF-8 string error detail to this error (returns a new error). *)
+  let with_detail (detail : string) (err : t) : t = { err with detail }
 
-  (** Extract the first typed error detail matching [ser], if present. *)
-  let get_detail (ser : 'a serializer) (err : t) : 'a option =
-    match get_details ser err with
-    | x :: _ -> Some x
-    | [] -> None
-
-  let raise_error ?headers ?trailers ?raw_details code message =
-    raise (Rpc_exn (create ?headers ?trailers ?raw_details code message))
+  let raise_error ?headers ?trailers ?detail code message =
+    raise (Rpc_exn (create ?headers ?trailers ?detail code message))
 
   let to_string (err : t) : string =
     if err.message = "" then Printf.sprintf "Rpc_error(%s)" (code_to_string err.code)
@@ -4120,19 +4047,15 @@ module Simple_rpc_client = struct
       | Some code ->
         let msg =
           match Headers.get_first "skir-message" resp.headers with
-          | Some m -> percent_decode m
+          | Some m -> Rpc_error.decode_status_message m
           | None -> String.trim resp.body
         in
-        let raw_details =
-          match Headers.get_first "skir-status-details-bin" resp.headers with
-          | Some b64 -> Rpc_error.decode_details_base64 b64
-          | None -> (
-            match Headers.get_first "skir-error-details-bin" resp.headers with
-            | Some b64 -> Rpc_error.decode_details_base64 b64
-            | None -> [])
+        let detail =
+          match Headers.get_first "skir-detail" resp.headers with
+          | Some d -> Rpc_error.decode_status_message d
+          | None -> ""
         in
-        Some
-          (Rpc_error.create ~headers:resp.headers ~raw_details code msg))
+        Some (Rpc_error.create ~headers:resp.headers ~detail code msg))
     | None -> None
 
   (** Invoke a unary RPC method over HTTP/1.1 [POST]. *)
@@ -4205,20 +4128,12 @@ module Simple_rpc_client = struct
             else
               let code = Rpc_error.of_http_status resp.status_code in
               let msg = String.trim resp.body in
-              let raw_details =
-                match
-                  Headers.get_first "skir-status-details-bin" resp.headers
-                with
-                | Some b64 -> Rpc_error.decode_details_base64 b64
-                | None -> (
-                  match
-                    Headers.get_first "skir-error-details-bin" resp.headers
-                  with
-                  | Some b64 -> Rpc_error.decode_details_base64 b64
-                  | None -> [])
+              let detail =
+                match Headers.get_first "skir-detail" resp.headers with
+                | Some d -> Rpc_error.decode_status_message d
+                | None -> ""
               in
-              Error
-                (Rpc_error.create ~headers:resp.headers ~raw_details code msg))
+              Error (Rpc_error.create ~headers:resp.headers ~detail code msg))
 end
 
 (** Deprecated alias for {!Simple_rpc_client}. Use {!Simple_rpc_client} instead. *)

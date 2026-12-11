@@ -13,15 +13,15 @@ In Roc 0.1.0, packages are pure (or effectful only through host-platform-supplie
 `SkirRpc` is designed specifically for this model:
 
 - **`RpcServer`** takes an incoming `http.Request` (from `basic-webserver`, a serverless/edge Roc platform, or a custom HTTP/2 host platform) and returns an `http.Response`. It transparently handles both framed `application/skir` requests (all 4 RPC cardinalities) and HTTP/1.1 simple unary requests (`?studio`, `?list`, `GET` query unary, `POST` colon/JSON unary) plus `GET /healthz`.
-- **`StreamingRpcClient`** builds framed `application/skir` `http.Request` values and decodes `http.Response` frames (including terminal `0x02` End-Of-Stream status, typed error details, and trailing headers), invoking a platform-supplied `send! : Request => Try(Response, Str)` callback (such as `Http.send!` in `basic-cli`).
+- **`StreamingRpcClient`** builds framed `application/skir` `http.Request` values and decodes `http.Response` frames (including terminal `0x02` End-Of-Stream status, string error detail, and trailing headers), invoking a platform-supplied `send! : Request => Try(Response, Str)` callback (such as `Http.send!` in `basic-cli`).
 - **Incremental `FrameDecoder`** lets custom streaming platforms push chunks as they arrive and detect truncated frames (`DataLoss`), unknown flags (`Internal`), and oversized messages (`ResourceExhausted`).
 
 ## Features
 
 - **All 4 RPC Cardinalities:** Unary (`Method`), Server-Streaming (`ResponseStreamingMethod`), Client-Streaming (`RequestStreamingMethod`), and Bidirectional-Streaming (`BidiStreamingMethod`).
-- **Wire-Compatible 5-Byte Framing (`application/skir`):** Exact `[flags: u8][length: u32 BE][payload]` framing and terminal `0x02` End-Of-Stream JSON envelope (`{ code, message?, details?, trailers? }`) compatible with TypeScript, Python, Kotlin, Go, Rust, and all other SkirRPC implementations.
+- **Wire-Compatible 5-Byte Framing (`application/skir`):** Exact `[flags: u8][length: u32 BE][payload]` framing and terminal `0x02` End-Of-Stream JSON envelope (`{ code, message?, detail?, trailers? }`) compatible with TypeScript, Python, Kotlin, Go, Rust, and all other SkirRPC implementations.
 - **Unconditional Superset of `Service`:** `RpcServer` serves `POST /rpc/{Method}:{Number}` (`application/skir`), `GET /rpc/healthz`, `GET /rpc?list`, `GET /rpc?studio`, and HTTP/1.1 `GET`/`POST` unary calls on the same endpoint.
-- **Structured Errors & Typed Details:** Canonical 16-code `Skir.RpcError` with cross-language deterministic `type_id` binary/Base64 detail packing (`with_detail`, `get_detail`, `get_details`).
+- **Structured Errors & String Detail:** Canonical 16-code `Skir.RpcError` with an optional plain UTF-8 string `detail` (`with_detail`, `.detail`), serialized as JSON or percent-encoded in `skir-detail`.
 - **Interceptors, Headers & Trailing Metadata:** `ServerInterceptor`, `ClientInterceptor`, immutable case-insensitive multi-value `Skir.Headers`, and response trailers in `0x02` envelopes.
 - **Deadlines & Built-in Health:** `skir-timeout` (`n`/`u`/`m`/`S`/`M`/`H`), `GET /healthz?service=...`, `skir.health.Check` (`-1`), and `skir.health.Watch` (`-2`).
 
@@ -100,17 +100,21 @@ upload_res = client.invoke_request_streaming!(send!, my_client_stream_method, re
 bidi_res = client.invoke_bidi_streaming!(send!, my_bidi_method, req_list, {})?
 ```
 
-## Errors & typed error details
+## Errors & error details
 
 ```roc
 err =
 	Skir.RpcError.new(ResourceExhausted, "quota exceeded")
-		.with_detail(QuotaFailure.serializer(), quota_failure)
+		.with_detail(QuotaFailure.serializer().to_dense_json(quota_failure))
 
 # On the client:
-match err.get_detail(QuotaFailure.serializer()) {
-	Some(detail) => handle_quota(detail)
-	None => handle_generic(err)
+if !Str.is_empty(err.detail) {
+	match QuotaFailure.serializer().from_json(err.detail) {
+		Ok(detail) => handle_quota(detail)
+		Err(_) => handle_generic(err)
+	}
+} else {
+	handle_generic(err)
 }
 ```
 

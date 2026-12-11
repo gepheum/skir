@@ -1,7 +1,7 @@
 {
   "name": "gepheum/skir-rpc",
   "description": "Pure-PHP HTTP/2 and HTTP/1.1 streaming SkirRPC server and client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "library",
   "license": "MIT",
   "repositories": [
@@ -18,7 +18,7 @@
     "ext-json": "*",
     "ext-zlib": "*",
     "ext-openssl": "*",
-    "gepheum/skir-client": ">=0.1.5"
+    "gepheum/skir-client": ">=0.1.6"
   },
   "require-dev": {
     "phpstan/phpstan": "^2.1",

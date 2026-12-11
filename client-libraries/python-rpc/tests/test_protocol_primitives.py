@@ -31,12 +31,7 @@ from skir_rpc._headers import (
     headers_to_wire_multimap,
 )
 from skir_rpc._status import (
-    PackedErrorDetail,
-    decode_error_details_base64,
-    decode_error_details_wire,
     decode_status_message,
-    encode_error_details_base64,
-    encode_error_details_wire,
     encode_status_message,
 )
 from skir_rpc._timeout import (
@@ -55,9 +50,7 @@ class TestProtocolPrimitives(unittest.IsolatedAsyncioTestCase):
             EndStreamEnvelope(
                 code="permission_denied",
                 message="nope: 100% blocked 🚫",
-                details=[
-                    PackedErrorDetail(type_id="primitive:string", payload=b'"reason"')
-                ],
+                detail='{"reason":"acl"}',
                 trailers=trl,
             )
         )
@@ -81,10 +74,7 @@ class TestProtocolPrimitives(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env.message, "nope: 100% blocked 🚫")
         self.assertEqual(env.trailers.get_all("x-trailer"), ["t1", "t2"])
         self.assertIsNone(env.trailers.get("skir-status"))
-        assert env.details is not None
-        self.assertEqual(len(env.details), 1)
-        self.assertEqual(env.details[0].type_id, "primitive:string")
-        self.assertEqual(env.details[0].payload, b'"reason"')
+        self.assertEqual(env.detail, '{"reason":"acl"}')
 
     async def test_framing_errors_truncated_trailing_and_unknown_flags(self) -> None:
         frame = await encode_envelope_frame(b'"abc"')
@@ -156,36 +146,21 @@ class TestProtocolPrimitives(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(no_codec_ctx.exception.code, "internal")
         self.assertIsNotNone(BROTLI_CODEC)
 
-    def test_error_details_wire_and_status_percent_encoding(self) -> None:
-        details = [
-            PackedErrorDetail(
-                type_id="record:foo.skir:QuotaFailure", payload=b'["disk",95]'
-            ),
-            PackedErrorDetail(type_id="primitive:int32", payload=b"42"),
-        ]
-        wire = encode_error_details_wire(details)
-        self.assertEqual(decode_error_details_wire(wire), details)
-
-        b64 = encode_error_details_base64(details)
-        self.assertEqual(decode_error_details_base64(b64), details)
-
+    def test_error_detail_and_status_percent_encoding(self) -> None:
         msg = "Rate limit 100% exceeded — retry in 5s 🚀\nline2"
         encoded = encode_status_message(msg)
         self.assertNotIn("\n", encoded)
         self.assertTrue(encoded.isascii())
         self.assertEqual(decode_status_message(encoded), msg)
 
-        str_ser = skir.primitive_serializer("string")
-        int_ser = skir.primitive_serializer("int32")
-        err = (
-            RpcError("resource_exhausted", "quota")
-            .with_detail(str_ser, "burst")
-            .with_detail(int_ser, 100)
-            .with_detail(str_ser, "daily")
-        )
-        self.assertEqual(err.get_detail(str_ser), "burst")
-        self.assertEqual(err.get_detail(int_ser), 100)
-        self.assertEqual(err.get_details(str_ser), ["burst", "daily"])
+        detail = '{"field":"user_id","reason":"100% invalid 🚀"}'
+        encoded_detail = encode_status_message(detail)
+        self.assertTrue(encoded_detail.isascii())
+        self.assertEqual(decode_status_message(encoded_detail), detail)
+
+        err = RpcError("resource_exhausted", "quota", detail=detail)
+        self.assertEqual(err.detail, detail)
+        self.assertEqual(RpcError("internal", "plain").detail, "")
 
     def test_timeout_headers_and_deadlines(self) -> None:
         self.assertEqual(format_timeout_header(250), "250m")

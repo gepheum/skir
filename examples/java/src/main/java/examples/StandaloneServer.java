@@ -78,11 +78,11 @@ public final class StandaloneServer {
             throw new RpcException(
                     RpcErrorCode.INVALID_ARGUMENT, "Invalid user_id: " + user.userId())
                 .withDetail(
-                    InvalidUserDetail.SERIALIZER,
-                    InvalidUserDetail.builder()
-                        .setField("user_id")
-                        .setReason("user_id must be a positive integer")
-                        .build());
+                    InvalidUserDetail.SERIALIZER.toJsonCode(
+                        InvalidUserDetail.builder()
+                            .setField("user_id")
+                            .setReason("user_id must be a positive integer")
+                            .build()));
           }
           users.put(user.userId(), user);
           UserAddedEvent event =

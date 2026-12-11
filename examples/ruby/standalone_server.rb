@@ -35,12 +35,12 @@ module UserRpcExample
       if user.user_id <= 0
         raise Skir::RpcError.new(
           :invalid_argument,
-          "Invalid user_id: #{user.user_id}"
-        ).with_detail(
-          Skirout::ServiceSkir::InvalidUserDetail.serializer,
-          Skirout::ServiceSkir::InvalidUserDetail.new(
-            field: "user_id",
-            reason: "user_id must be a positive integer"
+          "Invalid user_id: #{user.user_id}",
+          detail: Skirout::ServiceSkir::InvalidUserDetail.serializer.to_json_code(
+            Skirout::ServiceSkir::InvalidUserDetail.new(
+              field: "user_id",
+              reason: "user_id must be a positive integer"
+            )
           )
         )
       end
@@ -48,12 +48,12 @@ module UserRpcExample
       if user.name.strip.empty?
         raise Skir::RpcError.new(
           :invalid_argument,
-          "User name must not be empty"
-        ).with_detail(
-          Skirout::ServiceSkir::InvalidUserDetail.serializer,
-          Skirout::ServiceSkir::InvalidUserDetail.new(
-            field: "name",
-            reason: "name must not be empty"
+          "User name must not be empty",
+          detail: Skirout::ServiceSkir::InvalidUserDetail.serializer.to_json_code(
+            Skirout::ServiceSkir::InvalidUserDetail.new(
+              field: "name",
+              reason: "name must not be empty"
+            )
           )
         )
       end

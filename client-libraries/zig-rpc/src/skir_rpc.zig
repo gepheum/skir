@@ -69,7 +69,6 @@ pub const CancelToken = skir_client.CancelToken;
 pub const Headers = skir_client.Headers;
 pub const Method = skir_client.Method;
 pub const OnHeadersCallback = skir_client.OnHeadersCallback;
-pub const PackedErrorDetail = skir_client.PackedErrorDetail;
 pub const RequestStreamingMethod = skir_client.RequestStreamingMethod;
 pub const ResponseStreamingMethod = skir_client.ResponseStreamingMethod;
 pub const RpcError = skir_client.RpcError;

@@ -1,6 +1,5 @@
 import InternalJson
 import InternalSerializer
-import InternalTypeDescriptor
 import http.Header
 
 InternalRpc :: [].{
@@ -33,8 +32,8 @@ InternalRpc :: [].{
 	}
 
 	## Percent-encodes a UTF-8 string for safe transmission in HTTP header values
-	## (such as `skir-message`, matching gRPC's `grpc-message` percent-encoding).
-	## Unescaped: printable ASCII `0x20..0x7E` except `%` (`0x25`).
+	## (such as `skir-message` and `skir-detail`, matching gRPC's `grpc-message`
+	## percent-encoding). Unescaped: printable ASCII `0x20..0x7E` except `%` (`0x25`).
 	encode_header_message : Str -> Str
 	encode_header_message = |msg| {
 		bytes = Str.to_utf8(msg)
@@ -401,80 +400,12 @@ InternalRpc :: [].{
 		is_eq = |a, b| wire_number(a) == wire_number(b)
 	}
 
-	## A typed Skir error detail serialized onto an `RpcError`.
-	PackedErrorDetail := {
-		type_id : Str,
-		payload : List(U8),
-	}.{
-		is_eq : PackedErrorDetail, PackedErrorDetail -> Bool
-		is_eq = |a, b| a.type_id == b.type_id and a.payload == b.payload
-	}
-
-	## Computes the deterministic cross-language `type_id` string for any Skir
-	## `Serializer(a)` (e.g. `"record:errors.skir:QuotaFailure"` or
-	## `"primitive:string"`).
-	type_id_for_serializer : InternalSerializer.Serializer(a) -> Str
-	type_id_for_serializer = |serializer| {
-		td_jv = InternalSerializer.type_descriptor_to_json_value(serializer.type_descriptor())
-		match td_jv {
-			JObject(entries) => match InternalJson.find_field(entries, "type") {
-				Ok(JObject(type_entries)) => {
-					kind = match InternalJson.find_field(type_entries, "kind") {
-						Ok(JString(k)) => k
-						_ => "unknown"
-					}
-					match InternalJson.find_field(type_entries, "value") {
-						Ok(JString(v)) => "${kind}:${v}"
-						Ok(other_jv) => "${kind}:${InternalJson.format_compact(other_jv)}"
-						Err(_) => "${kind}:"
-					}
-				}
-				_ => "unknown"
-			}
-			_ => "unknown"
-		}
-	}
-
-	append_u16_be : List(U8), U16 -> List(U8)
-	append_u16_be = |buf, v|
-		buf
-			.append(U16.to_u8_wrap(U16.shr_zf_wrap(v, 8)))
-			.append(U16.to_u8_wrap(v))
-
-	append_u32_be : List(U8), U32 -> List(U8)
-	append_u32_be = |buf, v|
-		buf
-			.append(U32.to_u8_wrap(U32.shr_zf_wrap(v, 24)))
-			.append(U32.to_u8_wrap(U32.shr_zf_wrap(v, 16)))
-			.append(U32.to_u8_wrap(U32.shr_zf_wrap(v, 8)))
-			.append(U32.to_u8_wrap(v))
-
-	read_u16_be : List(U8), U64 -> Try(U16, Str)
-	read_u16_be = |bytes, pos| {
-		b0 = List.get(bytes, pos) ? |_| "unexpected EOF reading u16"
-		b1 = List.get(bytes, pos + 1) ? |_| "unexpected EOF reading u16"
-		Ok(U16.bitwise_or(U16.shl_wrap(U8.to_u16(b0), 8), U8.to_u16(b1)))
-	}
-
-	read_u32_be : List(U8), U64 -> Try(U32, Str)
-	read_u32_be = |bytes, pos| {
-		b0 = List.get(bytes, pos) ? |_| "unexpected EOF reading u32"
-		b1 = List.get(bytes, pos + 1) ? |_| "unexpected EOF reading u32"
-		b2 = List.get(bytes, pos + 2) ? |_| "unexpected EOF reading u32"
-		b3 = List.get(bytes, pos + 3) ? |_| "unexpected EOF reading u32"
-		v0 = U32.shl_wrap(U8.to_u32(b0), 24)
-		v1 = U32.shl_wrap(U8.to_u32(b1), 16)
-		v2 = U32.shl_wrap(U8.to_u32(b2), 8)
-		v3 = U8.to_u32(b3)
-		Ok(U32.bitwise_or(U32.bitwise_or(v0, v1), U32.bitwise_or(v2, v3)))
-	}
-
 	## Structured SkirRPC error carrying a canonical `RpcErrorCode`, human-readable
-	## message, optional typed Skir error details, and optional response headers.
+	## message, optional plain UTF-8 string `detail`, and optional response headers.
 	RpcError := {
 		code : RpcErrorCode,
 		message : Str,
-		details : List(PackedErrorDetail),
+		detail : Str,
 		headers : Headers,
 	}.{
 
@@ -483,7 +414,7 @@ InternalRpc :: [].{
 		new = |code, message| {
 			code,
 			message,
-			details: [],
+			detail: "",
 			headers: Headers.empty,
 		}
 
@@ -491,149 +422,22 @@ InternalRpc :: [].{
 		with_headers : RpcError, Headers -> RpcError
 		with_headers = |err, hdrs| { ..err, headers: hdrs }
 
-		## Returns a copy of this `RpcError` with the given raw details list.
-		with_details : RpcError, List(PackedErrorDetail) -> RpcError
-		with_details = |err, new_details| { ..err, details: new_details }
+		## Returns a copy of this `RpcError` with the given plain UTF-8 string
+		## `detail` attached.
+		with_detail : RpcError, Str -> RpcError
+		with_detail = |err, detail| { ..err, detail }
 
-		## Attaches a typed Skir error detail (any struct, enum, or primitive)
-		## serialized as UTF-8 dense JSON with its deterministic cross-language
-		## `type_id`.
-		with_detail : RpcError, InternalSerializer.Serializer(a), a -> RpcError
-		with_detail = |err, serializer, value| {
-			tid = type_id_for_serializer(serializer)
-			payload = Str.to_utf8(serializer.to_dense_json(value))
-			detail : PackedErrorDetail
-			detail = { type_id: tid, payload }
-			{ ..err, details: List.append(err.details, detail) }
-		}
-
-		## Extracts the first typed error detail matching `serializer`, decoded
-		## with `keep_unrecognized_values = True`.
-		get_detail : RpcError, InternalSerializer.Serializer(a) -> InternalSerializer.Option(a)
-		get_detail = |err, serializer| {
-			target_id = type_id_for_serializer(serializer)
-			for d in err.details {
-				if d.type_id == target_id {
-					match serializer.from_bytes_keep_unrecognized(d.payload) {
-						Ok(val) => {
-							return Some(val)
-						}
-						Err(_) => {}
-					}
-				}
-			}
-			None
-		}
-
-		## Extracts all typed error details matching `serializer`, decoded with
-		## `keep_unrecognized_values = True`.
-		get_details : RpcError, InternalSerializer.Serializer(a) -> List(a)
-		get_details = |err, serializer| {
-			target_id = type_id_for_serializer(serializer)
-			var $out = []
-			for d in err.details {
-				if d.type_id == target_id {
-					match serializer.from_bytes_keep_unrecognized(d.payload) {
-						Ok(val) => {
-							$out = List.append($out, val)
-						}
-						Err(_) => {}
-					}
-				}
-			}
-			$out
-		}
-
-		## Computes the deterministic cross-language `type_id` for a `Serializer`.
-		type_id_for : InternalSerializer.Serializer(a) -> Str
-		type_id_for = |serializer| type_id_for_serializer(serializer)
-
-		## Encodes a list of `PackedErrorDetail` into the canonical SkirRPC
-		## binary wire format:
-		## `[count: u16 BE]` followed by `count` entries of
-		## `[typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload]`.
-		encode_details_binary : List(PackedErrorDetail) -> List(U8)
-		encode_details_binary = |details| {
-			count = U64.to_u16_wrap(List.len(details))
-			var $buf = append_u16_be(List.with_capacity(16), count)
-			for d in details {
-				tid_bytes = Str.to_utf8(d.type_id)
-				tid_len = U64.to_u16_wrap(List.len(tid_bytes))
-				pay_len = U64.to_u32_wrap(List.len(d.payload))
-				$buf = append_u16_be($buf, tid_len)
-				$buf = List.concat($buf, tid_bytes)
-				$buf = append_u32_be($buf, pay_len)
-				$buf = List.concat($buf, d.payload)
-			}
-			$buf
-		}
-
-		## Decodes a binary-packed `PackedErrorDetail` list.
-		decode_details_binary : List(U8) -> Try(List(PackedErrorDetail), Str)
-		decode_details_binary = |bytes| {
-			total = List.len(bytes)
-			if total == 0 {
-				return Ok([])
-			}
-			count_u16 = read_u16_be(bytes, 0)?
-			count = U16.to_u64(count_u16)
-			var $pos = 2.U64
-			var $out = List.with_capacity(count)
-			var $i = 0.U64
-			while $i < count {
-				tid_len_u16 = read_u16_be(bytes, $pos)?
-				$pos = $pos + 2
-				tid_len = U16.to_u64(tid_len_u16)
-				if $pos + tid_len > total {
-					return Err("truncated error detail type_id")
-				}
-				tid_bytes = List.sublist(bytes, { start: $pos, len: tid_len })
-				$pos = $pos + tid_len
-				pay_len_u32 = read_u32_be(bytes, $pos)?
-				$pos = $pos + 4
-				pay_len = U32.to_u64(pay_len_u32)
-				if $pos + pay_len > total {
-					return Err("truncated error detail payload")
-				}
-				payload = List.sublist(bytes, { start: $pos, len: pay_len })
-				$pos = $pos + pay_len
-				$out = List.append($out, { type_id: Str.from_utf8_lossy(tid_bytes), payload })
-				$i = $i + 1
-			}
-			Ok($out)
-		}
-
-		## Encodes a list of `PackedErrorDetail` into a Base64 string for the
-		## `skir-error-details-bin` header or the `0x02` End-Of-Stream envelope.
-		encode_details_base64 : List(PackedErrorDetail) -> Str
-		encode_details_base64 = |details|
-			if List.is_empty(details) {
-				""
-			} else {
-				InternalJson.encode_base64(encode_details_binary(details))
-			}
-
-		## Decodes a Base64-encoded `PackedErrorDetail` list.
-		decode_details_base64 : Str -> Try(List(PackedErrorDetail), Str)
-		decode_details_base64 = |b64| {
-			if Str.is_empty(Str.trim(b64)) {
-				return Ok([])
-			}
-			raw = InternalJson.decode_base64(b64)?
-			decode_details_binary(raw)
-		}
-
-		## Percent-encodes a message string for the `skir-message` HTTP header.
+		## Percent-encodes a message or detail string for the `skir-message` and
+		## `skir-detail` HTTP headers.
 		percent_encode_message : Str -> Str
 		percent_encode_message = |msg| encode_header_message(msg)
 
-		## Percent-decodes a `skir-message` HTTP header value.
+		## Percent-decodes a `skir-message` or `skir-detail` HTTP header value.
 		percent_decode_message : Str -> Str
 		percent_decode_message = |msg| InternalRpc.percent_decode(msg)
 
 		## Encodes this `RpcError` into canonical SkirRPC HTTP headers
-		## (`skir-status`, `skir-message`, and `skir-error-details-bin` when
-		## details are present).
+		## (`skir-status`, `skir-message`, and `skir-detail` when non-empty).
 		to_http_headers : RpcError -> Headers
 		to_http_headers = |err| {
 			h1 = Headers.empty.set("skir-status", U8.to_str(RpcErrorCode.wire_number(err.code)))
@@ -643,16 +447,16 @@ InternalRpc :: [].{
 				} else {
 					h1.set("skir-message", percent_encode_message(err.message))
 				}
-			if List.is_empty(err.details) {
+			if Str.is_empty(err.detail) {
 				h2
 			} else {
-				h2.set("skir-error-details-bin", encode_details_base64(err.details))
+				h2.set("skir-detail", percent_encode_message(err.detail))
 			}
 		}
 
 		## Decodes an `RpcError` from an HTTP status code, response `Headers`,
 		## and fallback body text (checking `skir-status`, `skir-message`, and
-		## `skir-error-details-bin`).
+		## `skir-detail`).
 		from_http_headers : U16, Headers, Str -> RpcError
 		from_http_headers = |http_status, hdrs, fallback_body| {
 			code = match Headers.get(hdrs, "skir-status") {
@@ -666,17 +470,14 @@ InternalRpc :: [].{
 				Some(raw_msg) => percent_decode(raw_msg)
 				None => fallback_body
 			}
-			details = match Headers.get(hdrs, "skir-error-details-bin") {
-				Some(b64) => match decode_details_base64(b64) {
-					Ok(ds) => ds
-					Err(_) => []
-				}
-				None => []
+			detail = match Headers.get(hdrs, "skir-detail") {
+				Some(raw_detail) => percent_decode(raw_detail)
+				None => ""
 			}
 			{
 				code,
 				message,
-				details,
+				detail,
 				headers: hdrs,
 			}
 		}
@@ -685,7 +486,7 @@ InternalRpc :: [].{
 		is_eq = |a, b|
 			a.code == b.code
 				and a.message == b.message
-				and a.details == b.details
+				and a.detail == b.detail
 				and a.headers == b.headers
 	}
 }
@@ -789,31 +590,16 @@ expect {
 		and InternalRpc.RpcErrorCode.from_http_status(599) == Internal
 }
 
-# 3. RpcError typed details, deterministic type_id, binary/Base64 packing, & HTTP headers
+# 3. RpcError string detail, percent-encoding, & HTTP headers
 expect {
-	str_ser = InternalSerializer.string_serializer()
-	i32_ser = InternalSerializer.int32_serializer()
-	opt_ser = InternalSerializer.optional_serializer(i32_ser)
-
-	err =
-		InternalRpc.RpcError.new(ResourceExhausted, "quota exceeded: 100% full 🚀")
-			.with_detail(str_ser, "daily-api-limit")
-			.with_detail(i32_ser, 42)
-			.with_detail(str_ser, "second-reason")
-
-	b64 = InternalRpc.RpcError.encode_details_base64(err.details)
-	decoded_details = InternalRpc.RpcError.decode_details_base64(b64)
+	empty_err = InternalRpc.RpcError.new(ResourceExhausted, "quota exceeded: 100% full 🚀")
+	err = empty_err.with_detail("daily-api-limit\n100% 🚀")
 
 	hdrs = err.to_http_headers()
 	rt_err = InternalRpc.RpcError.from_http_headers(429, hdrs, "fallback")
 
-	InternalRpc.RpcError.type_id_for(str_ser) == "primitive:string"
-		and InternalRpc.RpcError.type_id_for(opt_ser) == "optional:{\"kind\":\"primitive\",\"value\":\"int32\"}"
-		and decoded_details == Ok(err.details)
+	empty_err.detail == ""
 		and rt_err.code == ResourceExhausted
 		and rt_err.message == "quota exceeded: 100% full 🚀"
-		and rt_err.get_detail(str_ser) == Some("daily-api-limit")
-		and rt_err.get_details(str_ser) == ["daily-api-limit", "second-reason"]
-		and rt_err.get_detail(i32_ser) == Some(42)
-		and rt_err.get_detail(opt_ser) == None
+		and rt_err.detail == "daily-api-limit\n100% 🚀"
 }

@@ -29,32 +29,24 @@ class SkirClientRpcTestCase(unittest.TestCase):
         self.assertNotIn("authorization", h3)
         self.assertIn("authorization", h2)
 
-    def test_rpc_error_details_and_runtime_error_inheritance(self) -> None:
-        str_ser = skir.primitive_serializer("string")
-        int_arr_ser = skir.array_serializer(skir.primitive_serializer("int32"))
-
-        err = (
-            skir.RpcError(
-                "resource_exhausted",
-                "quota exceeded",
-                headers={"x-retry-after": "5"},
-            )
-            .with_detail(str_ser, "user:42")
-            .with_detail(int_arr_ser, (10, 20))
-            .with_detail(str_ser, "secondary")
+    def test_rpc_error_detail_and_runtime_error_inheritance(self) -> None:
+        err = skir.RpcError(
+            "resource_exhausted",
+            "quota exceeded",
+            detail='{"limit":100,"subject":"user:42"}',
+            headers={"x-retry-after": "5"},
         )
 
         self.assertIsInstance(err, RuntimeError)
         self.assertEqual(err.code, "resource_exhausted")
         self.assertEqual(err.message, "quota exceeded")
+        self.assertEqual(err.detail, '{"limit":100,"subject":"user:42"}')
         self.assertEqual(err.headers["X-Retry-After"], "5")
-        self.assertEqual(err.get_detail(str_ser), "user:42")
-        self.assertEqual(err.get_details(str_ser), ["user:42", "secondary"])
-        self.assertEqual(err.get_detail(int_arr_ser), (10, 20))
 
-        # Unrecognized runtime code (e.g. "ok") is normalized to "unknown" on RpcError
+        # Default detail is empty string; unrecognized runtime code (e.g. "ok") is normalized to "unknown"
         ok_err = skir.RpcError("ok")  # type: ignore[arg-type]
         self.assertEqual(ok_err.code, "unknown")
+        self.assertEqual(ok_err.detail, "")
 
     def test_method_descriptors_and_service_guards(self) -> None:
         str_ser = skir.primitive_serializer("string")
@@ -137,6 +129,15 @@ class SkirClientRpcTestCase(unittest.TestCase):
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length).decode("utf-8")
+                if body.endswith('"DETAIL_HDR"'):
+                    msg = b"rate limited"
+                    self.send_response(429)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(msg)))
+                    self.send_header("skir-detail", "quota%20100%25%20%F0%9F%9A%80")
+                    self.end_headers()
+                    self.wfile.write(msg)
+                    return
                 raw = service.handle_request(body, skir.Headers(self.headers.items()))
                 data = raw.data.encode("utf-8")
                 self.send_response(raw.status_code)
@@ -199,6 +200,13 @@ class SkirClientRpcTestCase(unittest.TestCase):
                 client.invoke_remote(echo_method, "DENY")
             self.assertEqual(ctx.exception.code, "permission_denied")
             self.assertIn("not allowed", ctx.exception.message)
+            self.assertEqual(ctx.exception.detail, "")
+
+            # 3b. skir-detail header percent-decoded into RpcError.detail
+            with self.assertRaises(skir.RpcError) as detail_ctx:
+                client.invoke_remote(echo_method, "DETAIL_HDR")
+            self.assertEqual(detail_ctx.exception.code, "resource_exhausted")
+            self.assertEqual(detail_ctx.exception.detail, "quota 100% 🚀")
 
             # 4. Zero-dependency async POST + legacy aiohttp session form
             async def run_async_checks() -> None:

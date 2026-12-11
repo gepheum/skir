@@ -107,10 +107,10 @@ let test_framing () =
   let err = assert_err (Framing.Decoder.finish dec2) in
   assert (err.code = Skir.Data_loss);
 
-  (* EOS frame round-trip with details and trailers *)
+  (* EOS frame round-trip with detail and trailers *)
   let detail_err =
     Rpc_error.create Skir.Permission_denied "forbidden"
-    |> Rpc_error.with_detail Skir.string_serializer "role:admin"
+    |> Rpc_error.with_detail "role:admin\n100% 🚀"
   in
   let eos_bytes =
     Framing.encode_end_stream_frame ~codec:Compression.identity
@@ -118,7 +118,7 @@ let test_framing () =
       {
         code = Rpc_error.wire_number detail_err.code;
         message = detail_err.message;
-        raw_details = detail_err.raw_details;
+        detail = detail_err.detail;
         trailers = Headers.of_list [ ("x-tr", "v1"); ("x-tr", "v2") ];
       }
   in
@@ -128,12 +128,8 @@ let test_framing () =
   let eos = assert_ok (Framing.decode_end_stream_json (List.hd fs3).payload) in
   assert (eos.code = Rpc_error.wire_number Skir.Permission_denied);
   assert (eos.message = "forbidden");
-  assert (Headers.get_all "x-tr" eos.trailers = [ "v1"; "v2" ]);
-  let reconstructed =
-    Rpc_error.create ~raw_details:eos.raw_details Skir.Permission_denied
-      eos.message
-  in
-  assert (Rpc_error.get_detail Skir.string_serializer reconstructed = Some "role:admin")
+  assert (eos.detail = "role:admin\n100% 🚀");
+  assert (Headers.get_all "x-tr" eos.trailers = [ "v1"; "v2" ])
 
 let test_hpack () =
   let enc = Hpack.create_encoder () in
@@ -261,8 +257,7 @@ let test_all_four_modes_compression_headers_errors_interceptors () =
       if req = "error_with_detail" then
         let err =
           Rpc_error.create Skir.Invalid_argument "bad payload"
-          |> Rpc_error.with_detail Skir.string_serializer "detail-info"
-          |> Rpc_error.with_detail Skir.int32_serializer 77l
+          |> Rpc_error.with_detail "detail-info\n100% 🚀"
         in
         raise (Rpc_error.Rpc_exn err)
       else (
@@ -339,7 +334,7 @@ let test_all_four_modes_compression_headers_errors_interceptors () =
           assert (Headers.get_first "skir-encoding" !seen_hdrs = Some "gzip");
           assert (Headers.get_all "x-trailer" !seen_trailers = [ "t1"; "t2" ]);
 
-          (* Typed error details *)
+          (* String error detail *)
           let err =
             assert_err
               (Streaming_rpc_client.invoke_remote client echo_method
@@ -347,8 +342,7 @@ let test_all_four_modes_compression_headers_errors_interceptors () =
           in
           assert (err.code = Skir.Invalid_argument);
           assert (err.message = "bad payload");
-          assert (Rpc_error.get_detail Skir.string_serializer err = Some "detail-info");
-          assert (Rpc_error.get_detail Skir.int32_serializer err = Some 77l);
+          assert (err.detail = "detail-info\n100% 🚀");
 
           (* 2. Response streaming *)
           let rs =
@@ -422,7 +416,7 @@ let test_all_four_modes_compression_headers_errors_interceptors () =
                  "error_with_detail")
           in
           assert (s_err.code = Skir.Invalid_argument);
-          assert (Rpc_error.get_detail Skir.string_serializer s_err = Some "detail-info");
+          assert (s_err.detail = "detail-info\n100% 🚀");
 
           (* 6. HTTP/1.1 ?list, ?studio, OPTIONS CORS, GET query-string RPC, /healthz *)
           let st_list, body_list =

@@ -51,9 +51,9 @@ pub fn gzip_codec() -> CompressionCodec
 
 pub let header_skir_accept_encoding : String
 
-pub let header_skir_encoding : String
+pub let header_skir_detail : String
 
-pub let header_skir_error_details_bin : String
+pub let header_skir_encoding : String
 
 pub let header_skir_message : String
 
@@ -140,7 +140,7 @@ pub fn DecodedFrame::is_end_stream(Self) -> Bool
 pub(all) struct EndStreamEnvelope {
   code : Int32
   message : String
-  details : Array[@skir-client.RawErrorDetail]
+  detail : String
   trailers : @skir-client.Headers
 }
 

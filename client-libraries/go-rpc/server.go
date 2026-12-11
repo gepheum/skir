@@ -898,7 +898,7 @@ func (s *RpcServer[AuthMeta]) writeCorsHeaders(w http.ResponseWriter, r *http.Re
 		allowHeaders = reqHeaders
 	}
 	w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
-	w.Header().Set("Access-Control-Expose-Headers", "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-error-details-bin, skir-status-details-bin")
+	w.Header().Set("Access-Control-Expose-Headers", "content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-detail")
 }
 
 func (s *RpcServer[AuthMeta]) serveHealthz(w http.ResponseWriter, r *http.Request) {
@@ -1127,7 +1127,7 @@ func (s *RpcServer[AuthMeta]) writeFramedError(
 	eosFrame, err := EncodeEndStreamFrame(EndStreamEnvelope{
 		Code:     rpcErr.Code.WireNumber(),
 		Message:  rpcErr.Message,
-		Details:  rpcErr.RawDetails(),
+		Detail:   rpcErr.Detail,
 		Trailers: mergedTrailers,
 	}, FrameEncodeOptions{
 		Codec:               respCodec,
@@ -1153,8 +1153,8 @@ func (s *RpcServer[AuthMeta]) writePreStreamError(w http.ResponseWriter, rpcErr 
 	if rpcErr.Message != "" {
 		w.Header().Set("skir-message", url.PathEscape(rpcErr.Message))
 	}
-	if raw := rpcErr.RawDetails(); len(raw) > 0 {
-		w.Header().Set("skir-error-details-bin", skir.EncodeErrorDetailsBase64(raw))
+	if rpcErr.Detail != "" {
+		w.Header().Set("skir-detail", url.PathEscape(rpcErr.Detail))
 	}
 	w.WriteHeader(rpcErr.Code.HttpStatus())
 	fmt.Fprint(w, rpcErr.Message)

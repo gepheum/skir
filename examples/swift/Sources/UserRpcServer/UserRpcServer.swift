@@ -44,18 +44,18 @@ public actor UserStore {
 
 private func validateUser(_ user: Skir.User) throws {
   if user.userId <= 0 {
+    let detailJson = Skir.InvalidUserDetail.serializer.toJson(
+      Skir.InvalidUserDetail(field: "user_id", reason: "must be greater than 0")
+    )
     throw RpcError(.invalidArgument, "user_id must be positive")
-      .withDetail(
-        Skir.InvalidUserDetail.serializer,
-        Skir.InvalidUserDetail(field: "user_id", reason: "must be greater than 0")
-      )
+      .withDetail(detailJson)
   }
   if user.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    let detailJson = Skir.InvalidUserDetail.serializer.toJson(
+      Skir.InvalidUserDetail(field: "name", reason: "must not be blank")
+    )
     throw RpcError(.invalidArgument, "name must not be empty")
-      .withDetail(
-        Skir.InvalidUserDetail.serializer,
-        Skir.InvalidUserDetail(field: "name", reason: "must not be blank")
-      )
+      .withDetail(detailJson)
   }
 }
 
@@ -72,7 +72,7 @@ public func makeUserRpcServer(store: UserStore) -> RpcServer<Void> {
     return Skir.GetUserResponse(user: found)
   }
 
-  // 2. Unary: AddUser (with typed InvalidUserDetail validation error)
+  // 2. Unary: AddUser (with InvalidUserDetail JSON in RpcError.detail)
   server.addMethod(Skir.AddUser) { req, _ in
     try validateUser(req.user)
     _ = await store.put(req.user)

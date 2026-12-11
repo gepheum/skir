@@ -7,12 +7,12 @@ part of "../skir_client.dart";
 ///
 /// Always sends HTTP `POST` requests with compact dense JSON bodies and decodes
 /// structured SkirRPC error headers (`skir-status`, `skir-message`,
-/// `skir-status-details-bin`) when present.
+/// `skir-detail`) when present.
 ///
 /// For streaming RPCs (response-streaming, request-streaming, bidirectional),
 /// HTTP/2 multiplexing, message compression, client interceptors, trailing
-/// headers, connection pooling, `dns:///` load balancing, and typed `RpcError`
-/// details over HTTP/2, use `StreamingRpcClient` from
+/// headers, connection pooling, `dns:///` load balancing, and structured
+/// `RpcError` details over HTTP/2, use `StreamingRpcClient` from
 /// `package:skir_rpc/skir_rpc.dart`.
 class SimpleRpcClient {
   final Uri _serviceUri;
@@ -275,22 +275,21 @@ class SimpleRpcClient {
       message = bodyText.isNotEmpty ? bodyText : 'HTTP status $statusCode';
     }
 
-    List<RpcErrorDetail>? details;
-    final detailsHeader = responseHeaders.getFirst('skir-status-details-bin') ??
-        responseHeaders.getFirst('skir-error-details-bin');
-    if (detailsHeader != null && detailsHeader.isNotEmpty) {
+    var detail = '';
+    final rawDetail = responseHeaders.getFirst('skir-detail');
+    if (rawDetail != null && rawDetail.isNotEmpty) {
       try {
-        details = decodeErrorDetailsBase64(detailsHeader);
+        detail = Uri.decodeComponent(rawDetail);
       } catch (_) {
-        // Ignore malformed details header and preserve error code + message.
+        detail = rawDetail;
       }
     }
 
     return RpcError(
       code,
       message,
+      detail: detail,
       headers: responseHeaders,
-      details: details,
     );
   }
 

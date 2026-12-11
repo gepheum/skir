@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SkirRpc\Internal;
 
-use SkirClient\PackedErrorDetail;
 use SkirClient\RpcError;
 use SkirClient\RpcErrorCode;
 use SkirClient\Serializer;
@@ -14,7 +13,7 @@ use SkirRpc\IdentityCodec;
 
 /**
  * 5-byte length-prefixed envelope framing (`[flags: u8][length: u32 BE][payload]`),
- * message serialization/deserialization, and binary error details wire encoding.
+ * message serialization/deserialization, and End-Of-Stream envelope encoding.
  *
  * @internal
  */
@@ -121,8 +120,8 @@ final class Framing
         if ($envelope->message !== null && $envelope->message !== '') {
             $wireObj['message'] = $envelope->message;
         }
-        if ($envelope->details !== []) {
-            $wireObj['details'] = self::encodeErrorDetailsBase64($envelope->details);
+        if ($envelope->detail !== '') {
+            $wireObj['detail'] = $envelope->detail;
         }
         $multi = HeaderUtils::headersToWireMultiMap($envelope->trailers);
         if ($multi !== []) {
@@ -170,18 +169,13 @@ final class Framing
 
         $errorCode = self::parseWireStatus($parsed['code'] ?? null);
         $message = isset($parsed['message']) && \is_string($parsed['message']) ? $parsed['message'] : null;
-
-        $details = [];
-        if (isset($parsed['details']) && \is_string($parsed['details']) && $parsed['details'] !== '') {
-            $details = self::decodeErrorDetailsBase64($parsed['details']);
-        }
-
+        $detail = isset($parsed['detail']) && \is_string($parsed['detail']) ? $parsed['detail'] : '';
         $trailers = HeaderUtils::headersFromWireMultiMap($parsed['trailers'] ?? null);
 
         return new EndStreamEnvelope(
             errorCode: $errorCode,
             message: $message,
-            details: $details,
+            detail: $detail,
             trailers: $trailers,
         );
     }
@@ -209,90 +203,6 @@ final class Framing
             return RpcErrorCode::fromCode($trimmed) ?? RpcErrorCode::Unknown;
         }
         return RpcErrorCode::Unknown;
-    }
-
-    /**
-     * Wire layout: `[count: u16 BE] ( [typeIdLen: u16 BE][typeId UTF-8][payloadLen: u32 BE][payload] )*`
-     *
-     * @param list<PackedErrorDetail> $details
-     */
-    public static function encodeErrorDetailsWire(array $details): string
-    {
-        $out = \pack('n', \count($details));
-        foreach ($details as $d) {
-            $out .= \pack('n', \strlen($d->typeId))
-                . $d->typeId
-                . \pack('N', \strlen($d->payload))
-                . $d->payload;
-        }
-        return $out;
-    }
-
-    /**
-     * @return list<PackedErrorDetail>
-     */
-    public static function decodeErrorDetailsWire(string $buf): array
-    {
-        $total = \strlen($buf);
-        if ($total < 2) {
-            return [];
-        }
-        /** @var array{1: int} $cntUnpacked */
-        $cntUnpacked = \unpack('n', \substr($buf, 0, 2));
-        $count = $cntUnpacked[1];
-        $offset = 2;
-        $out = [];
-
-        for ($i = 0; $i < $count; $i++) {
-            if ($offset + 2 > $total) {
-                break;
-            }
-            /** @var array{1: int} $idLenUnpacked */
-            $idLenUnpacked = \unpack('n', \substr($buf, $offset, 2));
-            $idLen = $idLenUnpacked[1];
-            $offset += 2;
-
-            if ($offset + $idLen + 4 > $total) {
-                break;
-            }
-            $typeId = \substr($buf, $offset, $idLen);
-            $offset += $idLen;
-
-            /** @var array{1: int} $pLenUnpacked */
-            $pLenUnpacked = \unpack('N', \substr($buf, $offset, 4));
-            $payloadLen = $pLenUnpacked[1];
-            $offset += 4;
-
-            if ($payloadLen < 0 || $offset + $payloadLen > $total) {
-                break;
-            }
-            $payload = \substr($buf, $offset, $payloadLen);
-            $offset += $payloadLen;
-
-            $out[] = new PackedErrorDetail($typeId, $payload);
-        }
-
-        return $out;
-    }
-
-    /**
-     * @param list<PackedErrorDetail> $details
-     */
-    public static function encodeErrorDetailsBase64(array $details): string
-    {
-        return \base64_encode(self::encodeErrorDetailsWire($details));
-    }
-
-    /**
-     * @return list<PackedErrorDetail>
-     */
-    public static function decodeErrorDetailsBase64(string $b64): array
-    {
-        $raw = \base64_decode($b64, true);
-        if ($raw === false) {
-            throw new RpcError(RpcErrorCode::Internal, 'Invalid Base64 in error details');
-        }
-        return self::decodeErrorDetailsWire($raw);
     }
 
     public static function serviceErrorToRpcError(ServiceError $err): RpcError

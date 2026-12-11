@@ -144,9 +144,7 @@ const GreetPerson = {
 """
 
 
-_TS_SERVER_SCRIPT = (
-    _TS_PREAMBLE
-    + r"""
+_TS_SERVER_SCRIPT = _TS_PREAMBLE + r"""
 let lastStreamCancelled = false;
 
 const server = new RpcServer({ minCompressionBytes: 16 });
@@ -190,11 +188,11 @@ server.addMethod(ChatBidi, async function* (reqs) {
 
 server.addMethod(FailDetailed, async (req, ctx) => {
   ctx.responseTrailers.set("x-ts-err-trl", "t1");
-  throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`)
-    .withDetail(STR, "rate_limited")
-    .withDetail(STR_ARR, ["bucket_a", "bucket_b"])
-    .withDetail(INT, 429)
-    .withDetail(FullName.serializer, FullName.create({ firstName: "Ada", lastName: "Lovelace" }));
+  throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`, {
+    detail: FullName.serializer.toJsonCode(
+      FullName.create({ firstName: "Ada", lastName: "Lovelace" }),
+    ),
+  });
 });
 
 server.addMethod(InfiniteTicks, async function* (_start, ctx) {
@@ -241,12 +239,9 @@ process.stdin.on("end", async () => {
   process.exit(0);
 });
 """
-)
 
 
-_TS_CLIENT_SCRIPT = (
-    _TS_PREAMBLE
-    + r"""
+_TS_CLIENT_SCRIPT = _TS_PREAMBLE + r"""
 import assert from "node:assert/strict";
 
 const url = process.env.PY_SERVER_URL;
@@ -306,7 +301,7 @@ for (const codec of ["identity", "gzip", "br"]) {
     }
     assert.deepEqual(bidiOut, ["py:HELLO", "py:PYTHON"]);
 
-    // Typed RpcError details (including struct record:full_name.skir:FullName) unpacked in TypeScript
+    // Structured RpcError detail (JSON-serialized FullName) unpacked in TypeScript
     let caught = null;
     try {
       await client.invokeRemote(FailDetailed, "from-ts");
@@ -316,11 +311,8 @@ for (const codec of ["identity", "gzip", "br"]) {
     assert.ok(caught instanceof RpcError);
     assert.equal(caught.code, "permission_denied");
     assert.equal(caught.message, "py denied 100% 🔒 (from-ts)");
-    assert.equal(caught.getDetail(STR), "acl_block");
-    assert.deepEqual(caught.getDetail(STR_ARR), ["read", "write"]);
-    assert.equal(caught.getDetail(INT), 777);
-    const detailPerson = caught.getDetail(FullName.serializer);
-    assert.ok(detailPerson);
+    assert.ok(caught.detail);
+    const detailPerson = FullName.serializer.fromJsonCode(caught.detail);
     assert.equal(detailPerson.firstName, "Alan");
     assert.equal(detailPerson.lastName, "Turing");
     assert.equal(caught.headers.get("x-py-err-trl"), "p1");
@@ -373,7 +365,7 @@ for (const codec of ["identity", "gzip", "br"]) {
   }
   assert.ok(webErr instanceof RpcError);
   assert.equal(webErr.code, "permission_denied");
-  assert.equal(webErr.getDetail(FullName.serializer)?.firstName, "Alan");
+  assert.equal(FullName.serializer.fromJsonCode(webErr.detail).firstName, "Alan");
 }
 
 // 4. TypeScript SimpleRpcClient -> Python RpcServer AND Python HTTP/1.1 skir.Service
@@ -404,7 +396,6 @@ for (const codec of ["identity", "gzip", "br"]) {
   assert.equal(pyH1Out.lastName, "py-h1:van Rossum");
 }
 """
-)
 
 
 @unittest.skipUnless(
@@ -498,20 +489,14 @@ class TestCrossLanguageInterop(unittest.IsolatedAsyncioTestCase):
                         echoed = [m async for m in bidi]
                     self.assertEqual(echoed, ["ts:HELLO", "ts:TYPESCRIPT"])
 
-                    # Typed RpcError details (including struct FullName) created in TS, unpacked in Python
+                    # Structured RpcError detail (JSON-serialized FullName) created in TS, unpacked in Python
                     with self.assertRaises(RpcError) as err_ctx:
                         await client.invoke_remote(FailDetailed, "py-req")
                     err = err_ctx.exception
                     self.assertEqual(err.code, "resource_exhausted")
                     self.assertEqual(err.message, "ts quota 100% full 🚀 (py-req)")
-                    self.assertEqual(err.get_detail(STR_SER), "rate_limited")
-                    self.assertEqual(
-                        list(err.get_detail(STR_ARR_SER) or ()),
-                        ["bucket_a", "bucket_b"],
-                    )
-                    self.assertEqual(err.get_detail(INT_SER), 429)
-                    detail_person = err.get_detail(FullName.serializer)
-                    assert detail_person is not None
+                    self.assertTrue(err.detail)
+                    detail_person = FullName.serializer.from_json_code(err.detail)
                     self.assertEqual(detail_person.first_name, "Ada")
                     self.assertEqual(detail_person.last_name, "Lovelace")
                     self.assertEqual(err.headers.get("x-ts-err-trl"), "t1")
@@ -609,15 +594,12 @@ class TestCrossLanguageInterop(unittest.IsolatedAsyncioTestCase):
 
         def fail_impl(req: str, ctx: ServerCallContext[None]) -> str:
             ctx.response_trailers.set("x-py-err-trl", "p1")
-            raise (
-                RpcError("permission_denied", f"py denied 100% 🔒 ({req})")
-                .with_detail(STR_SER, "acl_block")
-                .with_detail(STR_ARR_SER, ("read", "write"))
-                .with_detail(INT_SER, 777)
-                .with_detail(
-                    FullName.serializer,
-                    FullName(first_name="Alan", last_name="Turing"),
-                )
+            raise RpcError(
+                "permission_denied",
+                f"py denied 100% 🔒 ({req})",
+                detail=FullName.serializer.to_json_code(
+                    FullName(first_name="Alan", last_name="Turing")
+                ),
             )
 
         async def infinite_impl(

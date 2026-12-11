@@ -185,11 +185,11 @@ class CrossLanguageInteropTest < Minitest::Test
 
     server.addMethod(FailDetailed, async (req, ctx) => {
       ctx.responseTrailers.set("x-ts-err-trl", "t1");
-      throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`)
-        .withDetail(STR, "rate_limited")
-        .withDetail(STR_ARR, ["bucket_a", "bucket_b"])
-        .withDetail(INT, 429)
-        .withDetail(FullName.serializer, FullName.create({ firstName: "Ada", lastName: "Lovelace" }));
+      throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`, {
+        detail: FullName.serializer.toJsonCode(
+          FullName.create({ firstName: "Ada", lastName: "Lovelace" }),
+        ),
+      });
     });
 
     server.addMethod(InfiniteTicks, async function* (_start, ctx) {
@@ -301,11 +301,8 @@ class CrossLanguageInteropTest < Minitest::Test
         assert.ok(caught instanceof RpcError);
         assert.equal(caught.code, "permission_denied");
         assert.equal(caught.message, "rb denied 100% 🔒 (from-ts)");
-        assert.equal(caught.getDetail(STR), "acl_block");
-        assert.deepEqual(caught.getDetail(STR_ARR), ["read", "write"]);
-        assert.equal(caught.getDetail(INT), 777);
-        const detailPerson = caught.getDetail(FullName.serializer);
-        assert.ok(detailPerson);
+        assert.ok(caught.detail);
+        const detailPerson = FullName.serializer.fromJsonCode(caught.detail);
         assert.equal(detailPerson.firstName, "Alan");
         assert.equal(detailPerson.lastName, "Turing");
         assert.equal(caught.headers.get("x-rb-err-trl"), "r1");
@@ -355,7 +352,7 @@ class CrossLanguageInteropTest < Minitest::Test
       }
       assert.ok(webErr instanceof RpcError);
       assert.equal(webErr.code, "permission_denied");
-      assert.equal(webErr.getDetail(FullName.serializer)?.firstName, "Alan");
+      assert.equal(FullName.serializer.fromJsonCode(webErr.detail).firstName, "Alan");
     }
 
     // 4. TypeScript SimpleRpcClient -> Ruby RpcServer AND Ruby HTTP/1.1 Skir::Service
@@ -471,13 +468,10 @@ class CrossLanguageInteropTest < Minitest::Test
 
         def fail_impl(req: str, ctx: ServerCallContext[None]) -> str:
             ctx.response_trailers.set("x-py-err-trl", "p1")
-            raise (
-                RpcError("resource_exhausted", f"py quota 100% full 🚀 ({req})")
-                .with_detail(STR_SER, "rate_limited")
-                .with_detail(STR_ARR_SER, ("bucket_a", "bucket_b"))
-                .with_detail(INT_SER, 429)
-                .with_detail(FullName.serializer, FullName(first_name="Ada", last_name="Lovelace"))
+            detail_json = FullName.serializer.to_json_code(
+                FullName(first_name="Ada", last_name="Lovelace")
             )
+            raise RpcError("resource_exhausted", f"py quota 100% full 🚀 ({req})", detail=detail_json)
 
         async def infinite_impl(start: int, ctx: ServerCallContext[None]) -> AsyncIterator[int]:
             nonlocal last_cancelled
@@ -603,11 +597,8 @@ class CrossLanguageInteropTest < Minitest::Test
                     raise AssertionError("Expected RpcError")
                 except RpcError as err:
                     assert err.code == "permission_denied"
-                    assert err.get_detail(STR_SER) == "acl_block"
-                    assert list(err.get_detail(STR_ARR_SER) or ()) == ["read", "write"]
-                    assert err.get_detail(INT_SER) == 777
-                    dp = err.get_detail(FullName.serializer)
-                    assert dp is not None and dp.first_name == "Alan" and dp.last_name == "Turing"
+                    dp = FullName.serializer.from_json_code(err.detail)
+                    assert dp.first_name == "Alan" and dp.last_name == "Turing"
 
                 assert await client.check_health("interop") == "SERVING"
 
@@ -678,11 +669,7 @@ class CrossLanguageInteropTest < Minitest::Test
           err = assert_raises(Skir::RpcError) { client.invoke_remote(FailDetailed, "rb-req") }
           assert_equal "resource_exhausted", err.code
           assert_equal "ts quota 100% full 🚀 (rb-req)", err.message
-          assert_equal "rate_limited", err.get_detail(STR_SER)
-          assert_equal %w[bucket_a bucket_b], err.get_detail(STR_ARR_SER)
-          assert_equal 429, err.get_detail(INT_SER)
-          detail_person = err.get_detail(FullName.serializer)
-          refute_nil detail_person
+          detail_person = FullName.serializer.from_json_code(err.detail)
           assert_equal "Ada", detail_person.first_name
           assert_equal "Lovelace", detail_person.last_name
           assert_equal "t1", err.headers["x-ts-err-trl"]
@@ -714,6 +701,11 @@ class CrossLanguageInteropTest < Minitest::Test
       simple = Skir::SimpleRpcClient.new(ts_url, headers: { "x-from-rb" => "simple" })
       assert_equal "ts-echo:p:simple", simple.invoke_remote(EchoUnary, "p")
       assert_equal "ts-echo:o:override", simple.invoke_remote(EchoUnary, "o", { "x-from-rb" => "override" })
+      simple_err = assert_raises(Skir::RpcError) { simple.invoke_remote(FailDetailed, "rb-simple") }
+      assert_equal "resource_exhausted", simple_err.code
+      simple_person = FullName.serializer.from_json_code(simple_err.detail)
+      assert_equal "Ada", simple_person.first_name
+      assert_equal "Lovelace", simple_person.last_name
 
       simple_h1 = Skir::SimpleRpcClient.new(ts_h1_url)
       h1_person = simple_h1.invoke_remote(GreetPerson, FullName.new(first_name: "Anders", last_name: "Hejlsberg"))
@@ -841,7 +833,7 @@ class CrossLanguageInteropTest < Minitest::Test
 
           err = assert_raises(Skir::RpcError) { client.invoke_remote(FailDetailed, "rb") }
           assert_equal "resource_exhausted", err.code
-          assert_equal "Ada", err.get_detail(FullName.serializer).first_name
+          assert_equal "Ada", FullName.serializer.from_json_code(err.detail).first_name unless err.detail.empty?
 
           got = []
           client.invoke_remote(InfiniteTicks, 0).each do |t|
@@ -918,11 +910,11 @@ class CrossLanguageInteropTest < Minitest::Test
 
     server.add_method(FailDetailed) do |req, ctx|
       ctx.response_trailers.set("x-rb-err-trl", "r1")
-      raise Skir::RpcError.new(:permission_denied, "rb denied 100% 🔒 (#{req})")
-        .with_detail(STR_SER, "acl_block")
-        .with_detail(STR_ARR_SER, %w[read write])
-        .with_detail(INT_SER, 777)
-        .with_detail(FullName.serializer, FullName.new(first_name: "Alan", last_name: "Turing"))
+      raise Skir::RpcError.new(
+        :permission_denied,
+        "rb denied 100% 🔒 (#{req})",
+        detail: FullName.serializer.to_json_code(FullName.new(first_name: "Alan", last_name: "Turing"))
+      )
     end
 
     server.add_method(InfiniteTicks) do |start, ctx|

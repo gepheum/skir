@@ -40,7 +40,7 @@ import {
   type ServingStatus,
 } from "./health.js";
 import {
-  attachPackedErrorDetails,
+  decodeStatusMessage,
   httpStatusToRpcErrorCode,
   RpcError,
   type RpcErrorCode,
@@ -460,11 +460,13 @@ export class WebStreamingRpcClient {
       const respHeaders = headersFromFetchHeaders(response.headers);
       if (response.status !== 200) {
         const errText = await response.text().catch(() => "");
+        const rawDetail = response.headers.get("skir-detail") ?? undefined;
+        const detail = rawDetail ? decodeStatusMessage(rawDetail) : undefined;
         settleFailure(
           new RpcError(
             httpStatusToRpcErrorCode(response.status),
             errText || `HTTP status ${response.status}`,
-            { headers: respHeaders },
+            { detail, headers: respHeaders },
           ),
         );
         return;
@@ -549,12 +551,10 @@ export class WebStreamingRpcClient {
 
         if (endStreamEnvelope.code !== "ok") {
           settleFailure(
-            attachPackedErrorDetails(
-              new RpcError(endStreamEnvelope.code, endStreamEnvelope.message, {
-                headers: endStreamEnvelope.trailers,
-              }),
-              endStreamEnvelope.details,
-            ),
+            new RpcError(endStreamEnvelope.code, endStreamEnvelope.message, {
+              detail: endStreamEnvelope.detail,
+              headers: endStreamEnvelope.trailers,
+            }),
           );
           return;
         }

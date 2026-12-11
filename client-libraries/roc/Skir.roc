@@ -81,11 +81,8 @@ Skir :: [].{
 	## Canonical SkirRPC error codes (16 non-OK codes aligned 1:1 with gRPC).
 	RpcErrorCode : InternalRpc.RpcErrorCode
 
-	## A typed Skir error detail serialized onto an `RpcError`.
-	PackedErrorDetail : InternalRpc.PackedErrorDetail
-
 	## Structured SkirRPC error carrying a canonical `RpcErrorCode`, message,
-	## optional typed Skir error details, and optional response headers.
+	## optional plain UTF-8 string `detail`, and optional response headers.
 	RpcError : InternalRpc.RpcError
 
 	## Descriptor for a unary SkirRPC method (`req -> resp`).
@@ -231,7 +228,7 @@ Skir :: [].{
 
 		## Converts this `RawResponse` to an `http.Response`, setting
 		## `Content-Type` and any structured SkirRPC headers (`skir-status`,
-		## `skir-message`, `skir-error-details-bin`).
+		## `skir-message`, `skir-detail`).
 		to_http_response : RawResponse -> Response
 		to_http_response = |raw| {
 			var $resp =
@@ -835,7 +832,7 @@ Skir :: [].{
 		}
 
 		## Decodes an `http.Response` into a typed response or structured `RpcError`
-		## (reading `skir-status`, `skir-message`, and `skir-error-details-bin`
+		## (reading `skir-status`, `skir-message`, and `skir-detail`
 		## headers with HTTP status code fallback).
 		decode_response : Method(req, resp), Response, Bool -> Try(resp, RpcError)
 		decode_response = |method, http_resp, keep| {
@@ -1309,7 +1306,7 @@ expect {
 		and any_bs.number() == 4
 }
 
-# 7. Service.add_stateless_rpc_method + SimpleRpcClient round-trip with RpcError & typed details & GET query
+# 7. Service.add_stateless_rpc_method + SimpleRpcClient round-trip with RpcError & string detail & GET query
 expect {
 	greet_method : Skir.Method(Str, Str)
 	greet_method = {
@@ -1328,7 +1325,7 @@ expect {
 					if Str.is_empty(name) {
 						Err(
 							Skir.RpcError.new(InvalidArgument, "name must not be empty")
-								.with_detail(Skir.string_serializer(), "field:name"),
+								.with_detail("field:name\n100% 🚀"),
 						)
 					} else {
 						Ok("hello, ${name}")
@@ -1348,7 +1345,7 @@ expect {
 	ok_http_resp = svc.handle_stateless_http_request(ok_req, {})
 	ok_decoded = Skir.SimpleRpcClient.decode_response(greet_method, ok_http_resp, True)
 
-	# Structured RpcError round-trip (headers + typed detail)
+	# Structured RpcError round-trip (headers + string detail)
 	err_req = client.build_request(greet_method, "", {})
 	err_http_resp = svc.handle_stateless_http_request(err_req, {})
 	err_decoded = Skir.SimpleRpcClient.decode_response(greet_method, err_http_resp, True)
@@ -1366,7 +1363,7 @@ expect {
 		Err(rpc_err) =>
 			rpc_err.code == InvalidArgument
 				and rpc_err.message == "name must not be empty"
-				and rpc_err.get_detail(Skir.string_serializer()) == Some("field:name")
+				and rpc_err.detail == "field:name\n100% 🚀"
 		Ok(_) => False
 	}
 

@@ -67,7 +67,23 @@ final class WireProtocolTests: XCTestCase {
     XCTAssertTrue(decoded[1].isEndOfStream)
     let parsedEos = try EndOfStreamPayload.decodeJson(decoded[1].payload)
     XCTAssertEqual(parsedEos.code, 0)
+    XCTAssertNil(parsedEos.detail)
     XCTAssertEqual(parsedEos.trailers.getAll("x-trailer"), ["v1", "v2"])
+
+    // Non-empty detail round-trips, empty detail is omitted
+    let errEos = EndOfStreamPayload(
+      code: RpcErrorCode.invalidArgument.wireNumber,
+      message: "bad input",
+      detail: "{\"field\":\"user_id\"}"
+    )
+    let errDecoded = try EndOfStreamPayload.decodeJson(errEos.encodeJson())
+    XCTAssertEqual(errDecoded.code, RpcErrorCode.invalidArgument.wireNumber)
+    XCTAssertEqual(errDecoded.message, "bad input")
+    XCTAssertEqual(errDecoded.detail, "{\"field\":\"user_id\"}")
+
+    let emptyDetailEos = EndOfStreamPayload(code: 3, message: "bad", detail: "")
+    let emptyJson = String(decoding: emptyDetailEos.encodeJson(), as: UTF8.self)
+    XCTAssertFalse(emptyJson.contains("\"detail\""))
 
     // Truncated trailing bytes must throw dataLoss
     var truncatedDecoder = FrameDecoder()

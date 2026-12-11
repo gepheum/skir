@@ -63,7 +63,7 @@ const FailWithDetailMethod = {
   number: 1005,
   requestSerializer: stringSer,
   responseSerializer: stringSer,
-  doc: "Throws RpcError with typed detail",
+  doc: "Throws RpcError with string detail",
 };
 
 const MidStreamFailMethod = {
@@ -118,16 +118,16 @@ if (mode === "server") {
 
   server.addMethod(FailWithDetailMethod, async (req) => {
     throw new RpcError("resource_exhausted", `ts quota: ${req}`, {
+      detail: `ts-detail:${req}\n100% 🚀`,
       headers: { "x-retry-after": "777" },
-    }).withDetail(stringSer, `ts-detail:${req}`);
+    });
   });
 
   server.addMethod(MidStreamFailMethod, async function* (req) {
     yield `ts-first:${req}`;
-    throw new RpcError("aborted", "ts mid-stream abort").withDetail(
-      int32Ser,
-      99,
-    );
+    throw new RpcError("aborted", "ts mid-stream abort", {
+      detail: "ts-mid:99",
+    });
   });
 
   const addr = await server.listen({ host: "127.0.0.1", port: 0 });
@@ -190,7 +190,7 @@ if (mode === "server") {
   }
   assert.deepEqual(bidiReplies, ["mbt-reply:alpha", "mbt-reply:beta"]);
 
-  // 1e. Typed RpcError details
+  // 1e. String RpcError detail
   let caughtErr;
   try {
     await client.invokeRemote(FailWithDetailMethod, "u7");
@@ -201,7 +201,7 @@ if (mode === "server") {
   assert.equal(caughtErr.code, "resource_exhausted");
   assert.equal(caughtErr.message, "mbt quota: u7");
   assert.equal(caughtErr.headers.get("x-retry-after"), "888");
-  assert.equal(caughtErr.getDetail(stringSer), "mbt-detail:u7");
+  assert.equal(caughtErr.detail, "mbt-detail:u7\n100% 🚀");
 
   // 1f. Mid-stream 0x02 error
   const msCall = client.invokeRemote(MidStreamFailMethod, "k");
@@ -217,7 +217,7 @@ if (mode === "server") {
   assert.deepEqual(msGot, ["mbt-first:k"]);
   assert.ok(msErr instanceof RpcError);
   assert.equal(msErr.code, "aborted");
-  assert.equal(msErr.getDetail(int32Ser), 55);
+  assert.equal(msErr.detail, "mbt-mid:55");
 
   await client.close();
 
@@ -243,6 +243,15 @@ if (mode === "server") {
     httpMethod: "GET",
   });
   assert.equal(simpleGet, "mbt:ts-simple:simple-get");
+  let simpleErr;
+  try {
+    await simpleClient.invokeRemote(FailWithDetailMethod, "u7");
+  } catch (e) {
+    simpleErr = e;
+  }
+  assert.ok(simpleErr instanceof RpcError);
+  assert.equal(simpleErr.code, "resource_exhausted");
+  assert.equal(simpleErr.detail, "mbt-detail:u7\n100% 🚀");
 
   process.stdout.write("INTEROP_OK\n");
 } else {

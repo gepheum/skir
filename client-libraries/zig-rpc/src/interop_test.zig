@@ -102,7 +102,7 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
         fn h(req: []const u8, ctx: *ServerCallContext([]const u8)) !HandlerResult([]const u8) {
             if (std.mem.eql(u8, req, "fail")) {
                 var err = RpcError.init(.invalid_argument, "zig rejected");
-                err = try err.withDetail(ctx.allocator, skir_client.stringSerializer(), "detail:from-zig");
+                err = try err.withDetail(ctx.allocator, "detail:from-zig ✅");
                 return .{ .rpc_error = err };
             }
             try ctx.response_headers.set(ctx.allocator, "x-srv", "zig");
@@ -162,6 +162,14 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
         \\const simple = new SimpleRpcClient(url, {{ headers: {{ "x-client": "ts-simple" }} }});
         \\assert.equal(await simple.invokeRemote(Echo, "hi-post"), "ts-simple:hi-post");
         \\assert.equal(await simple.invokeRemote(Echo, "hi-get", {{ httpMethod: "GET" }}), "ts-simple:hi-get");
+        \\await assert.rejects(
+        \\  () => simple.invokeRemote(Echo, "fail"),
+        \\  (err) => {{
+        \\    assert(err instanceof RpcError);
+        \\    assert.equal(err.detail, "detail:from-zig ✅");
+        \\    return true;
+        \\  }},
+        \\);
         \\
         \\const web = new WebStreamingRpcClient(url, {{ headers: {{ "x-client": "ts-web" }}, requestCompression: "gzip" }});
         \\assert.equal(await web.invokeRemote(Echo, "from-fetch"), "ts-web:from-fetch");
@@ -186,7 +194,7 @@ test "TypeScript (SimpleRpcClient, WebStreamingRpcClient, and Node StreamingRpcC
         \\    (err) => {{
         \\      assert(err instanceof RpcError);
         \\      assert.equal(err.code, "invalid_argument");
-        \\      assert.equal(err.getDetail(strSer), "detail:from-zig");
+        \\      assert.equal(err.detail, "detail:from-zig ✅");
         \\      return true;
         \\    }},
         \\  );
@@ -249,7 +257,7 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with TypeScript Rp
         \\const server = new RpcServer({{ basePath: "/ts", responseCompression: "gzip", minCompressionBytes: 16 }});
         \\server.addMethod(Echo, async (req, ctx) => {{
         \\  if (req === "fail") {{
-        \\    throw new RpcError("permission_denied", "ts denied").withDetail(strSer, "detail:from-ts");
+        \\    throw new RpcError("permission_denied", "ts denied", {{ detail: "detail:from-ts ✅" }});
         \\  }}
         \\  ctx.responseHeaders.set("x-srv", "ts-node");
         \\  ctx.responseTrailers.set("x-trl", "ts-done");
@@ -314,9 +322,14 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with TypeScript Rp
         const sres = try simple.invokeRemote(alloc, interopEcho(), "from-zig-simple", .{});
         defer alloc.free(sres.ok);
         try std.testing.expectEqualStrings("ts:from-zig-simple", sres.ok);
+
+        var serr = try simple.invokeRemote(alloc, interopEcho(), "fail", .{});
+        defer serr.err.deinit(alloc);
+        try std.testing.expectEqual(RpcErrorCode.permission_denied, serr.err.code);
+        try std.testing.expectEqualStrings("detail:from-ts ✅", serr.err.detail);
     }
 
-    // 2. Zig StreamingRpcClient -> TypeScript RpcServer (all 4 modes + deflate/gzip + headers/trailers + typed details!)
+    // 2. Zig StreamingRpcClient -> TypeScript RpcServer (all 4 modes + deflate/gzip + headers/trailers + error detail!)
     var client = try StreamingRpcClient.init(alloc, ts_url, .{
         .request_compression = "deflate",
         .min_compression_bytes = 16,
@@ -352,15 +365,13 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with TypeScript Rp
         try std.testing.expectEqualStrings("ts-done", seen_t.?);
     }
 
-    // Typed RpcError detail from TypeScript -> Zig!
+    // RpcError detail string from TypeScript -> Zig!
     {
         var err_res = try client.invokeRemote(alloc, interopEcho(), "fail", .{});
         defer err_res.err.deinit(alloc);
         try std.testing.expectEqual(RpcErrorCode.permission_denied, err_res.err.code);
         try std.testing.expectEqualStrings("ts denied", err_res.err.message);
-        const detail = (try err_res.err.getDetail(alloc, skir_client.stringSerializer(), true)).?;
-        defer alloc.free(detail);
-        try std.testing.expectEqualStrings("detail:from-ts", detail);
+        try std.testing.expectEqualStrings("detail:from-ts ✅", err_res.err.detail);
     }
 
     // Response-streaming (taking first 3 of 5 and cancelling early via `deinit()`)
@@ -433,7 +444,7 @@ test "Python (SimpleRpcClient and StreamingRpcClient) interoperates with Zig Rpc
         fn h(req: []const u8, ctx: *ServerCallContext([]const u8)) !HandlerResult([]const u8) {
             if (std.mem.eql(u8, req, "fail")) {
                 var err = RpcError.init(.resource_exhausted, "zig quota exceeded");
-                err = try err.withDetail(ctx.allocator, skir_client.stringSerializer(), "detail:zig-to-py");
+                err = try err.withDetail(ctx.allocator, "detail:zig-to-py ✅");
                 return .{ .rpc_error = err };
             }
             try ctx.response_headers.set(ctx.allocator, "x-srv", "zig");
@@ -512,7 +523,7 @@ test "Python (SimpleRpcClient and StreamingRpcClient) interoperates with Zig Rpc
         \\                raise AssertionError("expected RpcError")
         \\            except RpcError as err:
         \\                assert err.code == "resource_exhausted"
-        \\                assert err.get_detail(STR) == "detail:zig-to-py"
+        \\                assert err.detail == "detail:zig-to-py ✅"
         \\
         \\            nums = [x async for x in client.invoke_remote(Range, 4)]
         \\            assert nums == [1, 2, 3, 4]
@@ -575,7 +586,7 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with Python RpcSer
         \\
         \\    def echo(req, ctx):
         \\        if req == "fail":
-        \\            raise RpcError("not_found", "py missing").with_detail(STR, "detail:from-py")
+        \\            raise RpcError("not_found", "py missing", detail="detail:from-py ✅")
         \\        ctx.response_headers.set("x-srv", "python")
         \\        ctx.response_trailers.set("x-trl", "py-done")
         \\        return "py:" + req
@@ -680,15 +691,13 @@ test "Zig StreamingRpcClient and SimpleRpcClient interoperate with Python RpcSer
         try std.testing.expectEqualStrings("py-done", seen_t.?);
     }
 
-    // Typed RpcError detail from Python -> Zig
+    // RpcError detail string from Python -> Zig
     {
         var err_res = try client.invokeRemote(alloc, interopEcho(), "fail", .{});
         defer err_res.err.deinit(alloc);
         try std.testing.expectEqual(RpcErrorCode.not_found, err_res.err.code);
         try std.testing.expectEqualStrings("py missing", err_res.err.message);
-        const detail = (try err_res.err.getDetail(alloc, skir_client.stringSerializer(), true)).?;
-        defer alloc.free(detail);
-        try std.testing.expectEqualStrings("detail:from-py", detail);
+        try std.testing.expectEqualStrings("detail:from-py ✅", err_res.err.detail);
     }
 
     // Response-streaming (early `deinit()` cancellation after 3 items)

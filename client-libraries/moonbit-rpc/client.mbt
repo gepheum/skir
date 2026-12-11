@@ -1009,8 +1009,8 @@ async fn[Resp, G] StreamingRpcClient::open_raw_stream(
             raise @client.RpcError::new(
               code,
               env.message,
+              detail=env.detail,
               headers=response_trailers.copy(),
-              details=env.details,
             )
           }
           return None
@@ -1686,9 +1686,9 @@ fn decode_h2_header_error(
     Some(enc) => @client.percent_decode_rpc_message(enc)
     None => "HTTP " + http_status.to_string()
   }
-  let details = match hdrs.get_first(header_skir_error_details_bin) {
-    Some(b64) => @client.decode_error_details_base64(b64)
-    None => []
+  let detail = match hdrs.get_first(header_skir_detail) {
+    Some(enc) => @client.percent_decode_rpc_message(enc)
+    None => ""
   }
-  @client.RpcError::new(code, msg, headers=hdrs.copy(), details~)
+  @client.RpcError::new(code, msg, detail~, headers=hdrs.copy())
 }

@@ -100,9 +100,9 @@ server.addMethod(Echo, async (req, ctx) => {
   ctx.responseHeaders.set('x-ts-header', 'from-ts');
   ctx.responseTrailers.set('x-ts-trailer', ctx.requestHeaders.get('x-gleam-req') ?? 'none');
   if (req === 'fail') {
-    throw new RpcError('invalid_argument', 'ts-bad-input')
-      .withDetail(strSer, 'ts-detail-str')
-      .withDetail(intSer, 777);
+    throw new RpcError('invalid_argument', 'ts-bad-input', {
+      detail: 'ts-detail-str\\n100% 🚀',
+    });
   }
   return 'ts:' + req;
 });
@@ -111,7 +111,7 @@ server.addMethod(Count, async function* (n, ctx) {
   ctx.responseHeaders.set('x-ts-stream', 'ok');
   if (n < 0) {
     yield 1;
-    throw new RpcError('aborted', 'mid-stream-ts').withDetail(strSer, 'mid-detail');
+    throw new RpcError('aborted', 'mid-stream-ts', { detail: 'mid-detail' });
   }
   for (let i = 1; i <= n; i++) {
     yield i;
@@ -181,14 +181,11 @@ process.stdout.write('READY ' + addr.url + '\\n');
   headers.get_first(sys.cell_get(seen_t), "x-ts-trailer")
   |> should.equal(Ok("hello-ts"))
 
-  // 1b. Typed error details from TS -> Gleam
+  // 1b. String error detail from TS -> Gleam
   let assert Error(ts_err) = client.invoke_remote(c, echo_method(), "fail")
   ts_err.code |> should.equal(rpc_error.InvalidArgument)
   ts_err.message |> should.equal("ts-bad-input")
-  rpc_error.get_detail(ts_err, skir_client.string_serializer())
-  |> should.equal(Ok("ts-detail-str"))
-  rpc_error.get_detail(ts_err, skir_client.int32_serializer())
-  |> should.equal(Ok(777))
+  ts_err.detail |> should.equal("ts-detail-str\n100% 🚀")
 
   // 2. Response streaming
   let assert Ok(s_call) = client.invoke_response_stream(c, count_method(), 4)
@@ -204,8 +201,7 @@ process.stdout.write('READY ' + addr.url + '\\n');
   let assert Error(mid_err) = stream.next_response(mid_call)
   mid_err.code |> should.equal(rpc_error.Aborted)
   mid_err.message |> should.equal("mid-stream-ts")
-  rpc_error.get_detail(mid_err, skir_client.string_serializer())
-  |> should.equal(Ok("mid-detail"))
+  mid_err.detail |> should.equal("mid-detail")
 
   // 3. Request streaming
   let assert Ok(sum_val) =
@@ -231,6 +227,10 @@ process.stdout.write('READY ' + addr.url + '\\n');
   let assert Ok(sc) = simple_rpc_client.new(ts_url)
   simple_rpc_client.invoke_remote(sc, echo_method(), "simple")
   |> should.equal(Ok("ts:simple"))
+  let assert Error(sc_err) =
+    simple_rpc_client.invoke_remote(sc, echo_method(), "fail")
+  sc_err.code |> should.equal(rpc_error.InvalidArgument)
+  sc_err.detail |> should.equal("ts-detail-str\n100% 🚀")
   let _ = simple_rpc_client.close(sc)
 
   client.close(c)
@@ -263,11 +263,7 @@ pub fn typescript_clients_against_gleam_server_test() {
         "fail" ->
           Error(
             rpc_error.new(rpc_error.InvalidArgument, "gleam-bad-input")
-            |> rpc_error.with_detail(
-              skir_client.string_serializer(),
-              "gleam-detail-str",
-            )
-            |> rpc_error.with_detail(skir_client.int32_serializer(), 888),
+            |> rpc_error.with_detail("gleam-detail-str\n100% 🚀"),
           )
         _ -> Ok("gleam:" <> req)
       }
@@ -279,10 +275,7 @@ pub fn typescript_clients_against_gleam_server_test() {
           let _ = stream.write(writer, 1)
           Error(
             rpc_error.new(rpc_error.Aborted, "mid-stream-gleam")
-            |> rpc_error.with_detail(
-              skir_client.string_serializer(),
-              "gleam-mid-detail",
-            ),
+            |> rpc_error.with_detail("gleam-mid-detail"),
           )
         }
         False -> {
@@ -348,7 +341,7 @@ assert.equal(uRes, 'gleam:' + bigMsg);
 assert.equal(gotH, 'from-gleam');
 assert.equal(gotT, 'from-ts-client');
 
-// 1b. Typed error details from Gleam -> TS
+// 1b. String error detail from Gleam -> TS
 let caughtErr;
 try {
   await client.invokeRemote(Echo, 'fail');
@@ -358,8 +351,7 @@ try {
 assert.ok(caughtErr instanceof RpcError);
 assert.equal(caughtErr.code, 'invalid_argument');
 assert.equal(caughtErr.message, 'gleam-bad-input');
-assert.equal(caughtErr.getDetail(strSer), 'gleam-detail-str');
-assert.equal(caughtErr.getDetail(intSer), 888);
+assert.equal(caughtErr.detail, 'gleam-detail-str\\n100% 🚀');
 
 // 2. Response streaming
 const nums = [];
@@ -380,7 +372,7 @@ try {
 assert.deepEqual(midNums, [1]);
 assert.ok(midErr instanceof RpcError);
 assert.equal(midErr.code, 'aborted');
-assert.equal(midErr.getDetail(strSer), 'gleam-mid-detail');
+assert.equal(midErr.detail, 'gleam-mid-detail');
 
 // 3. Request streaming
 async function* genInts() { yield 10; yield 20; yield 30; }
@@ -415,6 +407,15 @@ assert.deepEqual(webNums, [1, 2, 3]);
 const simpleClient = new SimpleRpcClient(url);
 assert.equal(await simpleClient.invokeRemote(Echo, 'simple-post'), 'gleam:simple-post');
 assert.equal(await simpleClient.invokeRemote(Echo, 'simple-get', { httpMethod: 'GET' }), 'gleam:simple-get');
+let simpleErr;
+try {
+  await simpleClient.invokeRemote(Echo, 'fail');
+} catch (e) {
+  simpleErr = e;
+}
+assert.ok(simpleErr instanceof RpcError);
+assert.equal(simpleErr.code, 'invalid_argument');
+assert.equal(simpleErr.detail, 'gleam-detail-str\\n100% 🚀');
 
 console.log('INTEROP_OK');
 "

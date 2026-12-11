@@ -41,8 +41,7 @@ public static partial class WireProtocol
         "te",
         "skir-status",
         "skir-message",
-        "skir-error-details-bin",
-        "skir-status-details-bin",
+        "skir-detail",
         "skir-encoding",
         "skir-accept-encoding",
         "skir-timeout",
@@ -193,8 +192,8 @@ public static partial class WireProtocol
         };
         if (!string.IsNullOrEmpty(envelope.Message))
             obj["message"] = envelope.Message;
-        if (envelope.Details.Count > 0)
-            obj["details"] = RpcException.EncodeErrorDetailsBase64(envelope.Details);
+        if (!string.IsNullOrEmpty(envelope.Detail))
+            obj["detail"] = envelope.Detail;
 
         var trailersObj = HeadersToJsonObject(envelope.Trailers);
         if (trailersObj.Count > 0)
@@ -272,23 +271,13 @@ public static partial class WireProtocol
             message = msgStr;
         }
 
-        IReadOnlyList<PackedErrorDetail> details = Array.Empty<PackedErrorDetail>();
-        if (obj.TryGetPropertyValue("details", out JsonNode? detNode) &&
+        string detail = string.Empty;
+        if (obj.TryGetPropertyValue("detail", out JsonNode? detNode) &&
             detNode is JsonValue detVal &&
-            detVal.TryGetValue<string>(out string? detB64) &&
-            !string.IsNullOrEmpty(detB64))
+            detVal.TryGetValue<string>(out string? detStr) &&
+            !string.IsNullOrEmpty(detStr))
         {
-            try
-            {
-                details = RpcException.DecodeErrorDetailsBase64(detB64);
-            }
-            catch (Exception ex)
-            {
-                throw new RpcException(
-                    RpcErrorCode.Internal,
-                    $"Malformed error details in end-of-stream frame: {ex.Message}",
-                    innerException: ex);
-            }
+            detail = detStr;
         }
 
         var trailersBuilder = new Headers.Builder();
@@ -310,7 +299,7 @@ public static partial class WireProtocol
             }
         }
 
-        return new EndStreamEnvelope(code, message, details, trailersBuilder.Build());
+        return new EndStreamEnvelope(code, message, detail, trailersBuilder.Build());
     }
 
     /// <summary>Builds a raw 5-byte length-prefixed frame.</summary>
@@ -401,7 +390,7 @@ public static partial class WireProtocol
 public sealed record EndStreamEnvelope(
     RpcErrorCode? Code,
     string? Message,
-    IReadOnlyList<PackedErrorDetail> Details,
+    string Detail,
     Headers Trailers)
 {
     /// <summary>Returns <see langword="true"/> when the RPC completed with status <c>ok</c> (<c>0</c>).</summary>

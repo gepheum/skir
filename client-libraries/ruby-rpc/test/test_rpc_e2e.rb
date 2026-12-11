@@ -164,10 +164,12 @@ class RpcE2ETest < Minitest::Test
       ctx.response_trailers.set("x-fail-trl", "trl-val")
       case mode
       when "detailed"
-        raise Skir::RpcError.new(:resource_exhausted, "Quota 100% full", headers: { "x-err-hdr" => "eh" })
-          .with_detail(STR_SER, "quota:api")
-          .with_detail(STR_ARR_SER, %w[read write])
-          .with_detail(User.serializer, User.new(user_id: 7, name: "Ada"))
+        raise Skir::RpcError.new(
+          :resource_exhausted,
+          "Quota 100% full",
+          headers: { "x-err-hdr" => "eh" },
+          detail: User.serializer.to_json_code(User.new(user_id: 7, name: "Ada"))
+        )
       when "service_error"
         raise Skir::ServiceError.new("403: Forbidden", "Legacy forbidden")
       else
@@ -263,13 +265,11 @@ class RpcE2ETest < Minitest::Test
           end
           assert_equal %w[reply:PING reply:PONG], received_duplex
 
-          # 5. Typed RpcError details, ServiceError translation, unknown error masking, and auth error
+          # 5. Structured RpcError detail, ServiceError translation, unknown error masking, and auth error
           err = assert_raises(Skir::RpcError) { client.invoke_remote(FailMethod, "detailed") }
           assert_equal "resource_exhausted", err.code
           assert_equal "Quota 100% full", err.message
-          assert_equal "quota:api", err.get_detail(STR_SER)
-          assert_equal %w[read write], err.get_detail(STR_ARR_SER)
-          assert_equal User.new(user_id: 7, name: "Ada"), err.get_detail(User.serializer)
+          assert_equal User.new(user_id: 7, name: "Ada"), User.serializer.from_json_code(err.detail)
           assert_equal "trl-val", err.headers["x-fail-trl"]
           assert_equal "eh", err.headers["x-err-hdr"]
 

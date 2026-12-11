@@ -126,39 +126,29 @@ test "rpc error codes canonical mappings" {
 }
 
 ///|
-test "rpc error typed details and wire encoding" {
+test "rpc error string detail and percent encoding" {
+  let empty_err = RpcError::new(ResourceExhausted, "quota exceeded")
+  assert_eq(empty_err.detail(), "")
+
   let err = RpcError::new(
-      ResourceExhausted,
-      "quota exceeded",
-      headers=Headers::of([("x-retry-after-ms", "1000")]),
-    )
-    .with_detail(string_serializer(), "user:42")
-    .with_detail(int32_serializer(), 100)
-    .with_detail(string_serializer(), "second-tag")
+    ResourceExhausted,
+    "quota exceeded",
+    headers=Headers::of([("x-retry-after-ms", "1000")]),
+  ).with_detail("{\"user\":\"42\"}")
 
   assert_eq(err.code(), ResourceExhausted)
   assert_eq(err.message(), "quota exceeded")
+  assert_eq(err.detail(), "{\"user\":\"42\"}")
   assert_eq(err.headers().get("x-retry-after-ms"), Some("1000"))
-  assert_eq(err.get_detail(string_serializer()), Some("user:42"))
-  assert_eq(err.get_details(string_serializer()), ["user:42", "second-tag"])
-  assert_eq(err.get_detail(int32_serializer()), Some(100))
-  assert_eq(err.get_detail(bool_serializer()), None)
 
-  // Deterministic type_id checks
-  assert_eq(serializer_type_id(string_serializer()), "primitive:string")
-  assert_eq(
-    serializer_type_id(optional_serializer(int32_serializer())),
-    "optional:{\"kind\":\"primitive\",\"value\":\"int32\"}",
+  let err2 = RpcError::new(
+    ResourceExhausted,
+    "quota exceeded",
+    detail="direct-detail",
   )
+  assert_eq(err2.detail(), "direct-detail")
 
-  // Round-trip binary + base64 packing
-  let b64 = encode_error_details_base64(err.raw_details())
-  let decoded = decode_error_details_base64(b64)
-  let err2 = RpcError::new(ResourceExhausted, "quota exceeded", details=decoded)
-  assert_eq(err2.get_details(string_serializer()), ["user:42", "second-tag"])
-  assert_eq(err2.get_detail(int32_serializer()), Some(100))
-
-  // Percent-encoding for skir-message
+  // Percent-encoding for skir-message and skir-detail
   let msg = "Hello 100% 世界!\nLine 2"
   let enc = percent_encode_rpc_message(msg)
   assert_eq(percent_decode_rpc_message(enc), msg)

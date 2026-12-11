@@ -303,7 +303,7 @@ module Skir
   #   bidirectional-streaming RPCs (for `SkirRpc::StreamingRpcClient` and
   #   browser `WebStreamingRpcClient`), length-prefixed framing, message
   #   compression (`gzip`/`deflate`), deadlines & cooperative cancellation,
-  #   interceptors, initial/trailing headers, typed {RpcError} details,
+  #   interceptors, initial/trailing headers, structured {RpcError} details,
   #   TLS/mTLS, built-in health checking (`Check`/`Watch`/`/healthz`), and
   #   graceful `GOAWAY` connection draining.
   class Service

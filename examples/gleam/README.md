@@ -9,12 +9,12 @@ Example project demonstrating [Skir's Gleam code generator](https://skir.build/d
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`src/snippets.gleam`](./src/snippets.gleam) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/start_service.gleam`](./src/start_service.gleam) | Embedded HTTP/1.1 SkirRPC `Service` (`skir_client/service`) on `mist` |
 | [`src/standalone_server.gleam`](./src/standalone_server.gleam) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir_rpc/server`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
 | [`src/simple_client.gleam`](./src/simple_client.gleam) | `SimpleRpcClient` (`skir_client/simple_rpc_client`) — zero-dependency HTTP/1.1 unary client (`:httpc`) |
-| [`src/streaming_client.gleam`](./src/streaming_client.gleam) | `StreamingRpcClient` (`skir_rpc/client`) — multiplexed HTTP/2 client covering all 4 RPC modes, typed error details, and health checks |
+| [`src/streaming_client.gleam`](./src/streaming_client.gleam) | `StreamingRpcClient` (`skir_rpc/client`) — multiplexed HTTP/2 client covering all 4 RPC modes, error details, and health checks |
 | [`test/rpc_test.gleam`](./test/rpc_test.gleam) | Automated end-to-end `gleeunit` tests for `Service`, `RpcServer`, `SimpleRpcClient`, and `StreamingRpcClient` |
 
 ---

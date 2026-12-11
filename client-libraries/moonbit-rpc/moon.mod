@@ -1,6 +1,6 @@
 name = "gepheum/skir-rpc"
 
-version = "0.1.1"
+version = "0.1.2"
 
 readme = "README.md"
 
@@ -16,5 +16,5 @@ preferred_target = "native"
 
 import {
   "moonbitlang/async@0.22.10",
-  "gepheum/skir-client@0.1.9",
+  "gepheum/skir-client@0.1.10",
 }

@@ -281,11 +281,11 @@ server.addMethod(ChatBidi, async function* (reqs) {
 
 server.addMethod(FailDetailed, async (req, ctx) => {
   ctx.responseTrailers.set("x-ts-err-trl", "t1");
-  throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`)
-    .withDetail(STR, "rate_limited")
-    .withDetail(STR_ARR, ["bucket_a", "bucket_b"])
-    .withDetail(INT, 429)
-    .withDetail(FullName.serializer, FullName.create({ firstName: "Ada", lastName: "Lovelace" }));
+  throw new RpcError("resource_exhausted", `ts quota 100% full 🚀 (${req})`, {
+    detail: FullName.serializer.toJsonCode(
+      FullName.create({ firstName: "Ada", lastName: "Lovelace" }),
+    ),
+  });
 });
 
 server.addMethod(InfiniteTicks, async function* (_start, ctx) {
@@ -392,7 +392,7 @@ for (const codec of ["identity", "gzip", "deflate"]) {
     }
     assert.deepEqual(bidiOut, ["cc:HELLO", "cc:CPP"]);
 
-    // Typed RpcError details packed by C++ WithDetail<T>() and decoded in TypeScript!
+    // Structured RpcError detail serialized by C++ and decoded in TypeScript!
     let caught = null;
     try {
       await client.invokeRemote(FailDetailed, "from-ts");
@@ -402,11 +402,8 @@ for (const codec of ["identity", "gzip", "deflate"]) {
     assert.ok(caught instanceof RpcError);
     assert.equal(caught.code, "permission_denied");
     assert.equal(caught.message, "cc denied 100% 🔒 (from-ts)");
-    assert.equal(caught.getDetail(STR), "acl_block");
-    assert.deepEqual(caught.getDetail(STR_ARR), ["read", "write"]);
-    assert.equal(caught.getDetail(INT), 777);
-    const detailPerson = caught.getDetail(FullName.serializer);
-    assert.ok(detailPerson);
+    assert.ok(caught.detail);
+    const detailPerson = FullName.serializer.fromJsonCode(caught.detail);
     assert.equal(detailPerson.firstName, "Alan");
     assert.equal(detailPerson.lastName, "Turing");
     assert.equal(caught.headers.get("x-cc-err-trl"), "c1");
@@ -459,7 +456,8 @@ for (const codec of ["identity", "gzip", "deflate"]) {
   }
   assert.ok(webErr instanceof RpcError);
   assert.equal(webErr.code, "permission_denied");
-  assert.equal(webErr.getDetail(FullName.serializer)?.firstName, "Alan");
+  assert.ok(webErr.detail);
+  assert.equal(FullName.serializer.fromJsonCode(webErr.detail).firstName, "Alan");
 }
 
 // 4. TypeScript SimpleRpcClient -> C++ RpcServer AND C++ HTTP/1.1 skir::service::Service
@@ -471,6 +469,16 @@ for (const codec of ["identity", "gzip", "deflate"]) {
   assert.equal(
     await simple.invokeRemote(EchoUnary, "sget", { httpMethod: "GET" }),
     "cc-echo:sget:simple-ts",
+  );
+  await assert.rejects(
+    () => simple.invokeRemote(FailDetailed, "simple-ts"),
+    (err) => {
+      assert.ok(err instanceof RpcError);
+      assert.equal(err.code, "permission_denied");
+      assert.ok(err.detail);
+      assert.equal(FullName.serializer.fromJsonCode(err.detail).firstName, "Alan");
+      return true;
+    },
   );
 
   const listResp = await fetch(`${url}?list`);
@@ -903,19 +911,15 @@ TEST(CrossLanguageInteropTest, CppClientsAgainstTypeScriptServers) {
     auto r_eof = bidi.Next();
     ASSERT_TRUE(r_eof.ok() && !r_eof->has_value());
 
-    // Typed RpcError details packed in TypeScript and unpacked in C++!
+    // Structured RpcError detail serialized in TypeScript and parsed in C++!
     auto fail = client.InvokeRemote(kFailDetailed, "cc-req");
     ASSERT_FALSE(fail.ok());
     const RpcError &err = fail.error();
     EXPECT_EQ(err.code(), RpcErrorCode::kResourceExhausted);
     EXPECT_EQ(err.message(), "ts quota 100% full 🚀 (cc-req)");
-    EXPECT_EQ(err.GetDetail<std::string>(), "rate_limited");
-    ASSERT_TRUE(err.GetDetail<std::vector<std::string>>().has_value());
-    EXPECT_EQ(*err.GetDetail<std::vector<std::string>>(),
-              (std::vector<std::string>{"bucket_a", "bucket_b"}));
-    EXPECT_EQ(err.GetDetail<int32_t>(), 429);
-    ASSERT_TRUE(err.GetDetail<FullName>().has_value());
-    EXPECT_EQ(*err.GetDetail<FullName>(), (FullName{"Ada", "Lovelace"}));
+    auto parsed_detail = skir::Parse<FullName>(err.detail());
+    ASSERT_TRUE(parsed_detail.ok()) << parsed_detail.status();
+    EXPECT_EQ(*parsed_detail, (FullName{"Ada", "Lovelace"}));
     EXPECT_EQ(err.headers().GetFirst("x-ts-err-trl"), "t1");
 
     // Built-in health check & watch
@@ -968,6 +972,13 @@ TEST(CrossLanguageInteropTest, CppClientsAgainstTypeScriptServers) {
     auto p_res = simple.InvokeRemote(kEchoUnary, "p");
     ASSERT_TRUE(p_res.ok()) << p_res.error();
     EXPECT_EQ(*p_res, "ts-echo:p:simple");
+
+    auto simple_fail = simple.InvokeRemote(kFailDetailed, "simple-cc");
+    ASSERT_FALSE(simple_fail.ok());
+    EXPECT_EQ(simple_fail.error().code(), RpcErrorCode::kResourceExhausted);
+    auto simple_detail = skir::Parse<FullName>(simple_fail.error().detail());
+    ASSERT_TRUE(simple_detail.ok()) << simple_detail.status();
+    EXPECT_EQ(*simple_detail, (FullName{"Ada", "Lovelace"}));
 
     SimpleRpcClient simple_h1(ts_h1_url);
     auto h1_person =
@@ -1079,10 +1090,8 @@ TEST(CrossLanguageInteropTest, TypeScriptClientsAgainstCppServers) {
                      return RpcError(
                                 RpcErrorCode::kPermissionDenied,
                                 absl::StrCat("cc denied 100% 🔒 (", req, ")"))
-                         .WithDetail(std::string("acl_block"))
-                         .WithDetail(std::vector<std::string>{"read", "write"})
-                         .WithDetail(int32_t{777})
-                         .WithDetail(FullName{"Alan", "Turing"});
+                         .WithDetail(
+                             skir::ToDenseJson(FullName{"Alan", "Turing"}));
                    });
 
   server.AddResponseStreamingMethod(

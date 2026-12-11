@@ -137,7 +137,7 @@ public final class StreamingClient {
               + totalUsersTrailer.get()
               + ")");
 
-      // 3. Structured `RpcException` with typed Skir detail payload
+      // 3. Structured `RpcException` with JSON detail payload
       try {
         BuildersKt.runBlocking(
             EmptyCoroutineContext.INSTANCE,
@@ -151,7 +151,10 @@ public final class StreamingClient {
                     cont));
       } catch (RpcException err) {
         if (err.code() == RpcErrorCode.INVALID_ARGUMENT) {
-          InvalidUserDetail detail = err.getDetail(InvalidUserDetail.SERIALIZER);
+          InvalidUserDetail detail =
+              !err.detail().isEmpty()
+                  ? InvalidUserDetail.SERIALIZER.fromJsonCode(err.detail())
+                  : null;
           System.out.println(
               "3. Caught expected "
                   + err.code().code()

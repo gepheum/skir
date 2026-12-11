@@ -1,11 +1,6 @@
 import { describe, it } from "mocha";
 import assert from "node:assert/strict";
-import {
-  arraySerializer,
-  primitiveSerializer,
-  ServiceError,
-  Timestamp,
-} from "skir-client";
+import { ServiceError, Timestamp } from "skir-client";
 import {
   BROTLI_CODEC,
   CompressionRegistry,
@@ -36,14 +31,9 @@ import {
 import { HealthRegistry } from "../src/health.js";
 import { RpcError, type RpcErrorCode } from "../src/index.js";
 import {
-  attachPackedErrorDetails,
-  decodeErrorDetailsWire,
   decodeStatusMessage,
-  encodeErrorDetailsWire,
   encodeStatusMessage,
-  getPackedErrorDetails,
   httpStatusToRpcErrorCode,
-  packErrorDetail,
   parseRpcStatusCode,
   rpcErrorCodeToHttpStatus,
   rpcStatusCodeToWireNumber,
@@ -122,27 +112,12 @@ describe("SkirRPC protocol primitives", () => {
       assert.equal(rpcErr.message, "admin role required");
     });
 
-    it("packs, wire-encodes, and decodes typed Skir error details", () => {
-      const strListSer = arraySerializer(primitiveSerializer("string"));
-      const intSer = primitiveSerializer("int32");
-
-      const err = new RpcError("invalid_argument", "validation failed")
-        .withDetail(strListSer, ["email invalid", "age negative"])
-        .withDetail(intSer, 42);
-
-      const wire = encodeErrorDetailsWire(getPackedErrorDetails(err));
-      const decodedDetails = decodeErrorDetailsWire(wire);
-      const received = attachPackedErrorDetails(
-        new RpcError(err.code, err.message),
-        decodedDetails,
-      );
-
-      assert.deepEqual(received.getDetail(strListSer), [
-        "email invalid",
-        "age negative",
-      ]);
-      assert.equal(received.getDetail(intSer), 42);
-      assert.equal(received.getDetail(primitiveSerializer("bool")), undefined);
+    it("attaches and reads optional string error detail", () => {
+      const err = new RpcError("invalid_argument", "validation failed", {
+        detail: '{"fields":["email","age"]}',
+      });
+      assert.equal(err.detail, '{"fields":["email","age"]}');
+      assert.equal(new RpcError("not_found").detail, "");
     });
   });
 
@@ -153,7 +128,6 @@ describe("SkirRPC protocol primitives", () => {
       const p3 = new TextEncoder().encode("third message with 🐒 emoji");
 
       const trailers = new Headers({ "x-final": "done" });
-      const detail = packErrorDetail(primitiveSerializer("string"), "hint-val");
 
       const f1 = await encodeEnvelopeFrame(p1, {});
       const f2 = await encodeEnvelopeFrame(p2, {});
@@ -161,7 +135,7 @@ describe("SkirRPC protocol primitives", () => {
       const endFrame = await encodeEndStreamFrame({
         code: "aborted",
         message: "stream aborted",
-        details: [detail],
+        detail: "hint-val",
         trailers,
       });
 
@@ -186,15 +160,8 @@ describe("SkirRPC protocol primitives", () => {
       if (out[3]?.kind === "end-stream" && out[3].envelope.code !== "ok") {
         assert.equal(out[3].envelope.code, "aborted");
         assert.equal(out[3].envelope.message, "stream aborted");
+        assert.equal(out[3].envelope.detail, "hint-val");
         assert.equal(out[3].envelope.trailers.get("x-final"), "done");
-        const reconstructedErr = attachPackedErrorDetails(
-          new RpcError(out[3].envelope.code, out[3].envelope.message),
-          out[3].envelope.details,
-        );
-        assert.equal(
-          reconstructedErr.getDetail(primitiveSerializer("string")),
-          "hint-val",
-        );
       }
 
       // Rejects any frame arriving after 0x02 end-of-stream frame
@@ -320,13 +287,12 @@ describe("SkirRPC protocol primitives", () => {
       assert.equal(parseRpcStatusCode(16), "unauthenticated");
       assert.equal(parseRpcStatusCode("NOT_FOUND"), "not_found");
 
-      // Invalid runtime code coerces to "unknown"; getDetails returns all matching details
-      const strSer = primitiveSerializer("string");
-      const err = new RpcError("ok" as unknown as RpcErrorCode, "coerced")
-        .withDetail(strSer, "first")
-        .withDetail(strSer, "second");
+      // Invalid runtime code coerces to "unknown"; preserves detail string
+      const err = new RpcError("ok" as unknown as RpcErrorCode, "coerced", {
+        detail: "extra detail",
+      });
       assert.equal(err.code, "unknown");
-      assert.deepEqual(err.getDetails(strSer), ["first", "second"]);
+      assert.equal(err.detail, "extra detail");
 
       // Status message percent-encoding round-trip (UTF-8 + literal '%')
       const rawMsg = "100% failed: café 🐒\nline2";
@@ -356,11 +322,13 @@ describe("SkirRPC protocol primitives", () => {
         (e: unknown) => e instanceof RpcError && e.code === "internal",
       );
       assert.throws(
-        () =>
-          decodeEndStreamPayload(
-            new TextEncoder().encode('{"code":3,"details":"!!!invalid_b64"}'),
-          ),
+        () => decodeEndStreamPayload(new TextEncoder().encode("{not-json")),
         (e: unknown) => e instanceof RpcError && e.code === "internal",
+      );
+      assert.equal(
+        decodeEndStreamPayload(new TextEncoder().encode('{"code":3,"detail":123}'))
+          .detail,
+        undefined,
       );
 
       const unknownFlagFrame = new Uint8Array([0x04, 0, 0, 0, 0]);

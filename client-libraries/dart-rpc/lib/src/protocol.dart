@@ -33,8 +33,36 @@ const String headerSkirStatus = 'skir-status';
 /// Header name carrying percent-encoded error message on pre-stream HTTP errors.
 const String headerSkirMessage = 'skir-message';
 
-/// Header name carrying Base64-packed error details on pre-stream HTTP errors.
-const String headerSkirStatusDetailsBin = 'skir-status-details-bin';
+/// Header name carrying percent-encoded error detail on pre-stream / HTTP/1.1 errors.
+const String headerSkirDetail = 'skir-detail';
+
+/// Percent-encodes `%`, non-ASCII, and control characters for `skir-message`
+/// and `skir-detail` header/trailer safety.
+String encodeStatusMessage(String message) {
+  if (message.isEmpty) return '';
+  final bytes = utf8.encode(message);
+  final sb = StringBuffer();
+  for (final b in bytes) {
+    if ((b >= 0x20 && b <= 0x24) || (b >= 0x26 && b <= 0x7E)) {
+      sb.writeCharCode(b);
+    } else {
+      sb.write('%');
+      sb.write(b.toRadixString(16).toUpperCase().padLeft(2, '0'));
+    }
+  }
+  return sb.toString();
+}
+
+/// Decodes a percent-encoded `skir-message` or `skir-detail` header/trailer
+/// back into UTF-8.
+String decodeStatusMessage(String? encoded) {
+  if (encoded == null || encoded.isEmpty) return '';
+  try {
+    return Uri.decodeComponent(encoded);
+  } catch (_) {
+    return encoded;
+  }
+}
 
 /// A decoded 5-byte length-prefixed SkirRPC frame.
 final class SkirFrame {
@@ -144,8 +172,8 @@ final class EndOfStreamEnvelope {
   /// Optional human-readable error message.
   final String? message;
 
-  /// Optional typed error details.
-  final List<RpcErrorDetail> details;
+  /// Optional UTF-8 error detail string (defaults to `''`).
+  final String detail;
 
   /// Trailing headers sent by the server.
   final Headers trailers;
@@ -153,7 +181,7 @@ final class EndOfStreamEnvelope {
   const EndOfStreamEnvelope({
     required this.code,
     this.message,
-    this.details = const <RpcErrorDetail>[],
+    this.detail = '',
     this.trailers = Headers.empty,
   });
 
@@ -163,8 +191,8 @@ final class EndOfStreamEnvelope {
     if (message != null && message!.isNotEmpty) {
       map['message'] = message;
     }
-    if (details.isNotEmpty) {
-      map['details'] = encodeErrorDetailsBase64(details);
+    if (detail.isNotEmpty) {
+      map['detail'] = detail;
     }
     if (trailers.isNotEmpty) {
       map['trailers'] = trailers.toMultiMap();
@@ -213,19 +241,8 @@ final class EndOfStreamEnvelope {
     final message =
         decoded['message'] is String ? decoded['message'] as String : null;
 
-    var details = const <RpcErrorDetail>[];
-    final rawDetails = decoded['details'];
-    if (rawDetails is String && rawDetails.isNotEmpty) {
-      try {
-        details = decodeErrorDetailsBase64(rawDetails);
-      } catch (e) {
-        throw RpcError(
-          RpcErrorCode.dataLoss,
-          'Invalid error details in End-Of-Stream envelope: $e',
-          cause: e,
-        );
-      }
-    }
+    final detail =
+        decoded['detail'] is String ? decoded['detail'] as String : '';
 
     final trailersBuilder = HeadersBuilder();
     final rawTrailers = decoded['trailers'];
@@ -246,7 +263,7 @@ final class EndOfStreamEnvelope {
     return EndOfStreamEnvelope(
       code: code,
       message: message,
-      details: details,
+      detail: detail,
       trailers: trailersBuilder.build(),
     );
   }

@@ -9,11 +9,11 @@ Example project demonstrating [Skir's Elixir code generator](https://skir.build/
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details (`InvalidUserDetail`) |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details (`InvalidUserDetail`) |
 | [`scripts/snippets.exs`](./scripts/snippets.exs) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`lib/skir_example/rpc.ex`](./lib/skir_example/rpc.ex) & [`router.ex`](./lib/skir_example/router.ex) | Embedded HTTP/1.1 SkirRPC `Skir.RPC.Service` (`skir_elixir`) mounted in a supervised Plug + Bandit router |
-| [`lib/skir_example/standalone_server.ex`](./lib/skir_example/standalone_server.ex) & [`scripts/standalone_server.exs`](./scripts/standalone_server.exs) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `SkirRpc.RpcServer` (`skir_elixir_rpc`) supporting unary and all 3 streaming modes, typed error details, health checks, and Skir Studio |
-| [`scripts/streaming_client.exs`](./scripts/streaming_client.exs) | `SkirRpc.StreamingRpcClient` (`skir_elixir_rpc`) — HTTP/2 client calling all 5 methods, health checks, and typed error details |
+| [`lib/skir_example/standalone_server.ex`](./lib/skir_example/standalone_server.ex) & [`scripts/standalone_server.exs`](./scripts/standalone_server.exs) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `SkirRpc.RpcServer` (`skir_elixir_rpc`) supporting unary and all 3 streaming modes, error details, health checks, and Skir Studio |
+| [`scripts/streaming_client.exs`](./scripts/streaming_client.exs) | `SkirRpc.StreamingRpcClient` (`skir_elixir_rpc`) — HTTP/2 client calling all 5 methods, health checks, and error details |
 | [`scripts/simple_client.exs`](./scripts/simple_client.exs) | `Skir.SimpleRpcClient` (`skir_elixir`) — zero-dependency HTTP/1.1 unary client compatible with both embedded `Service` and standalone `RpcServer` |
 | [`test/rpc_server_test.exs`](./test/rpc_server_test.exs) & [`test/http_test.exs`](./test/http_test.exs) | Automated end-to-end ExUnit tests for `RpcServer`, `StreamingRpcClient`, `SimpleRpcClient`, and the embedded Plug + Bandit service |
 
@@ -77,7 +77,7 @@ While `standalone_server.exs` is running:
 In Terminal 2, run either client against it:
 
 ```bash
-# 1. HTTP/2 client (health check, unary, typed error details, request-streaming, response-streaming, bidi chat)
+# 1. HTTP/2 client (health check, unary, error details, request-streaming, response-streaming, bidi chat)
 mix run --no-start scripts/streaming_client.exs
 
 # 2. Zero-dependency HTTP/1.1 unary client

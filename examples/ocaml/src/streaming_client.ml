@@ -45,8 +45,8 @@ let () =
       | Some u -> Printf.printf "Fetched user: %s (id=%Ld)\n" u.name u.user_id
       | None -> print_endline "User not found");
 
-      (* 3. Typed error detail (InvalidUserDetail) *)
-      print_endline "\n=== 3. Typed error detail ===";
+      (* 3. Error detail (InvalidUserDetail JSON in Rpc_error.detail) *)
+      print_endline "\n=== 3. Error detail ===";
       (match
          Streaming_rpc_client.invoke_remote client Service_skir.add_user_method
            (Service_skir.AddUserRequest.make
@@ -56,15 +56,16 @@ let () =
       | Ok _ -> failwith "Expected Invalid_argument error"
       | Error err ->
         Printf.printf "Caught Rpc_error: %s\n" (Rpc_error.to_string err);
-        (match
-           Rpc_error.get_detail
-             (Service_skir.InvalidUserDetail.serializer ())
-             err
-         with
-        | Some d ->
-          Printf.printf "  InvalidUserDetail: field=%s, reason=%s\n" d.field
-            d.reason
-        | None -> ()));
+        if err.detail <> "" then (
+          match
+            Skir.from_json_code
+              (Service_skir.InvalidUserDetail.serializer ())
+              err.detail
+          with
+          | Ok d ->
+            Printf.printf "  InvalidUserDetail: field=%s, reason=%s\n" d.field
+              d.reason
+          | Error _ -> ()));
 
       (* 4. Request-streaming BatchAddUsers *)
       print_endline "\n=== 4. Request-streaming BatchAddUsers ===";

@@ -822,7 +822,7 @@ final class RpcServer
             }
 
             $userReqHeaders = HeaderUtils::userHeadersFromPairs($stream->initialHeaders);
-            [$statusCode, $respContentType, $respBody, $extraHeaders] = $this->executeSimpleUnaryRequest(
+            $simpleResult = $this->executeSimpleUnaryRequest(
                 requestBody: $body,
                 requestHeaders: $userReqHeaders,
                 skirTimeout: $skirTimeout,
@@ -830,6 +830,8 @@ final class RpcServer
                 authority: $pseudoAuthority,
                 tlsPeerCertificate: $stream->connection->tlsPeerCertificate,
             );
+            [$statusCode, $respContentType, $respBody, $extraHeaders] = $simpleResult;
+            $errorDetail = $simpleResult[4] ?? '';
             if ($stream->isClosed()) {
                 return;
             }
@@ -842,6 +844,9 @@ final class RpcServer
                 foreach ($this->corsResponseHeaders() as $pair) {
                     $hdrs[] = $pair;
                 }
+            }
+            if ($errorDetail !== '') {
+                $hdrs[] = ['skir-detail', HeaderUtils::encodeStatusMessage($errorDetail)];
             }
             foreach (HeaderUtils::userHeadersToOutgoingPairs($extraHeaders) as $pair) {
                 $hdrs[] = $pair;
@@ -1244,7 +1249,7 @@ final class RpcServer
 
                 if (($httpMethod === 'GET' || $httpMethod === 'POST') && $this->isBasePath($pathOnly)) {
                     $userReqHeaders = HeaderUtils::userHeadersFromPairs($headerPairs);
-                    [$statusCode, $respContentType, $respBody, $extraHeaders] = $this->executeSimpleUnaryRequest(
+                    $simpleResult = $this->executeSimpleUnaryRequest(
                         requestBody: $reqBodyBytes,
                         requestHeaders: $userReqHeaders,
                         skirTimeout: $skirTimeout,
@@ -1252,7 +1257,9 @@ final class RpcServer
                         authority: $authority,
                         tlsPeerCertificate: $tlsPeerCert,
                     );
-                    $this->writeHttp1SimpleResponse($conn, $statusCode, $respContentType, $respBody, $extraHeaders, $closeAfter);
+                    [$statusCode, $respContentType, $respBody, $extraHeaders] = $simpleResult;
+                    $errorDetail = $simpleResult[4] ?? '';
+                    $this->writeHttp1SimpleResponse($conn, $statusCode, $respContentType, $respBody, $extraHeaders, $closeAfter, $errorDetail);
                     if ($closeAfter) {
                         return;
                     }
@@ -1328,7 +1335,7 @@ final class RpcServer
                 try {
                     $flushHeadersFn();
                     $endFrame = Framing::encodeEndStreamFrame(
-                        new EndStreamEnvelope(RpcErrorCode::DeadlineExceeded, 'Deadline exceeded', [], $ctx->responseTrailers->build()),
+                        new EndStreamEnvelope(RpcErrorCode::DeadlineExceeded, 'Deadline exceeded', '', $ctx->responseTrailers->build()),
                         $respCodec,
                         $this->minCompressionBytes,
                         $this->maxSendMessageBytes,
@@ -1386,7 +1393,7 @@ final class RpcServer
                     new EndStreamEnvelope(
                         errorCode: null,
                         message: null,
-                        details: [],
+                        detail: '',
                         trailers: $ctx->responseTrailers->build(),
                     ),
                     $respCodec,
@@ -1407,7 +1414,7 @@ final class RpcServer
                     new EndStreamEnvelope(
                         errorCode: $rpcErr->errorCode,
                         message: $rpcErr->getMessage(),
-                        details: $rpcErr->packedDetails(),
+                        detail: $rpcErr->detail,
                         trailers: $mergedTrailers,
                     ),
                     $respCodec,
@@ -1431,7 +1438,7 @@ final class RpcServer
      * Executes a Simple Unary Protocol request (`?studio`, `?list`, colon-separated, or JSON object).
      *
      * @param ?array<string, mixed> $tlsPeerCertificate
-     * @return array{0: int, 1: string, 2: string, 3: Headers}
+     * @return array{0: int, 1: string, 2: string, 3: Headers, 4?: string}
      */
     private function executeSimpleUnaryRequest(
         string $requestBody,
@@ -1605,7 +1612,7 @@ final class RpcServer
         } catch (\Throwable $e) {
             $rpcErr = $this->normalizeAndLogServerError($e, $method, $ctx);
             $hdrs = $ctx->responseHeaders->build()->mergedWith($rpcErr->headers);
-            return [$rpcErr->errorCode->httpStatus(), 'text/plain; charset=utf-8', $rpcErr->getMessage(), $hdrs];
+            return [$rpcErr->errorCode->httpStatus(), 'text/plain; charset=utf-8', $rpcErr->getMessage(), $hdrs, $rpcErr->detail];
         } finally {
             if ($deadlineTimerId !== null) {
                 EventLoop::current()->cancelTimer($deadlineTimerId);
@@ -1809,6 +1816,7 @@ final class RpcServer
         string $body,
         Headers $extraHeaders,
         bool $closeAfter,
+        string $errorDetail = '',
     ): void {
         $reason = self::httpReasonPhrase($statusCode);
         $out = "HTTP/1.1 {$statusCode} {$reason}\r\n"
@@ -1819,6 +1827,9 @@ final class RpcServer
             foreach ($this->corsResponseHeaders() as [$ck, $cv]) {
                 $out .= "{$ck}: {$cv}\r\n";
             }
+        }
+        if ($errorDetail !== '') {
+            $out .= 'skir-detail: ' . HeaderUtils::encodeStatusMessage($errorDetail) . "\r\n";
         }
         foreach (HeaderUtils::userHeadersToOutgoingPairs($extraHeaders) as [$uk, $uv]) {
             $out .= "{$uk}: {$uv}\r\n";
@@ -2131,7 +2142,7 @@ final class RpcServer
      */
     private function corsHeaders(?string $requestedHeaders): array
     {
-        $allowHeaders = 'content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-status-details-bin, skir-error-details-bin';
+        $allowHeaders = 'content-type, skir-encoding, skir-accept-encoding, skir-timeout, skir-status, skir-message, skir-detail';
         if ($requestedHeaders !== null && \trim($requestedHeaders) !== '') {
             $allowHeaders .= ', ' . $requestedHeaders;
         } else {
@@ -2141,7 +2152,7 @@ final class RpcServer
             ['access-control-allow-origin', '*'],
             ['access-control-allow-methods', 'GET, POST, OPTIONS'],
             ['access-control-allow-headers', $allowHeaders],
-            ['access-control-expose-headers', '*, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-status-details-bin, skir-error-details-bin'],
+            ['access-control-expose-headers', '*, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-detail'],
             ['access-control-max-age', '86400'],
         ];
     }
@@ -2153,7 +2164,7 @@ final class RpcServer
     {
         return [
             ['access-control-allow-origin', '*'],
-            ['access-control-expose-headers', '*, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-status-details-bin, skir-error-details-bin'],
+            ['access-control-expose-headers', '*, skir-encoding, skir-accept-encoding, skir-status, skir-message, skir-detail'],
         ];
     }
 

@@ -73,7 +73,7 @@ try do
     "   Retrieved user: #{fetched.user && fetched.user.name} (total users trailer: #{total_users_trailer})"
   )
 
-  # 3. Structured `Skir.RpcError` with typed Skir detail payload
+  # 3. Structured `Skir.RpcError` with JSON detail payload
   {:error, %RpcError{code: :invalid_argument} = err} =
     StreamingRpcClient.invoke_remote(
       client,
@@ -81,7 +81,11 @@ try do
       AddUserRequest.new(user: User.partial(user_id: 0, name: "Invalid"))
     )
 
-  detail = RpcError.get_detail(err, InvalidUserDetail.type())
+  detail =
+    case err.detail do
+      "" -> nil
+      json -> Skir.decode_json!(InvalidUserDetail.type(), json)
+    end
 
   IO.puts(
     ~s[3. Caught expected #{err.code}: "#{err.message}" -> detail: field='#{detail && detail.field}', reason='#{detail && detail.reason}']

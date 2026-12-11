@@ -8,7 +8,7 @@
 
 - **Serializers & Reflection:** Full Skir dense JSON, readable JSON, binary (`"skir"`), `TypeDescriptor`, `Timestamp`, and `Option` support.
 - **All 4 SkirRPC Method Descriptors:** `Method`, `ResponseStreamingMethod`, `RequestStreamingMethod`, `BidiStreamingMethod`, and `AnyMethod`.
-- **Core SkirRPC Types:** Immutable case-insensitive multi-value `Headers`, canonical 16-code `RpcErrorCode`, and structured `RpcError` with typed cross-language error details (`with_detail`, `get_detail`, `get_details`).
+- **Core SkirRPC Types:** Immutable case-insensitive multi-value `Headers`, canonical 16-code `RpcErrorCode`, and structured `RpcError` with an optional plain UTF-8 string `detail` (`with_detail`, `.detail`).
 - **Embedded HTTP/1.1 Unary RPC:** `Service`, `EffectfulService`, and `SimpleRpcClient` (`POST`-only, compatible with both HTTP/1.1 `Service` and HTTP/2 `RpcServer`).
 - For streaming RPCs, framed `application/skir` transport, interceptors, and built-in health checking, see the companion [`skir-roc-rpc`](../roc-rpc/README.md) package.
 

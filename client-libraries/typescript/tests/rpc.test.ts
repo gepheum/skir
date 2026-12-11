@@ -201,14 +201,16 @@ describe("RPC module integration", () => {
         err instanceof skir.RpcError && err.code === "deadline_exceeded",
     );
 
+    const defaultErr = new skir.RpcError("not_found");
+    assert.equal(defaultErr.detail, "");
+    assert.equal(defaultErr.message, "not_found");
+
     const errWithDetail = new skir.RpcError("invalid_argument", "bad", {
+      detail: '{"field":"user_id"}',
       headers: { "x-hint": "check-id" },
-    }).withDetail(skir.primitiveSerializer("int32"), 99);
+    });
     assert.equal(errWithDetail.headers.get("x-hint"), "check-id");
-    assert.equal(
-      errWithDetail.getDetail(skir.primitiveSerializer("int32")),
-      99,
-    );
+    assert.equal(errWithDetail.detail, '{"field":"user_id"}');
 
     await client.close();
   });

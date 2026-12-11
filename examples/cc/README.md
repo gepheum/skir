@@ -9,7 +9,7 @@ Example project demonstrating [Skir's C++ code generator](https://skir.build/doc
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and structured error details |
 | [`example.cc`](./example.cc) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`service_start.cc`](./service_start.cc) | HTTP/1.1 SkirRPC service (`skir-cc-client`) embedded in a `cpp-httplib` server |
 | [`standalone_server.cc`](./standalone_server.cc) | Standalone HTTP/2 SkirRPC `RpcServer` (`skir-cc-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |

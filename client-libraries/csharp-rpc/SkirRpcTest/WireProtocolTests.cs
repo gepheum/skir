@@ -13,9 +13,9 @@ public class WireProtocolTests
         byte[] msg1 = Encoding.UTF8.GetBytes("\"hello\"");
         byte[] msg2 = Encoding.UTF8.GetBytes(new string('A', 600));
         var eos = new EndStreamEnvelope(
-            Code: null,
-            Message: null,
-            Details: Array.Empty<PackedErrorDetail>(),
+            Code: RpcErrorCode.InvalidArgument,
+            Message: "bad input: 100%",
+            Detail: "{\"field\":\"req\",\"reason\":\"bad 🚀\"}",
             Trailers: Headers.Of(("x-trailer", "t1"), ("x-trailer", "t2")));
 
         byte[] f1 = WireProtocol.EncodeEnvelopeFrame(msg1, CompressionCodecs.Gzip, minCompressionBytes: 256);
@@ -41,7 +41,10 @@ public class WireProtocolTests
         Assert.Equal(msg1, decoded[0].MessagePayload);
         Assert.Equal(msg2, decoded[1].MessagePayload);
         Assert.True(decoded[2].IsEndStream);
-        Assert.True(decoded[2].EndStream!.IsOk);
+        Assert.False(decoded[2].EndStream!.IsOk);
+        Assert.Equal(RpcErrorCode.InvalidArgument, decoded[2].EndStream!.Code);
+        Assert.Equal("bad input: 100%", decoded[2].EndStream!.Message);
+        Assert.Equal("{\"field\":\"req\",\"reason\":\"bad 🚀\"}", decoded[2].EndStream!.Detail);
         Assert.Equal(["t1", "t2"], decoded[2].EndStream!.Trailers.GetAll("x-trailer"));
     }
 

@@ -65,7 +65,7 @@ try {
     $fetchedName = $fetched->user !== null ? $fetched->user->name : 'null';
     echo "   Retrieved user: {$fetchedName} (total users trailer: {$totalUsersTrailer})\n";
 
-    // 3. Structured `RpcError` with typed Skir detail payload
+    // 3. Structured `RpcError` with JSON detail payload
     try {
         $client->invokeRemote(
             Methods::addUser(),
@@ -73,7 +73,9 @@ try {
         );
     } catch (RpcError $err) {
         if ($err->errorCode === RpcErrorCode::InvalidArgument) {
-            $detail = $err->getDetail(InvalidUserDetail::serializer());
+            $detail = $err->detail !== ''
+                ? InvalidUserDetail::serializer()->fromJsonCode($err->detail)
+                : null;
             $field = $detail !== null ? $detail->field : 'null';
             $reason = $detail !== null ? $detail->reason : 'null';
             echo "3. Caught expected {$err->errorCode->value}: \"{$err->getMessage()}\" -> "

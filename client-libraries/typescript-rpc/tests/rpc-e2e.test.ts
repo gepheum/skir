@@ -35,7 +35,6 @@ import {
 
 const strSer = primitiveSerializer("string");
 const intSer = primitiveSerializer("int32");
-const strArraySer = arraySerializer(strSer);
 
 const EchoMethod: Method<string, string> = {
   name: "Echo",
@@ -374,8 +373,9 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     server.addMethod(EchoMethod, async (req, ctx) => {
       if (req === "FAIL_DETAIL") {
         throw new RpcError("invalid_argument", "bad input", {
+          detail: '["field_a","field_b"]',
           headers: { "x-err-hint": "fix-field" },
-        }).withDetail(strArraySer, ["field_a", "field_b"]);
+        });
       }
       if (req === "FAIL_SERVICE_ERR") {
         throw new ServiceError({
@@ -443,14 +443,14 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         err instanceof RpcError && err.code === "unauthenticated",
     );
 
-    // 3. Rich typed error details + custom error trailing metadata
+    // 3. Structured error detail + custom error trailing metadata
     await assert.rejects(
       () => authedClient.invokeRemote(EchoMethod, "FAIL_DETAIL"),
       (err: unknown) => {
         if (!(err instanceof RpcError)) return false;
         assert.equal(err.code, "invalid_argument");
         assert.equal(err.headers.get("x-err-hint"), "fix-field");
-        assert.deepEqual(err.getDetail(strArraySer), ["field_a", "field_b"]);
+        assert.equal(err.detail, '["field_a","field_b"]');
         return true;
       },
     );
@@ -497,8 +497,9 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     server.addMethod(EchoMethod, (req, ctx) => {
       if (req === "WEB_ERR") {
         throw new RpcError("permission_denied", "web denied", {
+          detail: '["missing_scope"]',
           headers: { "x-web-err-trailer": "denied-meta" },
-        }).withDetail(strArraySer, ["missing_scope"]);
+        });
       }
       ctx.responseHeaders.set("x-web-header", "h-val");
       ctx.responseTrailers.set("x-web-trailer", "t-val");
@@ -577,7 +578,7 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         assert.equal(err.code, "permission_denied");
         assert.equal(err.message, "web denied");
         assert.equal(err.headers.get("x-web-err-trailer"), "denied-meta");
-        assert.deepEqual(err.getDetail(strArraySer), ["missing_scope"]);
+        assert.equal(err.detail, '["missing_scope"]');
         return true;
       },
     );
@@ -841,10 +842,14 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
     // A. Cleartext server tested with default simple-protocol ServiceClient (GET, POST, and invoke)
     const cleartextServer = new RpcServer();
     cleanups.push(() => cleartextServer.shutdown({ gracePeriodMs: 100 }));
-    cleartextServer.addMethod(
-      EchoMethod,
-      (req, ctx) => `${ctx.protocol}-served:${req}`,
-    );
+    cleartextServer.addMethod(EchoMethod, (req, ctx) => {
+      if (req === "FAIL_SIMPLE_DETAIL") {
+        throw new RpcError("invalid_argument", "simple bad", {
+          detail: "café % detail\nline2",
+        });
+      }
+      return `${ctx.protocol}-served:${req}`;
+    });
     cleartextServer.addMethod(CountdownMethod, async function* (n) {
       yield n;
     });
@@ -885,6 +890,14 @@ describe("SkirRPC HTTP/2 & Web end-to-end suite", () => {
         httpMethod: "POST",
       }),
       "simple-served:via-post",
+    );
+    await assert.rejects(
+      () => simpleClient.invokeRemote(EchoMethod, "FAIL_SIMPLE_DETAIL"),
+      (err: unknown) =>
+        err instanceof RpcError &&
+        err.code === "invalid_argument" &&
+        err.message === "simple bad" &&
+        err.detail === "café % detail\nline2",
     );
 
     // 2. Simple readable JSON POST format (`{"method":"Echo","request":"hi"}`)

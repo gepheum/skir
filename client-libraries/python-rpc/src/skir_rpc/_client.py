@@ -53,8 +53,6 @@ from skir_rpc._framing import (
 from skir_rpc._headers import headers_from_incoming_pairs, headers_to_outgoing_pairs
 from skir_rpc._health import HealthCheckMethod, HealthWatchMethod, ServingStatus
 from skir_rpc._status import (
-    attach_packed_error_details,
-    decode_error_details_base64,
     decode_status_message,
     parse_rpc_status_code,
 )
@@ -1275,13 +1273,11 @@ class StreamingRpcClient:
                                         )
                                         settle_trailers(frame.envelope.trailers)
                                         settle_failure(
-                                            attach_packed_error_details(
-                                                RpcError(
-                                                    frame.envelope.code,
-                                                    frame.envelope.message,
-                                                    headers=frame.envelope.trailers,
-                                                ),
-                                                frame.envelope.details,
+                                            RpcError(
+                                                frame.envelope.code,
+                                                frame.envelope.message,
+                                                detail=frame.envelope.detail,
+                                                headers=frame.envelope.trailers,
                                             )
                                         )
                                         return
@@ -1312,13 +1308,11 @@ class StreamingRpcClient:
                                 settle_trailers(final_trailers)
                                 if end_envelope.code != "ok":
                                     settle_failure(
-                                        attach_packed_error_details(
-                                            RpcError(
-                                                end_envelope.code,
-                                                end_envelope.message,
-                                                headers=final_trailers,
-                                            ),
-                                            end_envelope.details,
+                                        RpcError(
+                                            end_envelope.code,
+                                            end_envelope.message,
+                                            detail=end_envelope.detail,
+                                            headers=final_trailers,
                                         )
                                     )
                                     return
@@ -1348,10 +1342,17 @@ class StreamingRpcClient:
 
                             if raw_status is None:
                                 if http_status != 200:
+                                    raw_detail = status_lookup.get("skir-detail")
+                                    detail = (
+                                        decode_status_message(raw_detail)
+                                        if raw_detail
+                                        else ""
+                                    )
                                     settle_failure(
                                         RpcError(
                                             http_status_to_rpc_error_code(http_status),
                                             f"HTTP status {http_status}",
+                                            detail=detail,
                                             headers=parsed_hdrs,
                                         )
                                     )
@@ -1371,18 +1372,18 @@ class StreamingRpcClient:
                                 msg = (
                                     decode_status_message(raw_msg) if raw_msg else None
                                 )
-                                raw_details = status_lookup.get(
-                                    "skir-error-details-bin"
-                                )
-                                details = (
-                                    decode_error_details_base64(raw_details)
-                                    if raw_details
-                                    else None
+                                raw_detail = status_lookup.get("skir-detail")
+                                detail = (
+                                    decode_status_message(raw_detail)
+                                    if raw_detail
+                                    else ""
                                 )
                                 settle_failure(
-                                    attach_packed_error_details(
-                                        RpcError(code, msg, headers=parsed_hdrs),
-                                        details,
+                                    RpcError(
+                                        code,
+                                        msg,
+                                        detail=detail,
+                                        headers=parsed_hdrs,
                                     )
                                 )
                                 return

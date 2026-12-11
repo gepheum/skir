@@ -64,7 +64,7 @@ pub fn formatTimeoutHeader(buf: []u8, timeout_ms: u64) []const u8 {
 /// For streaming RPCs (response-streaming, request-streaming, and full-duplex
 /// bidirectional streaming), HTTP/2 connection multiplexing, `dns:///` load
 /// balancing, message compression (`gzip`/`deflate`), interceptors, trailing
-/// headers, and typed `RpcError` details, use `StreamingRpcClient` in the
+/// headers, and structured `RpcError` details, use `StreamingRpcClient` in the
 /// `skir_rpc` package.
 pub const SimpleRpcClient = struct {
     /// Configuration options for `SimpleRpcClient.init`.
@@ -347,23 +347,24 @@ pub const SimpleRpcClient = struct {
         var err_headers = try http_resp.headers.clone(allocator);
         errdefer err_headers.deinit(allocator);
 
-        var details: []rpc_error_mod.PackedErrorDetail = &.{};
-        var owns_details = false;
-        if (http_resp.headers.getFirst("skir-error-details-bin")) |b64| {
-            if (rpc_error_mod.decodeErrorDetailsBase64(allocator, b64)) |parsed_details| {
-                details = parsed_details;
-                owns_details = true;
-            } else |_| {}
+        var detail: []const u8 = "";
+        var owns_detail = false;
+        if (http_resp.headers.getFirst("skir-detail")) |sd| {
+            if (sd.len > 0) {
+                detail = try service_mod.percentDecodeQuery(allocator, sd);
+                owns_detail = true;
+            }
         }
+        errdefer if (owns_detail) allocator.free(detail);
 
         return .{ .err = .{
             .status_code = http_resp.status_code,
             .code = code,
             .message = final_msg,
+            .detail = detail,
             .headers = err_headers,
-            .details = details,
             ._owns_message = true,
-            ._owns_details = owns_details,
+            ._owns_detail = owns_detail,
         } };
     }
 
@@ -968,7 +969,7 @@ test "SimpleRpcClient end-to-end over TCP: POST, default_headers, per-call heade
                 if (want_custom_code) |forced| {
                     const resp_wire = std.fmt.allocPrint(
                         a,
-                        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nx-skir-rpc-code: {s}\r\nx-server-tag: zig-test\r\nContent-Length: 12\r\nConnection: close\r\n\r\nforced error",
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nx-skir-rpc-code: {s}\r\nskir-detail: field%3Astate%20100%25%20caf%C3%A9\r\nx-server-tag: zig-test\r\nContent-Length: 12\r\nConnection: close\r\n\r\nforced error",
                         .{forced},
                     ) catch continue;
                     conn.stream.writeAll(resp_wire) catch {};
@@ -1103,6 +1104,7 @@ test "SimpleRpcClient end-to-end over TCP: POST, default_headers, per-call heade
                 defer e.deinit(alloc);
                 try std.testing.expectEqual(RpcErrorCode.failed_precondition, e.code);
                 try std.testing.expectEqualStrings("forced error", e.message);
+                try std.testing.expectEqualStrings("field:state 100% café", e.detail);
             },
         }
     }

@@ -4,7 +4,7 @@ defmodule SkirExample.StandaloneServer do
 
   Demonstrates:
     1. Unary RPCs (`AddUser`, `GetUser`) with response headers, trailers, and
-       typed `Skir.RpcError` validation details (`InvalidUserDetail`)
+       structured `Skir.RpcError` validation details (`InvalidUserDetail`)
     2. Response-streaming RPC (`WatchUsers`) via `RpcServer.using_stream_writer/1`
        pushing live user-creation events until the client cancels
     3. Request-streaming RPC (`BatchAddUsers`) consuming a stream of `User` structs
@@ -208,9 +208,8 @@ defmodule SkirExample.StandaloneServer do
   defp store_user(state_pid, %User{user_id: user_id, name: name} = user) do
     cond do
       user_id <= 0 ->
-        err =
-          RpcError.new(:invalid_argument, "Invalid user_id: #{user_id}")
-          |> RpcError.with_detail(
+        detail_json =
+          Skir.encode_json!(
             InvalidUserDetail.type(),
             InvalidUserDetail.new(
               field: "user_id",
@@ -218,18 +217,25 @@ defmodule SkirExample.StandaloneServer do
             )
           )
 
+        err =
+          RpcError.new(:invalid_argument, "Invalid user_id: #{user_id}")
+          |> RpcError.with_detail(detail_json)
+
         {:error, err}
 
       String.trim(name) == "" ->
-        err =
-          RpcError.new(:invalid_argument, "User name must not be empty")
-          |> RpcError.with_detail(
+        detail_json =
+          Skir.encode_json!(
             InvalidUserDetail.type(),
             InvalidUserDetail.new(
               field: "name",
               reason: "name must not be empty"
             )
           )
+
+        err =
+          RpcError.new(:invalid_argument, "User name must not be empty")
+          |> RpcError.with_detail(detail_json)
 
         {:error, err}
 

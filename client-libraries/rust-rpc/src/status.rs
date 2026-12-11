@@ -1,5 +1,4 @@
-use base64::Engine as _;
-use skir_client::{Headers, PackedErrorDetail, RpcError, RpcErrorCode};
+use skir_client::{Headers, RpcError, RpcErrorCode};
 
 /// Internal wire status representing either success (`0` / `"ok"`) or one of
 /// the 16 canonical [`RpcErrorCode`] failures (`1..=16`).
@@ -70,77 +69,6 @@ pub fn parse_wire_status_str(raw: &str) -> RpcStatus {
     }
 }
 
-/// Encodes a slice of [`PackedErrorDetail`] entries into the binary wire format:
-/// `[count: u16 BE] ( [id_len: u16 BE][id UTF-8][payload_len: u32 BE][payload] )*`.
-pub fn encode_error_details_wire(details: &[PackedErrorDetail]) -> Vec<u8> {
-    let count = details.len().min(u16::MAX as usize);
-    let mut total_bytes = 2usize;
-    for d in details.iter().take(count) {
-        total_bytes += 2 + d.type_id.len().min(u16::MAX as usize) + 4 + d.payload.len();
-    }
-    let mut out = Vec::with_capacity(total_bytes);
-    out.extend_from_slice(&(count as u16).to_be_bytes());
-    for d in details.iter().take(count) {
-        let id_bytes = d.type_id.as_bytes();
-        let id_len = id_bytes.len().min(u16::MAX as usize);
-        out.extend_from_slice(&(id_len as u16).to_be_bytes());
-        out.extend_from_slice(&id_bytes[..id_len]);
-        out.extend_from_slice(&(d.payload.len() as u32).to_be_bytes());
-        out.extend_from_slice(&d.payload);
-    }
-    out
-}
-
-/// Decodes a binary error-details buffer back into [`PackedErrorDetail`] entries.
-pub fn decode_error_details_wire(buf: &[u8]) -> Vec<PackedErrorDetail> {
-    if buf.len() < 2 {
-        return Vec::new();
-    }
-    let count = u16::from_be_bytes([buf[0], buf[1]]) as usize;
-    let mut offset = 2usize;
-    let mut out = Vec::with_capacity(count.min(16));
-    for _ in 0..count {
-        if offset + 2 > buf.len() {
-            break;
-        }
-        let id_len = u16::from_be_bytes([buf[offset], buf[offset + 1]]) as usize;
-        offset += 2;
-        if offset + id_len + 4 > buf.len() {
-            break;
-        }
-        let type_id = String::from_utf8_lossy(&buf[offset..offset + id_len]).into_owned();
-        offset += id_len;
-        let payload_len = u32::from_be_bytes([
-            buf[offset],
-            buf[offset + 1],
-            buf[offset + 2],
-            buf[offset + 3],
-        ]) as usize;
-        offset += 4;
-        if offset + payload_len > buf.len() {
-            break;
-        }
-        let payload = buf[offset..offset + payload_len].to_vec();
-        offset += payload_len;
-        out.push(PackedErrorDetail { type_id, payload });
-    }
-    out
-}
-
-/// Encodes [`PackedErrorDetail`] entries as a standard Base64 string.
-pub fn encode_error_details_base64(details: &[PackedErrorDetail]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(encode_error_details_wire(details))
-}
-
-/// Decodes a Base64-encoded error-details string into [`PackedErrorDetail`] entries.
-pub fn decode_error_details_base64(b64: &str) -> Result<Vec<PackedErrorDetail>, String> {
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(b64.trim())
-        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64.trim()))
-        .map_err(|e| format!("invalid base64 in error details: {e}"))?;
-    Ok(decode_error_details_wire(&raw))
-}
-
 /// Converts a deprecated [`skir_client::ServiceError`] into an [`RpcError`].
 #[allow(deprecated)]
 pub fn service_error_to_rpc_error(err: &skir_client::ServiceError) -> RpcError {
@@ -149,7 +77,7 @@ pub fn service_error_to_rpc_error(err: &skir_client::ServiceError) -> RpcError {
         .with_status_code(status)
 }
 
-/// Percent-encodes non-ASCII or control characters for `skir-message` HTTP headers.
+/// Percent-encodes non-ASCII or control characters for `skir-message` and `skir-detail` HTTP headers.
 pub fn encode_status_message(message: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(message.len());
@@ -165,7 +93,7 @@ pub fn encode_status_message(message: &str) -> String {
     out
 }
 
-/// Decodes a percent-encoded `skir-message` HTTP header back into UTF-8.
+/// Decodes a percent-encoded `skir-message` or `skir-detail` HTTP header back into UTF-8.
 pub fn decode_status_message(encoded: &str) -> String {
     percent_decode_uri_component(encoded).unwrap_or_else(|_| encoded.to_owned())
 }

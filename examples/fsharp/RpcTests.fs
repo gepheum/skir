@@ -92,7 +92,7 @@ let runAllAsync () : Task =
 
             check (fromSimple.User |> Option.map (fun u -> u.Name) = Some "Jane") "Expected Jane"
 
-            // 4. Typed RpcException detail on empty user name
+            // 4. Structured RpcException detail on empty user name
             let mutable caughtInvalid = false
 
             try
@@ -106,8 +106,8 @@ let runAllAsync () : Task =
             with :? RpcException as ex ->
                 caughtInvalid <- true
                 check (ex.Code = RpcErrorCode.InvalidArgument) (sprintf "Expected InvalidArgument, got %O" ex.Code)
-                let mutable detail = InvalidUserDetail.Default
-                check (ex.TryGetDetail(InvalidUserDetail.Serializer, &detail)) "Expected InvalidUserDetail"
+                check (not (String.IsNullOrEmpty(ex.Detail))) "Expected InvalidUserDetail JSON in RpcException.Detail"
+                let detail = InvalidUserDetail.Serializer.FromJson(ex.Detail)
                 check (detail.Field = "name") (sprintf "Expected field='name', got '%s'" detail.Field)
 
             check caughtInvalid "Expected RpcException for empty user name"

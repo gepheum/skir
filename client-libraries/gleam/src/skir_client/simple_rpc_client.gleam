@@ -258,25 +258,17 @@ fn decode_http_error(
     }
   }
 
-  let details_b64 = case
-    headers.get_first(resp_headers, "skir-error-details-bin")
-  {
-    Ok(v) -> Ok(v)
-    Error(_) -> headers.get_first(resp_headers, "skir-status-details-bin")
-  }
-  let details = case details_b64 {
-    Ok(b64) ->
-      rpc_error.unpack_details_base64(b64)
-      |> result.unwrap([])
-    Error(_) -> []
+  let detail = case headers.get_first(resp_headers, "skir-detail") {
+    Ok(encoded) -> rpc_error.decode_status_message(encoded)
+    Error(_) -> ""
   }
 
   rpc_error.RpcError(
     code: code,
     message: message,
+    detail: detail,
     headers: resp_headers,
     trailers: headers.empty(),
-    details: details,
   )
 }
 

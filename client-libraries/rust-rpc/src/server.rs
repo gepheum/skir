@@ -30,8 +30,8 @@ use crate::framing::{
 };
 use crate::health::{health_check_method, health_watch_method, HealthRegistry, ServingStatus};
 use crate::status::{
-    append_custom_headers_to_http_map, headers_from_http_map, percent_decode_uri_component,
-    service_error_to_rpc_error, RpcStatus,
+    append_custom_headers_to_http_map, encode_status_message, headers_from_http_map,
+    percent_decode_uri_component, service_error_to_rpc_error, RpcStatus,
 };
 use crate::timeout::{now_epoch_ms, parse_timeout_header};
 use crate::tls::TlsServerOptions;
@@ -1267,7 +1267,7 @@ struct ServerSharedState<AuthMeta> {
 ///   callers.
 /// - Built-in Health Checking (`skir.health.Check`, `skir.health.Watch`,
 ///   `GET /healthz`), `gzip`/`deflate`/`br` compression, deadlines, cooperative
-///   cancellation, interceptors, typed [`RpcError`] details, and graceful
+///   cancellation, interceptors, structured [`RpcError`] details, and graceful
 ///   HTTP/2 `GOAWAY` connection draining.
 pub struct RpcServer<AuthMeta = ()> {
     options: RpcServerOptions<AuthMeta>,
@@ -2293,14 +2293,14 @@ async fn execute_h2_framed_call<AuthMeta>(
             let merged_trailers = pre_auth_ctx
                 .response_trailers()
                 .merged_with(&rpc_err.headers);
-            let details = rpc_err.packed_details().to_vec();
+            let detail = rpc_err.detail;
             write_h2_terminal_status(
                 &shared,
                 &mut responder,
                 outbound_codec.as_ref(),
                 RpcStatus::Error(rpc_err.code),
                 Some(rpc_err.message),
-                details,
+                detail,
                 merged_trailers,
             )
             .await;
@@ -2411,7 +2411,7 @@ async fn execute_h2_framed_call<AuthMeta>(
                 outbound_codec.as_ref(),
                 RpcStatus::Ok,
                 None,
-                Vec::new(),
+                String::new(),
                 trailers,
             )
             .await;
@@ -2421,14 +2421,14 @@ async fn execute_h2_framed_call<AuthMeta>(
             let custom_hdrs = ctx.response_headers().clone();
             responder.flush_headers(&shared, outbound_codec.name(), &custom_hdrs);
             let merged_trailers = ctx.response_trailers().merged_with(&rpc_err.headers);
-            let details = rpc_err.packed_details().to_vec();
+            let detail = rpc_err.detail;
             write_h2_terminal_status(
                 &shared,
                 &mut responder,
                 outbound_codec.as_ref(),
                 RpcStatus::Error(rpc_err.code),
                 Some(rpc_err.message),
-                details,
+                detail,
                 merged_trailers,
             )
             .await;
@@ -2520,14 +2520,14 @@ async fn send_early_h2_framed_error<AuthMeta>(
 ) {
     let identity = shared.compression_registry.identity();
     responder.flush_headers(shared, "identity", &Headers::new());
-    let details = err.packed_details().to_vec();
+    let detail = err.detail;
     write_h2_terminal_status(
         shared,
         responder,
         identity.as_ref(),
         RpcStatus::Error(err.code),
         Some(err.message),
-        details,
+        detail,
         err.headers,
     )
     .await;
@@ -2539,13 +2539,13 @@ async fn write_h2_terminal_status<AuthMeta>(
     codec: &dyn CompressionCodec,
     status: RpcStatus,
     message: Option<String>,
-    details: Vec<skir_client::PackedErrorDetail>,
+    detail: String,
     trailers: Headers,
 ) {
     let env = EndStreamEnvelope {
         status,
         message,
-        details,
+        detail,
         trailers,
     };
     if let Ok(end_frame) = encode_end_stream_frame(
@@ -3343,17 +3343,17 @@ async fn execute_h1_framed_call<S: AsyncRead + AsyncWrite + Unpin, AuthMeta>(
         Ok(()) => EndStreamEnvelope {
             status: RpcStatus::Ok,
             message: None,
-            details: Vec::new(),
+            detail: String::new(),
             trailers: ctx.response_trailers().clone(),
         },
         Err(failure) => {
             let rpc_err = shared.normalize_failure(failure, registered.method.as_ref(), &ctx);
             let merged_trailers = ctx.response_trailers().merged_with(&rpc_err.headers);
-            let details = rpc_err.packed_details().to_vec();
+            let detail = rpc_err.detail;
             EndStreamEnvelope {
                 status: RpcStatus::Error(rpc_err.code),
                 message: Some(rpc_err.message),
-                details,
+                detail,
                 trailers: merged_trailers,
             }
         }
@@ -3378,11 +3378,11 @@ async fn write_h1_early_framed_error<S: AsyncWrite + Unpin, AuthMeta>(
 ) -> io::Result<()> {
     write_h1_chunked_headers(io, shared, "identity", &Headers::new()).await?;
     let identity = shared.compression_registry.identity();
-    let details = err.packed_details().to_vec();
+    let detail = err.detail;
     let env = EndStreamEnvelope {
         status: RpcStatus::Error(err.code),
         message: Some(err.message),
-        details,
+        detail,
         trailers: err.headers,
     };
     if let Ok(end_frame) = encode_end_stream_frame(
@@ -3967,9 +3967,12 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
                         format!("auth_extractor failed: {msg}"),
                     ),
                 };
-                let extra_headers = pre_auth_ctx
+                let mut extra_headers = pre_auth_ctx
                     .response_headers()
                     .merged_with(&rpc_err.headers);
+                if !rpc_err.detail.is_empty() {
+                    extra_headers.set("skir-detail", encode_status_message(&rpc_err.detail));
+                }
                 return SimpleResponsePayload {
                     status_code: rpc_err.code.http_status(),
                     content_type: "text/plain; charset=utf-8",
@@ -3990,7 +3993,10 @@ impl<AuthMeta: Send + Sync + 'static> ServerSharedState<AuthMeta> {
                 Ok(v) => response_val = Some(v),
                 Err(failure) => {
                     let rpc_err = self.normalize_failure(failure, registered.method.as_ref(), &ctx);
-                    let extra_headers = ctx.response_headers().merged_with(&rpc_err.headers);
+                    let mut extra_headers = ctx.response_headers().merged_with(&rpc_err.headers);
+                    if !rpc_err.detail.is_empty() {
+                        extra_headers.set("skir-detail", encode_status_message(&rpc_err.detail));
+                    }
                     return SimpleResponsePayload {
                         status_code: rpc_err.status_code,
                         content_type: "text/plain; charset=utf-8",

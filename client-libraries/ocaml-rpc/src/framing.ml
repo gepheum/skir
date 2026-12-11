@@ -12,7 +12,7 @@ type frame = {
 type end_stream_status = {
   code : int;
   message : string;
-  raw_details : Skir.Rpc_error.raw_detail list;
+  detail : string;
   trailers : Skir.Headers.t;
 }
 
@@ -55,14 +55,8 @@ let encode_end_stream_frame ~(codec : Compression.codec)
     else fields @ [ ("message", Skir.Json.String status.message) ]
   in
   let fields =
-    if status.raw_details = [] then fields
-    else
-      fields
-      @ [
-          ( "details",
-            Skir.Json.String
-              (Skir.Rpc_error.encode_details_base64 status.raw_details) );
-        ]
+    if status.detail = "" then fields
+    else fields @ [ ("detail", Skir.Json.String status.detail) ]
   in
   let fields =
     if Skir.Headers.is_empty status.trailers then fields
@@ -107,10 +101,10 @@ let decode_end_stream_json (json_str : string) :
       | Some (Skir.Json.String s) -> s
       | _ -> ""
     in
-    let raw_details =
-      match List.assoc_opt "details" fields with
-      | Some (Skir.Json.String b64) -> Skir.Rpc_error.decode_details_base64 b64
-      | _ -> []
+    let detail =
+      match List.assoc_opt "detail" fields with
+      | Some (Skir.Json.String s) -> s
+      | _ -> ""
     in
     let trailers =
       match List.assoc_opt "trailers" fields with
@@ -133,7 +127,7 @@ let decode_end_stream_json (json_str : string) :
         Skir.Headers.from_multi_map mm
       | _ -> Skir.Headers.empty
     in
-    Ok { code; message; raw_details; trailers }
+    Ok { code; message; detail; trailers }
   | Ok _ ->
     Error
       (Skir.Rpc_error.create Skir.Data_loss

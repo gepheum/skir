@@ -3,7 +3,7 @@
 // Demonstrates all 4 RPC modes over a multiplexed HTTP/2 connection:
 //  1. Built-in health check (`CheckHealth`)
 //  2. Unary RPCs (`AddUser`, `GetUser`) with response headers & trailers
-//  3. Structured `RpcError` handling + typed `InvalidUserDetail` decoding
+//  3. Structured `RpcError` handling + JSON `InvalidUserDetail` decoding
 //  4. Request-streaming RPC (`BatchAddUsers`)
 //  5. Real-time response-streaming RPC (`WatchUsers`) with automatic cancellation
 //  6. Full-duplex bidirectional-streaming RPC (`SupportChat`)
@@ -90,7 +90,7 @@ func main() {
 		)
 	}
 
-	// 3. Structured `RpcError` with typed `InvalidUserDetail` payload.
+	// 3. Structured `RpcError` with JSON `InvalidUserDetail` payload.
 	_, err = skirrpc.InvokeRemote(
 		ctx,
 		client,
@@ -101,14 +101,16 @@ func main() {
 	)
 	var rpcErr *skir.RpcError
 	if errors.As(err, &rpcErr) && rpcErr.Code == skir.RpcErrorCodeInvalidArgument {
-		if detail, ok := skir.GetErrorDetail(rpcErr, svc.InvalidUserDetail_serializer()); ok {
-			fmt.Printf(
-				"3. Caught expected %s: %q -> detail: field=%q, reason=%q\n",
-				rpcErr.Code,
-				rpcErr.Message,
-				detail.Field(),
-				detail.Reason(),
-			)
+		if rpcErr.Detail != "" {
+			if detail, decErr := svc.InvalidUserDetail_serializer().FromJson(rpcErr.Detail); decErr == nil {
+				fmt.Printf(
+					"3. Caught expected %s: %q -> detail: field=%q, reason=%q\n",
+					rpcErr.Code,
+					rpcErr.Message,
+					detail.Field(),
+					detail.Reason(),
+				)
+			}
 		}
 	} else if err != nil {
 		panic(err)

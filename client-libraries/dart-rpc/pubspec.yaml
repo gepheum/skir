@@ -1,6 +1,6 @@
 name: skir_rpc
 description: Full HTTP/2 and streaming SkirRPC server and client for Dart.
-version: 0.1.1
+version: 0.1.2
 homepage: https://skir.build/docs/dart
 repository: https://github.com/gepheum/skir/tree/main/client-libraries/dart-rpc
 

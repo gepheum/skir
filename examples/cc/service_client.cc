@@ -6,7 +6,7 @@
 //   - Standalone HTTP/2 `RpcServer` (`./build/standalone_server`)
 //
 // For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
-// headers, and typed `RpcError` details, see `streaming_client.cc`.
+// headers, and structured `RpcError` details, see `streaming_client.cc`.
 //
 // Run with:
 //   ./build/service_client

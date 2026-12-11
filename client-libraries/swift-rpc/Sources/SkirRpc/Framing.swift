@@ -28,20 +28,20 @@ public struct EndOfStreamPayload: Sendable {
   public let code: Int
   /// Optional human-readable error message.
   public let message: String?
-  /// Optional Base64-encoded binary error details.
-  public let details: String?
+  /// Optional UTF-8 error detail string.
+  public let detail: String?
   /// Optional response trailing headers.
   public let trailers: Headers
 
   public init(
     code: Int = 0,
     message: String? = nil,
-    details: String? = nil,
+    detail: String? = nil,
     trailers: Headers = .empty
   ) {
     self.code = code
     self.message = message
-    self.details = details
+    self.detail = detail
     self.trailers = trailers
   }
 
@@ -51,8 +51,8 @@ public struct EndOfStreamPayload: Sendable {
     if let message, !message.isEmpty {
       obj["message"] = message
     }
-    if let details, !details.isEmpty {
-      obj["details"] = details
+    if let detail, !detail.isEmpty {
+      obj["detail"] = detail
     }
     if !trailers.isEmpty {
       obj["trailers"] = trailers.toMultiMap()
@@ -81,7 +81,8 @@ public struct EndOfStreamPayload: Sendable {
       code = 0
     }
     let message = obj["message"] as? String
-    let details = obj["details"] as? String
+    let rawDetail = obj["detail"] as? String
+    let detail = (rawDetail?.isEmpty == false) ? rawDetail : nil
     var trailers = Headers()
     if let rawTrailers = obj["trailers"] as? [String: Any] {
       for (k, v) in rawTrailers {
@@ -97,7 +98,7 @@ public struct EndOfStreamPayload: Sendable {
     return EndOfStreamPayload(
       code: code,
       message: message,
-      details: details,
+      detail: detail,
       trailers: trailers
     )
   }

@@ -91,7 +91,7 @@ let test_rpc_server_end_to_end () =
           in
           assert (status = Health.Serving);
 
-          (* Typed error detail *)
+          (* Structured error detail (InvalidUserDetail JSON in Rpc_error.detail) *)
           (match
              Streaming_rpc_client.invoke_remote client
                Service_skir.add_user_method
@@ -103,12 +103,12 @@ let test_rpc_server_end_to_end () =
           | Error err ->
             assert (err.code = Skir.Invalid_argument);
             (match
-               Rpc_error.get_detail
+               Skir.from_json_code
                  (Service_skir.InvalidUserDetail.serializer ())
-                 err
+                 err.detail
              with
-            | Some detail -> assert (detail.field = "user_id")
-            | None -> failwith "Expected InvalidUserDetail"));
+            | Ok detail -> assert (detail.field = "user_id")
+            | Error msg -> failwith ("Expected InvalidUserDetail: " ^ msg)));
 
           (* Request-streaming BatchAddUsers *)
           let batch_call =

@@ -111,7 +111,7 @@ final class RpcTest extends TestCase
             );
             self::assertNull($missing->user);
 
-            // 3. Typed RpcError with InvalidUserDetail (bad user_id and empty name)
+            // 3. Structured RpcError with InvalidUserDetail JSON (bad user_id and empty name)
             try {
                 $client->invokeRemote(
                     Methods::addUser(),
@@ -120,8 +120,8 @@ final class RpcTest extends TestCase
                 self::fail('Expected InvalidArgument RpcError');
             } catch (RpcError $err) {
                 self::assertSame(RpcErrorCode::InvalidArgument, $err->errorCode);
-                $detail = $err->getDetail(InvalidUserDetail::serializer());
-                self::assertNotNull($detail);
+                self::assertNotSame('', $err->detail);
+                $detail = InvalidUserDetail::serializer()->fromJsonCode($err->detail);
                 self::assertSame('user_id', $detail->field);
             }
 
@@ -133,8 +133,8 @@ final class RpcTest extends TestCase
                 self::fail('Expected InvalidArgument RpcError for blank name');
             } catch (RpcError $err) {
                 self::assertSame(RpcErrorCode::InvalidArgument, $err->errorCode);
-                $detail = $err->getDetail(InvalidUserDetail::serializer());
-                self::assertNotNull($detail);
+                self::assertNotSame('', $err->detail);
+                $detail = InvalidUserDetail::serializer()->fromJsonCode($err->detail);
                 self::assertSame('name', $detail->field);
             }
 

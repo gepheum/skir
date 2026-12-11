@@ -3,7 +3,7 @@
 // Demonstrates all 4 RPC modes over a multiplexed HTTP/2 connection:
 //   1. Built-in health check (`check_health`)
 //   2. Unary RPCs (`AddUser`, `GetUser`) with response headers & trailers
-//   3. Structured `RpcError` handling + typed `InvalidUserDetail` decoding
+//   3. Structured `RpcError` handling + JSON `InvalidUserDetail` decoding
 //   4. Request-streaming RPC (`BatchAddUsers`) via both `invoke_remote` and `open_stream`
 //   5. Real-time response-streaming RPC (`WatchUsers`) with automatic cancellation
 //   6. Full-duplex bidirectional-streaming RPC (`SupportChat`) via `open_stream`
@@ -21,6 +21,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use skir_rpc::{CallOptions, RpcErrorCode, StreamingRpcClient, StreamingRpcClientOptions};
+
+use skir_rust_example::skir_client::UnrecognizedValues;
 
 use skir_rust_example::skirout::base::service::{
     add_user_method, batch_add_users_method, get_user_method, support_chat_method,
@@ -83,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         total_users_trailer.lock().unwrap()
     );
 
-    // 3. Structured `RpcError` with typed `InvalidUserDetail` payload.
+    // 3. Structured `RpcError` with JSON `InvalidUserDetail` payload.
     match client
         .invoke_remote(
             add_user_method(),
@@ -100,7 +102,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         Ok(_) => panic!("expected invalid_argument error"),
         Err(err) if err.code == RpcErrorCode::InvalidArgument => {
-            let detail = err.get_detail(&InvalidUserDetail::serializer());
+            let detail = (!err.detail.is_empty())
+                .then(|| {
+                    InvalidUserDetail::serializer()
+                        .from_json(&err.detail, UnrecognizedValues::Keep)
+                        .ok()
+                })
+                .flatten();
             println!(
                 "3. Caught expected {}: {:?} -> detail: {:?}",
                 err.code, err.message, detail

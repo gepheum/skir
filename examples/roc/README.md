@@ -9,12 +9,12 @@ Example project demonstrating [Skir's Roc code generator](https://skir.build/doc
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`snippets.roc`](./snippets.roc) | Walkthrough of generated nominal structs, enums, JSON/binary serialization, constants, and reflection |
 | [`start_service.roc`](./start_service.roc) | Embedded HTTP/1.1 SkirRPC `EffectfulService` (`skir-roc-client`) on `basic-webserver` + SQLite |
-| [`standalone_server.roc`](./standalone_server.roc) | Standalone `SkirRpc.RpcServer` (`skir-roc-rpc`) on `basic-webserver` supporting unary and all 3 streaming modes, typed error details, `/healthz`, `?list`, `?studio`, and HTTP/1.1 interop |
+| [`standalone_server.roc`](./standalone_server.roc) | Standalone `SkirRpc.RpcServer` (`skir-roc-rpc`) on `basic-webserver` supporting unary and all 3 streaming modes, error details, `/healthz`, `?list`, `?studio`, and HTTP/1.1 interop |
 | [`call_service.roc`](./call_service.roc) | `Skir.SimpleRpcClient` (`skir-roc-client`) — lightweight HTTP/1.1 unary client |
-| [`streaming_client.roc`](./streaming_client.roc) | `SkirRpc.StreamingRpcClient` (`skir-roc-rpc`) — framed `application/skir` client covering all 4 RPC modes, typed error details, and health checks |
+| [`streaming_client.roc`](./streaming_client.roc) | `SkirRpc.StreamingRpcClient` (`skir-roc-rpc`) — framed `application/skir` client covering all 4 RPC modes, error details, and health checks |
 | [`rpc_example.roc`](./rpc_example.roc) | Self-contained in-process demo & `expect` tests for `Service`, `RpcServer`, `SimpleRpcClient`, and `StreamingRpcClient` |
 
 ---

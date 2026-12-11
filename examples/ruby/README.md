@@ -9,13 +9,13 @@ Example project demonstrating [Skir's Ruby code generator](https://skir.build/do
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details (`InvalidUserDetail`) |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details (`InvalidUserDetail`) |
 | [`snippets.rb`](./snippets.rb) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`start_service.rb`](./start_service.rb) | Embedded HTTP/1.1 SkirRPC `Skir::Service` (`skir-client`) served with WEBrick |
-| [`standalone_server.rb`](./standalone_server.rb) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `SkirRpc::RpcServer` (`skir-rpc`) supporting unary and all 3 streaming modes, typed error details, health checks, and Skir Studio |
-| [`streaming_client.rb`](./streaming_client.rb) | `SkirRpc::StreamingRpcClient` (`skir-rpc`) — HTTP/2 client calling all 5 methods, health checks, and typed error details |
+| [`standalone_server.rb`](./standalone_server.rb) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `SkirRpc::RpcServer` (`skir-rpc`) supporting unary and all 3 streaming modes, error details, health checks, and Skir Studio |
+| [`streaming_client.rb`](./streaming_client.rb) | `SkirRpc::StreamingRpcClient` (`skir-rpc`) — HTTP/2 client calling all 5 methods, health checks, and error details |
 | [`simple_client.rb`](./simple_client.rb) | `Skir::SimpleRpcClient` (`skir-client`) — zero-extra-dependency HTTP/1.1 unary client compatible with both embedded `Service` and standalone `RpcServer` |
-| [`test_rpc.rb`](./test_rpc.rb) | Automated end-to-end Minitest suite covering all 5 methods, typed error details, health checks, and `SimpleRpcClient` |
+| [`test_rpc.rb`](./test_rpc.rb) | Automated end-to-end Minitest suite covering all 5 methods, error details, health checks, and `SimpleRpcClient` |
 
 ---
 
@@ -81,7 +81,7 @@ While `standalone_server.rb` is running:
 In Terminal 2, run either client against it:
 
 ```shell
-# 1. HTTP/2 client (health check, unary, typed error details, request-streaming, response-streaming, bidi chat)
+# 1. HTTP/2 client (health check, unary, error details, request-streaming, response-streaming, bidi chat)
 bundle exec ruby streaming_client.rb
 
 # 2. Zero-extra-dependency HTTP/1.1 unary client

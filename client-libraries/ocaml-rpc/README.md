@@ -11,7 +11,7 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 - **Self-hosted HTTP/2 + HTTP/1.1 server (`Rpc_server`):** Serves HTTP/2 (`h2` TLS/mTLS ALPN or cleartext `h2c` prior-knowledge `"PRI "` peek) and HTTP/1.1 (`POST`, `GET` query-string for browser clients, chunked `application/skir` for `WebStreamingRpcClient`, `?list`, `?studio`, `GET /healthz`, `OPTIONS` CORS) on a **single port**, with graceful `GOAWAY` draining.
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in compact Skir binary format (and JSON for HTTP/1.1 unary calls) while decoding framed messages via `Skir.from_bytes` (accepting both Skir binary and UTF-8 JSON frames transparently).
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`Skir.rpc_error_code`: `Cancelled`, `Not_found`, `Invalid_argument`, `Unauthenticated`, ...), initial & trailing `Skir.Headers`, and typed Skir error details (`Rpc_error.with_detail` / `Rpc_error.get_detail` / `Rpc_error.get_details`).
+- **Rich status & error details:** All 16 canonical error codes (`Skir.rpc_error_code`: `Cancelled`, `Not_found`, `Invalid_argument`, `Unauthenticated`, ...), initial & trailing `Skir.Headers`, and a plain UTF-8 string `detail` field (`Rpc_error.with_detail` / `err.detail`).
 - **Compression:** Built-in `gzip` and `deflate` with streaming decompression-bomb protection (`max_receive_message_bytes`), plus pluggable custom codecs.
 - **Built-in operational services:** Health checking (`check_health`, streaming `watch_health`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -140,24 +140,27 @@ let () =
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
-Handlers raise `Rpc_error.Rpc_exn` (or `Rpc_error.raise_error`) with any of the 16 canonical `Skir.rpc_error_code` variants and optional typed Skir error details:
+Handlers raise `Rpc_error.Rpc_exn` (or `Rpc_error.raise_error`) with any of the 16 canonical `Skir.rpc_error_code` variants and an optional plain UTF-8 string `detail` (for example a JSON-serialized Skir struct):
 
 ```ocaml
 (* Server *)
 let err =
   Rpc_error.create Skir.Resource_exhausted "Daily quota exceeded"
-  |> Rpc_error.with_detail quota_failure_serializer failure_record
+  |> Rpc_error.with_detail
+       (Skir.to_dense_json_code quota_failure_serializer failure_record)
 in
 raise (Rpc_error.Rpc_exn err)
 
 (* Client *)
 match Streaming_rpc_client.invoke_remote client my_method req with
 | Error err ->
-  (match Rpc_error.get_detail quota_failure_serializer err with
-  | Some detail -> ...
-  | None -> ...)
+  if err.detail <> "" then (
+    match Skir.from_json_code quota_failure_serializer err.detail with
+    | Ok detail -> ...
+    | Error _ -> ...)
+  else ...
 | Ok resp -> ...
 ```
 

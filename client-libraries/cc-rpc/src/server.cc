@@ -1819,7 +1819,7 @@ struct RpcServerEngine::Impl {
       EndStreamEnvelope eos;
       eos.error_code = err.code();
       eos.message = err.message();
-      eos.details = err.details();
+      eos.detail = err.detail();
       eos.trailers = err.headers();
       RpcResult<std::string> frame = EncodeEndStreamFrame(
           eos, IdentityCompressionCodec().get(), config.min_compression_bytes,
@@ -1930,13 +1930,12 @@ struct RpcServerEngine::Impl {
 
     const auto write_terminal_eos =
         [&](absl::optional<RpcErrorCode> code, absl::string_view msg,
-            const std::vector<PackedErrorDetail> &details,
-            const Headers &trailers) {
+            const std::string &detail, const Headers &trailers) {
           flush_initial_headers();
           EndStreamEnvelope eos;
           eos.error_code = code;
           eos.message = std::string(msg);
-          eos.details = details;
+          eos.detail = detail;
           eos.trailers = trailers;
           RpcResult<std::string> end_frame = EncodeEndStreamFrame(
               eos, outbound_codec.get(), config.min_compression_bytes,
@@ -1959,7 +1958,7 @@ struct RpcServerEngine::Impl {
             auth_res.error(), ctx, dl_handle && dl_handle->timed_out.load());
         Headers trls = ctx.response_trailers.MergedWith(norm.headers());
         trls.Delete("x-skir-internal-unknown-error");
-        write_terminal_eos(norm.code(), norm.message(), norm.details(), trls);
+        write_terminal_eos(norm.code(), norm.message(), norm.detail(), trls);
         return;
       }
       ctx.auth_holder = std::move(auth_res).value();
@@ -2079,7 +2078,7 @@ struct RpcServerEngine::Impl {
       const RpcError norm = NormalizeError(res.error(), ctx, timed_out);
       Headers trls = ctx.response_trailers.MergedWith(norm.headers());
       trls.Delete("x-skir-internal-unknown-error");
-      write_terminal_eos(norm.code(), norm.message(), norm.details(), trls);
+      write_terminal_eos(norm.code(), norm.message(), norm.detail(), trls);
     }
   }
 

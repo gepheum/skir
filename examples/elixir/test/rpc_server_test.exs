@@ -99,7 +99,7 @@ defmodule SkirExample.RpcServerTest do
              )
   end
 
-  test "invalid users return typed RpcError with InvalidUserDetail", %{client: client} do
+  test "invalid users return structured RpcError with InvalidUserDetail JSON", %{client: client} do
     assert {:error, %RpcError{code: :invalid_argument} = err1} =
              StreamingRpcClient.invoke_remote(
                client,
@@ -107,8 +107,10 @@ defmodule SkirExample.RpcServerTest do
                AddUserRequest.new(user: User.partial(user_id: 0, name: "Bad Id"))
              )
 
+    assert err1.detail != ""
+
     assert %InvalidUserDetail{field: "user_id"} =
-             RpcError.get_detail(err1, InvalidUserDetail.type())
+             Skir.decode_json!(InvalidUserDetail.type(), err1.detail)
 
     assert {:error, %RpcError{code: :invalid_argument} = err2} =
              StreamingRpcClient.invoke_remote(
@@ -117,8 +119,10 @@ defmodule SkirExample.RpcServerTest do
                AddUserRequest.new(user: User.partial(user_id: 5, name: "   "))
              )
 
+    assert err2.detail != ""
+
     assert %InvalidUserDetail{field: "name"} =
-             RpcError.get_detail(err2, InvalidUserDetail.type())
+             Skir.decode_json!(InvalidUserDetail.type(), err2.detail)
   end
 
   test "request-streaming BatchAddUsers works via enumerable and open_stream", %{client: client} do

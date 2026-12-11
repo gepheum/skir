@@ -8,13 +8,13 @@ Example project demonstrating [Skir's Swift code generator](https://skir.build/d
 
 | File | Description |
 |---|---|
-| [`skir-src/service.skir`](./skir-src/service.skir) | User struct, enums, keyed arrays, constants (`TARZAN`), unary & streaming (`stream`) RPC methods, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | User struct, enums, keyed arrays, constants (`TARZAN`), unary & streaming (`stream`) RPC methods, and error details |
 | [`Sources/Snippets/main.swift`](./Sources/Snippets/main.swift) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`Sources/StartService/main.swift`](./Sources/StartService/main.swift) | HTTP/1.1 SkirRPC `Service` (`SkirClient`) embedded in a Vapor app |
 | [`Sources/StandaloneServer/main.swift`](./Sources/StandaloneServer/main.swift) | Standalone HTTP/2 SkirRPC `RpcServer` (`SkirRpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |
 | [`Sources/UserRpcServer/UserRpcServer.swift`](./Sources/UserRpcServer/UserRpcServer.swift) | Shared `UserStore` actor and `RpcServer` method registrations |
 | [`Sources/SimpleClient/main.swift`](./Sources/SimpleClient/main.swift) | `SimpleRpcClient` (`SkirClient`) — zero-dependency HTTP/1.1 unary client |
-| [`Sources/StreamingClient/main.swift`](./Sources/StreamingClient/main.swift) | `StreamingRpcClient` (`SkirRpc`) — HTTP/2 client covering unary, typed error details, all 3 streaming modes, and health checks |
+| [`Sources/StreamingClient/main.swift`](./Sources/StreamingClient/main.swift) | `StreamingRpcClient` (`SkirRpc`) — HTTP/2 client covering unary, structured error details, all 3 streaming modes, and health checks |
 | [`Tests/RpcTests/RpcTests.swift`](./Tests/RpcTests/RpcTests.swift) | Automated end-to-end tests for `Service`, `RpcServer`, `SimpleRpcClient`, and `StreamingRpcClient` |
 
 ---

@@ -1,5 +1,5 @@
 // Full-featured HTTP/2 SkirRPC client (`SkirRpc.StreamingRpcClient`).
-// Demonstrates unary RPCs, typed error details, request-streaming,
+// Demonstrates unary RPCs, structured error details, request-streaming,
 // response-streaming, bidirectional streaming, and health checking.
 //
 // Run with:
@@ -41,8 +41,8 @@ struct StreamingClient {
       print("Fetched user: \(user.name) (id=\(user.userId))")
     }
 
-    // 3. Typed error detail (InvalidUserDetail)
-    print("\n=== 3. Typed error detail ===")
+    // 3. Structured error detail (InvalidUserDetail JSON in RpcError.detail)
+    print("\n=== 3. Structured error detail ===")
     do {
       _ = try await client.invokeRemote(
         Skir.AddUser,
@@ -52,7 +52,9 @@ struct StreamingClient {
       )
     } catch let err as RpcError {
       print("Caught RpcError (\(err.code)): \(err.message)")
-      if let detail = err.getDetail(Skir.InvalidUserDetail.serializer) {
+      if !err.detail.isEmpty,
+        let detail = try? Skir.InvalidUserDetail.serializer.fromJson(err.detail)
+      {
         print("  InvalidUserDetail: field=\(detail.field), reason=\(detail.reason)")
       }
     }

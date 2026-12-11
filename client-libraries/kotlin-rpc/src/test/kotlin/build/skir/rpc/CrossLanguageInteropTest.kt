@@ -64,7 +64,7 @@ class CrossLanguageInteropTest {
                     .addMethod(echoMethod) { req, ctx ->
                         if (req == "fail") {
                             throw RpcException(RpcErrorCode.INVALID_ARGUMENT, "kotlin rejected")
-                                .withDetail(Serializers.string, "detail:from-kotlin")
+                                .withDetail("detail:from-kotlin")
                         }
                         ctx.responseHeaders.set("x-srv", "kotlin")
                         ctx.responseTrailers.set("x-trl", "ok")
@@ -130,7 +130,7 @@ class CrossLanguageInteropTest {
                         (err) => {
                           assert(err instanceof RpcError);
                           assert.equal(err.code, "invalid_argument");
-                          assert.equal(err.getDetail(strSer), "detail:from-kotlin");
+                          assert.equal(err.detail, "detail:from-kotlin");
                           return true;
                         },
                       );
@@ -178,7 +178,7 @@ class CrossLanguageInteropTest {
                 const server = new RpcServer({ basePath: "/ts", responseCompression: "gzip", minCompressionBytes: 16 });
                 server.addMethod(Echo, async (req, ctx) => {
                   if (req === "fail") {
-                    throw new RpcError("permission_denied", "ts denied").withDetail(strSer, "detail:from-ts");
+                    throw new RpcError("permission_denied", "ts denied", { detail: "detail:from-ts" });
                   }
                   ctx.responseHeaders.set("x-srv", "ts-node");
                   ctx.responseTrailers.set("x-trl", "ts-done");
@@ -240,7 +240,7 @@ class CrossLanguageInteropTest {
 
                     val err = assertThrows<RpcException> { client.invokeRemote(echoMethod, "fail") }
                     assertThat(err.code).isEqualTo(RpcErrorCode.PERMISSION_DENIED)
-                    assertThat(err.getDetail(Serializers.string)).isEqualTo("detail:from-ts")
+                    assertThat(err.detail).isEqualTo("detail:from-ts")
 
                     assertThat(client.invokeRemote(rangeMethod, 5).take(3).toList())
                         .containsExactly(1, 2, 3)
@@ -269,7 +269,7 @@ class CrossLanguageInteropTest {
                     .addMethod(echoMethod) { req, _ ->
                         if (req == "fail") {
                             throw RpcException(RpcErrorCode.NOT_FOUND, "missing")
-                                .withDetail(Serializers.string, "detail:kt-to-py")
+                                .withDetail("detail:kt-to-py")
                         }
                         "kt:$req"
                     }
@@ -312,7 +312,7 @@ class CrossLanguageInteropTest {
                                 raise AssertionError("expected RpcError")
                             except skir.RpcError as e:
                                 assert e.code == "not_found"
-                                assert e.get_detail(str_ser) == "detail:kt-to-py"
+                                assert e.detail == "detail:kt-to-py"
 
                             nums = [x async for x in c.invoke_remote(Range, 4)]
                             assert nums == [1, 2, 3, 4], nums

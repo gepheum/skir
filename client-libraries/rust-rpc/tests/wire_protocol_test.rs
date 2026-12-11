@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use skir_client::{Headers, PackedErrorDetail, RpcError, RpcErrorCode, Serializer};
+use skir_client::{Headers, RpcError, RpcErrorCode, Serializer};
 use skir_rpc::compression::{
     BrotliCodec, CompressionCodec, CompressionRegistry, DeflateCodec, GzipCodec, IdentityCodec,
 };
@@ -9,10 +9,7 @@ use skir_rpc::framing::{
     deserialize_message, encode_end_stream_frame, encode_envelope_frame, is_framed_content_type,
     serialize_message, DecodedFrame, EndStreamEnvelope, FrameDecoder,
 };
-use skir_rpc::status::{
-    decode_error_details_base64, decode_error_details_wire, encode_error_details_base64,
-    encode_error_details_wire, RpcStatus,
-};
+use skir_rpc::status::{decode_status_message, encode_status_message, RpcStatus};
 use skir_rpc::timeout::{format_timeout_header, parse_timeout_header};
 
 #[test]
@@ -36,10 +33,7 @@ fn framing_round_trip_and_byte_by_byte_chunk_splitting() {
     let end_env = EndStreamEnvelope {
         status: RpcStatus::Error(RpcErrorCode::PermissionDenied),
         message: Some("no access".to_owned()),
-        details: vec![PackedErrorDetail {
-            type_id: "primitive:string".to_owned(),
-            payload: b"\"why\"".to_vec(),
-        }],
+        detail: r#"{"why":"missing_scope"}"#.to_owned(),
         trailers: trl,
     };
     let f_end = encode_end_stream_frame(&end_env, gzip.as_ref(), 32, 4 * 1024 * 1024).unwrap();
@@ -105,7 +99,7 @@ fn framing_detects_truncated_eof_unknown_flags_and_size_limits() {
     let env = EndStreamEnvelope {
         status: RpcStatus::Ok,
         message: None,
-        details: Vec::new(),
+        detail: String::new(),
         trailers: Headers::new(),
     };
     let end_bytes = encode_end_stream_frame(&env, id.as_ref(), 256, 1024).unwrap();
@@ -194,23 +188,11 @@ fn format_agnostic_message_decoding_accepts_json_and_skir_binary() {
 }
 
 #[test]
-fn error_details_wire_and_base64_packing() {
-    let details = vec![
-        PackedErrorDetail {
-            type_id: "record:errors.skir:QuotaFailure".to_owned(),
-            payload: b"[100,\"user:42\"]".to_vec(),
-        },
-        PackedErrorDetail {
-            type_id: "primitive:int32".to_owned(),
-            payload: b"7".to_vec(),
-        },
-    ];
-    let wire = encode_error_details_wire(&details);
-    assert_eq!(decode_error_details_wire(&wire), details);
-
-    let b64 = encode_error_details_base64(&details);
-    assert_eq!(decode_error_details_base64(&b64).unwrap(), details);
-    assert!(decode_error_details_base64("%%%not-base64%%%").is_err());
+fn status_message_and_detail_percent_encoding_round_trip() {
+    let raw = "100% failed: café 🔒\nline2";
+    let encoded = encode_status_message(raw);
+    assert!(!encoded.contains('%') || encoded.contains("%25"));
+    assert_eq!(decode_status_message(&encoded), raw);
 }
 
 #[test]

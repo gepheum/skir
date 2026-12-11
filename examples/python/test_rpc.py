@@ -124,7 +124,7 @@ class SkirRpcExampleTests(unittest.IsolatedAsyncioTestCase):
             assert from_simple.user is not None
             self.assertEqual(from_simple.user.name, "Jane")
 
-            # 4. Typed `RpcError` detail
+            # 4. Structured `RpcError` detail
             with self.assertRaises(RpcError) as ctx:
                 await streaming_client.invoke_remote(
                     service_skir.AddUser,
@@ -133,9 +133,10 @@ class SkirRpcExampleTests(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
             self.assertEqual(ctx.exception.code, "invalid_argument")
-            detail = ctx.exception.get_detail(service_skir.InvalidUserDetail.serializer)
-            self.assertIsNotNone(detail)
-            assert detail is not None
+            self.assertTrue(ctx.exception.detail)
+            detail = service_skir.InvalidUserDetail.serializer.from_json_code(
+                ctx.exception.detail
+            )
             self.assertEqual(detail.field, "user_id")
 
             # 5. Request-streaming (`BatchAddUsers`)

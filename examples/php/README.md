@@ -9,13 +9,13 @@ Example project demonstrating [Skir's PHP code generator](https://skir.build/doc
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details (`InvalidUserDetail`) |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details (`InvalidUserDetail`) |
 | [`snippets.php`](./snippets.php) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`start_service.php`](./start_service.php) | Embedded HTTP/1.1 SkirRPC `Service` (`gepheum/skir-client`) served via PHP's built-in server |
-| [`standalone_server.php`](./standalone_server.php) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `RpcServer` (`gepheum/skir-rpc`) supporting unary and all 3 streaming modes, typed error details, health checks, and Skir Studio |
-| [`streaming_client.php`](./streaming_client.php) | `StreamingRpcClient` (`gepheum/skir-rpc`) — pure-PHP HTTP/2 client calling all 5 methods, health checks, and typed error details |
+| [`standalone_server.php`](./standalone_server.php) | Standalone HTTP/2 + HTTP/1.1 SkirRPC `RpcServer` (`gepheum/skir-rpc`) supporting unary and all 3 streaming modes, error details, health checks, and Skir Studio |
+| [`streaming_client.php`](./streaming_client.php) | `StreamingRpcClient` (`gepheum/skir-rpc`) — pure-PHP HTTP/2 client calling all 5 methods, health checks, and error details |
 | [`simple_client.php`](./simple_client.php) | `SimpleRpcClient` (`gepheum/skir-client`) — zero-dependency HTTP/1.1 unary client compatible with both embedded `Service` and standalone `RpcServer` |
-| [`tests/RpcTest.php`](./tests/RpcTest.php) | Automated end-to-end PHPUnit test suite covering all 5 methods, typed error details, health checks, and `SimpleRpcClient` |
+| [`tests/RpcTest.php`](./tests/RpcTest.php) | Automated end-to-end PHPUnit test suite covering all 5 methods, error details, health checks, and `SimpleRpcClient` |
 
 ---
 
@@ -81,7 +81,7 @@ While `standalone_server.php` is running:
 In Terminal 2, run either client against it:
 
 ```shell
-# 1. HTTP/2 client (health check, unary, typed error details, request-streaming, response-streaming, bidi chat)
+# 1. HTTP/2 client (health check, unary, error details, request-streaming, response-streaming, bidi chat)
 php streaming_client.php
 
 # 2. Zero-dependency HTTP/1.1 unary client

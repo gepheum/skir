@@ -49,7 +49,7 @@ begin
   fetched_name = fetched.user&.name
   puts "   Retrieved user: #{fetched_name} (total users trailer: #{total_users_trailer})"
 
-  # 3. Structured `Skir::RpcError` with typed Skir detail payload
+  # 3. Structured `Skir::RpcError` with JSON detail payload
   begin
     client.invoke_remote(
       Skirout::ServiceSkir::AddUser,
@@ -60,7 +60,7 @@ begin
   rescue Skir::RpcError => e
     raise unless e.code == "invalid_argument"
 
-    detail = e.get_detail(Skirout::ServiceSkir::InvalidUserDetail.serializer)
+    detail = e.detail.empty? ? nil : Skirout::ServiceSkir::InvalidUserDetail.serializer.from_json_code(e.detail)
     puts "3. Caught expected #{e.code}: \"#{e.message}\" -> " \
          "detail: field='#{detail&.field}', reason='#{detail&.reason}'"
   end

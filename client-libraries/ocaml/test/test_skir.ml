@@ -471,21 +471,21 @@ let test_rpc_error () =
   assert (Skir.Rpc_error.of_http_status 401 = Skir.Unauthenticated);
   assert (Skir.Rpc_error.of_http_status 503 = Skir.Unavailable);
   assert (Skir.Rpc_error.of_http_status 429 = Skir.Resource_exhausted);
+  let empty_err = Skir.Rpc_error.create Skir.Invalid_argument "bad input" in
+  assert (empty_err.detail = "");
   let err =
-    Skir.Rpc_error.create Skir.Invalid_argument "bad input"
-    |> Skir.Rpc_error.with_detail Skir.string_serializer "field:name"
-    |> Skir.Rpc_error.with_detail Skir.int32_serializer 42l
-    |> Skir.Rpc_error.with_detail Skir.string_serializer "field:age"
+    empty_err
+    |> Skir.Rpc_error.with_detail "{\"field\":\"name\"}"
   in
-  assert (Skir.Rpc_error.get_detail Skir.string_serializer err = Some "field:name");
-  assert (Skir.Rpc_error.get_details Skir.string_serializer err = [ "field:name"; "field:age" ]);
-  assert (Skir.Rpc_error.get_detail Skir.int32_serializer err = Some 42l);
-  assert (Skir.Rpc_error.get_detail Skir.bool_serializer err = None);
-  let b64 = Skir.Rpc_error.encode_details_base64 err.raw_details in
-  let decoded_raw = Skir.Rpc_error.decode_details_base64 b64 in
-  let err2 = Skir.Rpc_error.create ~raw_details:decoded_raw Skir.Invalid_argument "bad input" in
-  assert (Skir.Rpc_error.get_details Skir.string_serializer err2 = [ "field:name"; "field:age" ]);
-  assert (Skir.Rpc_error.get_detail Skir.int32_serializer err2 = Some 42l)
+  assert (err.detail = "{\"field\":\"name\"}");
+  let err2 =
+    Skir.Rpc_error.make ~detail:"made-detail" Skir.Invalid_argument "bad input"
+  in
+  assert (err2.detail = "made-detail");
+  let raw_msg = "Hello 100% world\n日本語 🚀" in
+  let enc_msg = Skir.Rpc_error.encode_status_message raw_msg in
+  assert (not (String.contains enc_msg '\n'));
+  assert (Skir.Rpc_error.decode_status_message enc_msg = raw_msg)
 
 let test_simple_rpc_client_and_service_errors () =
   let fail_method : (string option, string) Skir.Method.t =
@@ -528,13 +528,7 @@ let test_simple_rpc_client_and_service_errors () =
   assert (!logged = 2);
 
   (* Simple_rpc_client with custom transport (structured error + headers + deadline) *)
-  let detail_b64 =
-    let e =
-      Skir.Rpc_error.create Skir.Permission_denied "denied"
-      |> Skir.Rpc_error.with_detail Skir.string_serializer "need_admin"
-    in
-    Skir.Rpc_error.encode_details_base64 e.raw_details
-  in
+  let encoded_detail = Skir.Rpc_error.encode_status_message "need_admin\n100% 🚀" in
   let seen_req_hdrs = ref Skir.Headers.empty in
   let mock_transport ~url:_ ~headers ~body:_ ~timeout_ms:_ =
     seen_req_hdrs := headers;
@@ -546,7 +540,7 @@ let test_simple_rpc_client_and_service_errors () =
             [
               ("skir-status", "7");
               ("skir-message", "access%20denied");
-              ("skir-status-details-bin", detail_b64);
+              ("skir-detail", encoded_detail);
               ("x-resp", "yes");
             ];
         body = "access denied";
@@ -568,7 +562,7 @@ let test_simple_rpc_client_and_service_errors () =
   | Error err ->
     assert (err.code = Skir.Permission_denied);
     assert (err.message = "access denied");
-    assert (Skir.Rpc_error.get_detail Skir.string_serializer err = Some "need_admin");
+    assert (err.detail = "need_admin\n100% 🚀");
     assert (Skir.Headers.get_first "x-resp" !seen_resp_hdrs = Some "yes");
     assert (Skir.Headers.get_first "x-auth" !seen_req_hdrs = Some "override");
     assert (Skir.Headers.get_first "x-keep" !seen_req_hdrs = Some "1"));

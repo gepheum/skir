@@ -280,7 +280,7 @@ const defaultStudioAppJsUrl = "https://cdn.jsdelivr.net/npm/skir-studio/dist/ski
 //     all 4 RPC modes (unary, response-streaming, request-streaming,
 //     bidirectional-streaming), length-prefixed framing, message compression,
 //     deadlines & cooperative cancellation, interceptors, trailing headers,
-//     typed RpcError details, TLS/mTLS, built-in health checking, and graceful
+//     structured RpcError details, TLS/mTLS, built-in health checking, and graceful
 //     GOAWAY draining.
 type Service[RequestMeta any] struct {
 	keepUnrecognizedValues     bool
@@ -650,8 +650,8 @@ func (s *Service[RequestMeta]) invokeEntry(
 		if msg != "" {
 			headers.Set("skir-message", url.PathEscape(msg))
 		}
-		if rawDetails := rpcErr.RawDetails(); len(rawDetails) > 0 {
-			headers.Set("skir-error-details-bin", EncodeErrorDetailsBase64(rawDetails))
+		if rpcErr.Detail != "" {
+			headers.Set("skir-detail", url.PathEscape(rpcErr.Detail))
 		}
 		return RawResponse{
 			Data:        msg,

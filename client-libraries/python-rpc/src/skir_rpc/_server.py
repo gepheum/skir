@@ -62,7 +62,7 @@ from skir_rpc._health import (
 )
 from skir_rpc._status import (
     RpcStatusCode,
-    get_packed_error_details,
+    encode_status_message,
     service_error_to_rpc_error,
 )
 from skir_rpc._timeout import parse_timeout_header
@@ -1512,7 +1512,7 @@ class RpcServer(Generic[AuthMeta]):
                             codec=outbound_codec,
                             code=rpc_err.code,
                             message=rpc_err.message,
-                            details=get_packed_error_details(rpc_err),
+                            detail=rpc_err.detail,
                             trailers=merge_headers(response_trailers, rpc_err.headers),
                         )
                         return
@@ -1613,7 +1613,7 @@ class RpcServer(Generic[AuthMeta]):
                         codec=outbound_codec,
                         code="ok",
                         message=None,
-                        details=None,
+                        detail="",
                         trailers=response_trailers.build(),
                     )
                 except BaseException as err:
@@ -1632,7 +1632,7 @@ class RpcServer(Generic[AuthMeta]):
                         codec=outbound_codec,
                         code=rpc_err.code,
                         message=rpc_err.message,
-                        details=get_packed_error_details(rpc_err),
+                        detail=rpc_err.detail,
                         trailers=merge_headers(response_trailers, rpc_err.headers),
                     )
             finally:
@@ -1660,7 +1660,7 @@ class RpcServer(Generic[AuthMeta]):
             codec=IDENTITY_CODEC,
             code=err.code,
             message=err.message,
-            details=get_packed_error_details(err),
+            detail=err.detail,
             trailers=err.headers,
         )
 
@@ -1671,7 +1671,7 @@ class RpcServer(Generic[AuthMeta]):
         codec: CompressionCodec,
         code: RpcStatusCode,
         message: str | None,
-        details: Sequence[Any] | None,
+        detail: str,
         trailers: Headers,
     ) -> None:
         if adapter.is_closed():
@@ -1681,7 +1681,7 @@ class RpcServer(Generic[AuthMeta]):
                 EndStreamEnvelope(
                     code=code,
                     message=message,
-                    details=details if details else None,
+                    detail=detail,
                     trailers=trailers,
                 ),
                 codec=codec,
@@ -1894,11 +1894,16 @@ class RpcServer(Generic[AuthMeta]):
             rpc_err = self._normalize_unknown_error(
                 err, registered.method, cast(ServerCallContext[AuthMeta], ctx)
             )
+            extra_headers: list[tuple[str, str]] = []
+            if rpc_err.detail:
+                extra_headers.append(
+                    ("skir-detail", encode_status_message(rpc_err.detail))
+                )
             return (
                 rpc_error_code_to_http_status(rpc_err.code),
                 "text/plain; charset=utf-8",
                 rpc_err.message,
-                [],
+                extra_headers,
             )
         finally:
             self._on_call_end()

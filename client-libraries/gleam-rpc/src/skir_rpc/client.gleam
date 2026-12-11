@@ -1273,9 +1273,9 @@ fn finalize_reader_state(st: ReaderState) -> Result(Option(BitArray), RpcError) 
           Error(rpc_error.RpcError(
             code: code,
             message: msg,
+            detail: option.unwrap(env.detail, ""),
             headers: st.resp_headers,
             trailers: st.resp_trailers,
-            details: env.details,
           ))
         }
       }
@@ -1295,29 +1295,18 @@ fn finalize_reader_state(st: ReaderState) -> Result(Option(BitArray), RpcError) 
                 Ok(enc) -> rpc_error.decode_status_message(enc)
                 Error(_) -> rpc_error.to_string(code)
               }
-              let details = case
-                headers.get_first(st.resp_headers, "skir-error-details-bin")
+              let detail = case
+                headers.get_first(st.resp_headers, "skir-detail")
               {
-                Ok(b64) ->
-                  rpc_error.unpack_details_base64(b64) |> result.unwrap([])
-                Error(_) ->
-                  case
-                    headers.get_first(
-                      st.resp_headers,
-                      "skir-status-details-bin",
-                    )
-                  {
-                    Ok(b64) ->
-                      rpc_error.unpack_details_base64(b64) |> result.unwrap([])
-                    Error(_) -> []
-                  }
+                Ok(enc) -> rpc_error.decode_status_message(enc)
+                Error(_) -> ""
               }
               Error(rpc_error.RpcError(
                 code: code,
                 message: msg,
+                detail: detail,
                 headers: st.resp_headers,
                 trailers: st.resp_trailers,
-                details: details,
               ))
             }
           }

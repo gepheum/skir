@@ -139,26 +139,19 @@ defmodule Skir.CoreRpcTest do
     end
   end
 
-  describe "Skir.RpcError and typed details" do
-    test "with_detail, get_detail, get_details, and wire packing" do
+  describe "Skir.RpcError and detail" do
+    test "detail defaults to empty string and supports :detail opt and with_detail/2" do
+      empty_err = RpcError.new(:not_found)
+      assert empty_err.message == ""
+      assert empty_err.detail == ""
+
       err =
-        RpcError.new(:resource_exhausted, "quota exceeded")
-        |> RpcError.with_detail(:string, "daily_limit")
-        |> RpcError.with_detail(:int32, 42)
-        |> RpcError.with_detail(:string, "hourly_limit")
+        RpcError.new(:resource_exhausted, "quota exceeded", detail: ~s({"limit":100}))
 
-      assert RpcError.type_id(:string) == "primitive:string"
-      assert RpcError.type_id(:int32) == "primitive:int32"
-      assert RpcError.get_detail(err, :string) == "daily_limit"
-      assert RpcError.get_details(err, :string) == ["daily_limit", "hourly_limit"]
-      assert RpcError.get_detail(err, :int32) == 42
-      assert RpcError.get_detail(err, :bool) == nil
+      assert err.detail == ~s({"limit":100})
 
-      b64 = RpcError.encode_details_base64(err.details)
-      assert {:ok, unpacked} = RpcError.decode_details_base64(b64)
-      restored = RpcError.new(:resource_exhausted, "quota exceeded", details: unpacked)
-      assert RpcError.get_details(restored, :string) == ["daily_limit", "hourly_limit"]
-      assert RpcError.get_detail(restored, :int32) == 42
+      updated = RpcError.with_detail(err, ~s({"limit":200}))
+      assert updated.detail == ~s({"limit":200})
     end
   end
 
@@ -172,7 +165,7 @@ defmodule Skir.CoreRpcTest do
         |> Service.add_method(m_return, fn _req, _meta ->
           err =
             RpcError.new(:not_found, "item missing")
-            |> RpcError.with_detail(:string, "sku-123")
+            |> RpcError.with_detail("sku-123 世界\n100%")
 
           {:error, err}
         end)
@@ -186,7 +179,7 @@ defmodule Skir.CoreRpcTest do
       headers_map = Map.new(r1.headers)
       assert headers_map["skir-status"] == "5"
       assert headers_map["skir-message"] == "item%20missing"
-      assert is_binary(headers_map["skir-status-details-bin"])
+      assert URI.decode(headers_map["skir-detail"]) == "sku-123 世界\n100%"
 
       r2 = Service.handle_request(service, ~s(RaiseErr:11::"x"))
       assert r2.status_code == 403
@@ -230,7 +223,7 @@ defmodule Skir.CoreRpcTest do
         |> Service.add_method(m_fail, fn _req, _meta ->
           err =
             RpcError.new(:invalid_argument, "bad input")
-            |> RpcError.with_detail(:string, "field_x")
+            |> RpcError.with_detail("field_x 世界\n100%")
 
           {:error, err}
         end)
@@ -270,7 +263,7 @@ defmodule Skir.CoreRpcTest do
       assert {:error, %RpcError{} = err} = SimpleRpcClient.invoke_remote(client, m_fail, "x")
       assert err.code == :invalid_argument
       assert err.message == "bad input"
-      assert RpcError.get_detail(err, :string) == "field_x"
+      assert err.detail == "field_x 世界\n100%"
 
       assert {:error, %RpcError{code: :deadline_exceeded}} =
                SimpleRpcClient.invoke_remote(client, m_echo, "hi",

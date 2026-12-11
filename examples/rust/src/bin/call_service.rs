@@ -5,7 +5,7 @@
 //   - Standalone HTTP/2 `RpcServer` (`cargo run --bin standalone-server`)
 //
 // For streaming RPCs, HTTP/2 multiplexing, compression, interceptors, trailing
-// headers, and typed `RpcError` details, see `streaming-client`.
+// headers, and structured `RpcError` details, see `streaming-client`.
 //
 // Run with:
 //

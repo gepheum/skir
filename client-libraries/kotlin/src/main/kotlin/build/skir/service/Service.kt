@@ -86,7 +86,7 @@ import java.net.URI
  *   bidirectional-streaming RPCs (for `StreamingRpcClient` and browser
  *   `WebStreamingRpcClient`), length-prefixed framing, message compression
  *   (`gzip`/`deflate`), deadlines & cooperative cancellation, interceptors,
- *   initial/trailing headers, typed [RpcException] details, TLS/mTLS, built-in
+ *   initial/trailing headers, structured [RpcException] details, TLS/mTLS, built-in
  *   health checking (`Check`/`Watch`/`/healthz`), and graceful `GOAWAY`
  *   connection draining.
  *

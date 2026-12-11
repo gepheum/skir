@@ -649,8 +649,8 @@ func doUnaryAttemptGeneric[Res any](
 		if endEnv.Code != 0 {
 			code := skir.RpcErrorCodeFromWireNumber(endEnv.Code)
 			return zero, skir.NewRpcError(code, endEnv.Message).
-				WithHeaders(endEnv.Trailers).
-				WithRawDetails(endEnv.Details)
+				WithDetail(endEnv.Detail).
+				WithHeaders(endEnv.Trailers)
 		}
 		if !gotMsg {
 			return zero, skir.NewRpcError(skir.RpcErrorCodeInternal, "server closed unary stream without a response message")
@@ -726,8 +726,8 @@ func (b *baseResponseStream) recvRaw() ([]byte, error) {
 		if frame.EndStream.Code != 0 {
 			code := skir.RpcErrorCodeFromWireNumber(frame.EndStream.Code)
 			return nil, skir.NewRpcError(code, frame.EndStream.Message).
-				WithHeaders(frame.EndStream.Trailers).
-				WithRawDetails(frame.EndStream.Details)
+				WithDetail(frame.EndStream.Detail).
+				WithHeaders(frame.EndStream.Trailers)
 		}
 		return nil, io.EOF
 	}
@@ -1421,6 +1421,17 @@ func classifyClientTransportError(ctx context.Context, methodName string, err er
 	return skir.NewRpcError(skir.RpcErrorCodeUnavailable, fmt.Sprintf("transport error calling %s: %v", methodName, err)).WithCause(err)
 }
 
+func decodeDetailHeader(rawHeader http.Header) string {
+	rawDetail := rawHeader.Get("skir-detail")
+	if rawDetail == "" {
+		return ""
+	}
+	if decoded, err := url.PathUnescape(rawDetail); err == nil {
+		return decoded
+	}
+	return rawDetail
+}
+
 func decodeNonFramedError(resp *http.Response, body []byte, userHeaders skir.Headers) *skir.RpcError {
 	if err := decodeStatusHeadersIfError(resp.Header, userHeaders); err != nil {
 		return err
@@ -1430,7 +1441,9 @@ func decodeNonFramedError(resp *http.Response, body []byte, userHeaders skir.Hea
 	if msg == "" {
 		msg = fmt.Sprintf("HTTP status %d", resp.StatusCode)
 	}
-	return skir.NewRpcError(code, msg).WithHeaders(userHeaders)
+	return skir.NewRpcError(code, msg).
+		WithDetail(decodeDetailHeader(resp.Header)).
+		WithHeaders(userHeaders)
 }
 
 func decodeStatusHeadersIfError(rawHeader http.Header, userHeaders skir.Headers) *skir.RpcError {
@@ -1450,15 +1463,7 @@ func decodeStatusHeadersIfError(rawHeader http.Header, userHeaders skir.Headers)
 	if decoded, err := url.PathUnescape(msg); err == nil {
 		msg = decoded
 	}
-	rpcErr := skir.NewRpcError(code, msg).WithHeaders(userHeaders)
-	rawDetails := rawHeader.Get("skir-error-details-bin")
-	if rawDetails == "" {
-		rawDetails = rawHeader.Get("skir-status-details-bin")
-	}
-	if rawDetails != "" {
-		if details, err := skir.DecodeErrorDetailsBase64(rawDetails); err == nil {
-			rpcErr.WithRawDetails(details)
-		}
-	}
-	return rpcErr
+	return skir.NewRpcError(code, msg).
+		WithDetail(decodeDetailHeader(rawHeader)).
+		WithHeaders(userHeaders)
 }

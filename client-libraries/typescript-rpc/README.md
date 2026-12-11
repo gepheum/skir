@@ -15,7 +15,7 @@ Batteries-included HTTP/2 server and streaming clients for [Skir](https://skir.b
 - **Self-hosted HTTP/2 server (`RpcServer`):** Wraps `node:http2` and `node:http` on a single port (TLS/mTLS ALPN `h2` + `http/1.1`, or cleartext `h2c` prior knowledge + `http/1.1`) with graceful `GOAWAY` draining and full backward compatibility with HTTP/1.1 clients (`SimpleRpcClient` / `ServiceClient`).
 - **Compact Skir binary serialization + format-agnostic decoding:** Serializes framed `application/skir` payloads in Skir's compact binary format while decoding via `fromBytes()` (accepting both Skir binary and UTF-8 JSON frames transparently). Simple HTTP/1.1 unary calls continue to use JSON.
 - **Rename-proof routing:** Routes by stable Skir method number (`/{MethodName}:{MethodNumber}`), so renaming a method in `.skir` never breaks deployed clients.
-- **Rich status & typed error details:** All 16 canonical error codes (`RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …), initial & trailing Web `Headers`, and typed Skir error details (`err.withDetail` / `err.getDetail`).
+- **Rich status & structured error detail:** All 16 canonical error codes (`RpcErrorCode`: `"cancelled"`, `"not_found"`, `"invalid_argument"`, `"unauthenticated"`, …), initial & trailing Web `Headers`, and optional string `err.detail` (for passing serialized Skir JSON or plain text).
 - **Compression:** Built-in `gzip`, `deflate`, and `br` (Brotli) with decompression-bomb protection (`maxReceiveMessageBytes`), plus pluggable custom codecs.
 - **Built-in operational services:** Health checking (`checkHealth`, streaming `watchHealth`, HTTP `GET /healthz`), `?list` reflection, and interactive Skir Studio (`?studio`).
 
@@ -209,9 +209,9 @@ for await (const event of stream) {
 
 ---
 
-## Errors & typed error details
+## Errors & error details
 
-Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` string literals, optional trailing `Headers`, and zero or more typed Skir detail payloads:
+Throw `RpcError` inside handlers or interceptors with any of the 16 canonical `RpcErrorCode` string literals, optional trailing `Headers`, and an optional string `detail` payload (e.g., JSON serialized from a Skir type):
 
 ```typescript
 import { RpcError } from "skir-client";
@@ -219,18 +219,20 @@ import { QuotaFailure } from "./skirout/errors.js";
 
 // Server side:
 throw new RpcError("resource_exhausted", "API quota exceeded", {
+  detail: QuotaFailure.serializer.toJsonCode(
+    QuotaFailure.create({ limit: 100, subject: "user:42" }),
+  ),
   headers: { "x-retry-after-ms": "1000" },
-}).withDetail(
-  QuotaFailure.serializer,
-  QuotaFailure.create({ limit: 100, subject: "user:42" }),
-);
+});
 
 // Client side (works identically in StreamingRpcClient and WebStreamingRpcClient):
 try {
   await client.invokeRemote(GetUser, req);
 } catch (err) {
   if (err instanceof RpcError && err.code === "resource_exhausted") {
-    const quota = err.getDetail(QuotaFailure.serializer);
+    const quota = err.detail
+      ? QuotaFailure.serializer.fromJsonCode(err.detail)
+      : undefined;
     const retryAfter = err.headers.get("x-retry-after-ms");
     console.error(err.code, err.message, quota, retryAfter);
   }

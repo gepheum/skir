@@ -105,7 +105,7 @@ async test "interop: MoonBit StreamingRpcClient -> TypeScript RpcServer" {
     bidi.end()
     assert_eq(bidi.next(), None)
 
-    // 5. Typed RpcError details
+    // 5. String RpcError detail
     let mut err_opt : @client.RpcError? = None
     let _ : String? = Some(client.invoke_remote(group, fail_m, "u42")) catch {
       e => {
@@ -118,10 +118,7 @@ async test "interop: MoonBit StreamingRpcClient -> TypeScript RpcServer" {
         assert_eq(e.code(), @client.RpcErrorCode::ResourceExhausted)
         assert_eq(e.message(), "ts quota: u42")
         assert_eq(e.headers().get("x-retry-after"), Some("777"))
-        assert_eq(
-          e.get_detail(@client.string_serializer()),
-          Some("ts-detail:u42"),
-        )
+        assert_eq(e.detail(), "ts-detail:u42\n100% 🚀")
       }
       None => fail("expected RpcError from TS server")
     }
@@ -139,7 +136,7 @@ async test "interop: MoonBit StreamingRpcClient -> TypeScript RpcServer" {
     match ms_err {
       Some(e) => {
         assert_eq(e.code(), @client.RpcErrorCode::Aborted)
-        assert_eq(e.get_detail(@client.int32_serializer()), Some(99))
+        assert_eq(e.detail(), "ts-mid:99")
       }
       None => fail("expected mid-stream RpcError from TS server")
     }
@@ -240,14 +237,14 @@ async test "interop: TypeScript StreamingRpcClient + WebStreamingRpcClient + Sim
       @client.RpcErrorCode::ResourceExhausted,
       "mbt quota: " + req,
       headers=@client.Headers::of([("x-retry-after", "888")]),
-    ).with_detail(@client.string_serializer(), "mbt-detail:" + req)
+    ).with_detail("mbt-detail:" + req + "\n100% 🚀")
   })
   server.add_response_streaming_method(mid_fail_m, (req, writer, _ctx) => {
     writer.write("mbt-first:" + req)
     raise @client.RpcError::new(
       @client.RpcErrorCode::Aborted,
       "mbt mid-stream abort",
-    ).with_detail(@client.int32_serializer(), 55)
+    ).with_detail("mbt-mid:55")
   })
 
   @async.with_task_group(group => {

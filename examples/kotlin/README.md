@@ -9,7 +9,7 @@ Example project demonstrating [Skir's Kotlin code generator](https://skir.build/
 | File | Description |
 |---|---|
 | [`skir-src/user.skir`](./skir-src/user.skir) | User struct, nested structs, enums, keyed arrays, and constants (`TARZAN`) |
-| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and typed error details |
+| [`skir-src/service.skir`](./skir-src/service.skir) | Unary & streaming (`stream`) RPC method definitions, request/response messages, and error details |
 | [`src/main/kotlin/Snippets.kt`](./src/main/kotlin/Snippets.kt) | Walkthrough of generated structs, enums, JSON/binary serialization, keyed arrays, and reflection |
 | [`src/main/kotlin/startservice/StartService.kt`](./src/main/kotlin/startservice/StartService.kt) | HTTP/1.1 SkirRPC `Service` (`build.skir:skir-client`) embedded in a Ktor server |
 | [`src/main/kotlin/rpc/StandaloneServer.kt`](./src/main/kotlin/rpc/StandaloneServer.kt) | Standalone HTTP/2 SkirRPC `RpcServer` (`build.skir:skir-rpc`) supporting unary and all 3 streaming modes (backward-compatible with HTTP/1.1 clients) |

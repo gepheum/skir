@@ -93,8 +93,7 @@ final class RpcEndToEndTests: XCTestCase {
       )
       .addMethod(failMethod) { req, _ in
         throw RpcError(.resourceExhausted, "quota exceeded for \(req)", headers: ["x-retry": "500"])
-          .withDetail(Serializers.string, "detail:\(req)")
-          .withDetail(Serializers.int32, 42)
+          .withDetail("detail:\(req) 世界\n100%")
       }
       .addMethod(
         midStreamFailMethod,
@@ -102,7 +101,7 @@ final class RpcEndToEndTests: XCTestCase {
           writer.write("first")
           writer.write("second")
           throw RpcError(.aborted, "stream aborted mid-way")
-            .withDetail(Serializers.string, "mid-detail")
+            .withDetail("mid-detail")
         }
       )
 
@@ -172,7 +171,7 @@ final class RpcEndToEndTests: XCTestCase {
     }
     XCTAssertEqual(replies, ["reply:one", "reply:two"])
 
-    // 5. Typed RpcError details
+    // 5. Structured RpcError detail
     do {
       _ = try await client.invokeRemote(failMethod, request: "u1")
       XCTFail("Expected RpcError")
@@ -180,8 +179,7 @@ final class RpcEndToEndTests: XCTestCase {
       XCTAssertEqual(err.code, .resourceExhausted)
       XCTAssertEqual(err.message, "quota exceeded for u1")
       XCTAssertEqual(err.headers.getFirst("x-retry"), "500")
-      XCTAssertEqual(err.getDetail(Serializers.string), "detail:u1")
-      XCTAssertEqual(err.getDetail(Serializers.int32), 42)
+      XCTAssertEqual(err.detail, "detail:u1 世界\n100%")
     }
 
     // 6. Mid-stream error
@@ -195,7 +193,7 @@ final class RpcEndToEndTests: XCTestCase {
     } catch let err as RpcError {
       XCTAssertEqual(received, ["first", "second"])
       XCTAssertEqual(err.code, .aborted)
-      XCTAssertEqual(err.getDetail(Serializers.string), "mid-detail")
+      XCTAssertEqual(err.detail, "mid-detail")
     }
 
     // 7. Unauthenticated error
@@ -222,7 +220,7 @@ final class RpcEndToEndTests: XCTestCase {
       XCTFail("Expected RpcError from SimpleRpcClient")
     } catch let err as RpcError {
       XCTAssertEqual(err.code, .resourceExhausted)
-      XCTAssertEqual(err.getDetail(Serializers.string), "detail:s1")
+      XCTAssertEqual(err.detail, "detail:s1 世界\n100%")
     }
 
     // 9. ?list, ?studio, GET /healthz, OPTIONS CORS

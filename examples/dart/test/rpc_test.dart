@@ -69,7 +69,7 @@ void main() {
         );
         expect(fromSimple.user?.name, equals('Jane'));
 
-        // 4. Typed RpcError detail on empty user name
+        // 4. Structured RpcError detail on empty user name
         RpcError? caught;
         try {
           await streamingClient.invokeRemote(
@@ -81,9 +81,9 @@ void main() {
         }
         expect(caught, isNotNull);
         expect(caught!.code, equals(RpcErrorCode.invalidArgument));
-        final detail = caught.getDetail(InvalidUserDetail.serializer);
-        expect(detail, isNotNull);
-        expect(detail!.field, equals('name'));
+        expect(caught.detail, isNotEmpty);
+        final detail = InvalidUserDetail.serializer.fromJsonCode(caught.detail);
+        expect(detail.field, equals('name'));
 
         // 5. Request-streaming RPC (BatchAddUsers)
         final summary1 = await streamingClient.invokeRequestStreaming(

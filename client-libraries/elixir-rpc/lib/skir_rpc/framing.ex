@@ -72,7 +72,7 @@ defmodule SkirRpc.Framing do
   @spec encode_eos_frame(
           :ok | RpcErrorCode.t(),
           String.t() | nil,
-          [RpcError.packed_detail()],
+          String.t() | nil,
           Headers.t(),
           CompressionCodec.t() | nil,
           keyword()
@@ -80,7 +80,7 @@ defmodule SkirRpc.Framing do
   def encode_eos_frame(
         code,
         message \\ nil,
-        details \\ [],
+        detail \\ "",
         trailers \\ Headers.empty(),
         codec \\ nil,
         opts \\ []
@@ -101,8 +101,8 @@ defmodule SkirRpc.Framing do
       end
 
     envelope =
-      if is_list(details) and details != [] do
-        Map.put(envelope, "details", RpcError.encode_details_base64(details))
+      if is_binary(detail) and detail != "" do
+        Map.put(envelope, "detail", detail)
       else
         envelope
       end
@@ -135,7 +135,7 @@ defmodule SkirRpc.Framing do
 
   @doc """
   Decodes an uncompressed `0x02` End-Of-Stream JSON payload into:
-  `{:ok, %{code: :ok | RpcErrorCode.t(), message: String.t(), details: [...], trailers: Headers.t()}}`.
+  `{:ok, %{code: :ok | RpcErrorCode.t(), message: String.t(), detail: String.t(), trailers: Headers.t()}}`.
   """
   @spec decode_eos_payload(binary()) :: {:ok, map()} | {:error, RpcError.t()}
   def decode_eos_payload(bytes) when is_binary(bytes) do
@@ -161,16 +161,10 @@ defmodule SkirRpc.Framing do
             _ -> ""
           end
 
-        details =
-          case Map.get(map, "details") do
-            d when is_binary(d) and d != "" ->
-              case RpcError.decode_details_base64(d) do
-                {:ok, parsed} -> parsed
-                {:error, _} -> []
-              end
-
-            _ ->
-              []
+        detail =
+          case Map.get(map, "detail") do
+            d when is_binary(d) -> d
+            _ -> ""
           end
 
         trailers =
@@ -179,7 +173,7 @@ defmodule SkirRpc.Framing do
             _ -> Headers.empty()
           end
 
-        {:ok, %{code: code, message: message, details: details, trailers: trailers}}
+        {:ok, %{code: code, message: message, detail: detail, trailers: trailers}}
 
       _ ->
         {:error, RpcError.new(:internal, "Invalid End-Of-Stream JSON envelope")}

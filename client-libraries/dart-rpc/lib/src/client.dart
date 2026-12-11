@@ -1009,8 +1009,8 @@ class StreamingRpcClient {
                     throw RpcError(
                       errCode,
                       eos.message ?? errCode.code,
+                      detail: eos.detail,
                       headers: eos.trailers,
-                      details: eos.details,
                     );
                   }
                 } else {
@@ -1412,17 +1412,13 @@ class StreamingRpcClient {
       message = 'HTTP status $statusCode';
     }
 
-    List<RpcErrorDetail>? details;
-    final rawDetails =
-        headers.getFirst(headerSkirStatusDetailsBin) ??
-        headers.getFirst('skir-error-details-bin');
-    if (rawDetails != null && rawDetails.isNotEmpty) {
-      try {
-        details = decodeErrorDetailsBase64(rawDetails);
-      } catch (_) {}
-    }
+    final rawDetail = headers.getFirst(headerSkirDetail);
+    final detail =
+        (rawDetail != null && rawDetail.isNotEmpty)
+            ? decodeStatusMessage(rawDetail)
+            : '';
 
-    return RpcError(code, message, headers: headers, details: details);
+    return RpcError(code, message, detail: detail, headers: headers);
   }
 }
 

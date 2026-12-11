@@ -430,8 +430,7 @@ TEST(RpcE2eTest, All16ErrorCodesDetailsMaskingAndFastAuthRace) {
                 RpcErrorCode::kUnknown);
         ctx.response_trailers.Set("x-user", ctx.auth.user);
         return RpcError(code, absl::StrCat("err-", wire_code))
-            .WithDetail<FullName>(FullName{"Ada", "Lovelace"})
-            .WithDetail<int32_t>(wire_code);
+            .WithDetail(skir::ToDenseJson(FullName{"Ada", "Lovelace"}));
       });
 
   const Method<std::string, std::string> kUnknownBoom{"UnknownBoom", 108, ""};
@@ -482,15 +481,16 @@ TEST(RpcE2eTest, All16ErrorCodesDetailsMaskingAndFastAuthRace) {
     EXPECT_EQ(*sum, 100);
   }
 
-  // 3. All 16 RpcErrorCodes + typed binary details + trailers round-trip!
+  // 3. All 16 RpcErrorCodes + string detail + trailers round-trip!
   for (int code_num = 1; code_num <= 16; ++code_num) {
     auto res = client.InvokeRemote(kErrorCodeEcho, code_num);
     ASSERT_FALSE(res.ok());
     EXPECT_EQ(static_cast<int>(res.error().code()), code_num);
     EXPECT_EQ(res.error().message(), absl::StrCat("err-", code_num));
     EXPECT_EQ(res.error().headers().GetFirst("x-user"), "alice");
-    EXPECT_EQ(res.error().GetDetail<FullName>(), (FullName{"Ada", "Lovelace"}));
-    EXPECT_EQ(res.error().GetDetail<int32_t>(), code_num);
+    auto parsed_detail = skir::Parse<FullName>(res.error().detail());
+    ASSERT_TRUE(parsed_detail.ok()) << parsed_detail.status();
+    EXPECT_EQ(*parsed_detail, (FullName{"Ada", "Lovelace"}));
   }
 
   // 4. Unknown absl::Status error masked for non-admin, unmasked for admin

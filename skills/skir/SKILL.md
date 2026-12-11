@@ -238,7 +238,7 @@ SkirRPC lets you choose between running a standalone HTTP/2 server or embedding 
   - `StreamingRpcClient` (`-rpc` package): Multiplexed HTTP/2 client for `RpcServer` supporting all 4 streaming modes, `dns:///` load balancing, retries, keepalives, compression, TLS/mTLS, and interceptors.
   - `WebStreamingRpcClient` (`skir-rpc/web` in TypeScript): Browser/Edge `fetch()` unary and response-streaming client directly against `RpcServer` without Envoy or a gRPC-Web proxy.
 - **Errors, deadlines & safe defaults**:
-  - `RpcError` (or `RpcException` on JVM) carries 16 canonical status codes and typed Skir error details (`withDetail` / `getDetail`). Unexpected server exceptions are masked by default (`canSendUnknownErrorMessage`).
+  - `RpcError` (or `RpcException` on JVM) carries 16 canonical status codes and an optional `detail` string (which can hold JSON serialized from a Skir type). Unexpected server exceptions are masked by default (`canSendUnknownErrorMessage`).
   - Deadlines and client cancellations propagate cleanly via `parentContext`.
   - Safe defaults: `maxNestingDepth` (`128`), `maxReceiveMessageBytes` (`4 MiB` with decompression-bomb protection), and `exposeSchema` (default `true`; set `false` to disable `?studio` and `?list`).
 - **Tooling**: Built-in RPC Studio (`?studio`) for interactive browser testing and schema browsing, plus plain JSON `curl` for unary inspection. Full guide: `https://skir.build/docs/skirrpc.md`.

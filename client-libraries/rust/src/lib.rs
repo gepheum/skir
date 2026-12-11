@@ -50,8 +50,6 @@ pub use method::ResponseStreamingMethod;
 pub use reflection::TypeDescriptor;
 
 // rpc_error
-pub use rpc_error::get_serializer_type_id;
-pub use rpc_error::PackedErrorDetail;
 pub use rpc_error::RpcError;
 pub use rpc_error::RpcErrorCode;
 
