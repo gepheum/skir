@@ -293,6 +293,7 @@ export default defineConfig({
       { text: 'Docs', link: '/docs' },
       { text: 'Quickstart', link: '/docs/setup' },
       { text: 'Language reference', link: '/docs/language-reference' },
+      { text: 'SkirRPC', link: '/docs/skirrpc' },
       {
         text: 'Generated code',
         items: [
