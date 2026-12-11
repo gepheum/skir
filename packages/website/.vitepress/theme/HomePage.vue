@@ -217,11 +217,9 @@ const footerLinks = {
           <div class="skir-section-header">
             <h2 class="skir-section-title">One schema, 20 languages, zero headaches</h2>
             <p class="skir-section-subtitle">
-              One YAML file. One command.
-              <br />
-              No manual reruns: watch mode refreshes generated code on every change.
-              <br />
-              Zero-install compiler, easy to integrate into any workflow.
+              Configure your targets in a single YAML file and run
+              <code>npx skir gen</code>—no compiler binaries or language plugins to install. Turn on
+              watch mode (<code>-w</code>) to regenerate code automatically on every save.
             </p>
           </div>
 
