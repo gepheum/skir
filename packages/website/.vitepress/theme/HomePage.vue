@@ -175,9 +175,8 @@ const footerLinks = {
           <p class="skir-hero-subtitle">
             Skir is a schema language for data models and type-safe RPCs.
             <br />
-            Write once in a <code class="skir-inline-code">.skir</code> file — generate
-            immutable types, serializers, and RPC bindings in TypeScript, Python, Java, Go, Rust,
-            and 15 more.
+            Write once in a <code class="skir-inline-code">.skir</code> file — generate immutable
+            types, serializers, and RPC bindings in TypeScript, Python, Java, Go, Rust, and 15 more.
           </p>
 
           <div class="skir-hero-actions">
