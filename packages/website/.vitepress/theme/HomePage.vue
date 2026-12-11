@@ -434,10 +434,10 @@ const footerLinks = {
                 <line x1="12" x2="12" y1="22" y2="12" />
               </svg>
             </div>
-            <h3 class="skir-feature-title">Constants you can share</h3>
+            <h3 class="skir-feature-title">Cross-language constants</h3>
             <p class="skir-feature-desc">
-              Define constants in your <code>.skir</code> files. They ship in generated code, so
-              services share the same values without runtime config reads.
+              Define simple or complex constants once in your <code>.skir</code> files. They ship in
+              generated code, with no runtime config reads.
             </p>
           </div>
 
