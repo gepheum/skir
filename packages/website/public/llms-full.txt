@@ -1814,9 +1814,9 @@ The compiler/generator contract defines data flow and types. How you map that in
 
 # Skir vs Protobuf
 
-Skir shares the core goals of [Protocol Buffers](https://protobuf.dev/) and [gRPC](https://grpc.io/): language-agnostic schemas, compact binary serialization, backward-compatible schema evolution, and multiplexed HTTP/2 streaming.
+Skir shares the core design principles of [Protocol Buffers](https://protobuf.dev/) and [gRPC](https://grpc.io/): language-agnostic schemas, fields identified by number rather than name on the wire, binary serialization, safe schema evolution, and multiplexed HTTP/2 streaming.
 
-This comparison assumes a modern Protobuf setup using [Buf](https://buf.build/), which already addresses much of `protoc`'s original workflow friction with a single CLI and YAML configuration. The differences below focus on what remains—in the schema language, generated code, serialization formats, dependency model, and RPC stack.
+At the same time, Skir was built to address design flaws and trade-offs in Protobuf and gRPC. The comparison below assumes a modern Protobuf setup using [Buf](https://buf.build/), which already resolves much of `protoc`'s original workflow friction with a single CLI and YAML configuration.
 
 ## At a glance
 
@@ -1990,11 +1990,6 @@ The difference is how they track type identity:
 
 - **`buf breaking`** identifies types by their fully-qualified name. Renaming a message or moving it to another package is treated as deleting the old type and creating a new one, breaking its compatibility history.
 - **`npx skir snapshot`** lets you attach a [stable numeric identifier](/docs/schema-evolution#tracked-types-and-stable-identifiers) to top-level types. Because the snapshot tool tracks types by that internal number rather than their name, you can rename or reorganize types freely without losing compatibility tracking—and every nested type they reference is tracked automatically.
-
-Two smaller schema-level differences are also worth noting:
-
-- **Sequential field numbers**: Skir numbers struct fields sequentially starting from `0` (with explicit `removed;` placeholders for deleted fields), rather than Protobuf's sparse 1-based numbering. Dense positional indexing is what makes Dense JSON compact without repeating field tags.
-- **Compile-time safe recursion**: Skir allows recursive types through optionals (`Node?`), arrays (`[Node]`), and tagged unions, but rejects direct self-referential struct fields (`struct Foo { foo: Foo; }`) at compile time so a default value can never recurse infinitely.
 
 ## Workflow and dependencies
 
