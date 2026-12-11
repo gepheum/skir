@@ -380,9 +380,88 @@ console.log(TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Express (`Service`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/embedded-service.ts), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/standalone-server.ts).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple-client.ts), [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming-client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web-streaming-client.ts).
+Use `RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```typescript
+import { RpcServer } from "skir-rpc";
+import {
+  ChatMessage,
+  GetUser,
+  GetUserResponse,
+  SupportChat,
+} from "../skirout/service";
+
+const server = new RpcServer({ basePath: "/myapi" });
+
+server.addMethod(GetUser, async (req) => {
+  return GetUserResponse.create({ user: users.get(req.userId) ?? null });
+});
+
+server.addMethod(SupportChat, async function* (messages) {
+  for await (const msg of messages) {
+    yield ChatMessage.create({ sender: "bot", text: `Echo: ${msg.text}` });
+  }
+});
+
+await server.listen({ port: 8787 });
+```
+
+Or embed `Service` (from `skir-client`) into an existing HTTP framework like Express for unary RPCs:
+
+```typescript
+import express from "express";
+import { Service, installServiceOnExpressApp } from "skir-client";
+import { GetUser, GetUserResponse } from "../skirout/service";
+
+const app = express();
+installServiceOnExpressApp(
+  app,
+  "/myapi",
+  new Service().addMethod(GetUser, async (req) =>
+    GetUserResponse.create({ user: users.get(req.userId) ?? null }),
+  ),
+  express.text,
+  express.json,
+);
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/standalone-server.ts), [Embedded Express (`Service`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/embedded-service.ts).
+
+#### Calling a service
+
+```typescript
+import { StreamingRpcClient } from "skir-rpc";
+import {
+  GetUser,
+  GetUserRequest,
+  WatchUsers,
+  WatchUsersRequest,
+} from "../skirout/service";
+
+const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi");
+
+// Unary call
+const res = await client.invokeRemote(
+  GetUser,
+  GetUserRequest.create({ userId: 42 }),
+);
+console.log(res.user?.name);
+
+// Response streaming
+for await (const event of client.invokeRemote(
+  WatchUsers,
+  WatchUsersRequest.create({ includeExisting: true }),
+)) {
+  console.log(event.user.name);
+  break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir-client`) for zero-dependency HTTP/1.1 unary calls, or `WebStreamingRpcClient` (from `skir-rpc/web`) for unary and response-streaming calls directly from a browser via `fetch()`.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming-client.ts), [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple-client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web-streaming-client.ts).
 
 ### Reflection
 

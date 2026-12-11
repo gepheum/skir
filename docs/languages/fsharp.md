@@ -259,17 +259,63 @@ let descriptorFromJson = TypeDescriptor.ParseFromJson(descriptorJson)
 assert (descriptorFromJson.AsJson() = descriptorJson)
 ```
 
-### RPC methods
+### SkirRPC services
 
-Skir generates a `Method<'TRequest, 'TResponse>` descriptor in the `Methods` submodule for every `method` declaration in the `.skir` file.
+#### Starting a server
+
+Use `RpcServer` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```fsharp
-let getUser = Methods.GetUser
-printfn "%s" getUser.Name   // GetUser
-printfn "%d" getUser.Number // 12345
-printfn "%s" getUser.Doc    // Returns the user with the given user_id...
+open System
+open System.Threading.Tasks
+open SkirRpc
+open Skirout_Service
 
-let addUser = Methods.AddUser
-printfn "%s" addUser.Name   // AddUser
-printfn "%d" addUser.Number // 23456
+let server = new RpcServer(RpcServerOptions<obj>(BasePath = "/myapi"))
+
+server.AddMethod(
+    Methods.GetUser,
+    Func<GetUserRequest, ServerCallContext<obj>, Task<GetUserResponse>>(fun req _ctx ->
+        Task.FromResult(GetUserResponse.Create(user = findUser req.UserId)))
+) |> ignore
+
+server.AddMethod(
+    Methods.WatchUsers,
+    StreamWriters.UsingStreamWriter<WatchUsersRequest, UserAddedEvent, obj>(
+        Func<WatchUsersRequest, StreamWriter<UserAddedEvent>, ServerCallContext<obj>, Task>(fun _req writer ctx ->
+            task {
+                for u in users.Values do
+                    do! writer.WriteAsync(UserAddedEvent.Create(user = u, addedAt = DateTimeOffset.UtcNow), ctx.CancellationToken)
+            }))
+) |> ignore
+
+let! _ = server.ListenAsync(port = 8787, host = "127.0.0.1")
 ```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-fsharp-example/blob/main/StandaloneServer.fs), [Embedded ASP.NET Core (`Service`)](https://github.com/gepheum/skir-fsharp-example/blob/main/StartService.fs).
+
+#### Calling a service
+
+```fsharp
+open SkirRpc
+open Skirout_Service
+
+let client = new StreamingRpcClient("http://127.0.0.1:8787/myapi")
+
+// Unary call
+let! res = client.InvokeRemoteAsync(Methods.GetUser, GetUserRequest.Create(userId = 42))
+res.User |> Option.iter (fun u -> printfn "%s" u.Name)
+
+// Response streaming
+let watchCall =
+    client.InvokeRemoteAsync(Methods.WatchUsers, WatchUsersRequest.Create(includeExisting = true))
+let enumerator = watchCall.GetAsyncEnumerator()
+let! moved = enumerator.MoveNextAsync()
+if moved then
+    printfn "%s" enumerator.Current.User.Name
+watchCall.Cancel()
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-fsharp-example/blob/main/StreamingClient.fs), [SimpleRpcClient](https://github.com/gepheum/skir-fsharp-example/blob/main/SimpleClient.fs).

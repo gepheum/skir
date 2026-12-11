@@ -383,9 +383,68 @@ System.out.println(Constants.TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Spring Boot (`Service`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StandaloneServer.java).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/SimpleClient.java), [StreamingRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StreamingClient.java).
+Use `RpcServer` (from `build.skir:skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```java
+import build.skir.rpc.RpcServer;
+import java.util.Optional;
+import kotlin.Unit;
+import skirout.service.GetUserResponse;
+import skirout.service.Methods;
+
+RpcServer<Unit> server = RpcServer.create("/myapi", /* ...defaults; see full example */);
+
+server.addMethod(
+    Methods.GET_USER,
+    (req, ctx, cont) ->
+        GetUserResponse.partialBuilder()
+            .setUser(Optional.ofNullable(users.get(req.userId())))
+            .build());
+
+server.listenBlocking(8787);
+```
+
+Or embed `Service` (from `build.skir:skir-client`) into an existing HTTP framework like Spring Boot for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StandaloneServer.java), [Embedded Spring Boot (`Service`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java).
+
+#### Calling a service
+
+```java
+import build.skir.rpc.CallOptions;
+import build.skir.rpc.ServerStreamingCall;
+import build.skir.rpc.StreamingRpcClient;
+import kotlin.coroutines.EmptyCoroutineContext;
+import kotlinx.coroutines.BuildersKt;
+import kotlinx.coroutines.flow.FlowKt;
+import skirout.service.GetUserRequest;
+import skirout.service.GetUserResponse;
+import skirout.service.Methods;
+import skirout.service.UserAddedEvent;
+import skirout.service.WatchUsersRequest;
+import skirout.user.User;
+
+try (StreamingRpcClient client =
+    new StreamingRpcClient("http://127.0.0.1:8787/myapi", /* ...defaults; see full example */)) {
+  // Unary call
+  GetUserResponse res = BuildersKt.runBlocking(
+      EmptyCoroutineContext.INSTANCE,
+      (scope, cont) -> client.invokeRemote(
+          Methods.GET_USER, GetUserRequest.builder().setUserId(42).build(), CallOptions.DEFAULT, cont));
+  System.out.println(res.user().map(User::name).orElse(null));
+
+  // Response streaming
+  ServerStreamingCall<UserAddedEvent> watchCall = client.invokeRemote(
+      Methods.WATCH_USERS, WatchUsersRequest.builder().setIncludeExisting(true).build(), CallOptions.DEFAULT);
+  UserAddedEvent event = BuildersKt.runBlocking(
+      EmptyCoroutineContext.INSTANCE, (scope, cont) -> FlowKt.first(watchCall, cont));
+  System.out.println(event.user().name());
+}
+```
+
+Use `SimpleRpcClient` (from `build.skir:skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StreamingClient.java), [SimpleRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/SimpleClient.java).
 
 ### Reflection
 

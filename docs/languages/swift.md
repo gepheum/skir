@@ -277,9 +277,63 @@ print(notFoundOrDefault.pets.count)  // 0
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Vapor (`Service`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StandaloneServer/main.swift).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/SimpleClient/main.swift), [StreamingRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StreamingClient/main.swift).
+Use `RpcServer` (from `skir-swift-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```swift
+import MyLib
+import SkirRpc
+
+let server = RpcServer<Void>(basePath: "/myapi")
+
+server.addMethod(Skir.GetUser) { req, _ in
+  Skir.GetUserResponse(user: await store.get(req.userId))
+}
+
+server.addMethod(
+  Skir.SupportChat,
+  handler: usingStreamWriter { requests, writer, _ in
+    for try await msg in requests {
+      writer.write(Skir.ChatMessage(sender: "bot", text: "Echo: \(msg.text)"))
+    }
+  }
+)
+
+_ = try await server.listen(port: 8787, host: "127.0.0.1")
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StandaloneServer/main.swift), [Embedded Vapor (`Service`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift).
+
+#### Calling a service
+
+```swift
+import MyLib
+import SkirRpc
+
+let client = try StreamingRpcClient(target: "http://127.0.0.1:8787/myapi")
+
+// Unary call
+let res = try await client.invokeRemote(
+  Skir.GetUser,
+  request: Skir.GetUserRequest(userId: 42)
+)
+print(res.user?.name ?? "not found")
+
+// Response streaming
+let stream = client.invokeRemote(
+  Skir.WatchUsers,
+  request: Skir.WatchUsersRequest(includeExisting: true)
+)
+for try await event in stream {
+  print(event.user.name)
+  break
+}
+```
+
+Use `SimpleRpcClient` (from `skir-swift-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StreamingClient/main.swift), [SimpleRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/SimpleClient/main.swift).
 
 ### Reflection
 

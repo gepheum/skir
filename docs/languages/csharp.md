@@ -262,17 +262,61 @@ if (descriptorFromJson is StructDescriptor sd2)
 }
 ```
 
-### RPC methods
+### SkirRPC services
 
-Skir generates a `Method<TRequest, TResponse>` descriptor for every `method` declaration in the .skir file.
+#### Starting a server
+
+Use `RpcServer` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```csharp
-var getUser = Methods.GetUser;
-Console.WriteLine(getUser.Name);   // GetUser
-Console.WriteLine(getUser.Number); // 12345
-Console.WriteLine(getUser.Doc);    // Returns the user with the given user_id…
+using SkirRpc;
+using Skirout_Service;
 
-var addUser = Methods.AddUser;
-Console.WriteLine(addUser.Name);   // AddUser
-Console.WriteLine(addUser.Number); // 23456
+var server = new RpcServer(new RpcServerOptions<object?> { BasePath = "/myapi" });
+
+server.AddMethod(Methods.GetUser, (req, _ctx) =>
+    Task.FromResult(new GetUserResponse { User = users.GetValueOrDefault(req.UserId) }));
+
+server.AddMethod(Methods.SupportChat, EchoAsync);
+
+await server.ListenAsync(port: 8787, host: "127.0.0.1");
+
+static async IAsyncEnumerable<ChatMessage> EchoAsync(
+    IAsyncEnumerable<ChatMessage> messages,
+    ServerCallContext<object?> ctx)
+{
+    await foreach (var msg in messages.WithCancellation(ctx.CancellationToken))
+        yield return new ChatMessage { Sender = "bot", Text = $"Echo: {msg.Text}" };
+}
 ```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-csharp-example/blob/main/StandaloneServer.cs), [Embedded ASP.NET Core (`Service`)](https://github.com/gepheum/skir-csharp-example/blob/main/StartService.cs).
+
+#### Calling a service
+
+```csharp
+using SkirRpc;
+using Skirout_Service;
+
+await using var client = new StreamingRpcClient("http://127.0.0.1:8787/myapi");
+
+// Unary call
+var res = await client.InvokeRemoteAsync(
+    Methods.GetUser,
+    new GetUserRequest { UserId = 42 });
+Console.WriteLine(res.User?.Name);
+
+// Response streaming
+await using var stream = client.InvokeRemoteAsync(
+    Methods.WatchUsers,
+    new WatchUsersRequest { IncludeExisting = true });
+await foreach (var ev in stream)
+{
+    Console.WriteLine(ev.User.Name);
+    break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-csharp-example/blob/main/StreamingClient.cs), [SimpleRpcClient](https://github.com/gepheum/skir-csharp-example/blob/main/SimpleClient.cs).

@@ -263,34 +263,66 @@ let () =
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded (`Service`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/standalone_server.ml).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/simple_client.ml), [StreamingRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/streaming_client.ml).
-
-#### Starting a SkirRPC service
+Use `Rpc_server` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```ocaml
-let svc = Skir.Service.create ()
+module Service_skir = Skirout_service
+open Skir_rpc
+
+let server = Rpc_server.create ~base_path:"/myapi" ()
 
 let () =
-  Skir.Service.add_method svc Service_skir.get_user_method (fun req _meta ->
-      Service_skir.GetUserResponse.make ~user:None ())
+  Rpc_server.add_method server Service_skir.get_user_method (fun req _ctx ->
+      Service_skir.GetUserResponse.make ~user:(find_user req.user_id) ());
 
-(* In your HTTP handler: *)
-let raw_resp = Skir.Service.handle_request svc request_body request_meta
-(* Write raw_resp.data with status raw_resp.status_code and Content-Type raw_resp.content_type *)
+  Rpc_server.add_bidi_streaming_method server Service_skir.support_chat_method
+    (Rpc_server.using_stream_writer (fun reader writer _ctx ->
+         Rpc_server.stream_reader_iter
+           (fun (msg : Service_skir.ChatMessage.t) ->
+             writer.write
+               (Service_skir.ChatMessage.make ~sender:"bot"
+                  ~text:("Echo: " ^ msg.text) ()))
+           reader));
+
+  let _addr = Rpc_server.listen ~host:"127.0.0.1" ~port:8787 server in
+  while true do Unix.sleep 60 done
 ```
 
-#### Sending RPCs with `Skir.Service_client`
+Full examples: [Standalone HTTP/2 (`Rpc_server`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/standalone_server.ml), [Embedded (`Service`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml).
+
+#### Calling a service
 
 ```ocaml
-let client = Skir.Service_client.create "http://localhost:8787/myapi"
+module Service_skir = Skirout_service
+open Skir_rpc
 
-let response =
-  Skir.Service_client.invoke_remote client Service_skir.get_user_method
+let client = Streaming_rpc_client.create [ "http://127.0.0.1:8787/myapi" ]
+
+(* Unary call *)
+let res =
+  Streaming_rpc_client.invoke_remote client Service_skir.get_user_method
     (Service_skir.GetUserRequest.make ~user_id:42L ())
-    ~headers:[ ("X-Foo", "hi") ]
+
+(* Response streaming *)
+let () =
+  match
+    Streaming_rpc_client.invoke_response_stream client
+      Service_skir.watch_users_method
+      (Service_skir.WatchUsersRequest.make ~include_existing:true ())
+  with
+  | Ok stream ->
+    (match stream.next () with
+    | Ok (Some ev) -> print_endline ev.user.name
+    | _ -> ());
+    stream.cancel ()
+  | Error err -> failwith (Rpc_error.to_string err)
 ```
+
+Use `Skir.Simple_rpc_client` (from `skir_client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/streaming_client.ml), [SimpleRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/simple_client.ml).
 
 ### Reflection
 

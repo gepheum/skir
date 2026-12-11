@@ -227,41 +227,76 @@ Stdout.line!(Str.inspect(tarzan))?
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded basic-webserver (`Service`)](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-roc-example/blob/main/standalone_server.roc).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc), [StreamingRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/streaming_client.roc).
-
-#### Starting a SkirRPC service
-
-`Skir` provides both `Skir.EffectfulService(meta)` (for handlers performing platform I/O such as SQLite queries) and pure `Skir.Service(meta, state)`:
+Use `SkirRpc.RpcServer` (from `skir-roc-rpc`) to serve unary and streaming RPCs:
 
 ```roc
-skir_service =
-	Skir.EffectfulService.empty()
-		.add_method(
+import ./skirout/ServiceSkir
+import skir.Skir
+import skir_rpc.SkirRpc
+
+rpc_server =
+	SkirRpc.RpcServer.with_options({ base_path: "/myapi", enable_cors: True })
+		.add_unary_method(
 			ServiceSkir.get_user,
-			|req, _headers| {
-				Ok(ServiceSkir.GetUserResponse.new({ user: None }))
+			|req, _ctx|
+				Ok((
+					ServiceSkir.GetUserResponse.new({ user: find_user(req.user_id) }),
+					Skir.Headers.empty,
+				)),
+		)
+		.add_bidi_streaming_method(
+			ServiceSkir.support_chat,
+			|msgs, _ctx| {
+				replies = List.map(msgs, |m|
+					ServiceSkir.ChatMessage.new({ sender: "bot", text: "Echo: ${m.text}" }),
+				)
+				Ok((replies, Skir.Headers.empty))
 			},
 		)
 
 # Inside `respond!` of `roc-lang/basic-webserver`:
-raw_resp = skir_service.handle_request!(req_body, request.headers())
-Ok(Server.respond(raw_resp.to_http_response()))
+http_resp = rpc_server.handle_http_request(http_req, {})
 ```
 
-#### Sending RPCs with `Skir.SimpleRpcClient`
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-roc-example/blob/main/standalone_server.roc), [Embedded basic-webserver (`Service`)](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc).
+
+#### Calling a service
 
 ```roc
-client = Skir.SimpleRpcClient.new("http://localhost:8787/myapi") ? InvalidServiceUrl
+import ./skirout/ServiceSkir
+import pf.Http
+import pf.Stdout
+import skir_rpc.SkirRpc
 
-resp = client.invoke_remote!(
-	|req| Http.send!(req, {}),
+client = SkirRpc.StreamingRpcClient.with_options("http://127.0.0.1:8787/myapi", {}) ? InvalidServiceUrl
+send! = |req| match Http.send!(req, {}) {
+	Ok(resp) => Ok(resp)
+	Err(err) => Err(Str.inspect(err))
+}
+
+# Unary call
+got = client.invoke_unary!(
+	send!,
 	ServiceSkir.get_user,
-	ServiceSkir.GetUserRequest.new({ user_id: 123 }),
-	{ headers: Skir.Headers.empty.set("Authorization", "Bearer token") },
+	ServiceSkir.GetUserRequest.new({ user_id: 42 }),
+	{},
 )?
+
+# Response streaming
+watch = client.invoke_response_streaming!(
+	send!,
+	ServiceSkir.watch_users,
+	ServiceSkir.WatchUsersRequest.new({ include_existing: True }),
+	{},
+)?
+Stdout.line!("Received ${U64.to_str(List.len(watch.value))} events")?
 ```
+
+Use `Skir.SimpleRpcClient` (from `skir-roc-client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/streaming_client.roc), [SimpleRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc).
 
 ### Reflection
 

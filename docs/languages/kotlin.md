@@ -445,9 +445,65 @@ assert(jack.pets === jade.pets)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Ktor (`Service`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StandaloneServer.kt).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/SimpleClient.kt), [StreamingRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StreamingClient.kt).
+Use `RpcServer` (from `build.skir:skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```kotlin
+import build.skir.rpc.RpcServer
+import kotlinx.coroutines.flow.flow
+import skirout.service.ChatMessage
+import skirout.service.GetUser
+import skirout.service.GetUserResponse
+import skirout.service.SupportChat
+
+val server = RpcServer.create(basePath = "/myapi")
+
+server.addMethod(GetUser) { req, _ ->
+    GetUserResponse(user = users[req.userId])
+}
+
+server.addMethod(SupportChat) { messages, _ ->
+    flow {
+        messages.collect { msg ->
+            emit(ChatMessage(sender = "bot", text = "Echo: ${msg.text}"))
+        }
+    }
+}
+
+server.listen(port = 8787)
+```
+
+Or embed `Service` (from `build.skir:skir-client`) into an existing HTTP framework like Ktor for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StandaloneServer.kt), [Embedded Ktor (`Service`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt).
+
+#### Calling a service
+
+```kotlin
+import build.skir.rpc.StreamingRpcClient
+import kotlinx.coroutines.flow.first
+import skirout.service.GetUser
+import skirout.service.GetUserRequest
+import skirout.service.WatchUsers
+import skirout.service.WatchUsersRequest
+
+StreamingRpcClient(url = "http://127.0.0.1:8787/myapi").useAsync { client ->
+    // Unary call
+    val res = client.invokeRemote(GetUser, GetUserRequest(userId = 42))
+    println(res.user?.name)
+
+    // Response streaming
+    val watchCall = client.invokeRemote(
+        WatchUsers,
+        WatchUsersRequest(includeExisting = true),
+    )
+    val event = watchCall.first()
+    println(event.user.name)
+}
+```
+
+Use `SimpleRpcClient` (from `build.skir:skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StreamingClient.kt), [SimpleRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/SimpleClient.kt).
 
 ### Reflection
 

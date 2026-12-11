@@ -455,9 +455,56 @@ assert(jack.pets eq jade.pets)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded (`Service`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StandaloneServer.scala).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/SimpleClient.scala), [StreamingRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StreamingClient.scala).
+Use `RpcServer` (from `build.skir:skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```scala
+import build.skir.rpc.RpcServer
+import skirout.service.{GetUser, GetUserResponse}
+
+val server = RpcServer.create("/myapi", /* ...defaults; see full example */)
+
+server.addMethod(
+  GetUser,
+  (req, _, _) => GetUserResponse.partial(user = Option(users.get(req.userId))),
+)
+
+server.listenBlocking(8787)
+```
+
+Or embed `Service` (from `build.skir:skir-client`) into an existing HTTP server for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StandaloneServer.scala), [Embedded (`Service`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala).
+
+#### Calling a service
+
+```scala
+import build.skir.rpc.{CallOptions, StreamingRpcClient}
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.BuildersKt
+import kotlinx.coroutines.flow.FlowKt
+import skirout.service.{GetUser, GetUserRequest, GetUserResponse, UserAddedEvent, WatchUsers, WatchUsersRequest}
+
+val client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", /* ...defaults; see full example */)
+
+// Unary call
+val res = BuildersKt.runBlocking[GetUserResponse](
+  EmptyCoroutineContext.INSTANCE,
+  (_, cont) => client.invokeRemote(GetUser, GetUserRequest(userId = 42), CallOptions.DEFAULT, cont),
+)
+println(res.user.map(_.name).orNull)
+
+// Response streaming
+val watchCall = client.invokeRemote(WatchUsers, WatchUsersRequest(includeExisting = true), CallOptions.DEFAULT)
+val event = BuildersKt.runBlocking[UserAddedEvent](
+  EmptyCoroutineContext.INSTANCE,
+  (_, cont) => FlowKt.first(watchCall, cont),
+)
+println(event.user.name)
+```
+
+Use `SimpleRpcClient` (from `build.skir:skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StreamingClient.scala), [SimpleRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/SimpleClient.scala).
 
 ### Reflection
 

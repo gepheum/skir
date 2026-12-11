@@ -386,9 +386,61 @@ print(tarzan);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Shelf (`Service`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/standalone_server.dart).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/simple_client.dart), [StreamingRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/streaming_client.dart).
+Use `RpcServer` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```dart
+import 'package:skir_rpc/skir_rpc.dart';
+import 'package:skir_dart_example/skirout/service.dart';
+
+final server = RpcServer(basePath: '/myapi');
+
+server.addMethod(getUserMethod, (req, ctx) async {
+  return GetUserResponse(user: users[req.userId]);
+});
+
+server.addBidiStreamingMethod(supportChatMethod, (messages, ctx) async* {
+  await for (final msg in messages) {
+    yield ChatMessage(sender: 'bot', text: 'Echo: ${msg.text}');
+  }
+});
+
+await server.listen(port: 8787, host: '127.0.0.1');
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/standalone_server.dart), [Embedded Shelf (`Service`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart).
+
+#### Calling a service
+
+```dart
+import 'package:skir_rpc/skir_rpc.dart';
+import 'package:skir_dart_example/skirout/service.dart';
+
+final client = StreamingRpcClient('http://127.0.0.1:8787/myapi');
+
+// Unary call
+final res = await client.invokeRemote(
+  getUserMethod,
+  GetUserRequest(userId: 42),
+);
+print(res.user?.name);
+
+// Response streaming
+final stream = client.invokeResponseStreaming(
+  watchUsersMethod,
+  WatchUsersRequest(includeExisting: true),
+);
+await for (final event in stream) {
+  print(event.user.name);
+  stream.cancel();
+  break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/streaming_client.dart), [SimpleRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/simple_client.dart).
 
 ### Reflection
 

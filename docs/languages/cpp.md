@@ -305,9 +305,77 @@ assert(tarzan.name == "Tarzan");
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded cpp-httplib (`Service`)](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-cc-example/blob/main/standalone_server.cc).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc), [StreamingRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/streaming_client.cc).
+Use `RpcServer` (from `skir-cc-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```cpp
+#include "skir_rpc.h"
+#include "skirout/service.h"
+
+using namespace skir::rpc;
+
+RpcServerOptions<> opts;
+opts.base_path = "/myapi";
+RpcServer<> server(std::move(opts));
+
+server.AddMethod(
+    skirout_service::GetUser{},
+    [&](const skirout_service::GetUserRequest& req, ServerCallContext<>&)
+        -> RpcResult<skirout_service::GetUserResponse> {
+      skirout_service::GetUserResponse resp;
+      resp.user = find_user(req.user_id);
+      return resp;
+    });
+
+server.AddBidiStreamingMethod(
+    skirout_service::SupportChat{},
+    [](RequestStreamReader<skirout_service::ChatMessage>& reader,
+       ResponseStreamWriter<skirout_service::ChatMessage>& writer,
+       ServerCallContext<>&) -> RpcResult<void> {
+      while (auto msg = reader.Next(); msg.ok() && msg->has_value()) {
+        skirout_service::ChatMessage reply;
+        reply.sender = "bot";
+        reply.text = "Echo: " + (*msg)->text;
+        if (auto w = writer.Write(reply); !w.ok()) return w;
+      }
+      return RpcResult<void>::Ok();
+    });
+
+server.Start("127.0.0.1", 8787);
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-cc-example/blob/main/standalone_server.cc), [Embedded cpp-httplib (`Service`)](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc).
+
+#### Calling a service
+
+```cpp
+#include "skir_rpc.h"
+#include "skirout/service.h"
+
+using namespace skir::rpc;
+
+StreamingRpcClient client("http://127.0.0.1:8787/myapi");
+
+// Unary call
+skirout_service::GetUserRequest req;
+req.user_id = 42;
+if (auto res = client.InvokeRemote(skirout_service::GetUser{}, req); res.ok() && res->user) {
+  std::cout << res->user->name << "\n";
+}
+
+// Response streaming
+skirout_service::WatchUsersRequest watch_req;
+watch_req.include_existing = true;
+auto stream = client.InvokeRemote(skirout_service::WatchUsers{}, watch_req);
+if (auto ev = stream.Next(); ev.ok() && ev->has_value()) {
+  std::cout << (*ev)->user.name << "\n";
+}
+```
+
+Use `SimpleRpcClient` (from `skir-cc-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/streaming_client.cc), [SimpleRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc).
 
 ### Dynamic reflection
 

@@ -329,9 +329,74 @@ println!("{}", not_found_or_default.pets.len()); // 0
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Axum (`Service`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/standalone_server.rs).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs), [StreamingRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/streaming_client.rs).
+Use `RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```rust
+use futures_util::StreamExt;
+use skir_rpc::{using_stream_writer, RequestStream, RpcServer, RpcServerOptions};
+use crate::skirout::base::service::{
+    get_user_method, support_chat_method, ChatMessage, GetUserResponse,
+};
+
+let mut server = RpcServer::with_options(RpcServerOptions::new().with_base_path("/myapi"));
+
+server.add_method(get_user_method(), move |req, _ctx| async move {
+    Ok(GetUserResponse { user: users.get(&req.user_id).cloned(), ..Default::default() })
+});
+
+server.add_method(
+    support_chat_method(),
+    using_stream_writer(|mut messages: RequestStream<ChatMessage>, writer, _ctx| async move {
+        while let Some(msg) = messages.next().await {
+            let msg = msg?;
+            writer.write(ChatMessage {
+                sender: "bot".to_owned(),
+                text: format!("Echo: {}", msg.text),
+                ..Default::default()
+            }).await?;
+        }
+        Ok(())
+    }),
+);
+
+server.listen("127.0.0.1", 8787).await?;
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/standalone_server.rs), [Embedded Axum (`Service`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs).
+
+#### Calling a service
+
+```rust
+use futures_util::StreamExt;
+use skir_rpc::StreamingRpcClient;
+use crate::skirout::base::service::{
+    get_user_method, watch_users_method, GetUserRequest, WatchUsersRequest,
+};
+
+let client = StreamingRpcClient::new("http://127.0.0.1:8787/myapi")?;
+
+// Unary call
+let res = client
+    .invoke_remote(get_user_method(), &GetUserRequest { user_id: 42, ..Default::default() })
+    .await?;
+println!("{:?}", res.user.map(|u| u.name));
+
+// Response streaming
+let mut stream = client.invoke_remote(
+    watch_users_method(),
+    &WatchUsersRequest { include_existing: true, ..Default::default() },
+);
+while let Some(event) = stream.next().await {
+    println!("{}", event?.user.name);
+    break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir-client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/streaming_client.rs), [SimpleRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs).
 
 ### Reflection
 

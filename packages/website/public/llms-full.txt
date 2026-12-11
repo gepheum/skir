@@ -2343,9 +2343,77 @@ assert(tarzan.name == "Tarzan");
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded cpp-httplib (`Service`)](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-cc-example/blob/main/standalone_server.cc).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc), [StreamingRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/streaming_client.cc).
+Use `RpcServer` (from `skir-cc-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```cpp
+#include "skir_rpc.h"
+#include "skirout/service.h"
+
+using namespace skir::rpc;
+
+RpcServerOptions<> opts;
+opts.base_path = "/myapi";
+RpcServer<> server(std::move(opts));
+
+server.AddMethod(
+    skirout_service::GetUser{},
+    [&](const skirout_service::GetUserRequest& req, ServerCallContext<>&)
+        -> RpcResult<skirout_service::GetUserResponse> {
+      skirout_service::GetUserResponse resp;
+      resp.user = find_user(req.user_id);
+      return resp;
+    });
+
+server.AddBidiStreamingMethod(
+    skirout_service::SupportChat{},
+    [](RequestStreamReader<skirout_service::ChatMessage>& reader,
+       ResponseStreamWriter<skirout_service::ChatMessage>& writer,
+       ServerCallContext<>&) -> RpcResult<void> {
+      while (auto msg = reader.Next(); msg.ok() && msg->has_value()) {
+        skirout_service::ChatMessage reply;
+        reply.sender = "bot";
+        reply.text = "Echo: " + (*msg)->text;
+        if (auto w = writer.Write(reply); !w.ok()) return w;
+      }
+      return RpcResult<void>::Ok();
+    });
+
+server.Start("127.0.0.1", 8787);
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-cc-example/blob/main/standalone_server.cc), [Embedded cpp-httplib (`Service`)](https://github.com/gepheum/skir-cc-example/blob/main/service_start.cc).
+
+#### Calling a service
+
+```cpp
+#include "skir_rpc.h"
+#include "skirout/service.h"
+
+using namespace skir::rpc;
+
+StreamingRpcClient client("http://127.0.0.1:8787/myapi");
+
+// Unary call
+skirout_service::GetUserRequest req;
+req.user_id = 42;
+if (auto res = client.InvokeRemote(skirout_service::GetUser{}, req); res.ok() && res->user) {
+  std::cout << res->user->name << "\n";
+}
+
+// Response streaming
+skirout_service::WatchUsersRequest watch_req;
+watch_req.include_existing = true;
+auto stream = client.InvokeRemote(skirout_service::WatchUsers{}, watch_req);
+if (auto ev = stream.Next(); ev.ok() && ev->has_value()) {
+  std::cout << (*ev)->user.name << "\n";
+}
+```
+
+Use `SimpleRpcClient` (from `skir-cc-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/streaming_client.cc), [SimpleRpcClient](https://github.com/gepheum/skir-cc-example/blob/main/service_client.cc).
 
 ### Dynamic reflection
 
@@ -2703,20 +2771,64 @@ if (descriptorFromJson is StructDescriptor sd2)
 }
 ```
 
-### RPC methods
+### SkirRPC services
 
-Skir generates a `Method<TRequest, TResponse>` descriptor for every `method` declaration in the .skir file.
+#### Starting a server
+
+Use `RpcServer` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```csharp
-var getUser = Methods.GetUser;
-Console.WriteLine(getUser.Name);   // GetUser
-Console.WriteLine(getUser.Number); // 12345
-Console.WriteLine(getUser.Doc);    // Returns the user with the given user_id…
+using SkirRpc;
+using Skirout_Service;
 
-var addUser = Methods.AddUser;
-Console.WriteLine(addUser.Name);   // AddUser
-Console.WriteLine(addUser.Number); // 23456
+var server = new RpcServer(new RpcServerOptions<object?> { BasePath = "/myapi" });
+
+server.AddMethod(Methods.GetUser, (req, _ctx) =>
+    Task.FromResult(new GetUserResponse { User = users.GetValueOrDefault(req.UserId) }));
+
+server.AddMethod(Methods.SupportChat, EchoAsync);
+
+await server.ListenAsync(port: 8787, host: "127.0.0.1");
+
+static async IAsyncEnumerable<ChatMessage> EchoAsync(
+    IAsyncEnumerable<ChatMessage> messages,
+    ServerCallContext<object?> ctx)
+{
+    await foreach (var msg in messages.WithCancellation(ctx.CancellationToken))
+        yield return new ChatMessage { Sender = "bot", Text = $"Echo: {msg.Text}" };
+}
 ```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-csharp-example/blob/main/StandaloneServer.cs), [Embedded ASP.NET Core (`Service`)](https://github.com/gepheum/skir-csharp-example/blob/main/StartService.cs).
+
+#### Calling a service
+
+```csharp
+using SkirRpc;
+using Skirout_Service;
+
+await using var client = new StreamingRpcClient("http://127.0.0.1:8787/myapi");
+
+// Unary call
+var res = await client.InvokeRemoteAsync(
+    Methods.GetUser,
+    new GetUserRequest { UserId = 42 });
+Console.WriteLine(res.User?.Name);
+
+// Response streaming
+await using var stream = client.InvokeRemoteAsync(
+    Methods.WatchUsers,
+    new WatchUsersRequest { IncludeExisting = true });
+await foreach (var ev in stream)
+{
+    Console.WriteLine(ev.User.Name);
+    break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-csharp-example/blob/main/StreamingClient.cs), [SimpleRpcClient](https://github.com/gepheum/skir-csharp-example/blob/main/SimpleClient.cs).
 
 ---
 
@@ -3110,9 +3222,61 @@ print(tarzan);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Shelf (`Service`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/standalone_server.dart).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/simple_client.dart), [StreamingRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/streaming_client.dart).
+Use `RpcServer` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```dart
+import 'package:skir_rpc/skir_rpc.dart';
+import 'package:skir_dart_example/skirout/service.dart';
+
+final server = RpcServer(basePath: '/myapi');
+
+server.addMethod(getUserMethod, (req, ctx) async {
+  return GetUserResponse(user: users[req.userId]);
+});
+
+server.addBidiStreamingMethod(supportChatMethod, (messages, ctx) async* {
+  await for (final msg in messages) {
+    yield ChatMessage(sender: 'bot', text: 'Echo: ${msg.text}');
+  }
+});
+
+await server.listen(port: 8787, host: '127.0.0.1');
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/standalone_server.dart), [Embedded Shelf (`Service`)](https://github.com/gepheum/skir-dart-example/blob/main/bin/start_service.dart).
+
+#### Calling a service
+
+```dart
+import 'package:skir_rpc/skir_rpc.dart';
+import 'package:skir_dart_example/skirout/service.dart';
+
+final client = StreamingRpcClient('http://127.0.0.1:8787/myapi');
+
+// Unary call
+final res = await client.invokeRemote(
+  getUserMethod,
+  GetUserRequest(userId: 42),
+);
+print(res.user?.name);
+
+// Response streaming
+final stream = client.invokeResponseStreaming(
+  watchUsersMethod,
+  WatchUsersRequest(includeExisting: true),
+);
+await for (final event in stream) {
+  print(event.user.name);
+  stream.cancel();
+  break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/streaming_client.dart), [SimpleRpcClient](https://github.com/gepheum/skir-dart-example/blob/main/bin/simple_client.dart).
 
 ### Reflection
 
@@ -3355,32 +3519,65 @@ users_by_id = UserRegistry.index_users(registry)
 
 ### SkirRPC services
 
-The example uses Plug with Bandit to serve SkirRPC. Register handlers with the generated method helpers, then mount `Skir.RPC.Plug` in your router. Phoenix applications can also forward requests to this Plug.
+#### Starting a server
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Plug + Bandit (`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) & [`router.ex`)](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/standalone_server.exs).
-
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/simple_client.exs), [StreamingRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/streaming_client.exs).
+Use `SkirRpc.RpcServer` (from `skir_elixir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```elixir
-alias Skir.SimpleRpcClient
 alias SkirExample.Protocol.ServiceSkir
-alias ServiceSkir.{GetUserRequest, GetUserResponse}
+alias ServiceSkir.{ChatMessage, GetUserRequest, GetUserResponse}
+alias SkirRpc.{RpcServer, StreamWriter}
 
-client = SimpleRpcClient.new!("http://127.0.0.1:8787/myapi")
-
-{:ok, %GetUserResponse{user: user}} =
-  SimpleRpcClient.invoke_remote(
-    client,
-    ServiceSkir.get_user_method(),
-    GetUserRequest.new(user_id: 123)
+server =
+  RpcServer.new(base_path: "/myapi")
+  |> RpcServer.add_method(ServiceSkir.get_user_method(), fn %GetUserRequest{user_id: id}, _ctx ->
+    {:ok, GetUserResponse.new(user: Map.get(users, id))}
+  end)
+  |> RpcServer.add_method(
+    ServiceSkir.support_chat_method(),
+    RpcServer.using_stream_writer(fn req_stream, writer, _ctx ->
+      Enum.each(req_stream, fn %ChatMessage{text: text} ->
+        StreamWriter.write(writer, ChatMessage.new(sender: "bot", text: "Echo: #{text}"))
+      end)
+    end)
   )
 
-# Optional response fields use nil when the user is absent.
-case user do
-  %User{name: name} -> IO.puts(name)
-  nil -> IO.puts("User not found")
-end
+{:ok, _server, _address} = RpcServer.listen(server, host: "127.0.0.1", port: 8787)
 ```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/standalone_server.exs), [Embedded Plug + Bandit (`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) & [`router.ex`)](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex).
+
+#### Calling a service
+
+```elixir
+alias SkirExample.Protocol.ServiceSkir
+alias ServiceSkir.{GetUserRequest, WatchUsersRequest}
+alias SkirRpc.StreamingRpcClient
+
+client = StreamingRpcClient.new!("http://127.0.0.1:8787/myapi")
+
+# Unary call
+{:ok, res} =
+  StreamingRpcClient.invoke_remote(
+    client,
+    ServiceSkir.get_user_method(),
+    GetUserRequest.new(user_id: 42)
+  )
+IO.puts(res.user && res.user.name)
+
+# Response streaming
+{:ok, watch_call} =
+  StreamingRpcClient.invoke_remote(
+    client,
+    ServiceSkir.watch_users_method(),
+    WatchUsersRequest.new(include_existing: true)
+  )
+for event <- Enum.take(watch_call, 1), do: IO.puts(event.user.name)
+```
+
+Use `Skir.SimpleRpcClient` (from `skir_elixir`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/streaming_client.exs), [SimpleRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/simple_client.exs).
 
 ### Reflection
 
@@ -3662,20 +3859,66 @@ let descriptorFromJson = TypeDescriptor.ParseFromJson(descriptorJson)
 assert (descriptorFromJson.AsJson() = descriptorJson)
 ```
 
-### RPC methods
+### SkirRPC services
 
-Skir generates a `Method<'TRequest, 'TResponse>` descriptor in the `Methods` submodule for every `method` declaration in the `.skir` file.
+#### Starting a server
+
+Use `RpcServer` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```fsharp
-let getUser = Methods.GetUser
-printfn "%s" getUser.Name   // GetUser
-printfn "%d" getUser.Number // 12345
-printfn "%s" getUser.Doc    // Returns the user with the given user_id...
+open System
+open System.Threading.Tasks
+open SkirRpc
+open Skirout_Service
 
-let addUser = Methods.AddUser
-printfn "%s" addUser.Name   // AddUser
-printfn "%d" addUser.Number // 23456
+let server = new RpcServer(RpcServerOptions<obj>(BasePath = "/myapi"))
+
+server.AddMethod(
+    Methods.GetUser,
+    Func<GetUserRequest, ServerCallContext<obj>, Task<GetUserResponse>>(fun req _ctx ->
+        Task.FromResult(GetUserResponse.Create(user = findUser req.UserId)))
+) |> ignore
+
+server.AddMethod(
+    Methods.WatchUsers,
+    StreamWriters.UsingStreamWriter<WatchUsersRequest, UserAddedEvent, obj>(
+        Func<WatchUsersRequest, StreamWriter<UserAddedEvent>, ServerCallContext<obj>, Task>(fun _req writer ctx ->
+            task {
+                for u in users.Values do
+                    do! writer.WriteAsync(UserAddedEvent.Create(user = u, addedAt = DateTimeOffset.UtcNow), ctx.CancellationToken)
+            }))
+) |> ignore
+
+let! _ = server.ListenAsync(port = 8787, host = "127.0.0.1")
 ```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-fsharp-example/blob/main/StandaloneServer.fs), [Embedded ASP.NET Core (`Service`)](https://github.com/gepheum/skir-fsharp-example/blob/main/StartService.fs).
+
+#### Calling a service
+
+```fsharp
+open SkirRpc
+open Skirout_Service
+
+let client = new StreamingRpcClient("http://127.0.0.1:8787/myapi")
+
+// Unary call
+let! res = client.InvokeRemoteAsync(Methods.GetUser, GetUserRequest.Create(userId = 42))
+res.User |> Option.iter (fun u -> printfn "%s" u.Name)
+
+// Response streaming
+let watchCall =
+    client.InvokeRemoteAsync(Methods.WatchUsers, WatchUsersRequest.Create(includeExisting = true))
+let enumerator = watchCall.GetAsyncEnumerator()
+let! moved = enumerator.MoveNextAsync()
+if moved then
+    printfn "%s" enumerator.Current.User.Name
+watchCall.Cancel()
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-fsharp-example/blob/main/StreamingClient.fs), [SimpleRpcClient](https://github.com/gepheum/skir-fsharp-example/blob/main/SimpleClient.fs).
 
 ---
 
@@ -3973,9 +4216,85 @@ io.println(skir_client.to_readable_json_code(
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Mist (`Service`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/standalone_server.gleam).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/simple_client.gleam), [StreamingRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/streaming_client.gleam).
+Use `RpcServer` (from `skir_gleam_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```gleam
+import gleam/erlang/process
+import gleam/list
+import gleam/result
+import skir_rpc/server
+import skir_rpc/stream
+import skirout/service
+
+let opts =
+  server.RpcServerOptions(..server.default_options(), base_path: "/myapi")
+
+let srv =
+  server.new_with_options(opts)
+  |> server.add_method(service.get_user_method(), fn(req, _ctx) {
+    Ok(service.get_user_response_new(user: find_user(req.user_id)))
+  })
+  |> server.add_request_streaming_method(
+    service.batch_add_users_method(),
+    fn(reader, _ctx) {
+      use users <- result.try(stream.to_list(reader))
+      let ids = list.map(users, fn(u) { u.user_id })
+      Ok(service.batch_add_users_summary_new(
+        added_count: list.length(ids),
+        user_ids: ids,
+      ))
+    },
+  )
+
+let assert Ok(_running) = server.listen_on(srv, "127.0.0.1", 8787)
+process.sleep_forever()
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/standalone_server.gleam), [Embedded Mist (`Service`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam).
+
+#### Calling a service
+
+```gleam
+import gleam/io
+import gleam/option.{Some}
+import skir_rpc/client
+import skir_rpc/stream
+import skirout/service
+
+let assert Ok(c) =
+  client.new_with_options(
+    "http://127.0.0.1:8787/myapi",
+    client.default_options(),
+  )
+
+// Unary call
+let assert Ok(res) =
+  client.invoke_remote(
+    c,
+    service.get_user_method(),
+    service.get_user_request_new(user_id: 42),
+  )
+
+// Response streaming
+let assert Ok(watch) =
+  client.invoke_response_stream(
+    c,
+    service.watch_users_method(),
+    service.watch_users_request_new(include_existing: True),
+  )
+case stream.next_response(watch) {
+  Ok(Some(event)) -> io.println(event.user.name)
+  _ -> Nil
+}
+stream.cancel_server_stream(watch)
+client.close(c)
+```
+
+Use `SimpleRpcClient` (from `skir_client/simple_rpc_client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/streaming_client.gleam), [SimpleRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/simple_client.gleam).
 
 ### Reflection
 
@@ -4347,9 +4666,88 @@ fmt.Println(notFound.IsPresent()) // false
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded net/http (`Service`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/standalone-server/main.go).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go), [StreamingRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/streaming-client/main.go).
+Use `RpcServer` (from `skir-go-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```go
+import (
+	svc "github.com/gepheum/skir-go-example/skirout/service"
+	skirrpc "github.com/gepheum/skir-go-rpc"
+)
+
+server := skirrpc.NewRpcServer(skirrpc.RpcServerOptions[struct{}]{BasePath: "/myapi"})
+
+_ = skirrpc.AddMethod(server, svc.GetUser(), func(
+	req svc.GetUserRequest, _ *skirrpc.ServerCallContext[struct{}],
+) (svc.GetUserResponse, error) {
+	if u, ok := users[req.UserId()]; ok {
+		return svc.GetUserResponse_partialBuilder().SetUser_Present(u).Build(), nil
+	}
+	return svc.GetUserResponse_partialBuilder().SetUser_Absent().Build(), nil
+})
+
+_ = skirrpc.AddBidiStreamingMethod(server, svc.SupportChat(), func(
+	requests *skirrpc.StreamReader[svc.ChatMessage],
+	stream *skirrpc.ServerStreamWriter[svc.ChatMessage],
+	_ *skirrpc.ServerCallContext[struct{}],
+) error {
+	for msg, err := range requests.All() {
+		if err != nil {
+			return err
+		}
+		reply := svc.ChatMessage_builder().SetSender("bot").SetText("Echo: " + msg.Text()).Build()
+		if err := stream.Write(reply); err != nil {
+			return err
+		}
+	}
+	return nil
+})
+
+_, _ = server.Listen(skirrpc.ListenOptions{Port: 8787})
+```
+
+Or embed `Service` (from `skir-go-client`) into an existing `net/http` server for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/standalone-server/main.go), [Embedded net/http (`Service`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go).
+
+#### Calling a service
+
+```go
+import (
+	"fmt"
+
+	svc "github.com/gepheum/skir-go-example/skirout/service"
+	skirrpc "github.com/gepheum/skir-go-rpc"
+)
+
+client, err := skirrpc.NewStreamingRpcClient("http://127.0.0.1:8787/myapi")
+defer client.Close()
+
+// Unary call
+res, err := skirrpc.InvokeRemote(
+	ctx, client, svc.GetUser(),
+	svc.GetUserRequest_builder().SetUserId(42).Build(),
+)
+if res.User().IsPresent() {
+	fmt.Println(res.User().Get().Name())
+}
+
+// Response streaming
+stream, err := skirrpc.InvokeServerStream(
+	ctx, client, svc.WatchUsers(),
+	svc.WatchUsersRequest_builder().SetIncludeExisting(true).Build(),
+)
+for ev, err := range stream.All() {
+	if err != nil {
+		break
+	}
+	fmt.Println(ev.User().Name())
+	break
+}
+```
+
+Use `SimpleRpcClient` (from `skir-go-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/streaming-client/main.go), [SimpleRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go).
 
 ### Reflection
 
@@ -4765,9 +5163,68 @@ System.out.println(Constants.TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Spring Boot (`Service`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StandaloneServer.java).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/SimpleClient.java), [StreamingRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StreamingClient.java).
+Use `RpcServer` (from `build.skir:skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```java
+import build.skir.rpc.RpcServer;
+import java.util.Optional;
+import kotlin.Unit;
+import skirout.service.GetUserResponse;
+import skirout.service.Methods;
+
+RpcServer<Unit> server = RpcServer.create("/myapi", /* ...defaults; see full example */);
+
+server.addMethod(
+    Methods.GET_USER,
+    (req, ctx, cont) ->
+        GetUserResponse.partialBuilder()
+            .setUser(Optional.ofNullable(users.get(req.userId())))
+            .build());
+
+server.listenBlocking(8787);
+```
+
+Or embed `Service` (from `build.skir:skir-client`) into an existing HTTP framework like Spring Boot for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StandaloneServer.java), [Embedded Spring Boot (`Service`)](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StartService.java).
+
+#### Calling a service
+
+```java
+import build.skir.rpc.CallOptions;
+import build.skir.rpc.ServerStreamingCall;
+import build.skir.rpc.StreamingRpcClient;
+import kotlin.coroutines.EmptyCoroutineContext;
+import kotlinx.coroutines.BuildersKt;
+import kotlinx.coroutines.flow.FlowKt;
+import skirout.service.GetUserRequest;
+import skirout.service.GetUserResponse;
+import skirout.service.Methods;
+import skirout.service.UserAddedEvent;
+import skirout.service.WatchUsersRequest;
+import skirout.user.User;
+
+try (StreamingRpcClient client =
+    new StreamingRpcClient("http://127.0.0.1:8787/myapi", /* ...defaults; see full example */)) {
+  // Unary call
+  GetUserResponse res = BuildersKt.runBlocking(
+      EmptyCoroutineContext.INSTANCE,
+      (scope, cont) -> client.invokeRemote(
+          Methods.GET_USER, GetUserRequest.builder().setUserId(42).build(), CallOptions.DEFAULT, cont));
+  System.out.println(res.user().map(User::name).orElse(null));
+
+  // Response streaming
+  ServerStreamingCall<UserAddedEvent> watchCall = client.invokeRemote(
+      Methods.WATCH_USERS, WatchUsersRequest.builder().setIncludeExisting(true).build(), CallOptions.DEFAULT);
+  UserAddedEvent event = BuildersKt.runBlocking(
+      EmptyCoroutineContext.INSTANCE, (scope, cont) -> FlowKt.first(watchCall, cont));
+  System.out.println(event.user().name());
+}
+```
+
+Use `SimpleRpcClient` (from `build.skir:skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/StreamingClient.java), [SimpleRpcClient](https://github.com/gepheum/skir-java-example/blob/main/src/main/java/examples/SimpleClient.java).
 
 ### Reflection
 
@@ -5253,9 +5710,65 @@ assert(jack.pets === jade.pets)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Ktor (`Service`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StandaloneServer.kt).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/SimpleClient.kt), [StreamingRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StreamingClient.kt).
+Use `RpcServer` (from `build.skir:skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```kotlin
+import build.skir.rpc.RpcServer
+import kotlinx.coroutines.flow.flow
+import skirout.service.ChatMessage
+import skirout.service.GetUser
+import skirout.service.GetUserResponse
+import skirout.service.SupportChat
+
+val server = RpcServer.create(basePath = "/myapi")
+
+server.addMethod(GetUser) { req, _ ->
+    GetUserResponse(user = users[req.userId])
+}
+
+server.addMethod(SupportChat) { messages, _ ->
+    flow {
+        messages.collect { msg ->
+            emit(ChatMessage(sender = "bot", text = "Echo: ${msg.text}"))
+        }
+    }
+}
+
+server.listen(port = 8787)
+```
+
+Or embed `Service` (from `build.skir:skir-client`) into an existing HTTP framework like Ktor for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StandaloneServer.kt), [Embedded Ktor (`Service`)](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/startservice/StartService.kt).
+
+#### Calling a service
+
+```kotlin
+import build.skir.rpc.StreamingRpcClient
+import kotlinx.coroutines.flow.first
+import skirout.service.GetUser
+import skirout.service.GetUserRequest
+import skirout.service.WatchUsers
+import skirout.service.WatchUsersRequest
+
+StreamingRpcClient(url = "http://127.0.0.1:8787/myapi").useAsync { client ->
+    // Unary call
+    val res = client.invokeRemote(GetUser, GetUserRequest(userId = 42))
+    println(res.user?.name)
+
+    // Response streaming
+    val watchCall = client.invokeRemote(
+        WatchUsers,
+        WatchUsersRequest(includeExisting = true),
+    )
+    val event = watchCall.first()
+    println(event.user.name)
+}
+```
+
+Use `SimpleRpcClient` (from `build.skir:skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/StreamingClient.kt), [SimpleRpcClient](https://github.com/gepheum/skir-kotlin-example/blob/main/src/main/kotlin/rpc/SimpleClient.kt).
 
 ### Reflection
 
@@ -5555,9 +6068,71 @@ println(found_or_default.pets.length().to_string())
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded moonbit/async (`Service`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/standalone_server/main.mbt).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/simple_client/main.mbt), [StreamingRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/streaming_client/main.mbt).
+Use `RpcServer` (from `gepheum/skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```moonbit
+async fn main {
+  let server = @skir_rpc.RpcServer::new_unauthenticated(base_path="/myapi")
+
+  server.add_method(@skirout_service.get_user_method, (req, _ctx) => {
+    @skirout_service.GetUserResponse::new(user=users.get(req.user_id))
+  })
+
+  server.add_bidi_streaming_method(@skirout_service.support_chat_method, (
+    reader,
+    writer,
+    _ctx,
+  ) => {
+    while reader.next() is Some(msg) {
+      writer.write(
+        @skirout_service.ChatMessage::new(sender="bot", text="Echo: " + msg.text),
+      )
+    }
+  })
+
+  @async.with_task_group(group => {
+    let _ = server.listen(group, host="127.0.0.1", port=8787)
+  })
+}
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/standalone_server/main.mbt), [Embedded moonbit/async (`Service`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt).
+
+#### Calling a service
+
+```moonbit
+async fn main {
+  let client = @skir_rpc.StreamingRpcClient::new("http://127.0.0.1:8787/myapi")
+
+  @async.with_task_group(group => {
+    // Unary call
+    let res = client.invoke_remote(
+      group,
+      @skirout_service.get_user_method,
+      @skirout_service.GetUserRequest::new(user_id=42),
+    )
+    println(res.user.map(fn(u) { u.name }).unwrap_or("none"))
+
+    // Response streaming
+    let watch_stream = client.invoke_response_stream(
+      group,
+      @skirout_service.watch_users_method,
+      @skirout_service.WatchUsersRequest::new(include_existing=true),
+    )
+    if watch_stream.next() is Some(event) {
+      println(event.user.name)
+    }
+    watch_stream.cancel()
+    client.close()
+  })
+}
+```
+
+Use `SimpleRpcClient` (from `gepheum/skir-client-async`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/streaming_client/main.mbt), [SimpleRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/simple_client/main.mbt).
 
 ### Reflection
 
@@ -5854,34 +6429,66 @@ let () =
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded (`Service`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/standalone_server.ml).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/simple_client.ml), [StreamingRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/streaming_client.ml).
-
-#### Starting a SkirRPC service
+Use `Rpc_server` (from `skir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```ocaml
-let svc = Skir.Service.create ()
+module Service_skir = Skirout_service
+open Skir_rpc
+
+let server = Rpc_server.create ~base_path:"/myapi" ()
 
 let () =
-  Skir.Service.add_method svc Service_skir.get_user_method (fun req _meta ->
-      Service_skir.GetUserResponse.make ~user:None ())
+  Rpc_server.add_method server Service_skir.get_user_method (fun req _ctx ->
+      Service_skir.GetUserResponse.make ~user:(find_user req.user_id) ());
 
-(* In your HTTP handler: *)
-let raw_resp = Skir.Service.handle_request svc request_body request_meta
-(* Write raw_resp.data with status raw_resp.status_code and Content-Type raw_resp.content_type *)
+  Rpc_server.add_bidi_streaming_method server Service_skir.support_chat_method
+    (Rpc_server.using_stream_writer (fun reader writer _ctx ->
+         Rpc_server.stream_reader_iter
+           (fun (msg : Service_skir.ChatMessage.t) ->
+             writer.write
+               (Service_skir.ChatMessage.make ~sender:"bot"
+                  ~text:("Echo: " ^ msg.text) ()))
+           reader));
+
+  let _addr = Rpc_server.listen ~host:"127.0.0.1" ~port:8787 server in
+  while true do Unix.sleep 60 done
 ```
 
-#### Sending RPCs with `Skir.Service_client`
+Full examples: [Standalone HTTP/2 (`Rpc_server`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/standalone_server.ml), [Embedded (`Service`)](https://github.com/gepheum/skir-ocaml-example/blob/main/src/start_service.ml).
+
+#### Calling a service
 
 ```ocaml
-let client = Skir.Service_client.create "http://localhost:8787/myapi"
+module Service_skir = Skirout_service
+open Skir_rpc
 
-let response =
-  Skir.Service_client.invoke_remote client Service_skir.get_user_method
+let client = Streaming_rpc_client.create [ "http://127.0.0.1:8787/myapi" ]
+
+(* Unary call *)
+let res =
+  Streaming_rpc_client.invoke_remote client Service_skir.get_user_method
     (Service_skir.GetUserRequest.make ~user_id:42L ())
-    ~headers:[ ("X-Foo", "hi") ]
+
+(* Response streaming *)
+let () =
+  match
+    Streaming_rpc_client.invoke_response_stream client
+      Service_skir.watch_users_method
+      (Service_skir.WatchUsersRequest.make ~include_existing:true ())
+  with
+  | Ok stream ->
+    (match stream.next () with
+    | Ok (Some ev) -> print_endline ev.user.name
+    | _ -> ());
+    stream.cancel ()
+  | Error err -> failwith (Rpc_error.to_string err)
 ```
+
+Use `Skir.Simple_rpc_client` (from `skir_client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/streaming_client.ml), [SimpleRpcClient](https://github.com/gepheum/skir-ocaml-example/blob/main/src/simple_client.ml).
 
 ### Reflection
 
@@ -6169,53 +6776,71 @@ echo $tarzan . "\n";
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded built-in server (`Service`)](https://github.com/gepheum/skir-php-example/blob/main/start_service.php), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-php-example/blob/main/standalone_server.php).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-php-example/blob/main/simple_client.php), [StreamingRpcClient](https://github.com/gepheum/skir-php-example/blob/main/streaming_client.php).
-
-#### Starting a SkirRPC service
-
-`\SkirClient\Service` integrates with any PHP web framework or runtime (Laravel, Symfony, Slim, RoadRunner, FrankenPHP, or PHP's built-in server):
+Use `SkirRpc\RpcServer` (from `gepheum/skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```php
-use SkirClient\Service;
+use Skirout\Service\ChatMessage;
 use Skirout\Service\GetUserRequest;
 use Skirout\Service\GetUserResponse;
 use Skirout\Service\Methods;
+use SkirRpc\RpcServer;
 
-/** @var Service<array<string, mixed>> $service */
-$service = new Service();
-$service->addMethod(
+$server = new RpcServer(basePath: '/myapi');
+
+$server->addMethod(
     Methods::getUser(),
-    static function (GetUserRequest $req, array $reqMeta): GetUserResponse {
-        // Return response
-        return new GetUserResponse(user: null);
+    static fn (GetUserRequest $req): GetUserResponse =>
+        new GetUserResponse(user: $users[$req->userId] ?? null),
+);
+
+$server->addMethod(
+    Methods::supportChat(),
+    static function (iterable $messages): \Generator {
+        foreach ($messages as $msg) {
+            yield new ChatMessage(sender: 'bot', text: "Echo: {$msg->text}");
+        }
     },
 );
 
-// In your HTTP controller / handler:
-$rawResponse = $service->handleRequest($requestBody, $_SERVER);
-http_response_code($rawResponse->statusCode);
-header('Content-Type: ' . $rawResponse->contentType);
-echo $rawResponse->data;
+$server->listen(port: 8787, host: '127.0.0.1');
+$server->serve();
 ```
 
-#### Sending RPCs with `\SkirClient\SimpleRpcClient`
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-php-example/blob/main/standalone_server.php), [Embedded built-in server (`Service`)](https://github.com/gepheum/skir-php-example/blob/main/start_service.php).
+
+#### Calling a service
 
 ```php
-use SkirClient\SimpleRpcClient;
 use Skirout\Service\GetUserRequest;
 use Skirout\Service\Methods;
+use Skirout\Service\WatchUsersRequest;
+use SkirRpc\StreamingRpcClient;
 
-$client = new SimpleRpcClient(
-    serviceUrl: 'http://localhost:8787/myapi',
-    headers: ['Authorization' => 'Bearer token'],
-);
-$response = $client->invokeRemote(
+$client = new StreamingRpcClient(target: 'http://127.0.0.1:8787/myapi');
+
+// Unary call
+$res = $client->invokeRemote(
     Methods::getUser(),
-    new GetUserRequest(userId: 123),
+    new GetUserRequest(userId: 42),
 );
+echo ($res->user?->name ?? 'not found') . "\n";
+
+// Response streaming
+$watch = $client->invokeRemote(
+    Methods::watchUsers(),
+    new WatchUsersRequest(includeExisting: true),
+);
+foreach ($watch as $event) {
+    echo $event->user->name . "\n";
+    break;
+}
 ```
+
+Use `SkirClient\SimpleRpcClient` (from `gepheum/skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-php-example/blob/main/streaming_client.php), [SimpleRpcClient](https://github.com/gepheum/skir-php-example/blob/main/simple_client.php).
 
 ### Reflection
 
@@ -6603,9 +7228,57 @@ print(TARZAN)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Flask (`Service`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [Embedded FastAPI (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Embedded Litestar (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py), [StreamingRpcClient](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py).
+Use `RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```python
+from skir_rpc import RpcServer
+from skirout import service_skir
+
+server = RpcServer(base_path="/myapi")
+
+async def get_user(req, ctx):
+    return service_skir.GetUserResponse(user=users.get(req.user_id))
+
+async def support_chat(messages, ctx):
+    async for msg in messages:
+        yield service_skir.ChatMessage(sender="bot", text=f"Echo: {msg.text}")
+
+server.add_method(service_skir.GetUser, get_user)
+server.add_method(service_skir.SupportChat, support_chat)
+
+await server.listen(port=8787)
+```
+
+Or embed `Service` / `ServiceAsync` (from `skir-client`) into an existing HTTP framework for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py), [Embedded Flask (`Service`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [Embedded FastAPI (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Embedded Litestar (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py).
+
+#### Calling a service
+
+```python
+from skir_rpc import StreamingRpcClient
+from skirout import service_skir
+
+async with StreamingRpcClient("http://127.0.0.1:8787/myapi") as client:
+    # Unary call
+    res = await client.invoke_remote(
+        service_skir.GetUser,
+        service_skir.GetUserRequest(user_id=42),
+    )
+    print(res.user.name if res.user else None)
+
+    # Response streaming
+    async for event in client.invoke_remote(
+        service_skir.WatchUsers,
+        service_skir.WatchUsersRequest(include_existing=True),
+    ):
+        print(event.user.name)
+        break
+```
+
+Use `SimpleRpcClient` (from `skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py), [SimpleRpcClient](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py).
 
 ### Reflection
 
@@ -6903,41 +7576,76 @@ Stdout.line!(Str.inspect(tarzan))?
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded basic-webserver (`Service`)](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-roc-example/blob/main/standalone_server.roc).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc), [StreamingRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/streaming_client.roc).
-
-#### Starting a SkirRPC service
-
-`Skir` provides both `Skir.EffectfulService(meta)` (for handlers performing platform I/O such as SQLite queries) and pure `Skir.Service(meta, state)`:
+Use `SkirRpc.RpcServer` (from `skir-roc-rpc`) to serve unary and streaming RPCs:
 
 ```roc
-skir_service =
-	Skir.EffectfulService.empty()
-		.add_method(
+import ./skirout/ServiceSkir
+import skir.Skir
+import skir_rpc.SkirRpc
+
+rpc_server =
+	SkirRpc.RpcServer.with_options({ base_path: "/myapi", enable_cors: True })
+		.add_unary_method(
 			ServiceSkir.get_user,
-			|req, _headers| {
-				Ok(ServiceSkir.GetUserResponse.new({ user: None }))
+			|req, _ctx|
+				Ok((
+					ServiceSkir.GetUserResponse.new({ user: find_user(req.user_id) }),
+					Skir.Headers.empty,
+				)),
+		)
+		.add_bidi_streaming_method(
+			ServiceSkir.support_chat,
+			|msgs, _ctx| {
+				replies = List.map(msgs, |m|
+					ServiceSkir.ChatMessage.new({ sender: "bot", text: "Echo: ${m.text}" }),
+				)
+				Ok((replies, Skir.Headers.empty))
 			},
 		)
 
 # Inside `respond!` of `roc-lang/basic-webserver`:
-raw_resp = skir_service.handle_request!(req_body, request.headers())
-Ok(Server.respond(raw_resp.to_http_response()))
+http_resp = rpc_server.handle_http_request(http_req, {})
 ```
 
-#### Sending RPCs with `Skir.SimpleRpcClient`
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-roc-example/blob/main/standalone_server.roc), [Embedded basic-webserver (`Service`)](https://github.com/gepheum/skir-roc-example/blob/main/start_service.roc).
+
+#### Calling a service
 
 ```roc
-client = Skir.SimpleRpcClient.new("http://localhost:8787/myapi") ? InvalidServiceUrl
+import ./skirout/ServiceSkir
+import pf.Http
+import pf.Stdout
+import skir_rpc.SkirRpc
 
-resp = client.invoke_remote!(
-	|req| Http.send!(req, {}),
+client = SkirRpc.StreamingRpcClient.with_options("http://127.0.0.1:8787/myapi", {}) ? InvalidServiceUrl
+send! = |req| match Http.send!(req, {}) {
+	Ok(resp) => Ok(resp)
+	Err(err) => Err(Str.inspect(err))
+}
+
+# Unary call
+got = client.invoke_unary!(
+	send!,
 	ServiceSkir.get_user,
-	ServiceSkir.GetUserRequest.new({ user_id: 123 }),
-	{ headers: Skir.Headers.empty.set("Authorization", "Bearer token") },
+	ServiceSkir.GetUserRequest.new({ user_id: 42 }),
+	{},
 )?
+
+# Response streaming
+watch = client.invoke_response_streaming!(
+	send!,
+	ServiceSkir.watch_users,
+	ServiceSkir.WatchUsersRequest.new({ include_existing: True }),
+	{},
+)?
+Stdout.line!("Received ${U64.to_str(List.len(watch.value))} events")?
 ```
+
+Use `Skir.SimpleRpcClient` (from `skir-roc-client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/streaming_client.roc), [SimpleRpcClient](https://github.com/gepheum/skir-roc-example/blob/main/call_service.roc).
 
 ### Reflection
 
@@ -7303,37 +8011,62 @@ puts TARZAN
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded WEBrick (`Service`)](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ruby-example/blob/main/standalone_server.rb).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/simple_client.rb), [StreamingRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/streaming_client.rb).
-
-#### Starting a SkirRPC service
-
-`Skir::Service` integrates with any Ruby web framework (Rack, Sinatra, Rails, etc.):
+Use `SkirRpc::RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```ruby
-service = Skir::Service.new
-service.add_method(GetUser) do |req, req_meta|
-  # Return response
+require "skir_rpc"
+require_relative "skirout/service_skir"
+
+server = SkirRpc::RpcServer.new(base_path: "/myapi")
+
+server.add_method(Skirout::ServiceSkir::GetUser) do |req, _ctx|
+  Skirout::ServiceSkir::GetUserResponse.new(user: users[req.user_id])
 end
 
-# In your HTTP handler:
-raw_response = service.handle_request(request_body, request_headers)
-# Return raw_response.data with status raw_response.status_code and Content-Type raw_response.content_type
+server.add_method(Skirout::ServiceSkir::SupportChat) do |messages, _ctx|
+  Enumerator.new do |yielder|
+    messages.each do |msg|
+      yielder << Skirout::ServiceSkir::ChatMessage.new(sender: "bot", text: "Echo: #{msg.text}")
+    end
+  end
+end
+
+server.listen(port: 8787, host: "127.0.0.1")
 ```
 
-#### Sending RPCs with `Skir::SimpleRpcClient`
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ruby-example/blob/main/standalone_server.rb), [Embedded WEBrick (`Service`)](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb).
+
+#### Calling a service
 
 ```ruby
-client = Skir::SimpleRpcClient.new(
-  "http://localhost:8080/api",
-  headers: { "Authorization" => "Bearer token" }
+require "skir_rpc"
+require_relative "skirout/service_skir"
+
+client = SkirRpc::StreamingRpcClient.new("http://127.0.0.1:8787/myapi")
+
+# Unary call
+res = client.invoke_remote(
+  Skirout::ServiceSkir::GetUser,
+  Skirout::ServiceSkir::GetUserRequest.new(user_id: 42)
 )
-response = client.invoke_remote(
-  GetUser,
-  GetUserRequest.new(user_id: 42)
+puts res.user&.name
+
+# Response streaming
+watch_call = client.invoke_remote(
+  Skirout::ServiceSkir::WatchUsers,
+  Skirout::ServiceSkir::WatchUsersRequest.new(include_existing: true)
 )
+watch_call.each do |event|
+  puts event.user.name
+  break
+end
 ```
+
+Use `Skir::SimpleRpcClient` (from `skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/streaming_client.rb), [SimpleRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/simple_client.rb).
 
 ### Reflection
 
@@ -7685,9 +8418,74 @@ println!("{}", not_found_or_default.pets.len()); // 0
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Axum (`Service`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/standalone_server.rs).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs), [StreamingRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/streaming_client.rs).
+Use `RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```rust
+use futures_util::StreamExt;
+use skir_rpc::{using_stream_writer, RequestStream, RpcServer, RpcServerOptions};
+use crate::skirout::base::service::{
+    get_user_method, support_chat_method, ChatMessage, GetUserResponse,
+};
+
+let mut server = RpcServer::with_options(RpcServerOptions::new().with_base_path("/myapi"));
+
+server.add_method(get_user_method(), move |req, _ctx| async move {
+    Ok(GetUserResponse { user: users.get(&req.user_id).cloned(), ..Default::default() })
+});
+
+server.add_method(
+    support_chat_method(),
+    using_stream_writer(|mut messages: RequestStream<ChatMessage>, writer, _ctx| async move {
+        while let Some(msg) = messages.next().await {
+            let msg = msg?;
+            writer.write(ChatMessage {
+                sender: "bot".to_owned(),
+                text: format!("Echo: {}", msg.text),
+                ..Default::default()
+            }).await?;
+        }
+        Ok(())
+    }),
+);
+
+server.listen("127.0.0.1", 8787).await?;
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/standalone_server.rs), [Embedded Axum (`Service`)](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/start_service.rs).
+
+#### Calling a service
+
+```rust
+use futures_util::StreamExt;
+use skir_rpc::StreamingRpcClient;
+use crate::skirout::base::service::{
+    get_user_method, watch_users_method, GetUserRequest, WatchUsersRequest,
+};
+
+let client = StreamingRpcClient::new("http://127.0.0.1:8787/myapi")?;
+
+// Unary call
+let res = client
+    .invoke_remote(get_user_method(), &GetUserRequest { user_id: 42, ..Default::default() })
+    .await?;
+println!("{:?}", res.user.map(|u| u.name));
+
+// Response streaming
+let mut stream = client.invoke_remote(
+    watch_users_method(),
+    &WatchUsersRequest { include_existing: true, ..Default::default() },
+);
+while let Some(event) = stream.next().await {
+    println!("{}", event?.user.name);
+    break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir-client`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/streaming_client.rs), [SimpleRpcClient](https://github.com/gepheum/skir-rust-example/blob/main/src/bin/call_service.rs).
 
 ### Reflection
 
@@ -8174,9 +8972,56 @@ assert(jack.pets eq jade.pets)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded (`Service`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StandaloneServer.scala).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/SimpleClient.scala), [StreamingRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StreamingClient.scala).
+Use `RpcServer` (from `build.skir:skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```scala
+import build.skir.rpc.RpcServer
+import skirout.service.{GetUser, GetUserResponse}
+
+val server = RpcServer.create("/myapi", /* ...defaults; see full example */)
+
+server.addMethod(
+  GetUser,
+  (req, _, _) => GetUserResponse.partial(user = Option(users.get(req.userId))),
+)
+
+server.listenBlocking(8787)
+```
+
+Or embed `Service` (from `build.skir:skir-client`) into an existing HTTP server for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StandaloneServer.scala), [Embedded (`Service`)](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StartService.scala).
+
+#### Calling a service
+
+```scala
+import build.skir.rpc.{CallOptions, StreamingRpcClient}
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.BuildersKt
+import kotlinx.coroutines.flow.FlowKt
+import skirout.service.{GetUser, GetUserRequest, GetUserResponse, UserAddedEvent, WatchUsers, WatchUsersRequest}
+
+val client = new StreamingRpcClient("http://127.0.0.1:8787/myapi", /* ...defaults; see full example */)
+
+// Unary call
+val res = BuildersKt.runBlocking[GetUserResponse](
+  EmptyCoroutineContext.INSTANCE,
+  (_, cont) => client.invokeRemote(GetUser, GetUserRequest(userId = 42), CallOptions.DEFAULT, cont),
+)
+println(res.user.map(_.name).orNull)
+
+// Response streaming
+val watchCall = client.invokeRemote(WatchUsers, WatchUsersRequest(includeExisting = true), CallOptions.DEFAULT)
+val event = BuildersKt.runBlocking[UserAddedEvent](
+  EmptyCoroutineContext.INSTANCE,
+  (_, cont) => FlowKt.first(watchCall, cont),
+)
+println(event.user.name)
+```
+
+Use `SimpleRpcClient` (from `build.skir:skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/StreamingClient.scala), [SimpleRpcClient](https://github.com/gepheum/skir-scala-example/blob/main/src/main/scala/examples/SimpleClient.scala).
 
 ### Reflection
 
@@ -8487,9 +9332,63 @@ print(notFoundOrDefault.pets.count)  // 0
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Vapor (`Service`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StandaloneServer/main.swift).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/SimpleClient/main.swift), [StreamingRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StreamingClient/main.swift).
+Use `RpcServer` (from `skir-swift-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```swift
+import MyLib
+import SkirRpc
+
+let server = RpcServer<Void>(basePath: "/myapi")
+
+server.addMethod(Skir.GetUser) { req, _ in
+  Skir.GetUserResponse(user: await store.get(req.userId))
+}
+
+server.addMethod(
+  Skir.SupportChat,
+  handler: usingStreamWriter { requests, writer, _ in
+    for try await msg in requests {
+      writer.write(Skir.ChatMessage(sender: "bot", text: "Echo: \(msg.text)"))
+    }
+  }
+)
+
+_ = try await server.listen(port: 8787, host: "127.0.0.1")
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StandaloneServer/main.swift), [Embedded Vapor (`Service`)](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StartService/main.swift).
+
+#### Calling a service
+
+```swift
+import MyLib
+import SkirRpc
+
+let client = try StreamingRpcClient(target: "http://127.0.0.1:8787/myapi")
+
+// Unary call
+let res = try await client.invokeRemote(
+  Skir.GetUser,
+  request: Skir.GetUserRequest(userId: 42)
+)
+print(res.user?.name ?? "not found")
+
+// Response streaming
+let stream = client.invokeRemote(
+  Skir.WatchUsers,
+  request: Skir.WatchUsersRequest(includeExisting: true)
+)
+for try await event in stream {
+  print(event.user.name)
+  break
+}
+```
+
+Use `SimpleRpcClient` (from `skir-swift-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/StreamingClient/main.swift), [SimpleRpcClient](https://github.com/gepheum/skir-swift-example/blob/main/Sources/SimpleClient/main.swift).
 
 ### Reflection
 
@@ -8893,9 +9792,88 @@ console.log(TARZAN);
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Express (`Service`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/embedded-service.ts), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/standalone-server.ts).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple-client.ts), [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming-client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web-streaming-client.ts).
+Use `RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```typescript
+import { RpcServer } from "skir-rpc";
+import {
+  ChatMessage,
+  GetUser,
+  GetUserResponse,
+  SupportChat,
+} from "../skirout/service";
+
+const server = new RpcServer({ basePath: "/myapi" });
+
+server.addMethod(GetUser, async (req) => {
+  return GetUserResponse.create({ user: users.get(req.userId) ?? null });
+});
+
+server.addMethod(SupportChat, async function* (messages) {
+  for await (const msg of messages) {
+    yield ChatMessage.create({ sender: "bot", text: `Echo: ${msg.text}` });
+  }
+});
+
+await server.listen({ port: 8787 });
+```
+
+Or embed `Service` (from `skir-client`) into an existing HTTP framework like Express for unary RPCs:
+
+```typescript
+import express from "express";
+import { Service, installServiceOnExpressApp } from "skir-client";
+import { GetUser, GetUserResponse } from "../skirout/service";
+
+const app = express();
+installServiceOnExpressApp(
+  app,
+  "/myapi",
+  new Service().addMethod(GetUser, async (req) =>
+    GetUserResponse.create({ user: users.get(req.userId) ?? null }),
+  ),
+  express.text,
+  express.json,
+);
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/standalone-server.ts), [Embedded Express (`Service`)](https://github.com/gepheum/skir-typescript-example/blob/main/src/embedded-service.ts).
+
+#### Calling a service
+
+```typescript
+import { StreamingRpcClient } from "skir-rpc";
+import {
+  GetUser,
+  GetUserRequest,
+  WatchUsers,
+  WatchUsersRequest,
+} from "../skirout/service";
+
+const client = new StreamingRpcClient("http://127.0.0.1:8787/myapi");
+
+// Unary call
+const res = await client.invokeRemote(
+  GetUser,
+  GetUserRequest.create({ userId: 42 }),
+);
+console.log(res.user?.name);
+
+// Response streaming
+for await (const event of client.invokeRemote(
+  WatchUsers,
+  WatchUsersRequest.create({ includeExisting: true }),
+)) {
+  console.log(event.user.name);
+  break;
+}
+```
+
+Use `SimpleRpcClient` (from `skir-client`) for zero-dependency HTTP/1.1 unary calls, or `WebStreamingRpcClient` (from `skir-rpc/web`) for unary and response-streaming calls directly from a browser via `fetch()`.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/streaming-client.ts), [SimpleRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/simple-client.ts), [WebStreamingRpcClient](https://github.com/gepheum/skir-typescript-example/blob/main/src/web-streaming-client.ts).
 
 ### Reflection
 
@@ -9301,9 +10279,68 @@ std.debug.print("{d}\n", .{found_or_default.pets.len});
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded std.http.Server (`Service`)](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-zig-example/blob/main/src/standalone_server.zig).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/simple_client.zig), [StreamingRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/streaming_client.zig).
+Use `skir_rpc.RpcServer` (from `skir-zig-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```zig
+const std = @import("std");
+const skir_rpc = @import("skir_rpc");
+const service_mod = @import("skirout/service.zig");
+
+fn getUser(req: service_mod.GetUserRequest, ctx: *skir_rpc.ServerCallContext(AppContext)) !skir_rpc.HandlerResult(service_mod.GetUserResponse) {
+    return .{ .ok = .{ .user = try ctx.auth.store.get(ctx.allocator, req.user_id) } };
+}
+
+fn supportChat(reader: *skir_rpc.RequestStreamReader(service_mod.ChatMessage), writer: *skir_rpc.ResponseStreamWriter(service_mod.ChatMessage), ctx: *skir_rpc.ServerCallContext(AppContext)) !skir_rpc.HandlerResult(void) {
+    while (try reader.next()) |msg| {
+        const reply = try std.fmt.allocPrint(ctx.allocator, "Echo: {s}", .{msg.text});
+        try writer.write(.{ .sender = "bot", .text = reply });
+    }
+    return .{ .ok = {} };
+}
+
+var server = try skir_rpc.RpcServer(AppContext).init(allocator, .{
+    .host = "127.0.0.1", .port = 8787, .base_path = "/myapi",
+    .auth_extractor = .{ .ctx = @ptrCast(&store), .extract_fn = extractContext },
+});
+defer server.deinit();
+_ = try server.addMethod(service_mod.get_user_method(), getUser);
+_ = try server.addMethod(service_mod.support_chat_method(), supportChat);
+_ = try server.bind();
+try server.serve();
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-zig-example/blob/main/src/standalone_server.zig), [Embedded std.http.Server (`Service`)](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig).
+
+#### Calling a service
+
+```zig
+const std = @import("std");
+const skir_rpc = @import("skir_rpc");
+const service_mod = @import("skirout/service.zig");
+
+var client = try skir_rpc.StreamingRpcClient.init(allocator, "http://127.0.0.1:8787/myapi", .{});
+defer client.deinit();
+
+// Unary call
+const res = try client.invokeRemote(rpc_alloc, service_mod.get_user_method(), .{ .user_id = 42 }, .{});
+if (res == .ok) if (res.ok.user) |u| std.debug.print("{s}\n", .{u.name});
+
+// Response streaming
+var stream = try client.openStream(rpc_alloc, service_mod.watch_users_method(), .{ .include_existing = true }, .{});
+defer stream.deinit();
+while (try stream.next()) |item| {
+    if (item == .ok) {
+        std.debug.print("{s}\n", .{item.ok.user.name});
+        break;
+    }
+}
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/streaming_client.zig), [SimpleRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/simple_client.zig).
 
 ### Reflection
 

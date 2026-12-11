@@ -214,32 +214,65 @@ users_by_id = UserRegistry.index_users(registry)
 
 ### SkirRPC services
 
-The example uses Plug with Bandit to serve SkirRPC. Register handlers with the generated method helpers, then mount `Skir.RPC.Plug` in your router. Phoenix applications can also forward requests to this Plug.
+#### Starting a server
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Plug + Bandit (`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) & [`router.ex`)](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/standalone_server.exs).
-
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/simple_client.exs), [StreamingRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/streaming_client.exs).
+Use `SkirRpc.RpcServer` (from `skir_elixir_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```elixir
-alias Skir.SimpleRpcClient
 alias SkirExample.Protocol.ServiceSkir
-alias ServiceSkir.{GetUserRequest, GetUserResponse}
+alias ServiceSkir.{ChatMessage, GetUserRequest, GetUserResponse}
+alias SkirRpc.{RpcServer, StreamWriter}
 
-client = SimpleRpcClient.new!("http://127.0.0.1:8787/myapi")
-
-{:ok, %GetUserResponse{user: user}} =
-  SimpleRpcClient.invoke_remote(
-    client,
-    ServiceSkir.get_user_method(),
-    GetUserRequest.new(user_id: 123)
+server =
+  RpcServer.new(base_path: "/myapi")
+  |> RpcServer.add_method(ServiceSkir.get_user_method(), fn %GetUserRequest{user_id: id}, _ctx ->
+    {:ok, GetUserResponse.new(user: Map.get(users, id))}
+  end)
+  |> RpcServer.add_method(
+    ServiceSkir.support_chat_method(),
+    RpcServer.using_stream_writer(fn req_stream, writer, _ctx ->
+      Enum.each(req_stream, fn %ChatMessage{text: text} ->
+        StreamWriter.write(writer, ChatMessage.new(sender: "bot", text: "Echo: #{text}"))
+      end)
+    end)
   )
 
-# Optional response fields use nil when the user is absent.
-case user do
-  %User{name: name} -> IO.puts(name)
-  nil -> IO.puts("User not found")
-end
+{:ok, _server, _address} = RpcServer.listen(server, host: "127.0.0.1", port: 8787)
 ```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/standalone_server.exs), [Embedded Plug + Bandit (`rpc.ex`](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/rpc.ex) & [`router.ex`)](https://github.com/gepheum/skir-elixir-example/blob/main/lib/skir_example/router.ex).
+
+#### Calling a service
+
+```elixir
+alias SkirExample.Protocol.ServiceSkir
+alias ServiceSkir.{GetUserRequest, WatchUsersRequest}
+alias SkirRpc.StreamingRpcClient
+
+client = StreamingRpcClient.new!("http://127.0.0.1:8787/myapi")
+
+# Unary call
+{:ok, res} =
+  StreamingRpcClient.invoke_remote(
+    client,
+    ServiceSkir.get_user_method(),
+    GetUserRequest.new(user_id: 42)
+  )
+IO.puts(res.user && res.user.name)
+
+# Response streaming
+{:ok, watch_call} =
+  StreamingRpcClient.invoke_remote(
+    client,
+    ServiceSkir.watch_users_method(),
+    WatchUsersRequest.new(include_existing: true)
+  )
+for event <- Enum.take(watch_call, 1), do: IO.puts(event.user.name)
+```
+
+Use `Skir.SimpleRpcClient` (from `skir_elixir`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/streaming_client.exs), [SimpleRpcClient](https://github.com/gepheum/skir-elixir-example/blob/main/scripts/simple_client.exs).
 
 ### Reflection
 

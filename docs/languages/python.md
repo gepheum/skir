@@ -361,9 +361,57 @@ print(TARZAN)
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Flask (`Service`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [Embedded FastAPI (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Embedded Litestar (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py), [StreamingRpcClient](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py).
+Use `RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```python
+from skir_rpc import RpcServer
+from skirout import service_skir
+
+server = RpcServer(base_path="/myapi")
+
+async def get_user(req, ctx):
+    return service_skir.GetUserResponse(user=users.get(req.user_id))
+
+async def support_chat(messages, ctx):
+    async for msg in messages:
+        yield service_skir.ChatMessage(sender="bot", text=f"Echo: {msg.text}")
+
+server.add_method(service_skir.GetUser, get_user)
+server.add_method(service_skir.SupportChat, support_chat)
+
+await server.listen(port=8787)
+```
+
+Or embed `Service` / `ServiceAsync` (from `skir-client`) into an existing HTTP framework for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-python-example/blob/main/standalone_server.py), [Embedded Flask (`Service`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_flask.py), [Embedded FastAPI (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_fastapi.py), [Embedded Litestar (`ServiceAsync`)](https://github.com/gepheum/skir-python-example/blob/main/embedded_service_litestar.py).
+
+#### Calling a service
+
+```python
+from skir_rpc import StreamingRpcClient
+from skirout import service_skir
+
+async with StreamingRpcClient("http://127.0.0.1:8787/myapi") as client:
+    # Unary call
+    res = await client.invoke_remote(
+        service_skir.GetUser,
+        service_skir.GetUserRequest(user_id=42),
+    )
+    print(res.user.name if res.user else None)
+
+    # Response streaming
+    async for event in client.invoke_remote(
+        service_skir.WatchUsers,
+        service_skir.WatchUsersRequest(include_existing=True),
+    ):
+        print(event.user.name)
+        break
+```
+
+Use `SimpleRpcClient` (from `skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-python-example/blob/main/streaming_client.py), [SimpleRpcClient](https://github.com/gepheum/skir-python-example/blob/main/simple_client.py).
 
 ### Reflection
 

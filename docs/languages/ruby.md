@@ -346,37 +346,62 @@ puts TARZAN
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded WEBrick (`Service`)](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ruby-example/blob/main/standalone_server.rb).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/simple_client.rb), [StreamingRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/streaming_client.rb).
-
-#### Starting a SkirRPC service
-
-`Skir::Service` integrates with any Ruby web framework (Rack, Sinatra, Rails, etc.):
+Use `SkirRpc::RpcServer` (from `skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```ruby
-service = Skir::Service.new
-service.add_method(GetUser) do |req, req_meta|
-  # Return response
+require "skir_rpc"
+require_relative "skirout/service_skir"
+
+server = SkirRpc::RpcServer.new(base_path: "/myapi")
+
+server.add_method(Skirout::ServiceSkir::GetUser) do |req, _ctx|
+  Skirout::ServiceSkir::GetUserResponse.new(user: users[req.user_id])
 end
 
-# In your HTTP handler:
-raw_response = service.handle_request(request_body, request_headers)
-# Return raw_response.data with status raw_response.status_code and Content-Type raw_response.content_type
+server.add_method(Skirout::ServiceSkir::SupportChat) do |messages, _ctx|
+  Enumerator.new do |yielder|
+    messages.each do |msg|
+      yielder << Skirout::ServiceSkir::ChatMessage.new(sender: "bot", text: "Echo: #{msg.text}")
+    end
+  end
+end
+
+server.listen(port: 8787, host: "127.0.0.1")
 ```
 
-#### Sending RPCs with `Skir::SimpleRpcClient`
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-ruby-example/blob/main/standalone_server.rb), [Embedded WEBrick (`Service`)](https://github.com/gepheum/skir-ruby-example/blob/main/start_service.rb).
+
+#### Calling a service
 
 ```ruby
-client = Skir::SimpleRpcClient.new(
-  "http://localhost:8080/api",
-  headers: { "Authorization" => "Bearer token" }
+require "skir_rpc"
+require_relative "skirout/service_skir"
+
+client = SkirRpc::StreamingRpcClient.new("http://127.0.0.1:8787/myapi")
+
+# Unary call
+res = client.invoke_remote(
+  Skirout::ServiceSkir::GetUser,
+  Skirout::ServiceSkir::GetUserRequest.new(user_id: 42)
 )
-response = client.invoke_remote(
-  GetUser,
-  GetUserRequest.new(user_id: 42)
+puts res.user&.name
+
+# Response streaming
+watch_call = client.invoke_remote(
+  Skirout::ServiceSkir::WatchUsers,
+  Skirout::ServiceSkir::WatchUsersRequest.new(include_existing: true)
 )
+watch_call.each do |event|
+  puts event.user.name
+  break
+end
 ```
+
+Use `Skir::SimpleRpcClient` (from `skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/streaming_client.rb), [SimpleRpcClient](https://github.com/gepheum/skir-ruby-example/blob/main/simple_client.rb).
 
 ### Reflection
 

@@ -261,9 +261,71 @@ println(found_or_default.pets.length().to_string())
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded moonbit/async (`Service`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/standalone_server/main.mbt).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/simple_client/main.mbt), [StreamingRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/streaming_client/main.mbt).
+Use `RpcServer` (from `gepheum/skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```moonbit
+async fn main {
+  let server = @skir_rpc.RpcServer::new_unauthenticated(base_path="/myapi")
+
+  server.add_method(@skirout_service.get_user_method, (req, _ctx) => {
+    @skirout_service.GetUserResponse::new(user=users.get(req.user_id))
+  })
+
+  server.add_bidi_streaming_method(@skirout_service.support_chat_method, (
+    reader,
+    writer,
+    _ctx,
+  ) => {
+    while reader.next() is Some(msg) {
+      writer.write(
+        @skirout_service.ChatMessage::new(sender="bot", text="Echo: " + msg.text),
+      )
+    }
+  })
+
+  @async.with_task_group(group => {
+    let _ = server.listen(group, host="127.0.0.1", port=8787)
+  })
+}
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/standalone_server/main.mbt), [Embedded moonbit/async (`Service`)](https://github.com/gepheum/skir-moonbit-example/blob/main/src/start_service.mbt).
+
+#### Calling a service
+
+```moonbit
+async fn main {
+  let client = @skir_rpc.StreamingRpcClient::new("http://127.0.0.1:8787/myapi")
+
+  @async.with_task_group(group => {
+    // Unary call
+    let res = client.invoke_remote(
+      group,
+      @skirout_service.get_user_method,
+      @skirout_service.GetUserRequest::new(user_id=42),
+    )
+    println(res.user.map(fn(u) { u.name }).unwrap_or("none"))
+
+    // Response streaming
+    let watch_stream = client.invoke_response_stream(
+      group,
+      @skirout_service.watch_users_method,
+      @skirout_service.WatchUsersRequest::new(include_existing=true),
+    )
+    if watch_stream.next() is Some(event) {
+      println(event.user.name)
+    }
+    watch_stream.cancel()
+    client.close()
+  })
+}
+```
+
+Use `SimpleRpcClient` (from `gepheum/skir-client-async`) for lightweight HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/streaming_client/main.mbt), [SimpleRpcClient](https://github.com/gepheum/skir-moonbit-example/blob/main/src/simple_client/main.mbt).
 
 ### Reflection
 

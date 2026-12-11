@@ -264,53 +264,71 @@ echo $tarzan . "\n";
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded built-in server (`Service`)](https://github.com/gepheum/skir-php-example/blob/main/start_service.php), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-php-example/blob/main/standalone_server.php).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-php-example/blob/main/simple_client.php), [StreamingRpcClient](https://github.com/gepheum/skir-php-example/blob/main/streaming_client.php).
-
-#### Starting a SkirRPC service
-
-`\SkirClient\Service` integrates with any PHP web framework or runtime (Laravel, Symfony, Slim, RoadRunner, FrankenPHP, or PHP's built-in server):
+Use `SkirRpc\RpcServer` (from `gepheum/skir-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
 
 ```php
-use SkirClient\Service;
+use Skirout\Service\ChatMessage;
 use Skirout\Service\GetUserRequest;
 use Skirout\Service\GetUserResponse;
 use Skirout\Service\Methods;
+use SkirRpc\RpcServer;
 
-/** @var Service<array<string, mixed>> $service */
-$service = new Service();
-$service->addMethod(
+$server = new RpcServer(basePath: '/myapi');
+
+$server->addMethod(
     Methods::getUser(),
-    static function (GetUserRequest $req, array $reqMeta): GetUserResponse {
-        // Return response
-        return new GetUserResponse(user: null);
+    static fn (GetUserRequest $req): GetUserResponse =>
+        new GetUserResponse(user: $users[$req->userId] ?? null),
+);
+
+$server->addMethod(
+    Methods::supportChat(),
+    static function (iterable $messages): \Generator {
+        foreach ($messages as $msg) {
+            yield new ChatMessage(sender: 'bot', text: "Echo: {$msg->text}");
+        }
     },
 );
 
-// In your HTTP controller / handler:
-$rawResponse = $service->handleRequest($requestBody, $_SERVER);
-http_response_code($rawResponse->statusCode);
-header('Content-Type: ' . $rawResponse->contentType);
-echo $rawResponse->data;
+$server->listen(port: 8787, host: '127.0.0.1');
+$server->serve();
 ```
 
-#### Sending RPCs with `\SkirClient\SimpleRpcClient`
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-php-example/blob/main/standalone_server.php), [Embedded built-in server (`Service`)](https://github.com/gepheum/skir-php-example/blob/main/start_service.php).
+
+#### Calling a service
 
 ```php
-use SkirClient\SimpleRpcClient;
 use Skirout\Service\GetUserRequest;
 use Skirout\Service\Methods;
+use Skirout\Service\WatchUsersRequest;
+use SkirRpc\StreamingRpcClient;
 
-$client = new SimpleRpcClient(
-    serviceUrl: 'http://localhost:8787/myapi',
-    headers: ['Authorization' => 'Bearer token'],
-);
-$response = $client->invokeRemote(
+$client = new StreamingRpcClient(target: 'http://127.0.0.1:8787/myapi');
+
+// Unary call
+$res = $client->invokeRemote(
     Methods::getUser(),
-    new GetUserRequest(userId: 123),
+    new GetUserRequest(userId: 42),
 );
+echo ($res->user?->name ?? 'not found') . "\n";
+
+// Response streaming
+$watch = $client->invokeRemote(
+    Methods::watchUsers(),
+    new WatchUsersRequest(includeExisting: true),
+);
+foreach ($watch as $event) {
+    echo $event->user->name . "\n";
+    break;
+}
 ```
+
+Use `SkirClient\SimpleRpcClient` (from `gepheum/skir-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-php-example/blob/main/streaming_client.php), [SimpleRpcClient](https://github.com/gepheum/skir-php-example/blob/main/simple_client.php).
 
 ### Reflection
 

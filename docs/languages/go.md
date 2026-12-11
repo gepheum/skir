@@ -327,9 +327,88 @@ fmt.Println(notFound.IsPresent()) // false
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded net/http (`Service`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/standalone-server/main.go).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go), [StreamingRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/streaming-client/main.go).
+Use `RpcServer` (from `skir-go-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```go
+import (
+	svc "github.com/gepheum/skir-go-example/skirout/service"
+	skirrpc "github.com/gepheum/skir-go-rpc"
+)
+
+server := skirrpc.NewRpcServer(skirrpc.RpcServerOptions[struct{}]{BasePath: "/myapi"})
+
+_ = skirrpc.AddMethod(server, svc.GetUser(), func(
+	req svc.GetUserRequest, _ *skirrpc.ServerCallContext[struct{}],
+) (svc.GetUserResponse, error) {
+	if u, ok := users[req.UserId()]; ok {
+		return svc.GetUserResponse_partialBuilder().SetUser_Present(u).Build(), nil
+	}
+	return svc.GetUserResponse_partialBuilder().SetUser_Absent().Build(), nil
+})
+
+_ = skirrpc.AddBidiStreamingMethod(server, svc.SupportChat(), func(
+	requests *skirrpc.StreamReader[svc.ChatMessage],
+	stream *skirrpc.ServerStreamWriter[svc.ChatMessage],
+	_ *skirrpc.ServerCallContext[struct{}],
+) error {
+	for msg, err := range requests.All() {
+		if err != nil {
+			return err
+		}
+		reply := svc.ChatMessage_builder().SetSender("bot").SetText("Echo: " + msg.Text()).Build()
+		if err := stream.Write(reply); err != nil {
+			return err
+		}
+	}
+	return nil
+})
+
+_, _ = server.Listen(skirrpc.ListenOptions{Port: 8787})
+```
+
+Or embed `Service` (from `skir-go-client`) into an existing `net/http` server for unary RPCs. Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/standalone-server/main.go), [Embedded net/http (`Service`)](https://github.com/gepheum/skir-go-example/blob/main/cmd/start-service/main.go).
+
+#### Calling a service
+
+```go
+import (
+	"fmt"
+
+	svc "github.com/gepheum/skir-go-example/skirout/service"
+	skirrpc "github.com/gepheum/skir-go-rpc"
+)
+
+client, err := skirrpc.NewStreamingRpcClient("http://127.0.0.1:8787/myapi")
+defer client.Close()
+
+// Unary call
+res, err := skirrpc.InvokeRemote(
+	ctx, client, svc.GetUser(),
+	svc.GetUserRequest_builder().SetUserId(42).Build(),
+)
+if res.User().IsPresent() {
+	fmt.Println(res.User().Get().Name())
+}
+
+// Response streaming
+stream, err := skirrpc.InvokeServerStream(
+	ctx, client, svc.WatchUsers(),
+	svc.WatchUsersRequest_builder().SetIncludeExisting(true).Build(),
+)
+for ev, err := range stream.All() {
+	if err != nil {
+		break
+	}
+	fmt.Println(ev.User().Name())
+	break
+}
+```
+
+Use `SimpleRpcClient` (from `skir-go-client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/streaming-client/main.go), [SimpleRpcClient](https://github.com/gepheum/skir-go-example/blob/main/cmd/call-service/main.go).
 
 ### Reflection
 

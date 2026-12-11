@@ -353,9 +353,68 @@ std.debug.print("{d}\n", .{found_or_default.pets.len});
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded std.http.Server (`Service`)](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-zig-example/blob/main/src/standalone_server.zig).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/simple_client.zig), [StreamingRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/streaming_client.zig).
+Use `skir_rpc.RpcServer` (from `skir-zig-rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```zig
+const std = @import("std");
+const skir_rpc = @import("skir_rpc");
+const service_mod = @import("skirout/service.zig");
+
+fn getUser(req: service_mod.GetUserRequest, ctx: *skir_rpc.ServerCallContext(AppContext)) !skir_rpc.HandlerResult(service_mod.GetUserResponse) {
+    return .{ .ok = .{ .user = try ctx.auth.store.get(ctx.allocator, req.user_id) } };
+}
+
+fn supportChat(reader: *skir_rpc.RequestStreamReader(service_mod.ChatMessage), writer: *skir_rpc.ResponseStreamWriter(service_mod.ChatMessage), ctx: *skir_rpc.ServerCallContext(AppContext)) !skir_rpc.HandlerResult(void) {
+    while (try reader.next()) |msg| {
+        const reply = try std.fmt.allocPrint(ctx.allocator, "Echo: {s}", .{msg.text});
+        try writer.write(.{ .sender = "bot", .text = reply });
+    }
+    return .{ .ok = {} };
+}
+
+var server = try skir_rpc.RpcServer(AppContext).init(allocator, .{
+    .host = "127.0.0.1", .port = 8787, .base_path = "/myapi",
+    .auth_extractor = .{ .ctx = @ptrCast(&store), .extract_fn = extractContext },
+});
+defer server.deinit();
+_ = try server.addMethod(service_mod.get_user_method(), getUser);
+_ = try server.addMethod(service_mod.support_chat_method(), supportChat);
+_ = try server.bind();
+try server.serve();
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-zig-example/blob/main/src/standalone_server.zig), [Embedded std.http.Server (`Service`)](https://github.com/gepheum/skir-zig-example/blob/main/src/start_service.zig).
+
+#### Calling a service
+
+```zig
+const std = @import("std");
+const skir_rpc = @import("skir_rpc");
+const service_mod = @import("skirout/service.zig");
+
+var client = try skir_rpc.StreamingRpcClient.init(allocator, "http://127.0.0.1:8787/myapi", .{});
+defer client.deinit();
+
+// Unary call
+const res = try client.invokeRemote(rpc_alloc, service_mod.get_user_method(), .{ .user_id = 42 }, .{});
+if (res == .ok) if (res.ok.user) |u| std.debug.print("{s}\n", .{u.name});
+
+// Response streaming
+var stream = try client.openStream(rpc_alloc, service_mod.watch_users_method(), .{ .include_existing = true }, .{});
+defer stream.deinit();
+while (try stream.next()) |item| {
+    if (item == .ok) {
+        std.debug.print("{s}\n", .{item.ok.user.name});
+        break;
+    }
+}
+```
+
+Use `SimpleRpcClient` (from `skir_client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/streaming_client.zig), [SimpleRpcClient](https://github.com/gepheum/skir-zig-example/blob/main/src/simple_client.zig).
 
 ### Reflection
 

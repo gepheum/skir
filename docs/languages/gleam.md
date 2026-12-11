@@ -290,9 +290,85 @@ io.println(skir_client.to_readable_json_code(
 
 ### SkirRPC services
 
-**Starting a SkirRPC service on an HTTP server** - full examples: [Embedded Mist (`Service`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam), [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/standalone_server.gleam).
+#### Starting a server
 
-**Sending RPCs to a SkirRPC service** - full examples: [SimpleRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/simple_client.gleam), [StreamingRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/streaming_client.gleam).
+Use `RpcServer` (from `skir_gleam_rpc`) to run a standalone HTTP/2 + HTTP/1.1 server with streaming support:
+
+```gleam
+import gleam/erlang/process
+import gleam/list
+import gleam/result
+import skir_rpc/server
+import skir_rpc/stream
+import skirout/service
+
+let opts =
+  server.RpcServerOptions(..server.default_options(), base_path: "/myapi")
+
+let srv =
+  server.new_with_options(opts)
+  |> server.add_method(service.get_user_method(), fn(req, _ctx) {
+    Ok(service.get_user_response_new(user: find_user(req.user_id)))
+  })
+  |> server.add_request_streaming_method(
+    service.batch_add_users_method(),
+    fn(reader, _ctx) {
+      use users <- result.try(stream.to_list(reader))
+      let ids = list.map(users, fn(u) { u.user_id })
+      Ok(service.batch_add_users_summary_new(
+        added_count: list.length(ids),
+        user_ids: ids,
+      ))
+    },
+  )
+
+let assert Ok(_running) = server.listen_on(srv, "127.0.0.1", 8787)
+process.sleep_forever()
+```
+
+Full examples: [Standalone HTTP/2 (`RpcServer`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/standalone_server.gleam), [Embedded Mist (`Service`)](https://github.com/gepheum/skir-gleam-example/blob/main/src/start_service.gleam).
+
+#### Calling a service
+
+```gleam
+import gleam/io
+import gleam/option.{Some}
+import skir_rpc/client
+import skir_rpc/stream
+import skirout/service
+
+let assert Ok(c) =
+  client.new_with_options(
+    "http://127.0.0.1:8787/myapi",
+    client.default_options(),
+  )
+
+// Unary call
+let assert Ok(res) =
+  client.invoke_remote(
+    c,
+    service.get_user_method(),
+    service.get_user_request_new(user_id: 42),
+  )
+
+// Response streaming
+let assert Ok(watch) =
+  client.invoke_response_stream(
+    c,
+    service.watch_users_method(),
+    service.watch_users_request_new(include_existing: True),
+  )
+case stream.next_response(watch) {
+  Ok(Some(event)) -> io.println(event.user.name)
+  _ -> Nil
+}
+stream.cancel_server_stream(watch)
+client.close(c)
+```
+
+Use `SimpleRpcClient` (from `skir_client/simple_rpc_client`) for zero-dependency HTTP/1.1 unary calls.
+
+Full examples: [StreamingRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/streaming_client.gleam), [SimpleRpcClient](https://github.com/gepheum/skir-gleam-example/blob/main/src/simple_client.gleam).
 
 ### Reflection
 
