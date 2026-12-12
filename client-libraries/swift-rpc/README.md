@@ -1,6 +1,10 @@
 # SkirRPC for Swift (`SkirRpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) on macOS and Linux — a full-featured alternative to gRPC powered by SwiftNIO (`NIOHTTP2`, `NIOSSL`) and native Swift `async`/`await` + `AsyncThrowingStream`.
+Batteries-included HTTP/2 server and streaming client for Swift on macOS and Linux — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Swift, TypeScript, Python, Go, Rust, Java, Kotlin, C++, Dart, and 11 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic Swift code with `npx skir gen`, and talk between Swift apps/servers, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, interactive RPC Studio (`?studio`), and backend services in any supported language. Powered by SwiftNIO (`NIOHTTP2`, `NIOSSL`) and native Swift `async`/`await` + `AsyncThrowingStream`.
+
+> New to Skir? See the [Swift guide](https://skir.build/docs/swift), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -329,3 +333,14 @@ struct MyCodec: CompressionCodec {
   func decompress(_ data: [UInt8], maxBytes: Int) throws -> [UInt8] { ... }
 }
 ```
+
+---
+
+## See also
+
+- [Skir for Swift guide](https://skir.build/docs/swift)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Swift example repository](https://github.com/gepheum/skir-swift-example)
+- [Skir on GitHub](https://github.com/gepheum/skir)
+- [`SkirClient` on GitHub](https://github.com/gepheum/skir-swift-client)

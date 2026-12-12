@@ -11,11 +11,11 @@
     <IsPackable>true</IsPackable>
 
     <PackageId>skir_rpc</PackageId>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Authors>Tyler Fibonacci</Authors>
     <Company>Gepheum</Company>
-    <Description>Full HTTP/2 and streaming SkirRPC server and client library for .NET (C# and F#).</Description>
-    <PackageTags>skir;rpc;http2;streaming;serialization</PackageTags>
+    <Description>HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir on .NET (C# and F#) — a gRPC alternative built on ASP.NET Core Kestrel and SocketsHttpHandler with zero third-party dependencies, browser fetch() support, and RPC Studio.</Description>
+    <PackageTags>skir;csharp;fsharp;dotnet;rpc;grpc;http2;streaming;protobuf;serialization;schema;codegen</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryUrl>https://github.com/gepheum/skir</RepositoryUrl>

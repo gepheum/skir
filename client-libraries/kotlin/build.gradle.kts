@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "build.skir"
-version = "1.1.8"
+version = "1.1.9"
 
 kotlin {
     jvmToolchain(17)
@@ -82,8 +82,8 @@ mavenPublishing {
 
     // Configure POM metadata for the published artifact
     pom {
-        name.set("Skir Kotlin Client")
-        description.set("Serializable Kotlin data types generated from .skir files")
+        name.set("Skir JVM Client (Kotlin, Java, Scala)")
+        description.set("Runtime library for Skir in Kotlin, Java, and Scala (JVM) — an alternative to Protocol Buffers and gRPC across 20 languages with immutable models, tagged unions, dense JSON & binary serialization, and HTTP RPCs.")
         inceptionYear.set("2025")
         url.set("https://github.com/gepheum/skir")
 

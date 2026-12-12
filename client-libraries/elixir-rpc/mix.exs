@@ -1,7 +1,7 @@
 defmodule SkirRpc.MixProject do
   use Mix.Project
 
-  @version "1.0.1"
+  @version "1.0.2"
 
   def project do
     if String.to_integer(System.otp_release()) < 27 do
@@ -14,7 +14,8 @@ defmodule SkirRpc.MixProject do
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      description: "Full HTTP/2 and streaming SkirRPC server and client for Elixir",
+      description:
+        "Pure-Elixir HTTP/2 streaming RPC server and client for Skir — zero-dependency alternative to gRPC with unary, server, client, and bidirectional streaming, TLS/mTLS, and RPC Studio.",
       name: "skir_elixir_rpc",
       source_url: "https://github.com/gepheum/skir",
       homepage_url: "https://skir.build/docs/elixir",

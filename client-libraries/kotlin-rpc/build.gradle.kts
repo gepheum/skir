@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "build.skir"
-version = "0.1.2"
+version = "0.1.3"
 
 kotlin {
     jvmToolchain(17)
@@ -60,8 +60,8 @@ mavenPublishing {
     )
 
     pom {
-        name.set("Skir Kotlin RPC")
-        description.set("Full-featured HTTP/2 + HTTP/1.1 SkirRPC server and streaming client for Kotlin/JVM")
+        name.set("SkirRPC for JVM (Kotlin, Java, Scala)")
+        description.set("HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir on the JVM (Kotlin, Java, and Scala) — a gRPC alternative built on Netty and kotlinx.coroutines with browser fetch() support and RPC Studio.")
         inceptionYear.set("2026")
         url.set("https://github.com/gepheum/skir")
 

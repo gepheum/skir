@@ -1,8 +1,25 @@
 {
   "name": "gepheum/skir-rpc",
-  "description": "Pure-PHP HTTP/2 and HTTP/1.1 streaming SkirRPC server and client",
-  "version": "0.1.1",
+  "description": "Pure-PHP HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir — zero-extension alternative to gRPC with unary, server, client, and bidirectional streaming, TLS/mTLS, and RPC Studio.",
+  "version": "0.1.2",
   "type": "library",
+  "homepage": "https://skir.build/docs/skirrpc",
+  "keywords": [
+    "skir",
+    "skirrpc",
+    "grpc",
+    "protobuf",
+    "rpc",
+    "http2",
+    "streaming",
+    "serialization",
+    "schema",
+    "codegen",
+    "json",
+    "binary",
+    "fiber",
+    "mtls"
+  ],
   "license": "MIT",
   "repositories": [
     {

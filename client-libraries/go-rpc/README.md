@@ -1,6 +1,13 @@
+[![Go Reference](https://pkg.go.dev/badge/github.com/gepheum/skir-go-rpc.svg)](https://pkg.go.dev/github.com/gepheum/skir-go-rpc)
+[![build](https://github.com/gepheum/skir/actions/workflows/ci.yml/badge.svg)](https://github.com/gepheum/skir/actions)
+
 # SkirRPC for Go (`github.com/gepheum/skir-go-rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC built directly on Go's standard `net/http` HTTP/2 stack with **zero extra third-party networking dependencies**.
+HTTP/2 streaming RPC server and client for Go — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Go, TypeScript, Python, Rust, Java, Kotlin, Dart, Swift, C++, and 11 more), built directly on Go's standard `net/http` HTTP/2 stack with **zero extra third-party networking dependencies**.
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic Go code with `npx skir gen`, and talk between Go services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` calls, and backends in any supported language—with built-in interactive RPC Studio (`?studio`).
+
+> New to Skir? See the [Go guide](https://skir.build/docs/go), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -354,6 +361,9 @@ for st, err := range watch.All() {
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for Go guide](https://skir.build/docs/go)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Go example repository](https://github.com/gepheum/skir-go-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
-- [`skir-go-client`](../go)
+- [`github.com/gepheum/skir-go-client` on pkg.go.dev](https://pkg.go.dev/github.com/gepheum/skir-go-client)

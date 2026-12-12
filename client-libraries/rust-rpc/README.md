@@ -3,7 +3,11 @@
 
 # SkirRPC for Rust (`skir-rpc`)
 
-Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC built on Tokio, `h2`, and `rustls`.
+Batteries-included HTTP/2 server and multiplexed streaming client for Rust — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Rust, TypeScript, Python, Go, Java, Kotlin, Scala, C#, F#, Swift, Dart, C++, and 8 more).
+
+Powered by Tokio, `h2`, and `rustls`, `skir-rpc` lets you define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between Rust services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, and backend services in any supported language—with built-in interactive **RPC Studio** (`?studio`).
+
+> New to Skir? See the [Rust guide](https://skir.build/docs/rust), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -25,6 +29,16 @@ Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](htt
 ```bash
 cargo add skir-rpc skir-client
 ```
+
+Or add to `Cargo.toml`:
+
+```toml
+[dependencies]
+skir-client = "0.1.16"
+skir-rpc = "0.1.3"
+```
+
+Requires **Rust edition 2021+**.
 
 ### Choosing an RPC client
 
@@ -446,6 +460,9 @@ while let Some(next_status) = watch.next().await {
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for Rust guide](https://skir.build/docs/rust)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Rust example repository](https://github.com/gepheum/skir-rust-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
 - [`skir-client` on crates.io](https://crates.io/crates/skir-client)

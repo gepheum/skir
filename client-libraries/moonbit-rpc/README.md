@@ -1,6 +1,10 @@
 # SkirRPC for MoonBit (`gepheum/skir-rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) in MoonBit — a full-featured alternative to gRPC built on `moonbitlang/async` with pure-MoonBit HTTP/2 (`h2` / `h2c`) and HPACK framing.
+HTTP/2 streaming RPC server and client for MoonBit — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (MoonBit, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, C++, Dart, and 10 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic MoonBit code with `npx skir gen`, and talk between MoonBit services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl`, built-in RPC Studio, and backends in any supported language—powered by `moonbitlang/async` with pure-MoonBit HTTP/2 (`h2` / `h2c`) and HPACK framing.
+
+> New to Skir? See the [MoonBit guide](https://skir.build/docs/moonbit), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -19,13 +23,20 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 
 ## Installation
 
-Add `gepheum/skir-rpc` and `gepheum/skir-client` to your `moon.mod`:
+Add `gepheum/skir-rpc` and `gepheum/skir-client` to your MoonBit project:
+
+```bash
+moon add gepheum/skir-rpc
+moon add gepheum/skir-client
+```
+
+Or add to your `moon.mod`:
 
 ```moonbit
 import {
   "moonbitlang/async@0.22.10",
-  "gepheum/skir-client@0.1.4",
-  "gepheum/skir-rpc@0.1.0",
+  "gepheum/skir-client@0.1.11",
+  "gepheum/skir-rpc@0.1.3",
 }
 ```
 
@@ -326,3 +337,15 @@ let my_codec : @skir_rpc.CompressionCodec = {
   decompress: (data, max_bytes) => my_decompress(data, max_bytes),
 }
 ```
+
+---
+
+## See also
+
+- [Skir for MoonBit guide](https://skir.build/docs/moonbit)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full MoonBit example repository](https://github.com/gepheum/skir-moonbit-example)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`gepheum/skir-client` on mooncakes.io](https://mooncakes.io/docs/gepheum/skir-client)
+- [`gepheum/skir-client-async` on mooncakes.io](https://mooncakes.io/docs/gepheum/skir-client-async)

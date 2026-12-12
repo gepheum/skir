@@ -3,7 +3,11 @@
 
 # SkirRPC for TypeScript (`skir-rpc`)
 
-Batteries-included HTTP/2 server and streaming clients for [Skir](https://skir.build) — a full-featured alternative to gRPC with **zero third-party runtime dependencies**.
+HTTP/2 streaming RPC server, Node.js client, and browser `fetch()` client for TypeScript & JavaScript — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (TypeScript, Python, Go, Rust, Java, Kotlin, Dart, Swift, C++, and 11 more), with **zero third-party runtime dependencies**.
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` calls, Node.js services, and backends in any supported language—with built-in interactive RPC Studio (`?studio`).
+
+> New to Skir? See the [TypeScript guide](https://skir.build/docs/typescript), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -392,6 +396,9 @@ for await (const nextStatus of client.watchHealth("orders")) {
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for TypeScript guide](https://skir.build/docs/typescript)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full TypeScript example repository](https://github.com/gepheum/skir-typescript-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
 - [`skir-client` on npm](https://www.npmjs.com/package/skir-client)

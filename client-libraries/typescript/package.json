@@ -1,7 +1,24 @@
 {
   "name": "skir-client",
-  "version": "1.0.34",
-  "description": "",
+  "version": "1.0.35",
+  "description": "TypeScript & JavaScript runtime for Skir — a schema language, serializer (dense JSON & binary), and RPC protocol built as an alternative to Protocol Buffers and gRPC across 20 languages",
+  "keywords": [
+    "skir",
+    "protobuf",
+    "protocol-buffers",
+    "grpc",
+    "rpc",
+    "serialization",
+    "schema",
+    "codegen",
+    "idl",
+    "json",
+    "binary",
+    "tagged-union",
+    "immutable",
+    "typescript",
+    "javascript"
+  ],
   "homepage": "https://github.com/gepheum/skir/tree/main/client-libraries/typescript#readme",
   "bugs": {
     "url": "https://github.com/gepheum/skir/issues"

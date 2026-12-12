@@ -1,14 +1,14 @@
 [package]
 name = "skir-rpc"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
-description = "HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir"
+description = "HTTP/2 and HTTP/1.1 streaming RPC server and client for Skir in Rust — a gRPC alternative built on Tokio, h2, and rustls with browser fetch() support and RPC Studio."
 license = "MIT"
 repository = "https://github.com/gepheum/skir"
 homepage = "https://skir.build/docs/rust"
 documentation = "https://skir.build/docs/rust"
 readme = "README.md"
-keywords = ["skir", "rpc", "http2", "streaming", "grpc"]
+keywords = ["skir", "rpc", "grpc", "http2", "streaming"]
 categories = ["network-programming", "asynchronous", "web-programming"]
 
 [dependencies]

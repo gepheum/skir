@@ -1,6 +1,10 @@
 # SkirRPC for Gleam (`skir_gleam_rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) on the Erlang/BEAM runtime — a full-featured alternative to gRPC with **zero third-party networking dependencies**.
+Batteries-included HTTP/2 server and streaming client for [**Skir**](https://skir.build) on the Erlang/BEAM runtime — an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Gleam, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, Dart, Elixir, and 10 more), with **zero third-party networking dependencies**.
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between Gleam services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl`, and backend services in any supported language — complete with an interactive RPC Studio UI built right into every server.
+
+> New to Skir? See the [Gleam guide](https://skir.build/docs/gleam), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -19,12 +23,16 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 
 ## Installation
 
-Add `skir_gleam_rpc` and `skir_client` to your `gleam.toml`:
+```sh
+gleam add skir_gleam_rpc skir_client
+```
+
+Or add `skir_gleam_rpc` and `skir_client` to your `gleam.toml`:
 
 ```toml
 [dependencies]
-skir_client = ">= 1.0.0 and < 2.0.0"
-skir_gleam_rpc = ">= 1.0.0 and < 2.0.0"
+skir_client = ">= 1.0.14 and < 2.0.0"
+skir_gleam_rpc = ">= 1.0.3 and < 2.0.0"
 ```
 
 ### Choosing an RPC client
@@ -250,3 +258,14 @@ When `enable_health_service: True` (the default):
 ## Custom compression codecs
 
 Pass custom `CompressionCodec(name, compress, decompress)` implementations via `codecs` on both `RpcServerOptions` and `StreamingRpcClientOptions`. `decompress` receives `max_receive_message_bytes` so custom codecs can enforce decompression-bomb limits.
+
+---
+
+## See also
+
+- [Skir for Gleam guide](https://skir.build/docs/gleam)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Gleam example repository](https://github.com/gepheum/skir-gleam-example)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`skir_client` on Hex.pm](https://hex.pm/packages/skir_client)

@@ -1,6 +1,10 @@
-# SkirRPC for .NET / C# (`skir_rpc`)
+# SkirRPC for C#, F# & .NET (`skir_rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) on .NET (C# and F#) — a full-featured alternative to gRPC with **zero third-party NuGet dependencies** (built on ASP.NET Core Kestrel and `System.Net.Http.SocketsHttpHandler`).
+Batteries-included HTTP/2 server and streaming client for .NET (C# and F#) — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (C#, F#, TypeScript, Python, Go, Rust, Java, Kotlin, Scala, Swift, Dart, C++, and 8 more).
+
+With **zero third-party NuGet dependencies** (built on ASP.NET Core Kestrel and `System.Net.Http.SocketsHttpHandler`), `skir_rpc` lets you define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between .NET services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, and backend services in any supported language—with built-in interactive **RPC Studio** (`?studio`).
+
+> New to Skir? See the [C# guide](https://skir.build/docs/csharp), [F# guide](https://skir.build/docs/fsharp), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -22,6 +26,15 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 ```bash
 dotnet add package skir_rpc
 dotnet add package skir_client
+```
+
+Or add to your `.csproj` / `.fsproj`:
+
+```xml
+<ItemGroup>
+  <PackageReference Include="skir_client" Version="0.1.13" />
+  <PackageReference Include="skir_rpc" Version="0.1.2" />
+</ItemGroup>
 ```
 
 Requires **.NET 10+** (uses the built-in `Microsoft.AspNetCore.App` shared framework for `RpcServer`).
@@ -339,3 +352,15 @@ await foreach (var nextStatus in client.WatchHealthAsync("orders"))
 ## Custom compression codecs
 
 `gzip`, `deflate`, and `br` are built in. Implement `ICompressionCodec` (`Name`, `Compress`, `Decompress`) and pass it via `CompressionCodecs` on `RpcServerOptions<TAuthMeta>` and `StreamingRpcClientOptions`.
+
+---
+
+## See also
+
+- [Skir for C# guide](https://skir.build/docs/csharp)
+- [Skir for F# guide](https://skir.build/docs/fsharp)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- Example repositories: [C#](https://github.com/gepheum/skir-csharp-example) · [F#](https://github.com/gepheum/skir-fsharp-example)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`skir_client` on NuGet](https://www.nuget.org/packages/skir_client)

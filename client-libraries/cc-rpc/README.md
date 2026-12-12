@@ -1,6 +1,10 @@
-# SkirRPC for C++ (`skir-rpc`)
+# SkirRPC for C++ (`skir-cc-rpc`)
 
-Batteries-included C++17 HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) — a full-featured, idiomatic C++17 alternative to gRPC built on `libnghttp2`, OpenSSL, and `zlib` with value-based error handling (`RpcResult<T>` / `RpcError`, no C++ exceptions required).
+Batteries-included C++17 HTTP/2 server and multiplexed streaming client — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (C++, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, Zig, and 11 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic C++17 code with `npx skir gen`, and talk between C++ services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, interactive RPC Studio (`?studio`), and services in any supported language. Powered by `libnghttp2`, OpenSSL, and `zlib` with value-based error handling (`RpcResult<T>` / `RpcError`, no C++ exceptions required).
+
+> New to Skir? See the [C++ guide](https://skir.build/docs/cpp), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -55,7 +59,13 @@ project(my_service CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_subdirectory(path/to/skir/client-libraries/cc-rpc skir-rpc)
+include(FetchContent)
+FetchContent_Declare(
+  skir_rpc
+  GIT_REPOSITORY https://github.com/gepheum/skir-cc-rpc.git
+  GIT_TAG        main  # Or pin a release tag such as v0.1.0
+)
+FetchContent_MakeAvailable(skir_rpc)
 
 add_executable(my_server main.cc skirout/service.cc)
 target_link_libraries(my_server PRIVATE skir_rpc)
@@ -411,5 +421,9 @@ auto h1_res = h1_client.InvokeRemote(skirout_service::GetUser{}, {.user_id = "42
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
-- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [Skir for C++ guide](https://skir.build/docs/cpp)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full C++ example repository](https://github.com/gepheum/skir-cc-example)
+- [Skir on GitHub](https://github.com/gepheum/skir)
+- [`skir-cc-client` on GitHub](https://github.com/gepheum/skir-cc-client)

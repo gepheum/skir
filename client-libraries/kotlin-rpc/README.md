@@ -1,9 +1,13 @@
 [![Maven Central](https://img.shields.io/maven-central/v/build.skir/skir-rpc)](https://central.sonatype.com/artifact/build.skir/skir-rpc)
 [![build](https://github.com/gepheum/skir/actions/workflows/ci-kotlin.yml/badge.svg)](https://github.com/gepheum/skir/actions)
 
-# SkirRPC for Kotlin (`build.skir:skir-rpc`)
+# SkirRPC for Kotlin, Java & Scala (`build.skir:skir-rpc`)
 
-Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) on Kotlin / JVM — a full-featured alternative to gRPC built on Netty HTTP/2 and `kotlinx.coroutines` (`Flow` + `suspend`).
+Batteries-included HTTP/2 server and multiplexed streaming client for the JVM (Kotlin, Java, and Scala) — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Kotlin, Java, Scala, TypeScript, Python, Go, Rust, C#, F#, Swift, Dart, C++, and 8 more).
+
+Powered by Netty HTTP/2 and `kotlinx.coroutines` (`Flow` + `suspend`), `build.skir:skir-rpc` lets you define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between JVM services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, and backend services in any supported language—with built-in interactive **RPC Studio** (`?studio`).
+
+> New to Skir? See the [Kotlin](https://skir.build/docs/kotlin), [Java](https://skir.build/docs/java), or [Scala](https://skir.build/docs/scala) guides, [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -28,8 +32,8 @@ Requires **JVM 17+**.
 
 ```kotlin
 dependencies {
-    implementation("build.skir:skir-rpc:latest.release")
-    implementation("build.skir:skir-client:latest.release")
+    implementation("build.skir:skir-rpc:0.1.3")
+    implementation("build.skir:skir-client:1.1.9")
 }
 ```
 
@@ -39,8 +43,17 @@ dependencies {
 <dependency>
     <groupId>build.skir</groupId>
     <artifactId>skir-rpc</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.3</version>
 </dependency>
+```
+
+### sbt (Scala)
+
+```scala
+libraryDependencies ++= Seq(
+  "build.skir" % "skir-rpc" % "0.1.3",
+  "build.skir" % "skir-client" % "1.1.9",
+)
 ```
 
 ### Choosing an RPC client
@@ -413,6 +426,11 @@ client.watchHealth("orders").collect { nextStatus ->
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for Kotlin guide](https://skir.build/docs/kotlin)
+- [Skir for Java guide](https://skir.build/docs/java)
+- [Skir for Scala guide](https://skir.build/docs/scala)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- Example repositories: [Kotlin](https://github.com/gepheum/skir-kotlin-example) · [Java](https://github.com/gepheum/skir-java-example) · [Scala](https://github.com/gepheum/skir-scala-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
 - [`build.skir:skir-client` on Maven Central](https://central.sonatype.com/artifact/build.skir/skir-client)

@@ -1,6 +1,10 @@
 # SkirRPC for Zig (`skir_rpc`)
 
-Full-featured HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) in **Zig 0.15+** — a rename-proof, schema-evolving alternative to gRPC with **100% single-port HTTP/1.1 backward compatibility**.
+Full-featured HTTP/2 server and multiplexed streaming client for **Zig 0.15+** — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Zig, TypeScript, Python, Go, Rust, C++, Swift, Java, Kotlin, and 11 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic Zig code with `npx skir gen`, and talk between Zig services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, interactive RPC Studio (`?studio`), and services in any supported language — with **100% single-port HTTP/1.1 backward compatibility**.
+
+> New to Skir? See the [Zig guide](https://skir.build/docs/zig), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -34,19 +38,11 @@ Full-featured HTTP/2 server and multiplexed streaming client for [Skir](https://
 
 Requires **Zig 0.15.0+** and system OpenSSL (`openssl@3` / `libssl-dev`) + `zlib`.
 
-In `build.zig.zon`:
+Fetch `skir_client` and `skir_rpc` into your `build.zig.zon`:
 
-```zig
-.{
-    .name = .my_app,
-    .version = "0.1.0",
-    .minimum_zig_version = "0.15.0",
-    .dependencies = .{
-        .skir_client = .{ .path = "path/to/skir_client" },
-        .skir_rpc = .{ .path = "path/to/skir_rpc" },
-    },
-    .paths = .{ "build.zig", "build.zig.zon", "src" },
-}
+```sh
+zig fetch --save=skir_client https://github.com/gepheum/skir-zig-client/archive/refs/heads/main.tar.gz
+zig fetch --save=skir_rpc https://github.com/gepheum/skir-zig-rpc/archive/refs/heads/main.tar.gz
 ```
 
 In `build.zig`:
@@ -329,3 +325,14 @@ var client = try skir_rpc.StreamingRpcClient.init(allocator, "https://rpc.exampl
 - **Interceptors:** Register `ServerInterceptor`s via `try server.use(...)` and `ClientInterceptor`s via `try client.use(...)` to inject headers, enforce policies, or record latency across all 4 RPC modes.
 - **Built-in Health Service:** Update per-service status via `_ = try server.setHealthStatus("orders", .SERVING);` and query via `client.checkHealth(alloc, "orders", .{})`, streaming `client.watchHealth(alloc, "orders", .{})` (returning `*ServerStreamingCall(ServingStatus)`), or HTTP `GET /healthz?service=orders`.
 - **Custom Compression Codecs:** Implement `skir_rpc.CompressionCodec` (`name`, `compress_fn`, `decompress_fn`) and pass `.compression_codecs = &.{my_codec}` to both `RpcServer` and `StreamingRpcClient`.
+
+---
+
+## See also
+
+- [Skir for Zig guide](https://skir.build/docs/zig)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Zig example repository](https://github.com/gepheum/skir-zig-example)
+- [Skir on GitHub](https://github.com/gepheum/skir)
+- [`skir_client` on GitHub](https://github.com/gepheum/skir-zig-client)

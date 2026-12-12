@@ -1,6 +1,10 @@
 # SkirRPC for OCaml (`skir_rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC with pure OCaml HTTP/2 + HPACK framing and lightweight C bindings to OpenSSL and `zlib`.
+HTTP/2 streaming RPC server and client for OCaml — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (OCaml, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, C++, Dart, and 10 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic OCaml code with `npx skir gen`, and talk between OCaml services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl`, built-in RPC Studio, and backends in any supported language—powered by pure OCaml HTTP/2 + HPACK framing with lightweight C bindings to OpenSSL and `zlib`.
+
+> New to Skir? See the [OCaml guide](https://skir.build/docs/ocaml), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -19,7 +23,14 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 
 ## Installation
 
-Add `skir_rpc` (and `skir_client`) to your `dune` library dependencies:
+Install `skir_client` and `skir_rpc` with `opam`:
+
+```bash
+opam pin add skir_client https://github.com/gepheum/skir-ocaml-client.git -y
+opam pin add skir_rpc https://github.com/gepheum/skir-ocaml-rpc.git -y
+```
+
+Then add `skir_rpc` (and `skir_client`) to your `dune` library dependencies:
 
 ```lisp
 (libraries skir_client skir_rpc)
@@ -214,3 +225,14 @@ Pass `~tls:{ cert_pem; key_pem; ca_pem; require_client_cert }` to `Rpc_server.cr
 ## Custom compression codecs
 
 Provide custom `Compression.codec` records via `~custom_codecs` on both `Rpc_server.create` and `Streaming_rpc_client.create`, then select them via `~response_compression` / `~request_compression`.
+
+---
+
+## See also
+
+- [Skir for OCaml guide](https://skir.build/docs/ocaml)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full OCaml example repository](https://github.com/gepheum/skir-ocaml-example)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`skir_client` on GitHub](https://github.com/gepheum/skir-ocaml-client)

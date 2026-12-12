@@ -11,11 +11,11 @@
     <IsPackable>true</IsPackable>
 
     <PackageId>skir_client</PackageId>
-    <Version>0.1.12</Version>
+    <Version>0.1.13</Version>
     <Authors>Tyler Fibonacci</Authors>
     <Company>Gepheum</Company>
-    <Description>Runtime library for Skir-generated C# clients.</Description>
-    <PackageTags>skir;rpc;serialization;codegen</PackageTags>
+    <Description>Runtime library for Skir in .NET (C# and F#) — an alternative to Protocol Buffers and gRPC across 20 languages with immutable models, tagged unions, dense JSON &amp; binary serialization, and HTTP RPCs.</Description>
+    <PackageTags>skir;csharp;fsharp;dotnet;protobuf;grpc;rpc;serialization;schema;codegen;json;binary</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryUrl>https://github.com/gepheum/skir</RepositoryUrl>

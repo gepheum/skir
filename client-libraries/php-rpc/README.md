@@ -3,7 +3,11 @@
 
 # SkirRPC for PHP (`gepheum/skir-rpc`)
 
-Batteries-included pure-PHP HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC with **zero C-extension or third-party networking dependencies** (runs on stock PHP 8.4+ with built-in `\Fiber`, `stream_select()`, `ext-json`, `ext-zlib`, and `ext-openssl`).
+Batteries-included pure-PHP HTTP/2 server and multiplexed streaming client for [**Skir**](https://skir.build) — an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (PHP, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, Dart, C++, and 10 more), with **zero C-extension or third-party networking dependencies** (runs on stock PHP 8.4+ with built-in `\Fiber`, `stream_select()`, `ext-json`, `ext-zlib`, and `ext-openssl`).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between PHP services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl`, and backend services in any supported language — complete with an interactive RPC Studio UI built right into every server.
+
+> New to Skir? See the [PHP guide](https://skir.build/docs/php), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -24,6 +28,18 @@ Batteries-included pure-PHP HTTP/2 server and multiplexed streaming client for [
 
 ```bash
 composer require gepheum/skir-rpc gepheum/skir-client
+```
+
+Or add to `composer.json`:
+
+```json
+{
+  "require": {
+    "php": ">=8.4",
+    "gepheum/skir-client": "^0.1.7",
+    "gepheum/skir-rpc": "^0.1.2"
+  }
+}
 ```
 
 Requires **PHP >= 8.4** with standard `ext-json`, `ext-zlib`, and `ext-openssl`.
@@ -383,6 +399,9 @@ foreach ($client->watchHealth('orders') as $nextStatus) {
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for PHP guide](https://skir.build/docs/php)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full PHP example repository](https://github.com/gepheum/skir-php-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
 - [`gepheum/skir-client` on Packagist](https://packagist.org/packages/gepheum/skir-client)

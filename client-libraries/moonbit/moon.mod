@@ -1,6 +1,6 @@
 name = "gepheum/skir-client"
 
-version = "0.1.10"
+version = "0.1.11"
 
 readme = "README.md"
 
@@ -8,6 +8,6 @@ repository = "https://github.com/gepheum/skir"
 
 license = "MIT"
 
-keywords = [ "moonbit", "json", "serialization", "skir", "skirrpc" ]
+keywords = [ "moonbit", "skir", "serialization", "json", "binary", "protobuf", "rpc", "schema" ]
 
-description = "SkirRPC integration for MoonBit"
+description = "MoonBit runtime, JSON/binary serialization, and schema library for Skir (Protobuf/gRPC alternative across 20 languages)"

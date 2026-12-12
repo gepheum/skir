@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(skir-rpc CXX)
+project(skir-rpc
+  DESCRIPTION "C++17 HTTP/2 + HTTP/1.1 streaming RPC server and client for SkirRPC (alternative to gRPC)"
+  HOMEPAGE_URL "https://skir.build/docs/skirrpc"
+  LANGUAGES CXX
+)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -1,6 +1,10 @@
 # SkirRPC for Elixir (`skir_elixir_rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC with **zero third-party runtime dependencies** (pure-Elixir RFC 7541 HPACK and RFC 9113 HTTP/2 directly over Erlang/OTP `:gen_tcp`, `:ssl`, and `:zlib`).
+Batteries-included HTTP/2 server and streaming client for [**Skir**](https://skir.build) — an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Elixir, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, Dart, Gleam, and 10 more), with **zero third-party runtime dependencies** (pure-Elixir RFC 7541 HPACK and RFC 9113 HTTP/2 directly over Erlang/OTP `:gen_tcp`, `:ssl`, and `:zlib`).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between Elixir/OTP services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl`, and backend services in any supported language — complete with an interactive RPC Studio UI built right into every server.
+
+> New to Skir? See the [Elixir guide](https://skir.build/docs/elixir), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -24,8 +28,8 @@ Add `skir_elixir_rpc` (and `skir_elixir`) to your `mix.exs`:
 ```elixir
 def deps do
   [
-    {:skir_elixir, "~> 1.0"},
-    {:skir_elixir_rpc, "~> 1.0"}
+    {:skir_elixir, "~> 1.0.7"},
+    {:skir_elixir_rpc, "~> 1.0.2"}
   ]
 end
 ```
@@ -299,3 +303,14 @@ custom_codec = %SkirRpc.CompressionCodec{
 server = RpcServer.new(codecs: [custom_codec], response_compression: "x-reverse")
 client = StreamingRpcClient.new!(url, codecs: [custom_codec], request_compression: "x-reverse")
 ```
+
+---
+
+## See also
+
+- [Skir for Elixir guide](https://skir.build/docs/elixir)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Elixir example repository](https://github.com/gepheum/skir-elixir-example)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`skir_elixir` on Hex.pm](https://hex.pm/packages/skir_elixir)

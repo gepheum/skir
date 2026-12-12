@@ -4,17 +4,41 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skir-rpc"
-version = "0.1.5"
-description = "High-performance HTTP/2 SkirRPC server and streaming client for Python with unary, response-streaming, request-streaming, and bidirectional-streaming support."
+version = "0.1.6"
+description = "Asyncio HTTP/2 SkirRPC server and streaming client for Python — a gRPC alternative with unary, server, client, and bidirectional streaming, browser fetch() compatibility, and built-in RPC Studio."
 readme = "README.md"
 authors = [{ name = "Tyler Fibonacci", email = "gepheum@gmail.com" }]
 license = { file = "LICENSE" }
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
 ]
-keywords = ["skir", "rpc", "grpc", "http2", "streaming", "asyncio"]
+keywords = [
+    "skir",
+    "rpc",
+    "grpc",
+    "protobuf",
+    "protocol-buffers",
+    "http2",
+    "streaming",
+    "bidirectional-streaming",
+    "asyncio",
+    "schema",
+    "codegen",
+    "serialization",
+    "json",
+    "binary",
+]
 dependencies = [
     "skir-client>=1.1.7",
     "h2>=4.1.0",
@@ -25,7 +49,10 @@ requires-python = ">=3.10"
 brotli = ["brotli>=1.1.0"]
 
 [project.urls]
-Homepage = "https://github.com/gepheum/skir/tree/main/client-libraries/python-rpc"
+Homepage = "https://skir.build/docs/skirrpc"
+Documentation = "https://skir.build/docs/python"
+Repository = "https://github.com/gepheum/skir"
+"Bug Tracker" = "https://github.com/gepheum/skir/issues"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

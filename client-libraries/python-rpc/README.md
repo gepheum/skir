@@ -3,7 +3,11 @@
 
 # SkirRPC for Python (`skir-rpc`)
 
-Batteries-included `asyncio` HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC in pure Python.
+Asyncio HTTP/2 streaming RPC server and client for Python — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Python, TypeScript, Go, Rust, Java, Kotlin, Dart, Swift, C++, and 11 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic Python code with `npx skir gen`, and talk between Python `asyncio` services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` calls, and backends in any supported language—with built-in interactive RPC Studio (`?studio`).
+
+> New to Skir? See the [Python guide](https://skir.build/docs/python), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -403,6 +407,9 @@ async for next_status in client.watch_health("orders"):
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for Python guide](https://skir.build/docs/python)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Python example repository](https://github.com/gepheum/skir-python-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
 - [`skir-client` on PyPI](https://pypi.org/project/skir-client/)

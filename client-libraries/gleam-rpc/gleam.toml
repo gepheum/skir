@@ -1,12 +1,14 @@
 name = "skir_gleam_rpc"
-version = "1.0.2"
+version = "1.0.3"
 gleam = ">= 1.5.0"
 
 licences = ["MIT"]
-description = "Full HTTP/2 streaming SkirRPC server and client for Gleam with zero third-party networking dependencies."
+description = "Pure-BEAM HTTP/2 streaming RPC server and client for Skir in Gleam — zero-dependency alternative to gRPC with all 4 streaming modes, TLS/mTLS, and RPC Studio."
 
 repository = { type = "github", user = "gepheum", repo = "skir", path = "client-libraries/gleam-rpc" }
 links = [
+  { title = "Documentation", href = "https://skir.build/docs/skirrpc" },
+  { title = "Website", href = "https://skir.build" },
   { title = "Repository", href = "https://github.com/gepheum/skir/tree/main/client-libraries/gleam-rpc" },
 ]
 

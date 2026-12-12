@@ -6,7 +6,14 @@ import http.Method as HttpMethod
 import http.Request
 import http.Response
 
-## Runtime client library for Skir in Roc 0.1.0.
+## Runtime library for Skir in Roc 0.1.0 (`skir-roc-client`) — a schema language
+## and RPC protocol built as an alternative to Protocol Buffers and gRPC across
+## 20 languages.
+##
+## Provides rename-safe dense JSON, readable JSON, and compact binary
+## serialization, runtime `TypeDescriptor` reflection, immutable `Headers`,
+## canonical 16-code `RpcError`, and embedded HTTP/1.1 unary RPC support
+## (`Service`, `EffectfulService`, and `SimpleRpcClient`).
 Skir :: [].{
 	# =========================================================================
 	# Core types (with associated functions & dot-methods)

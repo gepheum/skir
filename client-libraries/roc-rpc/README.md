@@ -1,10 +1,12 @@
-# skir-roc-rpc
+# SkirRPC for Roc (`skir-roc-rpc`)
 
-`skir-roc-rpc` is the companion SkirRPC streaming protocol package for Roc 0.1.0.
+Streaming RPC server and client for Roc 0.1.0 — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Roc, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, C++, Dart, and 10 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic Roc code with `npx skir gen`, and talk between Roc services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl`, built-in RPC Studio, and backends in any supported language.
 
 It implements the wire-compatible SkirRPC `application/skir` 5-byte length-prefixed framing protocol, `skir-timeout` header encoding/parsing, built-in health checking (`skir.health.Check`, `skir.health.Watch`, and `GET /healthz`), a platform-agnostic `RpcServer` supporting all 4 RPC modes (plus HTTP/1.1 `?list`, `?studio`, and `GET`/`POST` unary), and `StreamingRpcClient`.
 
-[skir.build/](https://skir.build/)
+> New to Skir? See the [Roc guide](https://skir.build/docs/roc), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Roc 0.1.0 platform architecture
 
@@ -134,3 +136,14 @@ if !Str.is_empty(err.detail) {
 ```
 
 This checks formatting (`roc fmt --check .`) and runs all unit and wire-format tests (`roc test SkirRpc.roc`).
+
+---
+
+## See also
+
+- [Skir for Roc guide](https://skir.build/docs/roc)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Roc example repository](https://github.com/gepheum/skir-roc-example)
+- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [`skir-roc-client` on GitHub](https://github.com/gepheum/skir-roc-client)

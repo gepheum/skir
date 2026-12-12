@@ -4,7 +4,9 @@ import http.Response
 import skir.Skir
 import skir.SkirInternal
 
-## SkirRPC companion package for Roc 0.1.0 (`skir-roc-rpc`).
+## SkirRPC streaming protocol package for Roc 0.1.0 (`skir-roc-rpc`) — built for
+## Skir, an open-source schema language and RPC protocol alternative to Protocol
+## Buffers and gRPC across 20 languages.
 ##
 ## Implements the SkirRPC `application/skir` 5-byte length-prefixed framing
 ## protocol, `skir-timeout` header encoding/parsing, built-in health checking

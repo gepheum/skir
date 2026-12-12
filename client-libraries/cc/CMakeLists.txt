@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(skir-client CXX)
+project(skir-client
+  DESCRIPTION "C++17 runtime and serialization library for Skir (schema language & RPC protocol alternative to Protobuf/gRPC)"
+  HOMEPAGE_URL "https://skir.build/docs/cpp"
+  LANGUAGES CXX
+)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

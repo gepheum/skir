@@ -6,12 +6,14 @@
 (maintainers "hello@skir.build")
 (license MIT)
 (homepage "https://skir.build")
+(documentation "https://skir.build/docs/ocaml")
 (source (github gepheum/skir-ocaml-client))
 
 (package
  (name skir_client)
- (synopsis "Official OCaml runtime and serialization library for Skir")
- (description "Runtime types, JSON/binary serialization, reflection, and SkirRPC service support for Skir-generated OCaml code.")
+ (synopsis "OCaml runtime, JSON/binary serialization, and HTTP RPC library for Skir (Protobuf/gRPC alternative)")
+ (description "Runtime library for Skir-generated OCaml code. Provides immutable record models, tagged unions with exhaustive pattern matching, rename-safe dense JSON, readable JSON, and compact binary serialization, schema reflection, and zero-extra-dependency HTTP/1.1 SkirRPC support across 20 languages.")
+ (tags (skir rpc serialization protobuf grpc json binary schema codegen))
  (depends
   (ocaml (>= 4.14))
   (dune (>= 3.0))))

@@ -1,8 +1,23 @@
 {
   "name": "gepheum/skir-client",
-  "description": "PHP runtime client library for Skir",
-  "version": "0.1.6",
+  "description": "PHP runtime library for Skir — schema language, immutable codegen, JSON/binary serialization, and HTTP RPCs as an alternative to Protocol Buffers and gRPC across 20 languages.",
+  "version": "0.1.7",
   "type": "library",
+  "homepage": "https://skir.build/docs/php",
+  "keywords": [
+    "skir",
+    "protobuf",
+    "grpc",
+    "rpc",
+    "serialization",
+    "schema",
+    "codegen",
+    "json",
+    "binary",
+    "idl",
+    "tagged-union",
+    "immutable"
+  ],
   "license": "MIT",
   "require": {
     "php": ">=8.4",

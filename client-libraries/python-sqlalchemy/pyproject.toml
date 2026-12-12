@@ -4,18 +4,40 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skir-sqlalchemy"
-version = "0.1.1"
-description = "Super lightweight bridge for storing Skir-typed values in SQLAlchemy JSON columns."
+version = "0.1.2"
+description = "SQLAlchemy 2.0 TypeDecorator for storing Skir-typed immutable models and tagged unions in JSON columns using Skir's rename-safe dense JSON format."
 readme = "README.md"
 authors = [{ name = "Gepheum" }]
 license = { file = "LICENSE" }
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Database",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
 ]
-keywords = ["skir", "sqlalchemy", "json"]
+keywords = [
+    "skir",
+    "sqlalchemy",
+    "json",
+    "jsonb",
+    "orm",
+    "database",
+    "serialization",
+    "schema",
+    "protobuf",
+    "codegen",
+    "tagged-union",
+    "immutable",
+    "typing",
+]
 dependencies = [
     "sqlalchemy>=2.0",
     "skir-client",
@@ -23,7 +45,10 @@ dependencies = [
 requires-python = ">=3.10"
 
 [project.urls]
-Homepage = "https://github.com/gepheum/skir/tree/main/client-libraries/python-sqlalchemy"
+Homepage = "https://skir.build"
+Documentation = "https://skir.build/docs/python"
+Repository = "https://github.com/gepheum/skir"
+"Bug Tracker" = "https://github.com/gepheum/skir/issues"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

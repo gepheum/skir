@@ -1,7 +1,7 @@
 defmodule Skir.MixProject do
   use Mix.Project
 
-  @version "1.0.6"
+  @version "1.0.7"
 
   def project do
     if String.to_integer(System.otp_release()) < 27 do
@@ -17,7 +17,8 @@ defmodule Skir.MixProject do
         {:plug, ">= 1.16.0 and < 2.0.0", only: :test},
         {:ex_doc, "~> 0.40.0", only: :dev, runtime: false}
       ],
-      description: "Official Elixir runtime and SkirRPC implementation for Skir schemas",
+      description:
+        "Elixir runtime for Skir — schema language, JSON & binary serialization, tagged unions, and HTTP RPCs as an alternative to Protocol Buffers and gRPC across 20 languages.",
       name: "skir_elixir",
       source_url: "https://github.com/gepheum/skir",
       homepage_url: "https://skir.build/docs/elixir",

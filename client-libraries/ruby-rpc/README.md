@@ -3,7 +3,11 @@
 
 # SkirRPC for Ruby (`skir-rpc`)
 
-Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](https://skir.build) — a full-featured, idiomatic Ruby alternative to gRPC with `# typed: strict` Sorbet annotations.
+Batteries-included HTTP/2 server and multiplexed streaming client for Ruby — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Ruby, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, C++, and 11 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic Ruby code with `# typed: strict` Sorbet annotations via `npx skir gen`, and talk between Ruby/Rails services, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), plain `curl` requests, interactive RPC Studio (`?studio`), and backend services in any supported language.
+
+> New to Skir? See the [Ruby guide](https://skir.build/docs/ruby), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -25,8 +29,8 @@ Batteries-included HTTP/2 server and multiplexed streaming client for [Skir](htt
 Add `skir-rpc` and `skir-client` to your `Gemfile`:
 
 ```ruby
-gem "skir-client"
-gem "skir-rpc"
+gem "skir-client", "~> 0.1.18"
+gem "skir-rpc", "~> 0.1.2"
 ```
 
 Or install directly via RubyGems:
@@ -383,6 +387,9 @@ zstd_codec = SkirRpc::CustomCompressionCodec.new(
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
-- [Skir GitHub Repository](https://github.com/gepheum/skir)
+- [Skir for Ruby guide](https://skir.build/docs/ruby)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Ruby example repository](https://github.com/gepheum/skir-ruby-example)
+- [Skir on GitHub](https://github.com/gepheum/skir)
 - [`skir-client` on RubyGems](https://rubygems.org/gems/skir-client)
