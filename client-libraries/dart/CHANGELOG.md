@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.20] - 2026-12-12
+
+Improve package README, pub.dev description, and topics for discoverability.
+
 ## [1.0.19] - 2026-12-11
 
 Replace typed `RpcError` details with a plain UTF-8 `detail` string and `skir-detail` header.

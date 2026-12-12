@@ -1,6 +1,6 @@
 name: skir_client
-description: A Dart client library for skir serialization
-version: 1.0.19
+description: Dart & Flutter runtime for Skir — schema-first code generation, immutable models, tagged unions, JSON/binary serialization, and HTTP RPCs. Protobuf alternative.
+version: 1.0.20
 homepage: https://skir.build/docs/dart
 repository: https://github.com/gepheum/skir/tree/main/client-libraries/dart
 
@@ -19,6 +19,7 @@ dev_dependencies:
 
 topics:
   - serialization
-  - skir
+  - rpc
+  - codegen
   - json
   - binary

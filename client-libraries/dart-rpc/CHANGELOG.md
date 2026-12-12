@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Improve package README, pub.dev description, and topics for discoverability.
+
 ## 0.1.2
 
 - Replace typed `RpcError` details (`skir-error-details-bin`) with plain UTF-8 `detail` string and `skir-detail` header.

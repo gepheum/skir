@@ -1,6 +1,10 @@
-# SkirRPC for Dart (`skir_rpc`)
+# SkirRPC for Dart & Flutter (`skir_rpc`)
 
-Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.build) — a full-featured alternative to gRPC built on Dart's official `http2` package and `skir_client`.
+HTTP/2 streaming RPC server and client for Dart and Flutter — built for [**Skir**](https://skir.build), an open-source schema language and RPC protocol designed as an alternative to Protocol Buffers and gRPC across **20 languages** (Dart, TypeScript, Python, Go, Rust, Java, Kotlin, Swift, C++, and 11 more).
+
+Define your data models and RPC methods once in `.skir` files, generate idiomatic code with `npx skir gen`, and talk between Dart/Flutter apps, web browsers (over native `fetch()`, no Envoy or gRPC-Web proxy), and backend services in any supported language.
+
+> New to Skir? See the [Dart guide](https://skir.build/docs/dart), [SkirRPC overview](https://skir.build/docs/skirrpc), or [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf).
 
 ## Features
 
@@ -19,12 +23,16 @@ Batteries-included HTTP/2 server and streaming client for [Skir](https://skir.bu
 
 ## Installation
 
-Add `skir_rpc` and `skir_client` to your `pubspec.yaml`:
+```bash
+dart pub add skir_rpc skir_client
+```
+
+Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  skir_client: ^1.0.13
-  skir_rpc: ^0.1.0
+  skir_client: ^1.0.20
+  skir_rpc: ^0.1.3
 ```
 
 Requires **Dart >= 3.7.0**.
@@ -388,6 +396,9 @@ await for (final nextStatus in client.watchHealth('orders')) {
 
 ## See also
 
-- [Skir Documentation](https://skir.build)
+- [Skir for Dart guide](https://skir.build/docs/dart)
+- [SkirRPC documentation](https://skir.build/docs/skirrpc)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
+- [Full Dart example repository](https://github.com/gepheum/skir-dart-example)
 - [Skir GitHub Repository](https://github.com/gepheum/skir)
 - [`skir_client` on pub.dev](https://pub.dev/packages/skir_client)

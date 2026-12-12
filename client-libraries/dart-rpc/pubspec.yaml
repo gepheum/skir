@@ -1,6 +1,6 @@
 name: skir_rpc
-description: Full HTTP/2 and streaming SkirRPC server and client for Dart.
-version: 0.1.2
+description: HTTP/2 streaming RPC server and client for Dart and Flutter (SkirRPC) — a gRPC alternative across 20 languages with native browser, JSON, and curl support.
+version: 0.1.3
 homepage: https://skir.build/docs/dart
 repository: https://github.com/gepheum/skir/tree/main/client-libraries/dart-rpc
 
@@ -19,4 +19,5 @@ topics:
   - rpc
   - http2
   - streaming
-  - skir
+  - grpc
+  - serialization
