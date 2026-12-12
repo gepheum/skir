@@ -1,9 +1,12 @@
 <div align="center">
   <h1>Skir</h1>
-  <p><strong>Types that travel.</strong></p>
+  <p><strong>The single source of truth for your data types.</strong></p>
 
   <p>
-    <a href="https://skir.build/"><b>skir.build</b></a>
+    <a href="https://skir.build/"><b>skir.build</b></a> ·
+    <a href="https://skir.build/docs/protobuf"><b>Skir vs Protobuf/gRPC</b></a> ·
+    <a href="https://discord.gg/FsKrGwJ9AP"><b>Discord</b></a> ·
+    <a href="https://x.com/gepheum"><b>@gepheum</b></a>
   </p>
 
   [![npm](https://img.shields.io/npm/v/skir?style=flat-square)](https://www.npmjs.com/package/skir)
@@ -12,8 +15,8 @@
 
 <br />
 
-**Skir** is a modern declarative schema language for data models and APIs.
-Write once in a `.skir` file - instantly generate clean, idiomatic, and fully type-safe code in TypeScript, Python, Java, Go, C++, and more languages.
+**Skir** is a schema language for data models and type-safe RPCs.  
+Write once in a `.skir` file — generate immutable types, serializers, and RPC bindings in TypeScript, Python, Java, Go, Rust, and 15 more.
 
 ## Quick demo
 
@@ -21,17 +24,16 @@ Write once in a `.skir` file - instantly generate clean, idiomatic, and fully ty
 
 ## Features
 
-- 🧩 **One schema, 20 languages, zero headaches** - One YAML config, one command, and watch mode that refreshes generated code on every change.
-- 🛡️ **End-to-end type safety** - Shared method and type definitions keep client/server contracts aligned before runtime.
-- ⚡ **SkirRPC + Studio** - Lightweight HTTP RPC with a built-in Studio app for browsing and testing methods.
-- 📦 **GitHub imports** - Import types directly from GitHub repositories to share data structures across projects.
-- 🔁 **Serialization modes** - Dense JSON for APIs/DBs, readable JSON for debugging, and binary for raw performance.
-- 🧬 **Polymorphism done right** - Tagged unions let variants be constants or carry typed payloads for clean, explicit polymorphism.
-- 🕰️ **Safe schema evolution** - Built-in checks and clear rules so old and new data remain deserializable.
-- 🔒 **Prioritizes immutability** - Skir generates deeply immutable types with all fields required at construction time.
-- 🗂️ **Key-indexed arrays** - Declare arrays like `[User|user_id]` and get fast key-based lookup APIs.
-- 🛠️ **First-class tooling** - VS Code extension + LSP with validation, completion, and auto-formatting.
-- 🧱 **Easy to extend** - Generators are regular NPM modules, so custom generators plug in cleanly.
+- 🧩 **One schema, 20 languages, zero headaches** — Configure your targets in a single `skir.yml` and run `npx skir gen`—no compiler binaries or language plugins to install. Turn on watch mode (`-w`) to regenerate code automatically on every save.
+- ⚡ **End-to-end type safety with SkirRPC** — Define RPC signatures once in `.skir` files to keep clients and servers in lockstep across 20 languages. Run a standalone HTTP/2 server (`RpcServer`) or embed a `Service` into your existing web framework. Send RPCs from microservices, apps, or browsers (`fetch()`, no Envoy/gRPC-Web proxy). Supports request & response streaming, typed errors, cascading deadlines, retries, compression, health checks, TLS/mTLS, plain JSON `curl`, and a built-in **RPC Studio** (`?studio`).
+- 🕰️ **Safe schema evolution** — Built-in breaking-change checks (`npx skir snapshot`) with stable numeric type IDs let you rename and evolve schemas safely.
+- 📦 **GitHub imports** — Import types directly from any public or private GitHub repository pinned to a tag or ref—no separate paid schema registry.
+- 🔁 **Serialization to JSON or binary** — Choose between dense JSON (rename-safe, works directly in databases), readable JSON for debugging, or binary for disk storage and HTTP/2 transport.
+- 🧬 **Polymorphism done right** — Model polymorphism clearly with tagged unions (`enum`) that mix constant variants and typed data payloads, with an implicit `unknown` variant at index `0`.
+- 🔒 **Prioritizes immutability** — Generates deeply immutable types (everywhere except C++ and Zig) with all fields required at construction time, so you never forget one.
+- 📌 **Cross-language constants** — Define simple or complex constants once in `.skir` files. They ship in generated code, with no runtime config reads.
+- 🗂️ **Keyed arrays** — Declare arrays like `[User|user_id]` for O(1) key-based lookups, serialized identically to `[User]` on the wire.
+- 🛠️ **First-class IDE support** — [VS Code](https://marketplace.visualstudio.com/items?itemName=gepheum.skir-lang) / [Open VSX](https://open-vsx.org/extension/gepheum/skir-lang) extension and LSP (`skir-language-server`) with validation, completion, and auto-formatting.
 
 ## Syntax example
 
@@ -58,6 +60,7 @@ const GREET_ACTIONS: [RobotAction] = [
 ];
 
 method PerformAction(RobotAction): bool = 12345;
+method WatchActions(Point): stream RobotAction = 12346;
 ```
 
 Skir compiles these definitions into native, type-safe code you can use in your project:
@@ -79,9 +82,15 @@ assert restored == say_hi
 assert move_origin.union.kind == "move"
 ```
 
+Try the interactive RPC Studio demo locally:
+
+```bash
+npx skir-studio-demo
+```
+
 ## Using with AI coding agents
 
-If you use an AI coding agent (Claude Code, Cursor, Codex, etc.), install the Skir skill so your agent knows the `.skir` syntax, CLI workflow, and generated code APIs:
+If you use an AI coding agent (Claude Code, Cursor, Codex, etc.), install the Skir skill so your agent knows the `.skir` syntax, CLI workflow, SkirRPC, and generated code APIs:
 
 ```bash
 npx skills add gepheum/skir
@@ -91,11 +100,11 @@ npx skills add gepheum/skir
 
 - [Getting started: setup & workflow](https://skir.build/docs/setup)
 - [Schema reference](https://skir.build/docs/schema-reference)
+- [SkirRPC](https://skir.build/docs/skirrpc)
 - [Serialization](https://skir.build/docs/serialization)
 - [Schema evolution](https://skir.build/docs/schema-evolution)
-- [SkirRPC](https://skir.build/docs/skirrpc)
-- [Github imports](https://skir.build/docs/github-imports)
-- [Coming from Protocol Buffer](https://skir.build/docs/protobuf)
+- [GitHub imports](https://skir.build/docs/github-imports)
+- [Skir vs Protobuf/gRPC](https://skir.build/docs/protobuf)
 
 ## Supported languages
 
