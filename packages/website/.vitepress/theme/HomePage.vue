@@ -163,7 +163,7 @@ const footerLinks = {
 
           <h1 class="skir-hero-title">
             The single <span class="skir-brand-text">source of truth</span>
-            <br />
+            <br class="skir-hero-break" />
             for your data types
           </h1>
 
@@ -794,11 +794,20 @@ const footerLinks = {
   font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--vp-c-text-1);
+  text-wrap: balance;
+}
+
+.skir-hero-break {
+  display: none;
 }
 
 @media (min-width: 768px) {
   .skir-hero-title {
     font-size: 52px;
+  }
+
+  .skir-hero-break {
+    display: inline;
   }
 }
 
