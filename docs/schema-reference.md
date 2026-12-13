@@ -287,7 +287,7 @@ struct UserRegistry {
 }
 ```
 
-Language plugins will generate methods allowing you to perform key lookups in the array using a hash table. For example, in Python:
+Code generators will produce methods allowing you to perform key lookups in the array using a hash table. For example, in Python:
 
 ```python
 user = user_registry.users.find(user_id)
