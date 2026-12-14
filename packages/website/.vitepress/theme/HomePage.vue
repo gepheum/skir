@@ -131,8 +131,8 @@ const footerLinks = {
     { name: 'Project Examples', href: '/docs/examples' },
     { name: 'Schema Reference', href: '/docs/schema-reference' },
     { name: 'Serialization', href: '/docs/serialization' },
-    { name: 'Schema Evolution', href: '/docs/schema-evolution' },
     { name: 'SkirRPC', href: '/docs/skirrpc' },
+    { name: 'Schema Evolution', href: '/docs/schema-evolution' },
     { name: 'Skir vs Protobuf', href: '/docs/protobuf' },
   ],
   resources: [
