@@ -196,7 +196,7 @@ export default defineConfig({
   title: 'Skir',
   titleTemplate: ':title - Skir Documentation',
   description:
-    'Skir is a modern declarative schema language for data models and APIs. Write once in a .skir file - instantly generate clean, idiomatic, and fully type-safe code.',
+    'Skir is a schema language for data models and type-safe RPCs. Write once in a .skir file — generate immutable types, serializers, and RPC bindings in TypeScript, Python, Java, Go, Rust, and 15 more.',
   srcDir: './src',
   outDir: './out',
   cleanUrls: true,
@@ -238,7 +238,7 @@ export default defineConfig({
       {
         property: 'og:description',
         content:
-          'Skir is a modern declarative schema language for data models and APIs. Write once in a .skir file - instantly generate clean, idiomatic, and fully type-safe code.',
+          'Skir is a schema language for data models and type-safe RPCs. Write once in a .skir file — generate immutable types, serializers, and RPC bindings in TypeScript, Python, Java, Go, Rust, and 15 more.',
       },
     ],
     [

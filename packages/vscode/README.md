@@ -4,8 +4,8 @@
 
 [skir.build](https://skir.build/)
 
-**Skir** is a modern declarative schema language for data models and APIs.
-Write once in a `.skir` file - instantly generate clean, idiomatic, and fully type-safe code in TypeScript, Python, Java, Go, C++, and more languages.
+**Skir** is a schema language for data models and type-safe RPCs.
+Write once in a `.skir` file — generate immutable types, serializers, and RPC bindings in TypeScript, Python, Java, Go, Rust, and 15 more.
 
 ## Quick demo
 
