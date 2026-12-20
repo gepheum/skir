@@ -82,12 +82,6 @@ assert restored == say_hi
 assert move_origin.union.kind == "move"
 ```
 
-Try the interactive RPC Studio demo locally:
-
-```bash
-npx skir-studio-demo
-```
-
 ## Using with AI coding agents
 
 If you use an AI coding agent (Claude Code, Cursor, Codex, etc.), install the Skir skill so your agent knows the `.skir` syntax, CLI workflow, SkirRPC, and generated code APIs:
