@@ -51,10 +51,19 @@ export async function collectEditableModules(
 
   const modules = skirFiles
     .filter((skirFile) => skirFile.isFile)
-    .map(async (skirFile): Promise<EditableModule> => {
+    .map((skirFile) => {
       const fullPath = skirFile.fullpath();
       const relativePath = Paths.relative(srcDir, fullPath).replace(/\\/g, "/");
-
+      return { fullPath, relativePath };
+    })
+    .sort((a, b) =>
+      a.relativePath < b.relativePath
+        ? -1
+        : a.relativePath > b.relativePath
+          ? 1
+          : 0,
+    )
+    .map(async ({ fullPath, relativePath }): Promise<EditableModule> => {
       validate(relativePath);
       const content = await REAL_FILE_SYSTEM.readTextFileAsync(fullPath);
       if (content === undefined) {

@@ -188,11 +188,15 @@ class WatchModeMainLoop {
       ).forEach((p) => preExistingAbsolutePaths.add(p.fullpath()));
     }
 
+    const sortedModules = [...moduleSet.modules.values()]
+      .map((r) => r.result)
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
     const pathToFile = new Map<string, CodeGenerator.OutputFile>();
     const pathToGenerator = new Map<string, GeneratorBundle>();
     for (const generator of this.generatorBundles) {
       const files = generator.generator.generateCode({
-        modules: [...moduleSet.modules.values()].map((r) => r.result),
+        modules: sortedModules,
         recordMap: moduleSet.recordMap,
         config: generator.config,
       }).files;
